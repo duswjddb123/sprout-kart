@@ -35,8 +35,23 @@ export interface RaceNet {
   close: () => void;
 }
 
-export function connectRaceNet(handlers: Handlers): RaceNet {
+function raceSocketUrl(): string {
+  const configured = (import.meta.env.VITE_MULTIPLAYER_SERVER_URL ?? "").trim();
+  if (configured) {
+    const url = new URL(configured);
+    if (url.protocol === "http:") url.protocol = "ws:";
+    if (url.protocol === "https:") url.protocol = "wss:";
+    if (url.protocol !== "ws:" && url.protocol !== "wss:") {
+      throw new Error("multiplayer server url must be ws or http");
+    }
+    if (!url.pathname || url.pathname === "/") url.pathname = "/race";
+    return url.toString();
+  }
   const protocol = location.protocol === "https:" ? "wss" : "ws";
+  return `${protocol}://${location.host}/race`;
+}
+
+export function connectRaceNet(handlers: Handlers): RaceNet {
   let socket: WebSocket | null = null;
   let open = false;
   let pending: string | null = null;
@@ -48,7 +63,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     handlers.onStatus("초대 서버에 연결되지 않았어요");
   };
   try {
-    socket = new WebSocket(`${protocol}://${location.host}/race`);
+    socket = new WebSocket(raceSocketUrl());
   } catch {
     fail();
   }

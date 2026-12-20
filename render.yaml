@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: sprout-kart-relay
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: ALLOWED_ORIGINS
+        value: https://duswjddb123.github.io,capacitor://localhost,ionic://localhost,https://localhost,http://localhost
+      - key: TRUST_PROXY
+        value: "true"

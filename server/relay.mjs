@@ -21,6 +21,31 @@ function tunnelHost() {
   return raw;
 }
 
+const DEFAULT_ALLOWED_ORIGINS = [
+  "https://duswjddb123.github.io",
+  "capacitor://localhost",
+  "ionic://localhost",
+  "https://localhost",
+  "http://localhost",
+];
+
+function allowedOrigins() {
+  const extra = String(process.env.ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((item) => item.trim().replace(/\/$/, ""))
+    .filter(Boolean);
+  return new Set([...DEFAULT_ALLOWED_ORIGINS, ...extra]);
+}
+
+function normalizeOrigin(originHeader) {
+  try {
+    const url = new URL(originHeader);
+    return url.origin === "null" ? originHeader.replace(/\/$/, "") : url.origin;
+  } catch {
+    return "";
+  }
+}
+
 function makeCode() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code = "";
@@ -74,7 +99,7 @@ function isPrivateHostname(host) {
   return false;
 }
 
-function originAllowed(originHeader) {
+export function originAllowed(originHeader) {
   if (typeof originHeader !== "string" || originHeader.length === 0 || originHeader.length > 200) return false;
   let url;
   try {
@@ -82,6 +107,8 @@ function originAllowed(originHeader) {
   } catch {
     return false;
   }
+  const origin = normalizeOrigin(originHeader);
+  if (origin && allowedOrigins().has(origin)) return true;
   if (url.protocol !== "http:" && url.protocol !== "https:") return false;
   const host = url.hostname.toLowerCase();
   if (isPrivateHostname(host)) return true;
@@ -89,11 +116,23 @@ function originAllowed(originHeader) {
   return Boolean(allowed) && host === allowed;
 }
 
+function trustProxy() {
+  const flag = String(process.env.TRUST_PROXY ?? "").trim().toLowerCase();
+  return flag === "1" || flag === "true" || process.env.RENDER === "true";
+}
+
 function clientIp(req) {
   const remote = String(req.socket.remoteAddress ?? "");
   const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
-  const forwarded = req.headers["cf-connecting-ip"];
-  if (loopback && typeof forwarded === "string" && forwarded.length > 0 && forwarded.length < 64) return forwarded;
+  const cloudflare = req.headers["cf-connecting-ip"];
+  if (loopback && typeof cloudflare === "string" && cloudflare.length > 0 && cloudflare.length < 64) return cloudflare;
+  if (trustProxy()) {
+    const forwarded = req.headers["x-forwarded-for"];
+    if (typeof forwarded === "string" && forwarded.length > 0 && forwarded.length < 200) {
+      const first = forwarded.split(",")[0]?.trim() ?? "";
+      if (first) return first;
+    }
+  }
   return remote || "unknown";
 }
 

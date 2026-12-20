@@ -8,7 +8,12 @@
     "dev:tunnel": "vite --host 127.0.0.1",
     "dev:lan": "vite --host",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "start": "node server/index.mjs",
+    "relay": "node server/index.mjs"
+  },
+  "engines": {
+    "node": ">=18"
   },
   "dependencies": {
     "three": "^0.187.0"
