@@ -11,6 +11,8 @@ const OFF_TRACK_COOLDOWN_SEC = 1;
 const FALL_DY = 5;
 const STATUS_SEC = 3;
 const STEER_DEADZONE = 0.045;
+const HUD_SEC = 0.35;
+const HUD_EVENT_LIMIT = 2;
 
 export interface AutopilotLogPayload {
   x: number;
@@ -129,9 +131,109 @@ export function createAutopilot(getSnapshot: () => AutopilotLogPayload | null): 
   let prevLap: number | null = null;
   let finishLogged = false;
   let imminentLogged = false;
+  let hudEl: HTMLDivElement | null = null;
+  let hudAge = 0;
+  let stallCount = 0;
+  let offTrackCount = 0;
+  let unstuckCount = 0;
+  let lapAnomalyCount = 0;
+  let errorCount = 0;
+  let lastLap = 0;
+  let lastProgress = 0;
+  let lastEvents: string[] = [];
+
+  const isSnap = (value: AutopilotLogPayload | Record<string, never>): value is AutopilotLogPayload =>
+    "x" in value && "progressPct" in value;
+
+  const rememberSnap = (snap: AutopilotLogPayload | Record<string, never>): AutopilotLogPayload | null => {
+    if (!isSnap(snap)) return null;
+    lastLap = snap.lap;
+    lastProgress = snap.progressPct;
+    return snap;
+  };
+
+  const pushEvent = (message: string): void => {
+    lastEvents = [message, ...lastEvents].slice(0, HUD_EVENT_LIMIT);
+  };
 
   const syncDataset = (): void => {
-    document.body.dataset.autopilot = enabled ? "on" : "off";
+    const data = document.body.dataset;
+    data.autopilot = enabled ? "on" : "off";
+    data.autopilotStalls = String(stallCount);
+    data.autopilotOffTracks = String(offTrackCount);
+    data.autopilotUnstucks = String(unstuckCount);
+    data.autopilotLapAnomalies = String(lapAnomalyCount);
+    data.autopilotErrors = String(errorCount);
+    data.autopilotLap = String(lastLap);
+    data.autopilotProgress = String(lastProgress);
+    data.autopilotLastEvent = lastEvents[0] ?? "";
+  };
+
+  const hideHud = (): void => {
+    hudEl?.remove();
+    hudEl = null;
+  };
+
+  const ensureHud = (): HTMLDivElement => {
+    if (hudEl) return hudEl;
+    const el = document.createElement("div");
+    el.dataset.testid = "autopilot-hud";
+    el.setAttribute(
+      "style",
+      [
+        "position:fixed",
+        "top:8px",
+        "left:50%",
+        "transform:translateX(-50%)",
+        "z-index:12",
+        "pointer-events:none",
+        "max-width:min(92vw,420px)",
+        "padding:4px 8px",
+        "border-radius:8px",
+        "background:rgba(18,24,32,0.55)",
+        "color:#f4f7fb",
+        "font:11px/1.35 Nunito,Arial,sans-serif",
+        "white-space:pre-wrap",
+        "text-align:center",
+      ].join(";"),
+    );
+    document.body.append(el);
+    hudEl = el;
+    return el;
+  };
+
+  const renderHud = (snap: AutopilotLogPayload | null): void => {
+    if (!enabled || disposed) {
+      hideHud();
+      return;
+    }
+    const el = ensureHud();
+    const pos = snap ? `${snap.x}, ${snap.y}, ${snap.z}` : "-";
+    const progress = snap ? `${snap.s}/${snap.length}  ${snap.progressPct}%` : "-";
+    const motion = snap ? `lat ${snap.lateral}  spd ${snap.speed}` : "lat -  spd -";
+    const lap = snap ? `${snap.lap}/${snap.lapReady}` : "-";
+    const seg = snap ? snap.segment : "-";
+    const wrong = snap ? String(snap.wrongWay) : "-";
+    const events = lastEvents.length > 0 ? `\n${lastEvents.join("\n")}` : "";
+    el.textContent =
+      `AP ON  xyz ${pos}\n` +
+      `s ${progress}  ${motion}\n` +
+      `lap ${lap}  seg ${seg}  wrongWay ${wrong}\n` +
+      `STALL ${stallCount}  OFF_TRACK ${offTrackCount}  UNSTUCK ${unstuckCount}  LAP_ANOMALY ${lapAnomalyCount}  ERROR ${errorCount}` +
+      events;
+  };
+
+  const refreshTelemetry = (snap: AutopilotLogPayload | Record<string, never> | null, forceHud: boolean): void => {
+    const resolved = snap ? rememberSnap(snap) : rememberSnap(getSnapshot() ?? {});
+    syncDataset();
+    if (!enabled) {
+      hideHud();
+      return;
+    }
+    if (forceHud || hudAge >= HUD_SEC) {
+      hudAge = 0;
+      renderHud(resolved);
+    }
   };
 
   const payloadOrFallback = (body?: KartBody, track?: TrackRuntime): AutopilotLogPayload | Record<string, never> => {
@@ -141,6 +243,8 @@ export function createAutopilot(getSnapshot: () => AutopilotLogPayload | null): 
 
   const onWindowError = (event: ErrorEvent): void => {
     if (!enabled) return;
+    errorCount += 1;
+    pushEvent(`[ERROR] ${event.message}`);
     console.error("[AUTOPILOT][ERROR]", {
       message: event.message,
       filename: event.filename,
@@ -148,17 +252,21 @@ export function createAutopilot(getSnapshot: () => AutopilotLogPayload | null): 
       colno: event.colno,
       ...payloadOrFallback(),
     });
+    refreshTelemetry(null, true);
   };
 
   const onUnhandledRejection = (event: PromiseRejectionEvent): void => {
     if (!enabled) return;
     const reason = event.reason;
     const message = reason instanceof Error ? reason.message : String(reason);
+    errorCount += 1;
+    pushEvent(`[ERROR] ${message}`);
     console.error("[AUTOPILOT][ERROR]", {
       message,
       unhandledrejection: true,
       ...payloadOrFallback(),
     });
+    refreshTelemetry(null, true);
   };
 
   const attachErrorListeners = (): void => {
@@ -187,11 +295,19 @@ export function createAutopilot(getSnapshot: () => AutopilotLogPayload | null): 
     prevLap = null;
     finishLogged = false;
     imminentLogged = false;
+    hudAge = 0;
+    stallCount = 0;
+    offTrackCount = 0;
+    unstuckCount = 0;
+    lapAnomalyCount = 0;
+    errorCount = 0;
+    lastEvents = [];
+    syncDataset();
+    if (enabled) refreshTelemetry(null, true);
   };
 
   const toggle = (): void => {
     enabled = !enabled;
-    syncDataset();
     resetMonitor();
     if (enabled) attachErrorListeners();
     else detachErrorListeners();
@@ -211,6 +327,8 @@ export function createAutopilot(getSnapshot: () => AutopilotLogPayload | null): 
     } else {
       console.log(label);
     }
+    if (enabled) pushEvent(label);
+    refreshTelemetry(snap, true);
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -226,6 +344,14 @@ export function createAutopilot(getSnapshot: () => AutopilotLogPayload | null): 
   const logTagged = (kind: "error" | "log", tag: string, extra: object): void => {
     if (kind === "error") console.error(tag, extra);
     else console.log(tag, extra);
+    if (tag.includes("[STALL]")) stallCount += 1;
+    else if (tag.includes("[OFF_TRACK]")) offTrackCount += 1;
+    else if (tag.includes("[UNSTUCK]")) unstuckCount += 1;
+    else if (tag.includes("[LAP_ANOMALY]")) lapAnomalyCount += 1;
+    if (kind === "error" || tag.includes("[LAP]") || tag.includes("[FINISH]")) {
+      const reason = "reason" in extra && typeof extra.reason === "string" ? ` ${extra.reason}` : "";
+      pushEvent(`${tag}${reason}`);
+    }
   };
 
   return {
@@ -241,6 +367,7 @@ export function createAutopilot(getSnapshot: () => AutopilotLogPayload | null): 
       const snap = snapshotKart(body, track);
       const currS = snap.s;
       const currLap = body.lapsCompleted;
+      hudAge += dt;
 
       if (prevS !== null && prevLap !== null) {
         const crossedFinish = prevS > track.length * 0.8 && currS < track.length * 0.2;
@@ -287,6 +414,7 @@ export function createAutopilot(getSnapshot: () => AutopilotLogPayload | null): 
         stalling = false;
         hasMark = false;
         offTrack = false;
+        refreshTelemetry(snap, false);
         return;
       }
 
@@ -374,6 +502,7 @@ export function createAutopilot(getSnapshot: () => AutopilotLogPayload | null): 
           progressPct: snap.progressPct,
         });
       }
+      refreshTelemetry(snap, false);
     },
     noteUnstuckImminent(body, track, canUnstuck, dt) {
       if (!enabled || disposed || !canUnstuck) return;
@@ -391,6 +520,7 @@ export function createAutopilot(getSnapshot: () => AutopilotLogPayload | null): 
         unstuckHold: Number(body.unstuckHold.toFixed(3)),
         ...snap,
       });
+      refreshTelemetry(snap, true);
     },
     noteUnstuck(body, track) {
       if (!enabled || disposed) return;
@@ -398,7 +528,9 @@ export function createAutopilot(getSnapshot: () => AutopilotLogPayload | null): 
       stallAge = 0;
       stalling = false;
       hasMark = false;
-      logTagged("error", "[AUTOPILOT][UNSTUCK]", snapshotKart(body, track));
+      const snap = snapshotKart(body, track);
+      logTagged("error", "[AUTOPILOT][UNSTUCK]", snap);
+      refreshTelemetry(snap, true);
     },
     resetMonitor,
     dispose() {
@@ -407,6 +539,7 @@ export function createAutopilot(getSnapshot: () => AutopilotLogPayload | null): 
       enabled = false;
       window.removeEventListener("keydown", onKeyDown);
       detachErrorListeners();
+      hideHud();
       syncDataset();
     },
   };

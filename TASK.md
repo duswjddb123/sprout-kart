@@ -1,52 +1,38 @@
-# TASK: 테스트용 오토파일럿(T키) 모드 및 이상 감지 로깅 추가
+# TASK: QA 1회차 결과 수정 (아이템 선택 바 겹침 버그 + 오토파일럿 텔레메트리 보강)
 
 ## 주의 사항 (보안 및 범위)
 - 현재 `todo-app` 프로젝트 폴더 안에서만 작업할 것.
 - `.env` 등 민감한 파일은 절대 읽거나 수정하지 말 것.
-- 파일 삭제(`rm`/`del`), 신규 패키지 설치, 기존 레이싱 물리/트랙 로직의 불필요한 변경은 하지 말 것.
-- 수정 후 `npm run build` (`tsc --noEmit && vite build`)가 에러 없이 통과해야 함.
+- 파일 삭제(`rm`/`del`), 신규 패키지 설치, 터미널 명령 실행은 하지 말 것 (빌드 검증은 호출자가 직접 진행).
 
-## 목표
-개발/테스트 중 수동 조작 없이도 카트가 트랙을 자동 주행하면서 정체/벽 끼임, 트랙 이탈, 랩 카운터 오류, 런타임 에러를 정확히 감지할 수 있는 **오토파일럿 모드(T키 토글)**를 추가한다.
+## QA 1회차 발견 사항 (`village` 트랙, 770×722 뷰포트, `LAP 1/3` → `LAP 2/3` / `01:36.5`)
 
-## 상세 요구사항
+### 버그 1: 7-클로버 아이템 선택 바(`.item-sheet`)와 하단 조작 버튼(`.controls`) 겹침
+- **증상**: `LAP 1/3` ~ `00:52.7`에 클로버 7개 수집 후 하단에 뜬 `.item-sheet`("클로버 7개 · 달리면서 하나를 고르세요" / "원숭이 장난" / "늑대 떼몰이")가 하단 조작 버튼(`◀ A`, `▶ D`, `↺ 후방 R`, `BRAKE S`) 뒤로 가려짐. 특히 `↺ 후방 R` 버튼이 `"늑대 떼몰이"` 설명(`2초 추격 후 대상 2.5초 정지`)을 덮고 있으며, `"원숭이 장난"` 텍스트가 어절 중간에서 줄바꿈(`원숭이 장` / `난`)됨.
+- **원인**:
+  - `src/style.css` L296~L309에서 `.item-sheet`의 `bottom`이 `calc(96px + env(safe-area-inset-bottom))`로 고정되어 있음.
+  - 반면 `.controls`(L638~L703)는 `padding-bottom: 12px` 위에 `.brake-stack`(`.brake-btn` `clamp(82px, 14vw, 120px)` + `gap: 8px` + `.rear-btn` `clamp(32px, 5vw, 40px)`)이 쌓여 총 높이가 약 140~184px이고, `.steer-pad`는 `.ctrl-btn` 높이 + 패딩으로 약 102~130px임.
+- **수정 지침 (`src/style.css`)**:
+  - `.item-sheet`를 `.controls`의 최대 높이 위로 충분히 올릴 것: 예) `bottom: calc(clamp(150px, 21vw, 192px) + env(safe-area-inset-bottom));` (뷰포트 770px에서 `21vw ≈ 162px`, `brake-stack` 상단 약 164px이므로 약 `clamp(160px, 22vw, 196px)` 등 확실히 겹치지 않도록 계산).
+  - `.item-sheet`에 `z-index: 9;`를 추가하고, 좁은 화면(예: `@media (max-width: 820px)`)에서도 카드 텍스트가 깨지지 않도록 `.item-card strong`에 `white-space: nowrap;` 또는 카드 내부 `flex-direction: column; align-items: flex-start; text-align: left;`를 적용할 것.
+  - `.item-sheet`의 `flex-wrap` 또는 상단 라벨 정렬을 깔끔하게 정리해 `"원숭이 장난"`, `"늑대 떼몰이"` 이름과 설명이 가려지지 않고 한눈에 보이게 할 것.
 
-### 1. T키 오토파일럿 토글
-- `KeyT` 입력으로 플레이어 카트의 오토파일럿 모드를 ON/OFF 토글한다 (`event.repeat` 무시, `input`/`textarea`/`select` 포커스 시 무시).
-- `src/game/engine.ts` (필요 시 별도 경량 헬퍼 모듈 `src/game/autopilot.ts` 생성 가능)에서 관리한다.
-- 토글 시 콘솔에 명확히 출력한다:
-  - `[AUTOPILOT] ON` / `[AUTOPILOT] OFF` (현재 `x, y, z, s, lap, segment` 포함)
-- 자동 QA 확인 편의를 위해 `document.body.dataset.autopilot = "on" | "off"`를 동기화한다.
+### 보강 2: 오토파일럿 QA 텔레메트리 DOM 패널 추가 (브라우저 자동 감시용)
+- **원인**: 현재 브라우저 자동 감시 도구(`webview_browser`)는 `console.log`/`console.warn` 직접 수집을 지원하지 않아 `[AUTOPILOT][STATUS]`, `[STALL]`, `[OFF_TRACK]`, `[LAP_ANOMALY]`, `[UNSTUCK]` 로그의 상세 좌표값을 직접 확인할 수 없음.
+- **수정 지침 (`src/game/autopilot.ts`)**:
+  - 기존 `console.log` / `console.error` 출력은 그대로 유지한다.
+  - 오토파일럿이 `ON`일 때만 화면 상단 중앙(`top: 8px; left: 50%; transform: translateX(-50%); z-index: 12; pointer-events: none;`)에 **작고 반투명한 QA 텔레메트리 배지**(`[data-testid="autopilot-hud"]`)를 표시한다. (`OFF`일 때는 숨김/제거.)
+  - 배지에는 최소한 아래 정보를 실시간(약 0.25~0.5초마다 갱신, 매 프레임 DOM 리플로우 방지) 표시한다:
+    - 현재 좌표(`x, y, z`), 진행거리(`s/length`, `progressPct%`), 횡편차(`lat`), 속도(`speed`), 랩(`lap/ready`), 구간(`seg`), 역주행 여부(`wrongWay`)
+    - 누적 이상 카운트: `STALL`, `OFF_TRACK`, `UNSTUCK`, `LAP_ANOMALY`, `ERROR`
+    - 최근 발생 이벤트/이상 메시지 1~2줄(있을 경우)
+  - 추가로 `document.body.dataset`에 아래 속성을 동기화해 자동 QA가 쉽게 판독할 수 있게 한다:
+    - `autopilot`: `"on" | "off"`
+    - `autopilotStalls`, `autopilotOffTracks`, `autopilotUnstucks`, `autopilotLapAnomalies`, `autopilotErrors`, `autopilotLap`, `autopilotProgress`, `autopilotLastEvent`
+  - `dispose()` 시 DOM 요소도 깔끔히 제거한다.
 
-### 2. 트랙 중앙선(웨이포인트) 추종 주행
-- 오토파일럿이 ON이고 `state === "RACING"` 및 카운트다운 종료(`this.countdown <= 0`) 상태이며 피트 진입/애니메이션/완주 상태가 아닐 때, 플레이어 카트의 입력(`DriveInput`)을 오토파일럿 조향 로직으로 대체한다.
-- 트랙 중앙선(`runtime.samples` / `frameAt` / `projectNear`)의 전방 웨이포인트를 바라보도록 조향한다.
-  - 기존 `aiDriveInput`을 그대로 써도 되나, 가급적 트랙 중앙(`lateral ≈ 0`)을 안정적으로 추종하도록 전방 룩어헤드 기반 조향(필요시 `brake: false`)을 구성한다.
-- 사용자가 직접 방향키나 조작 버튼을 누르지 않아도 출발~완주까지 자동 주행되어야 한다.
-
-### 3. 이상 감지 및 콘솔 로그 출력
-오토파일럿 주행 중 아래 항목을 감시하고, 조건이 충족되면 **현재 좌표(`x, y, z`), 트랙 진행거리(`s`/`length`), 횡방향 편차(`lateral`), 속도(`speed`), 랩 수(`lapsCompleted`), 구간 정보(`segmentIndex`, `segmentCount`, `progressPct`)**를 콘솔 로그로 명확하게 출력한다.
-
-1. **정체 / 벽 끼임 (3초 이상 전진 불가)**
-   - 마지막 정상 전진 시점 대비 **3.0초 이상** 실질적인 전방 이동(유클리드 거리 및 `s` 증가 모두 정체 기준 이하)이 없으면 `console.error("[AUTOPILOT][STALL]", ...)`로 출력한다. (도배 방지를 위해 동일 정체 상태에서는 약 1~2초 간격으로 재출력)
-   - 기존 `tickUnstuck` 자동 탈출 로직이 정체를 숨겨버리지 않도록, `tickUnstuck`이 발동하거나 발동 직전에 반드시 `[AUTOPILOT][UNSTUCK]` 또는 `[AUTOPILOT][STALL]` 로그를 남긴다.
-
-2. **트랙 밖 이탈**
-   - `boundaryAt(runtime, body.s)`(또는 트랙 반폭 기준)를 기준으로 카트의 `lateral`이 허용 경계(`leftOffset`/`rightOffset`) 밖으로 벗어나면 `console.error("[AUTOPILOT][OFF_TRACK]", ...)`로 출력한다. (1초 이상 쿨다운 또는 상태 진입 시 1회 출력)
-   - 트랙 표면 높이(`frame.y`) 대비 비정상적인 낙하/이탈(`body.y < frame.y - 5` 등)도 함께 감지하여 로그에 `dy`를 표시한다.
-
-3. **랩 카운터 이상**
-   - 직전 프레임과 비교해 `s`가 결승선을 통과(예: `prevS > length * 0.8 && currS < length * 0.2`)했는데 `lapsCompleted`가 증가하지 않으면 `console.error("[AUTOPILOT][LAP_ANOMALY]", ...)`로 원인(`lapReady`, `prevS`, `currS`, `prevLap`, `currLap`, 좌표, 구간 정보)을 출력한다.
-   - `lapsCompleted`가 2 이상 한 번에 뛰거나 감소하는 경우에도 `console.error("[AUTOPILOT][LAP_ANOMALY]", ...)`를 출력한다.
-   - 정상적으로 랩이 오르면 `console.log("[AUTOPILOT][LAP]", ...)`, 완주하면 `console.log("[AUTOPILOT][FINISH]", ...)`를 출력한다.
-
-4. **콘솔 / 런타임 에러**
-   - 오토파일럿 활성 중 발생한 처리되지 않은 에러를 식별할 수 있도록 `window`의 `error` / `unhandledrejection` 발생 시 현재 카트 좌표·랩·구간 정보를 함께 `console.error("[AUTOPILOT][ERROR]", ...)`로 출력한다. (리스너 중복 등록 방지 및 dispose 시 정리)
-
-5. **주기적 상태 로그**
-   - 오토파일럿 주행 중 3초마다 1회 `console.log("[AUTOPILOT][STATUS]", ...)`로 `x, y, z, s, length, lap, lapReady, segment, lateral, speed, wrongWay, progressPct`를 출력해 정상 주행 여부를 추적할 수 있게 한다.
-
-### 4. 완료 기준
-- `T`키를 누르면 오토파일럿이 토글되고 `document.body.dataset.autopilot`과 콘솔 로그가 갱신됨.
-- 기존 수동 조작 및 AI 차량 동작은 오토파일럿 OFF 시 기존과 동일함.
-- `npm run build` 성공.
+## 완료 기준
+- 기존 오토파일럿 주행 로직은 그대로 유지.
+- `src/style.css`에서 `.item-sheet`가 어떤 버튼(`◀ A`, `▶ D`, `↺ 후방 R`, `BRAKE S`)과도 겹치지 않음.
+- `src/game/autopilot.ts`에서 오토파일럿 ON 시 `[data-testid="autopilot-hud"]` 배지와 `body.dataset` 카운터가 실시간 갱신됨.
+- TypeScript 타입 에러 없음.
