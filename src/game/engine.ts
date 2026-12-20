@@ -129,6 +129,21 @@ import { boundaryAt, createTrackRuntime, frameAt, inTunnel, pitApproach, project
 import { auditDeadEndsAndLap } from "./deadEndAudit";
 import { createAutopilot, snapshotKart, type AutopilotController } from "./autopilot";
 
+function createIdleAutopilot(): AutopilotController {
+  return {
+    get enabled() {
+      return false;
+    },
+    shouldOverride: () => false,
+    driveInput: () => ({ left: false, right: false, brake: false }),
+    observe: () => {},
+    noteUnstuckImminent: () => {},
+    noteUnstuck: () => {},
+    resetMonitor: () => {},
+    dispose: () => {},
+  };
+}
+
 interface Racer {
   body: KartBody;
   visual: KartVisual;
@@ -307,11 +322,13 @@ class Game {
 
     this.runtime = createTrackRuntime(getTrack(this.trackId));
     this.rebuildTrack();
-    this.autopilot = createAutopilot(() => {
-      const body = this.racers.find((racer) => racer.body.isPlayer)?.body;
-      if (!body) return null;
-      return snapshotKart(body, this.runtime);
-    });
+    this.autopilot = import.meta.env.DEV
+      ? createAutopilot(() => {
+          const body = this.racers.find((racer) => racer.body.isPlayer)?.body;
+          if (!body) return null;
+          return snapshotKart(body, this.runtime);
+        })
+      : createIdleAutopilot();
 
     this.lobby = createLobby({
       onCharacter: (id) => this.setCharacter(id),
@@ -420,44 +437,43 @@ class Game {
     if (warp && this.blackhole) this.renderer.render(this.blackhole.scene, this.blackhole.camera);
     else if (this.quality === "high") this.composer.render();
     else this.renderer.render(this.scene, this.camera);
-    if (import.meta.env.DEV) this.publishDebug();
-  }
-
-  private publishDebug(): void {
-    const body = this.racers.find((racer) => racer.body.isPlayer)?.body;
-    if (!body) return;
-    const projected = new THREE.Vector3(body.x, body.y + 0.6, body.z).project(this.camera);
-    (window as unknown as { __sproutDebug?: unknown }).__sproutDebug = {
-      state: this.state,
-      countdown: this.countdown,
-      screenX: (projected.x * 0.5 + 0.5) * 100,
-      screenY: (-projected.y * 0.5 + 0.5) * 100,
-      tireHealth: body.tireHealth,
-      tireSpeed: body.tireSpeedMultiplier,
-      collisionTireCooldown: body.collisionTireCooldown,
-      speed: body.speed,
-      kmh: Math.round(body.speed * HUD_KMH_PER_MPS),
-      s: body.s,
-      t: body.s / this.runtime.length,
-      lateral: projectNear(this.runtime, body.x, body.z, body.s, body.y).lateral,
-      hasLeftWall: boundaryAt(this.runtime, body.s).hasLeftWall,
-      hasRightWall: boundaryAt(this.runtime, body.s).hasRightWall,
-      clovers: this.clovers,
-      rear: this.controls.rearCamHeld(),
-      yaw: body.yaw,
-      pitProgress: body.pitProgress,
-      pitTransitTimer: body.pitTransitTimer,
-      activePitId: body.activePitId,
-      pitUsedThisLap: body.pitUsedThisLap,
-      pitEntryTime: body.pitEntryTime,
-      pitExitTime: body.pitExitTime,
-      nextCheckpoint: body.nextCheckpoint,
-      lapsCompleted: body.lapsCompleted,
-      wrongWay: body.wrongWay,
-      mode: body.mode,
-      x: body.x,
-      z: body.z,
-    };
+    if (import.meta.env.DEV) {
+      const body = this.racers.find((racer) => racer.body.isPlayer)?.body;
+      if (body) {
+        const projected = new THREE.Vector3(body.x, body.y + 0.6, body.z).project(this.camera);
+        (window as unknown as { __sproutDebug?: unknown }).__sproutDebug = {
+          state: this.state,
+          countdown: this.countdown,
+          screenX: (projected.x * 0.5 + 0.5) * 100,
+          screenY: (-projected.y * 0.5 + 0.5) * 100,
+          tireHealth: body.tireHealth,
+          tireSpeed: body.tireSpeedMultiplier,
+          collisionTireCooldown: body.collisionTireCooldown,
+          speed: body.speed,
+          kmh: Math.round(body.speed * HUD_KMH_PER_MPS),
+          s: body.s,
+          t: body.s / this.runtime.length,
+          lateral: projectNear(this.runtime, body.x, body.z, body.s, body.y).lateral,
+          hasLeftWall: boundaryAt(this.runtime, body.s).hasLeftWall,
+          hasRightWall: boundaryAt(this.runtime, body.s).hasRightWall,
+          clovers: this.clovers,
+          rear: this.controls.rearCamHeld(),
+          yaw: body.yaw,
+          pitProgress: body.pitProgress,
+          pitTransitTimer: body.pitTransitTimer,
+          activePitId: body.activePitId,
+          pitUsedThisLap: body.pitUsedThisLap,
+          pitEntryTime: body.pitEntryTime,
+          pitExitTime: body.pitExitTime,
+          nextCheckpoint: body.nextCheckpoint,
+          lapsCompleted: body.lapsCompleted,
+          wrongWay: body.wrongWay,
+          mode: body.mode,
+          x: body.x,
+          z: body.z,
+        };
+      }
+    }
   }
 
   private fixedUpdate(dt: number): void {
@@ -1636,7 +1652,7 @@ class Game {
     this.view?.dispose();
     this.pickups?.dispose();
     this.runtime = createTrackRuntime(getTrack(this.trackId));
-    auditDeadEndsAndLap(this.runtime, true);
+    if (import.meta.env.DEV) auditDeadEndsAndLap(this.runtime, true);
     disposePitCrews(this.crews);
     this.crews = buildPitCrews(this.runtime);
     for (const crew of this.crews) this.scene.add(crew.group);

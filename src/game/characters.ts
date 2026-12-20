@@ -60,7 +60,7 @@ export function loadCharacterImage(id: CharacterId): Promise<HTMLImageElement | 
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
-    img.src = `/assets/characters/${id}.png`;
+    img.src = `${import.meta.env.BASE_URL}assets/characters/${id}.png`;
   });
   imageCache.set(id, pending);
   return pending;
@@ -110,7 +110,7 @@ export function fillPortrait(el: HTMLElement, id: CharacterId): void {
   const img = new Image();
   img.alt = getCharacter(id).name;
   img.draggable = false;
-  img.src = `/assets/characters/${id}.png`;
+  img.src = `${import.meta.env.BASE_URL}assets/characters/${id}.png`;
   img.addEventListener("error", () => {
     el.replaceChildren(drawCharacterIcon(id, 160));
   });
@@ -716,7 +716,7 @@ export function createCharacterKart(id: CharacterId): KartVisual {
 function mountExternalModel(visual: KartVisual): void {
   const loader = new GLTFLoader();
   loader.load(
-    `/assets/models/${visual.id}.glb`,
+    `${import.meta.env.BASE_URL}assets/models/${visual.id}.glb`,
     (gltf) => {
       const model = gltf.scene;
       const box = new THREE.Box3().setFromObject(model);

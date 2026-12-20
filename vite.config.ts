@@ -14,6 +14,8 @@ function tunnelAllowedHosts(): string[] {
 const allowedHosts = tunnelAllowedHosts();
 
 export default defineConfig({
+  // GitHub Pages 프로젝트 주소(/저장소이름/)에서도 그림과 스크립트가 열리게 상대 경로를 쓴다.
+  base: "./",
   plugins: [
     {
       name: "race-relay",
