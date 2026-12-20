@@ -127,6 +127,7 @@ import {
 import { buildTrackView, type TrackView } from "./tracks/trackBuilder";
 import { boundaryAt, createTrackRuntime, frameAt, inTunnel, pitApproach, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
 import { auditDeadEndsAndLap } from "./deadEndAudit";
+import { createAutopilot, snapshotKart, type AutopilotController } from "./autopilot";
 
 interface Racer {
   body: KartBody;
@@ -233,6 +234,7 @@ class Game {
   private impactContact = false;
   private pendingOffers = 0;
   private offerOpen = false;
+  private readonly autopilot: AutopilotController;
 
   constructor(root: HTMLElement) {
     root.replaceChildren();
@@ -305,6 +307,11 @@ class Game {
 
     this.runtime = createTrackRuntime(getTrack(this.trackId));
     this.rebuildTrack();
+    this.autopilot = createAutopilot(() => {
+      const body = this.racers.find((racer) => racer.body.isPlayer)?.body;
+      if (!body) return null;
+      return snapshotKart(body, this.runtime);
+    });
 
     this.lobby = createLobby({
       onCharacter: (id) => this.setCharacter(id),
@@ -373,6 +380,7 @@ class Game {
   dispose(): void {
     this.renderer.setAnimationLoop(null);
     this.resizeObserver.disconnect();
+    this.autopilot.dispose();
     this.controls.dispose();
     this.audio.dispose();
     this.net?.close();
@@ -471,11 +479,15 @@ class Game {
       clearStepFlags(racer.body);
       if (racer.body.asleep || racer.body.id.startsWith("p")) continue;
       if (racer.body.isPlayer && (pitting || expressing)) continue;
-      const input = racer.body.isPlayer ? this.controls.getInput() : aiDriveInput(racer.body, this.runtime, this.racers.map((item) => item.body));
+      const input = racer.body.isPlayer
+        ? this.playerDriveInput()
+        : aiDriveInput(racer.body, this.runtime, this.racers.map((item) => item.body));
       stepKart(racer.body, input, this.runtime, dt);
       const canUnstuck = this.state === "RACING" && this.countdown <= 0 && !pitting && !expressing && racer.body.startStunTimer <= 0;
+      if (racer.body.isPlayer) this.autopilot.noteUnstuckImminent(racer.body, this.runtime, canUnstuck, dt);
       if (tickUnstuck(racer.body, this.runtime, dt, canUnstuck)) {
         if (racer.body.isPlayer) {
+          this.autopilot.noteUnstuck(racer.body, this.runtime);
           this.cameraYaw = racer.body.yaw;
           this.pushToast("코스 자동 복귀!");
         }
@@ -505,6 +517,7 @@ class Game {
     this.gatherGifts();
     this.tickAnimal(dt);
     this.checkRaceEvents();
+    this.observeAutopilot(dt);
   }
 
   private checkRaceEvents(): void {
@@ -557,7 +570,7 @@ class Game {
     const player = this.player().body;
     if (this.countdown > 0 || player.finished) return;
     player.pitGateBlockTimer = Math.max(0, player.pitGateBlockTimer - TIMESTEP.fixed);
-    const input = this.controls.getInput();
+    const input = this.playerDriveInput();
     const lane = detectPitGate(player, this.runtime, input);
     const crossed = kartCrossedGate(player, this.runtime);
     const proj = projectNear(this.runtime, player.x, player.z, player.s, player.y, Math.sin(player.yaw), Math.cos(player.yaw));
@@ -1125,6 +1138,7 @@ class Game {
     this.cameraLock = 0;
     this.cameraRecover = false;
     this.impactContact = false;
+    this.autopilot.resetMonitor();
     this.audio.unlock();
     this.audio.startRace();
   }
@@ -1147,6 +1161,7 @@ class Game {
     this.lobby.show(true);
     this.lobby.setSelection(this.playerId, this.trackId);
     this.snapCam = true;
+    this.autopilot.resetMonitor();
   }
 
   private enterPit(): void {
@@ -1770,6 +1785,29 @@ class Game {
     const found = this.racers.find((racer) => racer.body.isPlayer);
     if (!found) throw new Error("player kart missing");
     return found;
+  }
+
+  private isAutopilotDriveActive(): boolean {
+    if (this.state !== "RACING" || this.countdown > 0) return false;
+    if (isPitLocked(this.state) || isPitExpress(this.state)) return false;
+    return !this.player().body.finished;
+  }
+
+  private playerDriveInput() {
+    const body = this.player().body;
+    if (this.autopilot.shouldOverride(this.isAutopilotDriveActive())) {
+      return this.autopilot.driveInput(body, this.runtime);
+    }
+    return this.controls.getInput();
+  }
+
+  private observeAutopilot(dt: number): void {
+    if (!this.autopilot.enabled) return;
+    const body = this.player().body;
+    this.autopilot.observe(dt, body, this.runtime, {
+      driveActive: this.isAutopilotDriveActive(),
+      finished: body.finished || this.state === "FINISH",
+    });
   }
 
   private resize = (): void => {
