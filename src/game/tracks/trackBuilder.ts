@@ -1,0 +1,1004 @@
+import * as THREE from "three";
+import { buildMegaArch, buildWorld, dressCircuit, visualTheme, type MeshStore } from "../props";
+import { createArcadeSky, type ArcadeSky, type SkyStyle } from "../sky";
+import {
+  charcoalAsphalt,
+  curbStripe,
+  deckConcrete,
+  directionSignTexture,
+  forestFloor,
+  listTextures,
+  pitSlate,
+  roadArrowTexture,
+  sandRipple,
+  seaAsphalt,
+  spacePlate,
+  startGrid,
+  surfaceMaterial,
+  tunnelEpoxy,
+  type SignKind,
+  type SurfaceSet,
+} from "../textures";
+import { ROAD_SURFACE_LIFT, SIDE_FENCE_HEIGHT, USE_BLACKHOLE_PIT_TUNNEL } from "../../config/constants";
+import { rampHeightAt } from "../ramps";
+import { buildPitHubView } from "../pitHub";
+import { frameAt, safeFenceLateral, tInRange, type CrossingMark, type Frame, type PitLane, type TrackRuntime } from "./trackData";
+
+export interface Atmosphere {
+  background: number;
+  fog: number;
+  fogNear: number;
+  fogFar: number;
+  fogDensity: number;
+  sky: SkyStyle;
+  hemiSky: number;
+  hemiGround: number;
+  hemiIntensity: number;
+  ambient: number;
+  ambientIntensity: number;
+  sun: number;
+  sunIntensity: number;
+  exposure: number;
+}
+
+export interface TrackView {
+  object: THREE.Group;
+  lamps: THREE.Mesh[];
+  balloons: THREE.Object3D[];
+  flags: THREE.Object3D[];
+  atmosphere: Atmosphere;
+  sky: ArcadeSky;
+  occluders: THREE.Mesh[];
+  cinemaHide: THREE.Object3D[];
+  update: (time: number) => void;
+  dispose: () => void;
+}
+
+type Store = MeshStore;
+
+function geo(store: Store, geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  if (!store.geos.includes(geometry)) store.geos.push(geometry);
+  return geometry;
+}
+
+function mat<T extends THREE.Material>(store: Store, material: T): T {
+  if (!store.mats.includes(material)) store.mats.push(material);
+  return material;
+}
+
+
+function bandGeometry(frames: Frame[], leftLat: number, rightLat: number, lift: number, closed: boolean, across = 1, meters = 14): THREE.BufferGeometry {
+  const count = frames.length;
+  const positions = new Float32Array(count * 6);
+  const normals = new Float32Array(count * 6);
+  const uvs = new Float32Array(count * 4);
+  let dist = 0;
+  for (let i = 0; i < count; i += 1) {
+    const frame = frames[i];
+    if (i > 0) {
+      const prev = frames[i - 1];
+      dist += Math.hypot(frame.x - prev.x, frame.y - prev.y, frame.z - prev.z);
+    }
+    const base = i * 6;
+    positions[base] = frame.x + frame.nx * leftLat;
+    positions[base + 1] = frame.y + lift;
+    positions[base + 2] = frame.z + frame.nz * leftLat;
+    positions[base + 3] = frame.x + frame.nx * rightLat;
+    positions[base + 4] = frame.y + lift;
+    positions[base + 5] = frame.z + frame.nz * rightLat;
+    normals[base + 1] = 1;
+    normals[base + 4] = 1;
+    const v = dist / meters;
+    uvs[i * 4] = 0;
+    uvs[i * 4 + 1] = v;
+    uvs[i * 4 + 2] = across;
+    uvs[i * 4 + 3] = v;
+  }
+  const segments = closed ? count : count - 1;
+  const indices: number[] = [];
+  for (let i = 0; i < segments; i += 1) {
+    const a = i * 2;
+    const b = a + 1;
+    const c = ((i + 1) % count) * 2;
+    const d = c + 1;
+    indices.push(a, b, c, b, d, c);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+  geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  if (indices.length >= 3) {
+    const ia = indices[0];
+    const ib = indices[1];
+    const ic = indices[2];
+    const ax = positions[ia * 3];
+    const az = positions[ia * 3 + 2];
+    const bx = positions[ib * 3];
+    const bz = positions[ib * 3 + 2];
+    const cx = positions[ic * 3];
+    const cz = positions[ic * 3 + 2];
+    const ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+    if (ny < 0) {
+      for (let i = 0; i < indices.length; i += 3) {
+        const swap = indices[i + 1];
+        indices[i + 1] = indices[i + 2];
+        indices[i + 2] = swap;
+      }
+    }
+  }
+  geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function curbRibbon(frames: Frame[], side: number, half: number, closed: boolean): THREE.BufferGeometry {
+  const profile = [
+    { lat: half - 0.04, y: 0.05 },
+    { lat: half + 0.16, y: 0.26 },
+    { lat: half + 0.46, y: 0.34 },
+    { lat: half + 0.9, y: 0.08 },
+  ];
+  const cols = profile.length;
+  const rows = frames.length;
+  const positions = new Float32Array(rows * cols * 3);
+  const uvs = new Float32Array(rows * cols * 2);
+  let dist = 0;
+  for (let row = 0; row < rows; row += 1) {
+    const frame = frames[row];
+    if (row > 0) dist += Math.hypot(frame.x - frames[row - 1].x, frame.z - frames[row - 1].z);
+    for (let col = 0; col < cols; col += 1) {
+      const point = profile[col];
+      const lat = side * point.lat;
+      const index = (row * cols + col) * 3;
+      positions[index] = frame.x + frame.nx * lat;
+      positions[index + 1] = frame.y + ROAD_SURFACE_LIFT + point.y;
+      positions[index + 2] = frame.z + frame.nz * lat;
+      uvs[(row * cols + col) * 2] = dist / 1.35;
+      uvs[(row * cols + col) * 2 + 1] = col / (cols - 1);
+    }
+  }
+  const indices: number[] = [];
+  const segments = closed ? rows : rows - 1;
+  for (let row = 0; row < segments; row += 1) {
+    const row0 = row * cols;
+    const row1 = ((row + 1) % rows) * cols;
+    for (let col = 0; col < cols - 1; col += 1) {
+      const a = row0 + col;
+      const b = a + 1;
+      const c = row1 + col;
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function openRuns(track: TrackRuntime, side: number): Frame[][] {
+  const runs: Frame[][] = [];
+  let current: Frame[] = [];
+  for (let i = 0; i < track.samples.length; i += 1) {
+    const frame = track.samples[i];
+    const bound = track.boundaries[i];
+    const open = side > 0 ? !bound.hasLeftWall : !bound.hasRightWall;
+    if (open) {
+      if (current.length > 1) runs.push(current);
+      current = [];
+    } else current.push(frame);
+  }
+  if (current.length > 1) runs.push(current);
+  const sideOpenAtStart = side > 0 ? !track.boundaries[0].hasLeftWall : !track.boundaries[0].hasRightWall;
+  const sideOpenAtEnd = side > 0 ? !track.boundaries[track.boundaries.length - 1].hasLeftWall : !track.boundaries[track.boundaries.length - 1].hasRightWall;
+  if (runs.length >= 2 && !sideOpenAtStart && !sideOpenAtEnd) {
+    const head = runs.shift();
+    const tail = runs.pop();
+    if (head && tail) runs.unshift(tail.concat(head));
+  }
+  return runs;
+}
+
+function rangeFrames(track: TrackRuntime, t0: number, t1: number): Frame[] {
+  const span = Math.max(0.001, t1 - t0);
+  const count = Math.max(6, Math.round(span * track.length / 3));
+  const frames: Frame[] = [];
+  for (let i = 0; i <= count; i += 1) {
+    frames.push(frameAt(track, (t0 + (span * i) / count) * track.length));
+  }
+  return frames;
+}
+
+function pitSpans(pit: PitLane): [number, number][] {
+  if (pit.t0 <= pit.t1) return [[pit.t0, pit.t1]];
+  return [[pit.t0, 1], [0, pit.t1]];
+}
+
+function courseReach(track: TrackRuntime): number {
+  let reach = 280;
+  for (const frame of track.samples) reach = Math.max(reach, Math.hypot(frame.x, frame.z));
+  return reach;
+}
+
+function addSurface(store: Store, root: THREE.Group, frames: Frame[], left: number, right: number, lift: number, closed: boolean, material: THREE.Material): THREE.Mesh {
+  const mesh = new THREE.Mesh(geo(store, bandGeometry(frames, left, right, lift, closed, 1, 8)), material);
+  mesh.receiveShadow = true;
+  mesh.userData.driveSurface = true;
+  root.add(mesh);
+  return mesh;
+}
+
+function roadZone(track: TrackRuntime, frame: Frame): "tunnel" | "deck" | "ground" {
+  const t = frame.s / track.length;
+  if (track.tunnel && tInRange(t, track.tunnel.t0, track.tunnel.t1)) return "tunnel";
+  if (frame.y >= 3.2) return "deck";
+  return "ground";
+}
+
+function zoneRuns(track: TrackRuntime): { frames: Frame[]; zone: "tunnel" | "deck" | "ground" }[] {
+  const runs: { frames: Frame[]; zone: "tunnel" | "deck" | "ground" }[] = [];
+  let current: Frame[] = [];
+  let zone = roadZone(track, track.samples[0]);
+  for (const frame of track.samples) {
+    const next = roadZone(track, frame);
+    if (next !== zone && current.length > 0) {
+      current.push(frame);
+      runs.push({ frames: current, zone });
+      current = [frame];
+      zone = next;
+    } else current.push(frame);
+  }
+  if (current.length > 1) runs.push({ frames: current, zone });
+  return runs;
+}
+
+function skirtGeometry(frames: Frame[], side: number, half: number, closed: boolean): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i < frames.length; i += 1) {
+    const frame = frames[i];
+    const lat = side * (half + 0.02);
+    positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT, frame.z + frame.nz * lat);
+    positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT - 0.72, frame.z + frame.nz * lat);
+  }
+  const segments = closed ? frames.length : frames.length - 1;
+  for (let i = 0; i < segments; i += 1) {
+    const a = i * 2;
+    const b = a + 1;
+    const c = ((i + 1) % frames.length) * 2;
+    const d = c + 1;
+    if (side > 0) indices.push(a, c, b, b, c, d);
+    else indices.push(a, b, c, b, d, c);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function addSafetyBarrier(store: Store, root: THREE.Group, track: TrackRuntime, frames: Frame[], side: number, half: number, panel: THREE.Material, post: THREE.Material, occluders: THREE.Mesh[]): void {
+  if (frames.length < 2) return;
+  const panelMesh = new THREE.Mesh(geo(store, skirtlessBarrier(track, frames, side, half)), panel);
+  panelMesh.userData.sideFence = true;
+  root.add(panelMesh);
+  occluders.push(panelMesh);
+  const cap = new THREE.Mesh(geo(store, bandGeometry(frames, side * (half + 0.62), side * (half + 0.18), ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT, false, 1, 4)), post);
+  cap.userData.sideFence = true;
+  root.add(cap);
+  for (let i = 0; i < frames.length; i += 3) {
+    const frame = frames[i];
+    const lat = safeFenceLateral(track, frame, side > 0 ? 1 : -1, half + 0.4);
+    const pillar = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.28, SIDE_FENCE_HEIGHT + 0.12, 0.28)), post);
+    pillar.position.set(frame.x + frame.nx * side * lat, frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5, frame.z + frame.nz * side * lat);
+    pillar.userData.sideFence = true;
+    root.add(pillar);
+  }
+}
+
+function skirtlessBarrier(track: TrackRuntime, frames: Frame[], side: number, half: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  let dist = 0;
+  for (let i = 0; i < frames.length; i += 1) {
+    const frame = frames[i];
+    if (i > 0) dist += Math.hypot(frame.x - frames[i - 1].x, frame.z - frames[i - 1].z);
+    const lat = side * safeFenceLateral(track, frame, side > 0 ? 1 : -1, half + 0.4);
+    positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT + 0.28, frame.z + frame.nz * lat);
+    positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT, frame.z + frame.nz * lat);
+    uvs.push(dist / 2.4, 0, dist / 2.4, 1);
+  }
+  for (let i = 0; i < frames.length - 1; i += 1) {
+    const a = i * 2;
+    const b = a + 1;
+    const c = a + 2;
+    const d = a + 3;
+    if (side > 0) indices.push(a, c, b, b, c, d);
+    else indices.push(a, b, c, b, d, c);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function addCourse(store: Store, root: THREE.Group, track: TrackRuntime, ground: THREE.Material, deck: THREE.Material, tunnel: THREE.Material, shoulder: THREE.Material, curb: THREE.Material, skirt: THREE.Material, panel: THREE.Material, post: THREE.Material, occluders: THREE.Mesh[]): void {
+  const half = track.def.roadHalfWidth;
+  for (const run of zoneRuns(track)) {
+    const material = run.zone === "tunnel" ? tunnel : run.zone === "deck" ? deck : ground;
+    addSurface(store, root, run.frames, half, -half, ROAD_SURFACE_LIFT, false, material);
+  }
+  for (const side of [1, -1] as const) {
+    const skirtMesh = new THREE.Mesh(geo(store, skirtGeometry(track.samples, side, half, true)), skirt);
+    skirtMesh.userData.driveSurface = true;
+    root.add(skirtMesh);
+    const runs = openRuns(track, side);
+    for (const frames of runs) {
+      const closed = false;
+      const curbMesh = new THREE.Mesh(geo(store, curbRibbon(frames, side, half, closed)), curb);
+      curbMesh.userData.fenceSide = side > 0 ? "left" : "right";
+      curbMesh.userData.fenceSegments = frames.length;
+      root.add(curbMesh);
+      addSafetyBarrier(store, root, track, frames, side, half, panel, post, occluders);
+      const inner = side * (half + 0.82);
+      const outer = side * (half + 3.1);
+      addSurface(store, root, frames, inner, outer, ROAD_SURFACE_LIFT - 0.01, closed, shoulder);
+    }
+  }
+}
+
+function addLaneSealFences(store: Store, root: THREE.Group, track: TrackRuntime, panel: THREE.Material, post: THREE.Material, occluders: THREE.Mesh[]): void {
+  for (const side of [1, -1] as const) {
+    const points: { x: number; y: number; z: number }[] = [];
+    const flush = (): void => {
+      if (points.length < 2) {
+        points.length = 0;
+        return;
+      }
+      const positions: number[] = [];
+      const indices: number[] = [];
+      for (let i = 0; i < points.length; i += 1) {
+        const point = points[i];
+        positions.push(point.x, point.y + ROAD_SURFACE_LIFT + 0.28, point.z);
+        positions.push(point.x, point.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT, point.z);
+      }
+      for (let i = 0; i < points.length - 1; i += 1) {
+        const a = i * 2;
+        indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo(store, geometry), panel);
+      mesh.userData.sideFence = true;
+      root.add(mesh);
+      occluders.push(mesh);
+      for (let i = 0; i < points.length; i += 3) {
+        const point = points[i];
+        const pillar = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.28, SIDE_FENCE_HEIGHT + 0.12, 0.28)), post);
+        pillar.position.set(point.x, point.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5, point.z);
+        pillar.userData.sideFence = true;
+        root.add(pillar);
+      }
+      points.length = 0;
+    };
+    for (let i = 0; i < track.samples.length; i += 1) {
+      const bound = track.boundaries[i];
+      const sealed = side > 0 ? bound.hasLeftSeal : bound.hasRightSeal;
+      if (!sealed) {
+        flush();
+        continue;
+      }
+      const sample = track.samples[i];
+      if (points.length === 0) {
+        const prev = track.samples[(i - 1 + track.samples.length) % track.samples.length];
+        const prevBound = track.boundaries[(i - 1 + track.boundaries.length) % track.boundaries.length];
+        const prevClosed = side > 0 ? prevBound.hasLeftWall : prevBound.hasRightWall;
+        if (prevClosed) {
+          points.push({
+            x: prev.x + prev.nx * side * (track.def.roadHalfWidth + 0.4),
+            y: prev.y,
+            z: prev.z + prev.nz * side * (track.def.roadHalfWidth + 0.4),
+          });
+        }
+      }
+      points.push({
+        x: side > 0 ? bound.leftSealX : bound.rightSealX,
+        y: sample.y,
+        z: side > 0 ? bound.leftSealZ : bound.rightSealZ,
+      });
+    }
+    flush();
+  }
+}
+
+function addOpenBoundaryFences(store: Store, root: THREE.Group, track: TrackRuntime, panel: THREE.Material, post: THREE.Material, occluders: THREE.Mesh[]): void {
+  const half = track.def.roadHalfWidth;
+  for (const side of [1, -1] as const) {
+    const points: { x: number; y: number; z: number }[] = [];
+    const flush = (): void => {
+      if (points.length < 2) {
+        points.length = 0;
+        return;
+      }
+      const positions: number[] = [];
+      const indices: number[] = [];
+      for (let i = 0; i < points.length; i += 1) {
+        const point = points[i];
+        positions.push(point.x, point.y + ROAD_SURFACE_LIFT + 0.28, point.z);
+        positions.push(point.x, point.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT, point.z);
+      }
+      for (let i = 0; i < points.length - 1; i += 1) {
+        const a = i * 2;
+        indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo(store, geometry), panel);
+      mesh.userData.sideFence = true;
+      root.add(mesh);
+      occluders.push(mesh);
+      for (let i = 0; i < points.length; i += 3) {
+        const point = points[i];
+        const pillar = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.28, SIDE_FENCE_HEIGHT + 0.12, 0.28)), post);
+        pillar.position.set(point.x, point.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5, point.z);
+        pillar.userData.sideFence = true;
+        root.add(pillar);
+      }
+      points.length = 0;
+    };
+    for (let i = 0; i < track.samples.length; i += 1) {
+      const bound = track.boundaries[i];
+      const closed = side > 0 ? bound.hasLeftWall : bound.hasRightWall;
+      const sealed = side > 0 ? bound.hasLeftSeal : bound.hasRightSeal;
+      const intended = track.openings.some((opening) => {
+        const t = track.samples[i].s / track.length;
+        if (opening.side !== "both" && opening.side !== (side > 0 ? "left" : "right")) return false;
+        return tInRange(t, opening.t0, opening.t1);
+      });
+      if (closed || sealed || intended) {
+        flush();
+        continue;
+      }
+      const frame = track.samples[i];
+      points.push({
+        x: frame.x + frame.nx * side * (half + 0.42),
+        y: frame.y,
+        z: frame.z + frame.nz * side * (half + 0.42),
+      });
+    }
+    flush();
+  }
+}
+
+function addCrossings(store: Store, root: THREE.Group, track: TrackRuntime, road: THREE.Material): void {
+  if (track.shortcut) {
+    const frames = track.shortcut.samples.map((frame, index) => ({ ...frame, s: index }));
+    addSurface(store, root, frames, 6.4, -6.4, ROAD_SURFACE_LIFT, false, road);
+  }
+  const rail = mat(store, new THREE.MeshStandardMaterial({ color: 0xf4f7fb, roughness: 0.4 }));
+  const pillar = mat(store, new THREE.MeshStandardMaterial({ color: 0x8d939c, roughness: 0.7 }));
+  const placed: { x: number; z: number }[] = [];
+  for (const mark of track.crossings) {
+    if (placed.some((spot) => Math.hypot(spot.x - mark.x, spot.z - mark.z) < 28)) continue;
+    placed.push({ x: mark.x, z: mark.z });
+    if (mark.kind === "over" || mark.kind === "under") {
+      const under = track.crossings.find((item) => item.kind === "under" && Math.hypot(item.x - mark.x, item.z - mark.z) < 28) ?? mark;
+      const frame = frameAt(track, under.s);
+      const deckY = Math.max(mark.y, under.y + 4);
+      for (const side of [-1, 1] as const) {
+        const post = new THREE.Mesh(geo(store, new THREE.CylinderGeometry(0.45, 0.6, Math.max(2, deckY), 8)), pillar);
+        post.position.set(frame.x + frame.nx * side * (track.def.roadHalfWidth + 3.2), deckY * 0.5, frame.z + frame.nz * side * (track.def.roadHalfWidth + 3.2));
+        post.castShadow = true;
+        root.add(post);
+      }
+      const over = track.crossings.find((item) => item.kind === "over" && Math.hypot(item.x - mark.x, item.z - mark.z) < 28) ?? mark;
+      const deck = frameAt(track, over.s);
+      for (const side of [-1, 1] as const) {
+        const bar = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.28, 0.7, 10)), rail);
+        bar.position.set(deck.x + deck.nx * side * (track.def.roadHalfWidth + 0.35), deck.y + 0.7, deck.z + deck.nz * side * (track.def.roadHalfWidth + 0.35));
+        bar.rotation.y = Math.atan2(deck.tx, deck.tz);
+        root.add(bar);
+      }
+    }
+    if (mark.kind === "flat") {
+      const arrow = new THREE.Mesh(geo(store, new THREE.BoxGeometry(1.2, 0.04, 4.2)), mat(store, new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x88ddff, emissiveIntensity: 0.8 })));
+      arrow.position.set(mark.x, mark.y + 0.12, mark.z);
+      root.add(arrow);
+      const canvas = document.createElement("canvas");
+      canvas.width = 256;
+      canvas.height = 64;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#fff4c8";
+        ctx.fillRect(0, 0, 256, 64);
+        ctx.fillStyle = "#b42318";
+        ctx.font = "700 28px sans-serif";
+        ctx.fillText("교차로 주의!", 28, 42);
+      }
+      const texture = new THREE.CanvasTexture(canvas);
+      store.textures.push(texture);
+      const sign = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(4.6, 2.1)), mat(store, new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide })));
+      const frame = frameAt(track, mark.s);
+      sign.position.set(mark.x + track.def.roadHalfWidth + 3.4, mark.y + SIDE_FENCE_HEIGHT + 1.2, mark.z);
+      sign.rotation.y = Math.atan2(-frame.tx, -frame.tz);
+      root.add(sign);
+    }
+  }
+}
+
+function addTunnelAndDeck(store: Store, root: THREE.Group, track: TrackRuntime): THREE.Mesh[] {
+  const occluders: THREE.Mesh[] = [];
+  const glass = mat(store, new THREE.MeshStandardMaterial({ color: 0x9fe7ff, transparent: true, opacity: 0.28, roughness: 0.15, metalness: 0.1, side: THREE.DoubleSide }));
+  const neon = mat(store, new THREE.MeshStandardMaterial({ color: 0x7cf0ff, emissive: 0x39d0ff, emissiveIntensity: 1.6, roughness: 0.3 }));
+  const guide = mat(store, new THREE.MeshStandardMaterial({ color: 0xfff1a8, emissive: 0xffd56a, emissiveIntensity: 1.2 }));
+  if (track.tunnel) {
+    const frames = rangeFrames(track, track.tunnel.t0, track.tunnel.t1);
+    for (let i = 0; i < frames.length; i += 3) {
+      const frame = frames[i];
+      const arch = new THREE.Mesh(geo(store, new THREE.TorusGeometry(track.def.roadHalfWidth + 1.2, 0.28, 8, 18, Math.PI)), glass);
+      arch.position.set(frame.x, frame.y + 0.2, frame.z);
+      arch.rotation.y = Math.atan2(frame.tx, frame.tz);
+      arch.rotation.z = Math.PI;
+      root.add(arch);
+      occluders.push(arch);
+      const ring = new THREE.Mesh(geo(store, new THREE.TorusGeometry(track.def.roadHalfWidth + 0.4, 0.08, 6, 16, Math.PI)), neon);
+      ring.position.set(frame.x, frame.y + 9, frame.z);
+      ring.rotation.y = arch.rotation.y;
+      ring.rotation.z = Math.PI;
+      root.add(ring);
+      for (const side of [-1, 1] as const) {
+        const lamp = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.18, 0.08, 1.6)), guide);
+        lamp.position.set(frame.x + frame.nx * side * (track.def.roadHalfWidth - 0.6), frame.y + 0.08, frame.z + frame.nz * side * (track.def.roadHalfWidth - 0.6));
+        lamp.rotation.y = arch.rotation.y;
+        root.add(lamp);
+      }
+    }
+  }
+  const overMarks = track.crossings.filter((item) => item.kind === "over");
+  const overClusters: CrossingMark[] = [];
+  for (const mark of overMarks) {
+    if (overClusters.some((spot) => Math.hypot(spot.x - mark.x, spot.z - mark.z) < 28)) continue;
+    overClusters.push(mark);
+  }
+  for (const mark of overClusters) {
+    const frame = frameAt(track, mark.s);
+    const slab = new THREE.Mesh(geo(store, new THREE.BoxGeometry(track.def.roadHalfWidth * 2.02, 0.22, 18)), mat(store, new THREE.MeshStandardMaterial({ color: 0x3a414c, roughness: 0.7, transparent: false, opacity: 1, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 })));
+    slab.position.set(frame.x, frame.y - 0.26, frame.z);
+    slab.rotation.y = Math.atan2(frame.tx, frame.tz);
+    slab.userData.driveSurface = true;
+    root.add(slab);
+    occluders.push(slab);
+    for (const side of [-1, 1] as const) {
+      const rail = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.42, SIDE_FENCE_HEIGHT, 18)), mat(store, new THREE.MeshStandardMaterial({ color: 0xe8f6ff, transparent: false, opacity: 1, depthWrite: true, roughness: 0.2 })));
+      rail.position.set(frame.x + frame.nx * side * (track.def.roadHalfWidth + 0.3), frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5, frame.z + frame.nz * side * (track.def.roadHalfWidth + 0.3));
+      rail.userData.sideFence = true;
+      rail.rotation.y = slab.rotation.y;
+      root.add(rail);
+    }
+  }
+  const under = track.crossings.find((mark) => mark.kind === "under");
+  if (under) {
+    const frame = frameAt(track, under.s);
+    const canvas = document.createElement("canvas");
+    canvas.width = 256;
+    canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = "#123044";
+      ctx.fillRect(0, 0, 256, 64);
+      ctx.fillStyle = "#fff4c8";
+      ctx.font = "700 26px sans-serif";
+      ctx.fillText("교차 구간 ↑", 48, 42);
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    store.textures.push(texture);
+    const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(8, 2)), mat(store, new THREE.MeshBasicMaterial({ map: texture, transparent: false, opacity: 1, depthWrite: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
+    arrow.rotation.x = -Math.PI / 2;
+    arrow.position.set(frame.x, frame.y + ROAD_SURFACE_LIFT + 0.04, frame.z);
+    arrow.userData.driveSurface = true;
+    root.add(arrow);
+  }
+  return occluders;
+}
+
+function addPitLanes(store: Store, root: THREE.Group, track: TrackRuntime, pitMat: THREE.Material): void {
+  for (const pit of track.pits) {
+    for (const [t0, t1] of pitSpans(pit)) {
+      const frames = rangeFrames(track, t0, t1);
+      const left = pit.lateral + pit.halfWidth;
+      const right = pit.lateral - pit.halfWidth;
+      const mesh = new THREE.Mesh(geo(store, bandGeometry(frames, left, right, ROAD_SURFACE_LIFT + 0.02, false)), pitMat);
+      mesh.userData.driveSurface = true;
+      mesh.receiveShadow = true;
+      root.add(mesh);
+    }
+  }
+}
+
+
+function layDecal(store: Store, root: THREE.Group, track: TrackRuntime, travel: number, length: number, texture: THREE.Texture, widthScale = 1): void {
+  const frame = frameAt(track, travel);
+  const mesh = new THREE.Mesh(
+    geo(store, new THREE.PlaneGeometry(track.def.roadHalfWidth * 2 * widthScale, length)),
+    mat(store, new THREE.MeshStandardMaterial({
+      map: texture,
+      roughness: 0.72,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })),
+  );
+  mesh.position.set(frame.x, frame.y + ROAD_SURFACE_LIFT + 0.04, frame.z);
+  mesh.userData.driveSurface = true;
+  mesh.rotation.order = "YXZ";
+  mesh.rotation.y = Math.atan2(frame.tx, frame.tz);
+  mesh.rotation.x = -Math.PI / 2;
+  root.add(mesh);
+}
+
+function addStartLine(store: Store, root: THREE.Group, track: TrackRuntime): void {
+  const texture = startGrid();
+  store.textures.push(texture);
+  layDecal(store, root, track, 128, 7.5, texture, 0.96);
+  layDecal(store, root, track, 112, 10, texture, 0.96);
+}
+
+
+function curbColors(themeName: ReturnType<typeof visualTheme>): [string, string, string] {
+  if (themeName === "sea") return ["#ffe14a", "#1f6fe5", "#f7fbff"];
+  if (themeName === "space") return ["#39f0e8", "#ff6ad5", "#241838"];
+  if (themeName === "forest") return ["#f4f7ea", "#2f8a3a", "#d6ef6a"];
+  return ["#e10600", "#f7f4ef", "#e2b56a"];
+}
+
+function themeSurfaces(themeName: ReturnType<typeof visualTheme>): {
+  main: SurfaceSet;
+  alt: SurfaceSet;
+  shoulder: SurfaceSet;
+  pit: SurfaceSet;
+  mainOpts: { bumpScale: number; metalness: number; roughness: number; envMapIntensity: number; emissiveIntensity?: number };
+  altOpts: { bumpScale: number; metalness: number; roughness: number; envMapIntensity: number; emissiveIntensity?: number };
+} {
+  if (themeName === "sea") {
+    return {
+      main: seaAsphalt(),
+      alt: deckConcrete(),
+      shoulder: sandRipple(),
+      pit: pitSlate(),
+      mainOpts: { bumpScale: 0.12, metalness: 0.08, roughness: 1, envMapIntensity: 0.55 },
+      altOpts: { bumpScale: 0.18, metalness: 0.12, roughness: 1, envMapIntensity: 0.55 },
+    };
+  }
+  if (themeName === "space") {
+    return {
+      main: spacePlate(),
+      alt: deckConcrete(),
+      shoulder: spacePlate(),
+      pit: pitSlate(),
+      mainOpts: { bumpScale: 0.08, metalness: 0.72, roughness: 1, envMapIntensity: 1, emissiveIntensity: 1.1 },
+      altOpts: { bumpScale: 0.18, metalness: 0.2, roughness: 1, envMapIntensity: 0.8, emissiveIntensity: 0.7 },
+    };
+  }
+  if (themeName === "forest") {
+    return {
+      main: forestFloor(),
+      alt: deckConcrete(),
+      shoulder: forestFloor(),
+      pit: pitSlate(),
+      mainOpts: { bumpScale: 0.28, metalness: 0.02, roughness: 1, envMapIntensity: 0.3 },
+      altOpts: { bumpScale: 0.18, metalness: 0.1, roughness: 1, envMapIntensity: 0.4 },
+    };
+  }
+  return {
+    main: charcoalAsphalt(),
+    alt: deckConcrete(),
+    shoulder: sandRipple(),
+    pit: pitSlate(),
+    mainOpts: { bumpScale: 0.22, metalness: 0.04, roughness: 1, envMapIntensity: 0.35 },
+    altOpts: { bumpScale: 0.16, metalness: 0.14, roughness: 1, envMapIntensity: 0.45, emissiveIntensity: 0.55 },
+  };
+}
+
+const TITLES: Record<TrackRuntime["def"]["id"], { arch: string; balloons: number[] }> = {
+  village: { arch: "VILLAGE HILL", balloons: [0xff8a3c, 0xffd56a, 0xff6b6b, 0xf2e2c4, 0x8fd08a] },
+  forest: { arch: "FOREST JUMP", balloons: [0x8fd08a, 0xffe56a, 0xff8fb8, 0xffffff, 0x6db84a] },
+  ice: { arch: "ICE COAST", balloons: [0xb7e8ff, 0xffffff, 0x8fd0ff, 0xfff1a8, 0xff8fb8] },
+  mine: { arch: "MINE RIDGE", balloons: [0xf0c14a, 0xff8a3c, 0xfff6ea, 0x8a6a4a, 0xff6b6b] },
+};
+
+const ATMOSPHERE: Record<TrackRuntime["def"]["id"], Atmosphere> = {
+  village: {
+    background: 0xffe3b0, fog: 0xf6e2b8, fogNear: 160, fogFar: 1200, fogDensity: 0.00115, sky: "sun",
+    hemiSky: 0xffe0b0, hemiGround: 0x8fb85a, hemiIntensity: 0.95, ambient: 0xfff0dc, ambientIntensity: 0.2, sun: 0xfff1d6, sunIntensity: 2.2, exposure: 1.08,
+  },
+  forest: {
+    background: 0xb7e39a, fog: 0xd7f0c0, fogNear: 140, fogFar: 1100, fogDensity: 0.00125, sky: "sun",
+    hemiSky: 0xc6ecff, hemiGround: 0x8fb85a, hemiIntensity: 0.95, ambient: 0xfff0dc, ambientIntensity: 0.2, sun: 0xfff1d6, sunIntensity: 2.2, exposure: 1.08,
+  },
+  ice: {
+    background: 0xd7f2ff, fog: 0xc9ecff, fogNear: 180, fogFar: 1300, fogDensity: 0.00105, sky: "sea",
+    hemiSky: 0x9fd8ff, hemiGround: 0xf2c48a, hemiIntensity: 0.95, ambient: 0xfff0dc, ambientIntensity: 0.2, sun: 0xfff1d6, sunIntensity: 2.2, exposure: 1.08,
+  },
+  mine: {
+    background: 0x2a2048, fog: 0x5a3d78, fogNear: 120, fogFar: 1000, fogDensity: 0.00145, sky: "nebula",
+    hemiSky: 0x6d78c4, hemiGround: 0xc48a6a, hemiIntensity: 0.95, ambient: 0xfff0dc, ambientIntensity: 0.2, sun: 0xfff1d6, sunIntensity: 2.2, exposure: 1.08,
+  },
+};
+
+/** sideDot = dot(T_next, R), R = normalize(cross(T, UP)). >0 우회전, <0 좌회전. */
+function turnSideDot(frame: Frame, next: Frame): number {
+  const tLen = Math.hypot(frame.tx, frame.tz) || 1;
+  const nLen = Math.hypot(next.tx, next.tz) || 1;
+  const tx = frame.tx / tLen;
+  const tz = frame.tz / tLen;
+  const rx = -tz;
+  const rz = tx;
+  return (next.tx / nLen) * rx + (next.tz / nLen) * rz;
+}
+
+function layRoadArrow(arrow: THREE.Mesh, tx: number, tz: number): void {
+  arrow.rotation.order = "YXZ";
+  arrow.rotation.y = Math.atan2(tx, tz) + Math.PI;
+  arrow.rotation.x = -Math.PI / 2;
+}
+
+function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime): number {
+  let placed = 0;
+  const arrowMats = {
+    up: mat(store, new THREE.MeshBasicMaterial({ map: roadArrowTexture("up", "#ffffff"), transparent: false, opacity: 1, depthWrite: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })),
+    left: mat(store, new THREE.MeshBasicMaterial({ map: roadArrowTexture("left", "#ffe14a"), transparent: false, opacity: 1, depthWrite: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })),
+    right: mat(store, new THREE.MeshBasicMaterial({ map: roadArrowTexture("right", "#ffe14a"), transparent: false, opacity: 1, depthWrite: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })),
+  };
+  arrowMats.up.transparent = false;
+  arrowMats.up.opacity = 1;
+  store.textures.push(arrowMats.up.map as THREE.Texture, arrowMats.left.map as THREE.Texture, arrowMats.right.map as THREE.Texture);
+  for (let i = 0; i < track.samples.length; i += 16) {
+    const frame = track.samples[i];
+    const next = track.samples[(i + 6) % track.samples.length];
+    if (!frame || !next) continue;
+    const sideDot = turnSideDot(frame, next);
+    if (Math.abs(sideDot) < 0.08) continue;
+    const leftTurn = sideDot < 0;
+    const hard = Math.abs(sideDot) > 0.22;
+    const kind: SignKind = leftTurn ? (hard ? "hard-left" : "left") : (hard ? "hard-right" : "right");
+    const texture = directionSignTexture(kind);
+    store.textures.push(texture);
+    const outside = leftTurn ? -1 : 1;
+    const bound = track.boundaries[i];
+    const wallOpen = outside > 0 ? !bound.hasLeftWall : !bound.hasRightWall;
+    if (wallOpen) continue;
+    const sign = new THREE.Mesh(
+      geo(store, new THREE.PlaneGeometry(4.4, 2.1)),
+      mat(store, new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide })),
+    );
+    sign.position.set(
+      frame.x + frame.nx * outside * (track.def.roadHalfWidth + 1.15),
+      frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT + 1.15,
+      frame.z + frame.nz * outside * (track.def.roadHalfWidth + 1.15),
+    );
+    sign.rotation.y = Math.atan2(-frame.tx, -frame.tz);
+    sign.userData.signKind = kind;
+    sign.userData.curveCross = sideDot;
+    root.add(sign);
+    placed += 1;
+    const ahead = frameAt(track, frame.s - 25);
+    const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(3.4, 4.2)), leftTurn ? arrowMats.left : arrowMats.right);
+    layRoadArrow(arrow, ahead.tx, ahead.tz);
+    arrow.position.set(ahead.x, ahead.y + ROAD_SURFACE_LIFT + 0.05, ahead.z);
+    arrow.userData.driveSurface = true;
+    root.add(arrow);
+  }
+  if (track.pitNetwork) {
+    for (const lane of track.pitNetwork.lanes) {
+      const entry = frameAt(track, lane.entryTrackT * track.length);
+      const exit = frameAt(track, lane.exitTrackT * track.length);
+      for (const frame of [entry, exit]) {
+        const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(3.6, 4.4)), arrowMats.up);
+        layRoadArrow(arrow, frame.tx, frame.tz);
+        arrow.position.set(frame.x, frame.y + ROAD_SURFACE_LIFT + 0.05, frame.z);
+        arrow.userData.driveSurface = true;
+        root.add(arrow);
+        placed += 1;
+      }
+    }
+  }
+  if (track.shortcut) {
+    for (const s of [track.shortcut.s0, track.shortcut.s1]) {
+      const frame = frameAt(track, s - 18);
+      const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(3.4, 4.2)), arrowMats.up);
+      layRoadArrow(arrow, frame.tx, frame.tz);
+      arrow.position.set(frame.x, frame.y + ROAD_SURFACE_LIFT + 0.05, frame.z);
+      arrow.userData.driveSurface = true;
+      root.add(arrow);
+      placed += 1;
+    }
+  }
+  return placed;
+}
+
+function addBoostRamps(store: Store, root: THREE.Group, track: TrackRuntime): { update: (time: number) => void } {
+  const rampMat = mat(store, new THREE.MeshStandardMaterial({ color: 0x3d7cff, roughness: 0.38, metalness: 0.12, emissive: 0x1a4dff, emissiveIntensity: 0.35 }));
+  const chevronMat = mat(store, new THREE.MeshStandardMaterial({ color: 0x7af0ff, emissive: 0x39d0ff, emissiveIntensity: 1.4, roughness: 0.28 }));
+  const movers: { mesh: THREE.Mesh; rampIndex: number; offset: number }[] = [];
+  track.ramps.forEach((ramp, rampIndex) => {
+    const geoRamp = geo(store, new THREE.BoxGeometry(ramp.width, 0.18, ramp.length));
+    const mesh = new THREE.Mesh(geoRamp, rampMat);
+    mesh.position.set(ramp.x, ramp.y + ramp.height * 0.5 + ROAD_SURFACE_LIFT, ramp.z);
+    mesh.rotation.order = "YXZ";
+    mesh.rotation.y = Math.atan2(ramp.tx, ramp.tz);
+    mesh.rotation.x = -Math.atan(ramp.height / (ramp.length * 0.58));
+    mesh.userData.driveSurface = true;
+    root.add(mesh);
+    const nose = new THREE.Mesh(geo(store, new THREE.BoxGeometry(ramp.width, ramp.height, 0.35)), rampMat);
+    nose.position.set(
+      ramp.x + ramp.tx * ramp.length * 0.08,
+      ramp.y + ramp.height,
+      ramp.z + ramp.tz * ramp.length * 0.08,
+    );
+    nose.rotation.y = mesh.rotation.y;
+    nose.userData.driveSurface = true;
+    root.add(nose);
+    for (let i = 0; i < 4; i += 1) {
+      const chevron = new THREE.Mesh(geo(store, new THREE.ConeGeometry(0.55, 1.1, 3)), chevronMat);
+      chevron.rotation.x = Math.PI / 2;
+      root.add(chevron);
+      movers.push({ mesh: chevron, rampIndex, offset: i / 4 });
+    }
+  });
+  return {
+    update(time: number) {
+      for (const mover of movers) {
+        const ramp = track.ramps[mover.rampIndex];
+        const along = ((mover.offset + time * 0.55) % 1) * ramp.length;
+        const y = ramp.y + rampHeightAt(ramp, along) + 0.16;
+        mover.mesh.position.set(
+          ramp.x + ramp.tx * (along - ramp.length * 0.5),
+          y,
+          ramp.z + ramp.tz * (along - ramp.length * 0.5),
+        );
+        mover.mesh.rotation.y = Math.atan2(ramp.tx, ramp.tz);
+      }
+    },
+  };
+}
+
+function addJumpLips(store: Store, root: THREE.Group, track: TrackRuntime): void {
+  const lip = mat(store, new THREE.MeshStandardMaterial({ color: 0xffe14a, emissive: 0xfff0b0, emissiveIntensity: 1.4, roughness: 0.35 }));
+  for (const jumpS of track.jumps) {
+    const frame = frameAt(track, jumpS);
+    const board = new THREE.Mesh(geo(store, new THREE.BoxGeometry(track.def.roadHalfWidth * 1.7, 0.45, 2.2)), lip);
+    board.position.set(frame.x, frame.y + 0.4, frame.z);
+    board.rotation.y = Math.atan2(frame.tx, frame.tz);
+    root.add(board);
+  }
+}
+
+export function buildTrackView(track: TrackRuntime): TrackView {
+  const store: Store = { geos: [], mats: [], textures: [] };
+  const root = new THREE.Group();
+  const id = track.def.id;
+  const theme = TITLES[id];
+  const reach = courseReach(track);
+  const look = visualTheme(id);
+  const surfaces = themeSurfaces(look);
+  for (const set of [surfaces.main, surfaces.alt, surfaces.shoulder, surfaces.pit]) {
+    listTextures(set).forEach((texture) => store.textures.push(texture));
+  }
+  const curbMap = curbStripe(curbColors(look));
+  store.textures.push(curbMap);
+  const tunnelSet = tunnelEpoxy();
+  listTextures(tunnelSet).forEach((texture) => store.textures.push(texture));
+  const main = mat(store, surfaceMaterial(surfaces.main, surfaces.mainOpts));
+  const alt = mat(store, surfaceMaterial(surfaces.alt, surfaces.altOpts));
+  main.polygonOffset = true;
+  main.polygonOffsetFactor = -1;
+  main.polygonOffsetUnits = -1;
+  alt.polygonOffset = true;
+  alt.polygonOffsetFactor = -1;
+  alt.polygonOffsetUnits = -1;
+  const tunnel = mat(store, surfaceMaterial(tunnelSet, { bumpScale: 0.1, roughness: 0.7, metalness: 0.12, emissiveIntensity: 1.1 }));
+  const shoulder = mat(store, surfaceMaterial(surfaces.shoulder, { bumpScale: 0.35, roughness: 1, metalness: 0.02 }));
+  const pit = mat(store, surfaceMaterial(surfaces.pit, { bumpScale: 0.08, emissiveIntensity: 0.7, metalness: 0.04 }));
+  const curb = mat(store, new THREE.MeshStandardMaterial({ map: curbMap, roughness: 0.48, metalness: 0.04, envMapIntensity: 0.4, side: THREE.DoubleSide, transparent: false, opacity: 1, depthWrite: true }));
+  const skirt = mat(store, new THREE.MeshStandardMaterial({ color: 0x3a414c, roughness: 0.78, metalness: 0.04, transparent: false, opacity: 1, depthWrite: true, side: THREE.FrontSide }));
+  const panel = mat(store, new THREE.MeshStandardMaterial({ map: curbMap, roughness: 0.42, metalness: 0.06, transparent: false, opacity: 1, depthWrite: true, side: THREE.DoubleSide }));
+  const post = mat(store, new THREE.MeshStandardMaterial({ color: 0xd9dee6, roughness: 0.38, metalness: 0.18, transparent: false, opacity: 1, depthWrite: true }));
+
+  const sky = createArcadeSky(ATMOSPHERE[id].sky, reach + 640);
+  root.add(sky.object);
+  const fenceOccluders: THREE.Mesh[] = [];
+  addCourse(store, root, track, main, alt, tunnel, shoulder, curb, skirt, panel, post, fenceOccluders);
+  let leftMeshes = 0;
+  let rightMeshes = 0;
+  let leftSeg = 0;
+  let rightSeg = 0;
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.userData.fenceSide === "left") {
+      leftMeshes += 1;
+      leftSeg += Number(mesh.userData.fenceSegments) || 0;
+    }
+    if (mesh.userData.fenceSide === "right") {
+      rightMeshes += 1;
+      rightSeg += Number(mesh.userData.fenceSegments) || 0;
+    }
+  });
+  const leftWalls = track.boundaries.filter((bound) => bound.hasLeftWall).length;
+  const rightWalls = track.boundaries.filter((bound) => bound.hasRightWall).length;
+  const leftMatch = leftSeg === leftWalls || (leftWalls === track.boundaries.length && leftSeg === leftWalls);
+  const rightMatch = rightSeg === rightWalls || (rightWalls === track.boundaries.length && rightSeg === rightWalls);
+  console.info(`[fence-mesh] leftMeshes=${leftMeshes} leftSeg=${leftSeg} leftWalls=${leftWalls} leftMatch=${leftSeg === leftWalls} rightMeshes=${rightMeshes} rightSeg=${rightSeg} rightWalls=${rightWalls} rightMatch=${rightSeg === rightWalls} leftOk=${leftMatch} rightOk=${rightMatch}`);
+  addCrossings(store, root, track, main);
+  const occluders = addTunnelAndDeck(store, root, track);
+  occluders.push(...fenceOccluders);
+  addLaneSealFences(store, root, track, panel, post, fenceOccluders);
+  addOpenBoundaryFences(store, root, track, panel, post, fenceOccluders);
+  if (!USE_BLACKHOLE_PIT_TUNNEL) addPitLanes(store, root, track, pit);
+  const signCount = addCurveChevrons(store, root, track);
+  console.info(`[dir-sign] count=${signCount} size=4.4x2.1`);
+  const circuit = dressCircuit(store, root, track, look);
+  addStartLine(store, root, track);
+  const pitHub = buildPitHubView(track);
+  root.add(pitHub.object);
+  occluders.push(...pitHub.occluders);
+  pitHub.object.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.userData.sideFence) occluders.push(mesh);
+  });
+  const garages = { update: (_time: number) => undefined };
+  const gantry = buildMegaArch(store, root, track, theme.arch, theme.balloons);
+  const world = buildWorld(store, root, track, look, reach);
+  addJumpLips(store, root, track);
+  const ramps = addBoostRamps(store, root, track);
+  const cinemaHide: THREE.Object3D[] = [];
+  pitHub.object.traverse((obj) => {
+    if (obj.userData.pitCinemaHide) cinemaHide.push(obj);
+  });
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || mesh.userData.driveSurface) return;
+    if (mesh.userData.pitCinemaHide) return;
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    if (mat && "color" in mat && mat.color && mat.color.getHex() === 0x8aa0b0) {
+      mesh.userData.pitCinemaHide = true;
+      cinemaHide.push(mesh);
+    }
+  });
+
+  const motions = [circuit, garages, world, pitHub, ramps];
+  const update = (time: number): void => {
+    sky.update(time);
+    for (const motion of motions) motion.update(time);
+  };
+
+  const dispose = (): void => {
+    root.removeFromParent();
+    sky.dispose();
+    for (const geometry of store.geos) geometry.dispose();
+    for (const material of store.mats) material.dispose();
+    for (const texture of store.textures) texture.dispose();
+  };
+
+  return {
+    object: root,
+    lamps: gantry.lamps,
+    balloons: gantry.balloons,
+    flags: gantry.flags,
+    atmosphere: ATMOSPHERE[id],
+    sky,
+    occluders,
+    cinemaHide,
+    update,
+    dispose,
+  };
+}

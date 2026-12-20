@@ -1,0 +1,103 @@
+import type { CharacterId, TrackId } from "../config/constants";
+
+export interface NetPose {
+  id: string;
+  character: CharacterId;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  speed: number;
+  lap: number;
+  finished: boolean;
+  finishTime: number;
+  clover?: number;
+  badge?: number;
+  badgeKind?: "fast" | "slow";
+  badgeSeq?: number;
+}
+
+interface Handlers {
+  onStatus: (text: string) => void;
+  onRoom: (code: string, host: boolean) => void;
+  onTrack: (id: TrackId) => void;
+  onStart: (id: TrackId) => void;
+  onPose: (pose: NetPose) => void;
+  onBye: (id: string) => void;
+}
+
+export interface RaceNet {
+  createRoom: () => void;
+  joinRoom: (code: string) => void;
+  sendTrack: (id: TrackId) => void;
+  sendStart: (id: TrackId) => void;
+  sendPose: (pose: Omit<NetPose, "id">) => void;
+  close: () => void;
+}
+
+export function connectRaceNet(handlers: Handlers): RaceNet {
+  const protocol = location.protocol === "https:" ? "wss" : "ws";
+  let socket: WebSocket | null = null;
+  let open = false;
+  let pending: string | null = null;
+  const send = (payload: object): void => {
+    if (socket && open) socket.send(JSON.stringify(payload));
+  };
+  const fail = (): void => {
+    open = false;
+    handlers.onStatus("초대 서버에 연결되지 않았어요");
+  };
+  try {
+    socket = new WebSocket(`${protocol}://${location.host}/race`);
+  } catch {
+    fail();
+  }
+  socket?.addEventListener("open", () => {
+    open = true;
+    handlers.onStatus("연결됨");
+    if (pending) {
+      send(JSON.parse(pending));
+      pending = null;
+    }
+  });
+  socket?.addEventListener("close", fail);
+  socket?.addEventListener("error", fail);
+  socket?.addEventListener("message", (event) => {
+    let msg: { t?: string; code?: string; host?: boolean; id?: string; message?: string; track?: TrackId };
+    try {
+      msg = JSON.parse(String(event.data)) as typeof msg;
+    } catch {
+      return;
+    }
+    if (msg.t === "room" && msg.code) {
+      handlers.onRoom(msg.code, Boolean(msg.host));
+      return;
+    }
+    if (msg.t === "error") {
+      handlers.onStatus(msg.message ?? "참가에 실패했어요");
+      return;
+    }
+    if (msg.t === "peer") {
+      handlers.onStatus("친구가 들어왔어요");
+      return;
+    }
+    if (msg.t === "track" && msg.track) handlers.onTrack(msg.track);
+    if (msg.t === "start" && msg.track) handlers.onStart(msg.track);
+    if (msg.t === "pose" && msg.id) handlers.onPose(msg as unknown as NetPose);
+    if (msg.t === "bye" && msg.id) handlers.onBye(msg.id);
+  });
+
+  const queue = (payload: object): void => {
+    if (open) send(payload);
+    else pending = JSON.stringify(payload);
+  };
+
+  return {
+    createRoom: () => queue({ t: "create" }),
+    joinRoom: (code) => queue({ t: "join", code: code.trim().toUpperCase() }),
+    sendTrack: (id) => send({ t: "track", track: id }),
+    sendStart: (id) => send({ t: "start", track: id }),
+    sendPose: (pose) => send({ t: "pose", ...pose }),
+    close: () => socket?.close(),
+  };
+}

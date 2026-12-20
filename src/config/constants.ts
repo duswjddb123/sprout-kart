@@ -1,0 +1,471 @@
+export type CharacterId = "bear" | "hamster" | "bull" | "tanuki";
+export type TrackId = "village" | "forest" | "ice" | "mine";
+export type GameState = "MENU" | "RACING" | "PIT_ENTRY_EXPRESS" | "PIT_MENU" | "PIT_TIRE_ANIM" | "PIT_CHAR_ANIM" | "PIT_EXIT_EXPRESS" | "FINISH";
+
+export function isPitLocked(state: GameState): boolean {
+  return state === "PIT_MENU" || state === "PIT_TIRE_ANIM" || state === "PIT_CHAR_ANIM";
+}
+
+export function isPitExpress(state: GameState): boolean {
+  return state === "PIT_ENTRY_EXPRESS" || state === "PIT_EXIT_EXPRESS";
+}
+export type DriveMode = "NORMAL" | "DRIFTING" | "DRIFT_BOOST";
+
+export const TIMESTEP = {
+  fixed: 1 / 60,
+  maxDt: 0.05,
+} as const;
+
+export const GLOBAL_SPEED_SCALE = 0.7;
+export const SPEED = {
+  base: 36,
+  accel: 28,
+  brakeDecel: 52,
+  brakeRatio: 0.3,
+} as const;
+/** 주행 속도의 유일한 기준. TRACK_LENGTH는 코스 길이 유지를 위해 SPEED.base를 그대로 쓴다. */
+export const DRIVE_SPEED = SPEED.base * GLOBAL_SPEED_SCALE;
+
+/** 1.00배(감속 없음)로 한 바퀴가 40초. 36m/s × 40s = 1440m. */
+export const LAP_SECONDS = 40;
+export const TRACK_LENGTH = SPEED.base * LAP_SECONDS;
+/** 예전 18m/s = 120km/h 눈금을 유지해서, 두 배가 된 속도는 약 240km/h로 보인다. */
+export const HUD_KMH_PER_MPS = 120 / 18;
+
+export const WRONG_WAY = {
+  dot: -0.35,
+  hold: 0.45,
+} as const;
+
+export const STEER = {
+  rate: 2.2,
+  penaltyDelay: 1,
+  penaltyRatio: 0.9,
+  neutralReset: 0.12,
+  penaltyLerp: 8,
+} as const;
+
+/** 드리프트 2초(0.80배) → 부스트 3초(1.30 → 1.00 선형 감쇠). */
+export const DRIFT = {
+  duration: 2,
+  slowBase: 0.8,
+  boostDuration: 3,
+  boostEnd: 1,
+  retriggerCooldown: 0.25,
+  steerMultiplier: 1.34,
+  slip: 0.58,
+} as const;
+
+export const COLLISION = {
+  wallRetain: 0.65,
+  grazeDrag: 1.85,
+  kartCooldown: 0.2,
+  kartRestitution: 1.15,
+  separationBias: 1.04,
+  /** 카트끼리 부딪힌 뒤 1초 동안 곱하는 속도. */
+  bumpSlow: 0.9,
+  bumpTime: 1,
+} as const;
+
+export const JUMP = {
+  airTime: 1.15,
+} as const;
+
+export const PICKUP = {
+  goal: 7,
+  roseLoss: 2,
+  roseSlow: 0.9,
+  roseSlowTime: 2,
+  gust: 1.25,
+  gustTime: 2.5,
+  dash: 1.45,
+  dashTime: 1.2,
+  shieldTime: 6,
+  gripTime: 4,
+  bumperTime: 7,
+  snare: 0.7,
+  snareTime: 1,
+  freezeTime: 1,
+  bloom: 0.85,
+  bloomTime: 1.5,
+  bloomRadius: 18,
+  mist: 0.82,
+  mistTime: 2,
+  respawn: 10,
+} as const;
+
+export const ITEMS = [
+  { id: "gust", name: "순풍", detail: "2.5초 동안 속도 +25%" },
+  { id: "dash", name: "질주", detail: "1.2초 동안 속도 +45%" },
+  { id: "shield", name: "꽃방패", detail: "6초 동안 공격과 감속을 막음" },
+  { id: "bumper", name: "강철 범퍼", detail: "7초 동안 나는 안 밀리고 상대만 튕김" },
+  { id: "snare", name: "앞차 걸기", detail: "바로 앞 카트 1초 속도 -30%" },
+  { id: "freeze", name: "선두 정지", detail: "1위 카트 1초 정지. 내가 1위면 2위" },
+  { id: "tires", name: "새 타이어", detail: "닳은 속도를 100%로 회복" },
+  { id: "grip", name: "안정 핸들", detail: "4초 동안 조향 감속 없음" },
+  { id: "bloom", name: "꽃바람", detail: "주변 카트를 밀치고 1.5초 -15%" },
+  { id: "mist", name: "도토리 안개", detail: "다른 카트 전부 2초 -18%" },
+] as const;
+
+export type ItemId = (typeof ITEMS)[number]["id"];
+
+export const CLOVER_RESPAWN_SEC = 0.5;
+export const CLOVER_DISAPPEAR_ON_PICKUP = true;
+export const CLOVER_SPAWN_MULTIPLIER = 1.5;
+export const ROSE_COUNT_MULTIPLIER = 1.5;
+export const ROSE_RESPAWN_SEC = 2.0;
+export const PITS_PER_LAP = 4;
+export const PIT_COUNT = 4;
+export const PIT_HUB_RADIUS = 22;
+export const PIT_ROAD_WIDTH = 12;
+export const PIT_GATE_OPEN_WIDTH = PIT_ROAD_WIDTH + 1.84 * 1.2;
+export const KART_TOTAL_CHAR_HEIGHT = 1.53;
+export const SIDE_FENCE_HEIGHT = Math.max(2, KART_TOTAL_CHAR_HEIGHT * 1.05);
+export const ROAD_SURFACE_LIFT = 0.08;
+export const TERRAIN_CARVE_DEPTH = 1.5;
+export const KART_BODY_WIDTH = 1.84;
+export const ROAD_CLEAR_GAP = KART_BODY_WIDTH * 3;
+export const MIN_PASS_WIDTH = KART_BODY_WIDTH * 2.6;
+export const UNSTUCK_SPEED_KMH = 20;
+export const UNSTUCK_HOLD_SEC = 1.5;
+export const UNSTUCK_IMMUNE_SEC = 1.2;
+export const UNSTUCK_PROGRESS_EPS = 0.002;
+export const UNSTUCK_MOVE_EPS = 2;
+export const PIT_ROAD_TARGET_SEC = 2.5;
+export const PIT_ROAD_MAX_SEC = 3.0;
+export const PIT_EXPRESS_BOOST_MULT = 1.7;
+export const PIT_POST_MERGE_BOOST_MULT = 1.4;
+export const PIT_POST_MERGE_BOOST_DECAY_SEC = 1.2;
+export const PIT_EXPRESS_FAILSAFE_SEC = 2.95;
+export const PIT_MAX_SLOPE_DEG = 16;
+export const PIT_DECK_CLEARANCE_Y = 9.0;
+export const PIT_NORM_POSITIONS = [0.16, 0.3, 0.85, 0.94] as const;
+export const MAX_PIT_STOPS_PER_LAP = 1;
+export const PIT_ENTRY_TARGET_SEC = 1.45;
+export const PIT_ENTRY_MAX_SEC = 2.0;
+export const PIT_ENTRY_MIN_SPEED_RATIO = 0.85;
+export const PIT_TIRE_SWAP_DURATION_SEC = 3.0;
+export const PIT_CHAR_SWAP_DURATION_SEC = 2.6;
+export const PIT_EXIT_BOOST_MULT = 1.4;
+export const PIT_EXIT_BOOST_HOLD_SEC = 2.0;
+export const PIT_EXIT_BOOST_DECAY_SEC = 1.2;
+export const USE_BLACKHOLE_PIT_TUNNEL = true;
+export const PIT_TUNNEL_SIDE: "right" | "left" = "right";
+export const PIT_TUNNEL_LANE_WIDTH = KART_BODY_WIDTH * 1.95;
+export const PIT_PORTAL_INNER_WIDTH = KART_BODY_WIDTH * 1.95;
+export const PIT_PORTAL_INNER_HEIGHT = KART_TOTAL_CHAR_HEIGHT * 2.45;
+export const PIT_PORTAL_FRAME = 0.16;
+export const PIT_APPROACH_CLEAR_OFFSET = 8;
+export const PIT_APPROACH_LENGTH = 21;
+export const PIT_APPROACH_WIDTH = KART_BODY_WIDTH * 2.6;
+export const PIT_SEPARATOR_HEIGHT = 0.95;
+export const PIT_MOUTH_WIDTH = KART_BODY_WIDTH * 2.6;
+export const SHOW_PIT_KO_LABEL = true;
+export const PIT_ARCH_INNER_WIDTH = KART_BODY_WIDTH * 3.5;
+export const PIT_ARCH_INNER_HEIGHT = KART_TOTAL_CHAR_HEIGHT * 4.5;
+export const PIT_BLACKHOLE_TOTAL_SEC = 2.8;
+export const PIT_BLACKHOLE_BLACKOUT_HOLD_SEC = 0.15;
+export const PIT_BLACKHOLE_FADEIN_SEC = 0.2;
+export const PIT_EXIT_WARP_SEC = 1.1;
+export const SHOW_ARCH_SUBTITLE = true;
+export const BLACKHOLE_CAM_MAX_ROLL_DEG = 18;
+export const BLACKHOLE_STAR_STREAK_COUNT = 280;
+export const BLACKHOLE_SPIRAL_PARTICLE_COUNT = 360;
+export const PIT_REENTRY_COOLDOWN_SEC = 3.5;
+export const PIT_BOOST_CAP = 1.65;
+export const SOFTLOCK_LEAVE_SEC = 1.5;
+export const ANIMAL_ITEM_CAST_DURATION_SEC = 2.0;
+export const WOLF_STUN_SEC = 2.5;
+export const EAGLE_BOOST_MULT = 1.45;
+export const EAGLE_BOOST_SEC = 3.5;
+export const FROG_SHIELD_SEC = 5;
+export const ELEPHANT_SLOW_MULT = 0.55;
+export const ELEPHANT_SLOW_SEC = 3;
+export const ELEPHANT_MAX_TARGETS = 3;
+export const MONKEY_SPIN_SEC = 1.5;
+export const MONKEY_TIRE_LOSS = 0.25;
+export const MONKEY_TIRE_HEAL = 0.1;
+export const FALLBACK_TIRE_HEAL = 0.15;
+export const KART_WIDTH = 1.15;
+export const CAM_HEIGHT = 3.2;
+export const CAM_BACK_DIST = 7.4;
+export const CAM_LOOK_AHEAD_DIST = 12;
+export const CAM_LOOK_FORWARD = 8;
+export const CAM_MIN_BACK_DIST = 3.2;
+export const CAM_MIN_HEIGHT = 2.6;
+export const CAM_MAX_HEIGHT = 3.8;
+export const CAM_MIN_BACK = 6.5;
+export const CAM_MAX_BACK = 8.5;
+export const CAM_LOOK_LIFT = 1.1;
+export const CAM_PITCH_ADD_DEG = 10;
+export const CAM_PITCH_MAX_DEG = 55;
+export const CAM_PREV_HEIGHT = 2.15;
+export const CAM_PREV_BACK_DIST = 5.8;
+export const CAM_LOOK_BLEND = 0.58;
+export const CAM_BASE_FOV = 60;
+export const CAM_BOOST_FOV = 70;
+
+export const COLLISION_TEMP_SLOW_MULT = 0.9;
+export const COLLISION_TEMP_SLOW_SEC = 2;
+export const COLLISION_TIRE_DAMAGE = 7;
+export const VEHICLE_COLLISION_TIRE_DAMAGE = 7;
+export const WALL_COLLISION_TIRE_DAMAGE = 5;
+export const COLLISION_TIRE_DAMAGE_COOLDOWN_SEC = 2;
+export const MIN_TIRE_SPEED_FLOOR = 0.35;
+export const WALL_COLLISION_COOLDOWN_SEC = 2;
+export const KART_COLLISION_COOLDOWN_SEC = 1;
+export const STACK_TEMP_COLLISION_SLOW = false;
+export const CHASE_CAM_LOCK_HEADING = true;
+export const CHASE_CAM_PITCH_DEG = 10;
+export const CHASE_CAM_DIST = CAM_BACK_DIST;
+export const CHASE_CAM_HEIGHT = CAM_HEIGHT;
+export const REAR_CAM_HOLD_KEY = "r";
+export const REAR_CAM_DIST = 6.4;
+export const REAR_CAM_HEIGHT = 3.4;
+export const REAR_LOOK_AHEAD = 14;
+export const KART_COLLISION_Y_GAP = 2.2;
+export const TRACK_PROGRESS_SEARCH_WINDOW = 0.08;
+export const TRACK_DECK_Y_TOLERANCE = 3.5;
+export const DECK_B1_Y = -5.5;
+export const DECK_1F_Y = 0;
+export const DECK_2F_Y = 4.5;
+export const DECK_3F_Y = 9.5;
+export const MAX_TRACK_SLOPE_DEG = 18;
+export const GRADE_CROSS_MIN_DY = 8.5;
+export const TUNNEL_CLEARANCE = 9;
+export const OCCLUDER_FADE_OPACITY = 0.22;
+export const PHYSICS_MAX_SUBSTEP_DIST = 0.5;
+export const WALL_SLIDE_MAX_ANGLE_DEG = 72;
+export const WALL_HEADON_BOUNCE_SEC = 0.28;
+export const WALL_BOUNCE_IMPULSE_SCALE = 0.35;
+export const WALL_REBOUND_RESTITUTION = 0.42;
+export const WALL_LAYER_Y_TOLERANCE = 2.5;
+export const STAIR_BOOST_MULT = 1.35;
+export const STAIR_BOOST_DURATION_SEC = 1.5;
+export const STAIR_BOOST_COOLDOWN_SEC = 0.8;
+export const START_STAIR_CLEAR_SEC = 10;
+export const RAMP_LENGTH = 18;
+export const RAMP_WIDTH = 8.4;
+export const RAMP_HEIGHT = 1.55;
+export const BLUE_RAMP_FLIGHT_SEC = 2.5;
+export const BLUE_RAMP_PEAK_HEIGHT = 7.0;
+export const BLUE_RAMP_BOOST_MULT = 1.35;
+export const WALL_BLOCK_Y_MAX = BLUE_RAMP_PEAK_HEIGHT + 3.5;
+export const COURSE_KART_WIDTH = KART_BODY_WIDTH;
+export const COURSE_MIN_CLEAR = COURSE_KART_WIDTH * 3.2;
+export const COURSE_SEAL_CLEAR = COURSE_KART_WIDTH * 2.0;
+export const CAM_NORMAL_YAW_RATE_DEG = 220;
+export const CAM_COLLISION_YAW_LOCK_SEC = 0.32;
+export const CAM_COLLISION_MAX_YAW_RATE_DEG = 135;
+export const CAM_KART_SOFT_SCREEN_MARGIN = 0.14;
+export const CAM_IMPACT_SHAKE_AMP = 0;
+export const CAM_IMPACT_SHAKE_SEC = 0;
+export const CAM_FOLLOW_K = 6.2;
+export const CAM_LOOK_K = 7.4;
+export const SPEED_LINES_IMPACT_SEC = 0.32;
+export const CHECKPOINT_FRACTIONS = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875] as const;
+export const CLOVER_GOAL_COUNT = 7;
+export const SPEED_BADGE_DURATION_SEC = 1;
+export const SPEED_BADGE_SLOW_COLOR = "#FF3B30";
+export const SPEED_BADGE_FAST_COLOR = "#0088FF";
+export const SPEED_BADGE_MAX_STACK = 2;
+export const COUNTDOWN_DURATION_SEC = 3;
+export const START_PEDAL_NORMAL_MAX_SEC = 1;
+export const START_PEDAL_BOOST_MAX_SEC = 1.5;
+export const START_BOOST_MULT = 1.4;
+export const START_BOOST_HOLD_SEC = 2;
+export const START_BOOST_DECAY_SEC = 0.8;
+export const START_STUN_SEC = 2;
+export const SHOW_START_PEDAL_GUIDE = true;
+export const SHORTCUT_HALF_WIDTH = Math.max(6.4, COURSE_MIN_CLEAR * 0.5);
+export const OVERPASS_DECK_Y = 7.2;
+
+export const TIRE = {
+  interval: 15,
+  /** 곰을 뺀 캐릭터는 15초마다 현재 배율의 10%를 잃는다. */
+  baseDecay: 0.1,
+  /** 감소 순간이 끊기지 않도록 이 시간 동안 이전 배율에서 새 배율로 잇는다. */
+  blend: 0.8,
+  /** 노피트여도 완전히 멈추지 않는 바닥. */
+  minTireSpeedMultiplier: MIN_TIRE_SPEED_FLOOR,
+} as const;
+
+export const PIT = {
+  /** 피트레인 안 속도 상한. 원래 순항 속도의 55%. 진입 도로는 2초 보장을 위해 이 상한을 쓰지 않는다. */
+  laneSpeed: 0.55,
+  tireService: PIT_TIRE_SWAP_DURATION_SEC,
+  characterService: PIT_CHAR_SWAP_DURATION_SEC,
+  reentryCooldown: PIT_REENTRY_COOLDOWN_SEC,
+} as const;
+
+export const CAMERA = {
+  distance: CAM_BACK_DIST,
+  height: CAM_HEIGHT,
+  lookAhead: CAM_LOOK_AHEAD_DIST,
+  lookHeight: CAM_LOOK_LIFT,
+  fov: CAM_BASE_FOV,
+  boostFov: CAM_BOOST_FOV,
+  follow: 6.2,
+  lookFollow: 7.4,
+  steerShift: 1.05,
+} as const;
+
+export const RACE = {
+  aiSkill: 0.93,
+  countdown: COUNTDOWN_DURATION_SEC,
+  goBanner: 0.7,
+} as const;
+
+export interface CharacterDef {
+  id: CharacterId;
+  name: string;
+  number: string;
+  concept: string;
+  scale: number;
+  speed: number;
+  accel: number;
+  corner: number;
+  mass: number;
+  collisionResist: number;
+  /** 15초마다 최대 속도에 곱해 빠지는 비율. 곰은 기본 10%보다 25% 완화된 7.5%. */
+  tireDecay: number;
+  /** DRIFT.slowBase(0.80)에 곱하는 패시브. 1이면 20% 감속. */
+  driftSlowRatio: number;
+  /** 부스트 시작 배율. 3초 동안 1.00까지 선형 감쇠. */
+  boostMax: number;
+  accent: string;
+}
+
+export const CHARACTERS: readonly CharacterDef[] = [
+  {
+    id: "bear",
+    name: "새싹곰",
+    number: "01",
+    concept: "타이어가 천천히 닳고 충돌에 버틴다",
+    scale: 1,
+    speed: 0.94,
+    accel: 0.96,
+    corner: 0.96,
+    mass: 1.2,
+    collisionResist: 1.25,
+    tireDecay: 0.05,
+    driftSlowRatio: 1,
+    boostMax: 1.22,
+    accent: "#5eb7ef",
+  },
+  {
+    id: "hamster",
+    name: "도토리햄",
+    number: "02",
+    concept: "제일 빠르지만 가볍고 타이어가 빨리 닳는다",
+    scale: 0.86,
+    speed: 1.18,
+    accel: 1.24,
+    corner: 1.05,
+    mass: 0.64,
+    collisionResist: 0.7,
+    tireDecay: 0.13,
+    driftSlowRatio: 1,
+    boostMax: 1.4,
+    accent: "#2eb8c9",
+  },
+  {
+    id: "bull",
+    name: "뿔황소",
+    number: "03",
+    concept: "느리지만 부딪히면 상대가 크게 밀린다",
+    scale: 1.05,
+    speed: 0.88,
+    accel: 0.82,
+    corner: 0.84,
+    mass: 1.9,
+    collisionResist: 1.85,
+    tireDecay: TIRE.baseDecay,
+    driftSlowRatio: 1,
+    boostMax: 1.18,
+    accent: "#e8832a",
+  },
+  {
+    id: "tanuki",
+    name: "클로버너구리",
+    number: "04",
+    concept: "드리프트 감속이 적고 부스트가 세다",
+    scale: 1,
+    speed: 1.02,
+    accel: 1.06,
+    corner: 1.22,
+    mass: 0.9,
+    collisionResist: 0.95,
+    tireDecay: TIRE.baseDecay,
+    driftSlowRatio: 1.12,
+    boostMax: 1.48,
+    accent: "#c4894f",
+  },
+];
+
+export interface TrackDef {
+  id: TrackId;
+  name: string;
+  blurb: string;
+  laps: number;
+  /** 완주 성공으로 볼 목표 기록(초). */
+  targetTime: number;
+  roadHalfWidth: number;
+  speedMul: number;
+  steerMul: number;
+}
+
+export const TRACKS: readonly TrackDef[] = [
+  {
+    id: "village",
+    name: "빌리지 힐",
+    blurb: "VILLAGE HILL",
+    laps: 3,
+    targetTime: 405,
+    roadHalfWidth: 12,
+    speedMul: 1,
+    steerMul: 1,
+  },
+  {
+    id: "forest",
+    name: "포레스트 점프",
+    blurb: "FOREST JUMP",
+    laps: 3,
+    targetTime: 405,
+    roadHalfWidth: 12,
+    speedMul: 1,
+    steerMul: 1,
+  },
+  {
+    id: "ice",
+    name: "아이스 코스트",
+    blurb: "ICE COAST",
+    laps: 3,
+    targetTime: 405,
+    roadHalfWidth: 12,
+    speedMul: 1,
+    steerMul: 1,
+  },
+  {
+    id: "mine",
+    name: "광산 릿지",
+    blurb: "MINE RIDGE",
+    laps: 3,
+    targetTime: 405,
+    roadHalfWidth: 12,
+    speedMul: 1,
+    steerMul: 1,
+  },
+];
+
+export function getCharacter(id: CharacterId): CharacterDef {
+  const found = CHARACTERS.find((c) => c.id === id);
+  if (!found) throw new Error(`unknown character: ${id}`);
+  return found;
+}
+
+export function getTrack(id: TrackId): TrackDef {
+  const found = TRACKS.find((t) => t.id === id);
+  if (!found) throw new Error(`unknown track: ${id}`);
+  return found;
+}

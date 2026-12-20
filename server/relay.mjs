@@ -1,0 +1,340 @@
+import { createHash } from "node:crypto";
+
+const MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const ROOM_CODE = /^[A-Z0-9]{4}$/;
+const TRACKS = new Set(["village", "forest", "ice", "mine"]);
+const CHARACTERS = new Set(["bear", "hamster", "bull", "tanuki"]);
+const MAX_ROOM_MEMBERS = 8;
+const MAX_CONNECTIONS = 50;
+const MAX_CONNECTIONS_PER_IP = 8;
+const RATE_PER_SEC = 40;
+const RATE_BURST = 60;
+const RATE_STRIKES = 8;
+const rooms = new Map();
+const peers = new Map();
+const connections = new Map();
+const ipCounts = new Map();
+
+function tunnelHost() {
+  const raw = (process.env.TUNNEL_HOST ?? process.env.__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS ?? "").trim().toLowerCase();
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(raw)) return "";
+  return raw;
+}
+
+function makeCode() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+  for (let i = 0; i < 4; i += 1) code += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return rooms.has(code) ? makeCode() : code;
+}
+
+function sendText(socket, text) {
+  const payload = Buffer.from(text);
+  const len = payload.length;
+  let header;
+  if (len < 126) header = Buffer.from([0x81, len]);
+  else {
+    header = Buffer.alloc(4);
+    header[0] = 0x81;
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  }
+  socket.write(Buffer.concat([header, payload]));
+}
+
+function sendJson(socket, payload) {
+  sendText(socket, JSON.stringify(payload));
+}
+
+function closePolitely(socket, message) {
+  try {
+    if (message) sendJson(socket, { t: "error", message });
+    socket.end();
+  } catch {
+    socket.destroy();
+  }
+}
+
+function broadcast(room, text, except) {
+  for (const member of room.members) {
+    if (member !== except) sendText(member, text);
+  }
+}
+
+function isPrivateHostname(host) {
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") return true;
+  const parts = host.split(".");
+  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part))) return false;
+  const nums = parts.map((part) => Number(part));
+  if (nums.some((num) => num > 255)) return false;
+  const [a, b] = nums;
+  if (a === 10 || a === 127) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  return false;
+}
+
+function originAllowed(originHeader) {
+  if (typeof originHeader !== "string" || originHeader.length === 0 || originHeader.length > 200) return false;
+  let url;
+  try {
+    url = new URL(originHeader);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+  const host = url.hostname.toLowerCase();
+  if (isPrivateHostname(host)) return true;
+  const allowed = tunnelHost();
+  return Boolean(allowed) && host === allowed;
+}
+
+function clientIp(req) {
+  const remote = String(req.socket.remoteAddress ?? "");
+  const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+  const forwarded = req.headers["cf-connecting-ip"];
+  if (loopback && typeof forwarded === "string" && forwarded.length > 0 && forwarded.length < 64) return forwarded;
+  return remote || "unknown";
+}
+
+function releaseConnection(socket) {
+  const ip = connections.get(socket);
+  if (!ip) return;
+  connections.delete(socket);
+  const next = (ipCounts.get(ip) ?? 1) - 1;
+  if (next <= 0) ipCounts.delete(ip);
+  else ipCounts.set(ip, next);
+}
+
+function drop(socket) {
+  const peer = peers.get(socket);
+  releaseConnection(socket);
+  if (!peer) return;
+  peers.delete(socket);
+  const room = rooms.get(peer.code);
+  if (!room) return;
+  room.members.delete(socket);
+  broadcast(room, JSON.stringify({ t: "bye", id: peer.id }), socket);
+  if (room.members.size === 0) {
+    rooms.delete(peer.code);
+    return;
+  }
+  if (room.hostId === peer.id) {
+    const nextSocket = room.members.values().next().value;
+    const nextPeer = peers.get(nextSocket);
+    if (nextPeer) {
+      room.hostId = nextPeer.id;
+      sendJson(nextSocket, { t: "room", code: peer.code, host: true, self: nextPeer.id });
+    }
+  }
+}
+
+function finiteIn(value, min, max) {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+}
+
+function clampFinite(value, min, max) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.min(max, Math.max(min, value));
+}
+
+function readTrack(msg) {
+  return typeof msg.track === "string" && TRACKS.has(msg.track) ? msg.track : null;
+}
+
+function readPose(msg, id) {
+  if (typeof msg.character !== "string" || !CHARACTERS.has(msg.character)) return null;
+  const x = clampFinite(msg.x, -20000, 20000);
+  const y = clampFinite(msg.y, -500, 500);
+  const z = clampFinite(msg.z, -20000, 20000);
+  const yaw = clampFinite(msg.yaw, -1000, 1000);
+  const speed = clampFinite(msg.speed, -50, 400);
+  if (x === null || y === null || z === null || yaw === null || speed === null) return null;
+  if (!finiteIn(msg.lap, 0, 20) || !finiteIn(msg.finishTime, 0, 36000)) return null;
+  if (typeof msg.finished !== "boolean") return null;
+  const pose = {
+    t: "pose",
+    id,
+    character: msg.character,
+    x,
+    y,
+    z,
+    yaw,
+    speed,
+    lap: msg.lap,
+    finished: msg.finished,
+    finishTime: msg.finishTime,
+  };
+  if (finiteIn(msg.clover, 0, 7) && Number.isInteger(msg.clover)) pose.clover = msg.clover;
+  if (finiteIn(msg.badge, 1, 500) && (msg.badgeKind === "fast" || msg.badgeKind === "slow") && finiteIn(msg.badgeSeq, 0, 100000) && Number.isInteger(msg.badgeSeq)) {
+    pose.badge = msg.badge;
+    pose.badgeKind = msg.badgeKind;
+    pose.badgeSeq = msg.badgeSeq;
+  }
+  return pose;
+}
+
+function allowRate(peer) {
+  const now = Date.now();
+  if (now - peer.windowStart >= 1000) {
+    peer.windowStart = now;
+    peer.count = 0;
+  }
+  peer.count += 1;
+  if (peer.count <= RATE_PER_SEC || peer.count <= RATE_BURST) return true;
+  peer.strikes += 1;
+  return false;
+}
+
+function onMessage(socket, raw) {
+  let msg;
+  try {
+    msg = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  try {
+    if (!msg || typeof msg !== "object" || Array.isArray(msg) || typeof msg.t !== "string" || msg.t.length > 16) return;
+    const existing = peers.get(socket);
+    if (existing && !allowRate(existing)) {
+      if (existing.strikes >= RATE_STRIKES) closePolitely(socket, "메시지가 너무 많아 연결을 종료했어요");
+      return;
+    }
+    if (msg.t === "create") {
+      if (existing) return;
+      const code = makeCode();
+      const id = `p${Math.random().toString(36).slice(2, 8)}`;
+      const room = { members: new Set([socket]), hostId: id };
+      rooms.set(code, room);
+      peers.set(socket, { id, code, windowStart: Date.now(), count: 1, strikes: 0 });
+      sendJson(socket, { t: "room", code, host: true, self: id });
+      return;
+    }
+    if (msg.t === "join") {
+      if (existing) return;
+      const code = typeof msg.code === "string" ? msg.code.trim().toUpperCase() : "";
+      if (!ROOM_CODE.test(code)) {
+        sendJson(socket, { t: "error", message: "방 코드가 올바르지 않아요" });
+        return;
+      }
+      const room = rooms.get(code);
+      if (!room) {
+        sendJson(socket, { t: "error", message: "없는 방이에요" });
+        return;
+      }
+      if (room.members.size >= MAX_ROOM_MEMBERS) {
+        sendJson(socket, { t: "error", message: "방이 가득 찼어요" });
+        return;
+      }
+      const id = `p${Math.random().toString(36).slice(2, 8)}`;
+      room.members.add(socket);
+      peers.set(socket, { id, code, windowStart: Date.now(), count: 1, strikes: 0 });
+      sendJson(socket, { t: "room", code, host: false, self: id });
+      broadcast(room, JSON.stringify({ t: "peer", id }), socket);
+      return;
+    }
+    const peer = peers.get(socket);
+    if (!peer) return;
+    const room = rooms.get(peer.code);
+    if (!room) return;
+    if (msg.t === "track" || msg.t === "start") {
+      if (room.hostId !== peer.id) return;
+      const track = readTrack(msg);
+      if (!track) return;
+      broadcast(room, JSON.stringify({ t: msg.t, track, id: peer.id }), socket);
+      return;
+    }
+    if (msg.t === "pose") {
+      const pose = readPose(msg, peer.id);
+      if (!pose) return;
+      broadcast(room, JSON.stringify(pose), socket);
+    }
+  } catch {
+    closePolitely(socket, "연결을 처리하지 못했어요");
+  }
+}
+
+function adopt(socket) {
+  let buf = Buffer.alloc(0);
+  socket.on("data", (chunk) => {
+    try {
+      buf = Buffer.concat([buf, chunk]);
+      if (buf.length > 65535 + 16) {
+        socket.destroy();
+        return;
+      }
+      while (buf.length >= 2) {
+        const opcode = buf[0] & 0x0f;
+        const masked = (buf[1] & 0x80) !== 0;
+        let len = buf[1] & 0x7f;
+        let offset = 2;
+        if (len === 126) {
+          if (buf.length < 4) return;
+          len = buf.readUInt16BE(2);
+          offset = 4;
+        } else if (len === 127) {
+          socket.destroy();
+          return;
+        }
+        const maskLen = masked ? 4 : 0;
+        if (buf.length < offset + maskLen + len) return;
+        const payload = Buffer.from(buf.subarray(offset + maskLen, offset + maskLen + len));
+        if (masked) {
+          const mask = buf.subarray(offset, offset + 4);
+          for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
+        }
+        buf = buf.subarray(offset + maskLen + len);
+        if (opcode === 8) {
+          drop(socket);
+          socket.end();
+          return;
+        }
+        if (opcode === 9) {
+          sendText(socket, payload.toString("utf8"));
+          continue;
+        }
+        if (opcode === 1) onMessage(socket, payload.toString("utf8"));
+      }
+    } catch {
+      socket.destroy();
+    }
+  });
+  socket.on("close", () => drop(socket));
+  socket.on("error", () => drop(socket));
+}
+
+export function attachRaceRelay(httpServer) {
+  if (!httpServer || httpServer.__sproutRelay) return;
+  httpServer.__sproutRelay = true;
+  httpServer.on("upgrade", (req, socket) => {
+    const path = (req.url ?? "").split("?")[0];
+    if (path !== "/race") return;
+    try {
+      if (!originAllowed(req.headers.origin)) {
+        socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      const ip = clientIp(req);
+      if (connections.size >= MAX_CONNECTIONS || (ipCounts.get(ip) ?? 0) >= MAX_CONNECTIONS_PER_IP) {
+        socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      const key = req.headers["sec-websocket-key"];
+      if (!key) {
+        socket.destroy();
+        return;
+      }
+      connections.set(socket, ip);
+      ipCounts.set(ip, (ipCounts.get(ip) ?? 0) + 1);
+      const accept = createHash("sha1").update(String(key) + MAGIC).digest("base64");
+      socket.write(
+        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+      );
+      adopt(socket);
+    } catch {
+      socket.destroy();
+    }
+  });
+}
