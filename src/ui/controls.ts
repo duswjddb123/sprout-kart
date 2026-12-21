@@ -46,15 +46,14 @@ export function createControls(parent: HTMLElement): ControlsController {
   gauge.dataset.testid = "pedal-gauge";
   const gaugeFill = el("i");
   gauge.append(gaugeFill);
-  const rear = el("button", "rear-btn", "↺ 후방");
+  const rear = el("button", "rear-btn", "R");
   rear.type = "button";
   rear.dataset.testid = "btn-rear";
   rear.setAttribute("aria-label", "후방 카메라");
-  rear.append(el("small", undefined, "R"));
   const brakeStack = el("div", "brake-stack");
-  brakeStack.append(rear, brake, accel);
+  brakeStack.append(brake, accel);
   steer.append(left, right);
-  root.append(steer, brakeStack, gauge);
+  root.append(steer, brakeStack, gauge, rear);
   parent.append(root);
 
   const key: HoldState = { left: false, right: false, brake: false };

@@ -1,0 +1,455 @@
+import * as THREE from "three";
+import {
+  DRIFT_CHARGE,
+  SHOCKWAVE_SEC,
+  SKID_SEGMENT_MAX,
+  VFX_LITE_SCALE,
+} from "../config/constants";
+
+export interface DrivingVfxKart {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  speed: number;
+  drifting: boolean;
+  boosting: boolean;
+  chargeTier: 0 | 1 | 2 | 3;
+  local: boolean;
+}
+
+export interface DrivingVfx {
+  setLite: (lite: boolean) => void;
+  reset: () => void;
+  update: (dt: number) => void;
+  syncKart: (kart: DrivingVfxKart, dt: number) => void;
+  flashTier: (x: number, y: number, z: number, tier: 1 | 2 | 3) => void;
+  burstDriftSparks: (x: number, y: number, z: number, yaw: number, tier: 0 | 1 | 2 | 3) => void;
+  shockwave: (x: number, y: number, z: number, yaw: number, color: number) => void;
+  jumpRing: (x: number, y: number, z: number) => void;
+  landDust: (x: number, y: number, z: number) => void;
+  dispose: () => void;
+}
+
+interface Spark {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
+interface RingFx {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+  grow: number;
+}
+
+interface SkidRibbon {
+  mesh: THREE.Mesh;
+  positions: Float32Array;
+  colors: Float32Array;
+  ages: Float32Array;
+  cursor: number;
+  count: number;
+  lastX: number;
+  lastZ: number;
+  active: boolean;
+}
+
+const SPARK_POOL = 72;
+const RING_POOL = 16;
+const SKID_LIFE = 4.2;
+const SKID_WIDTH = 0.11;
+
+function tierColor(tier: 0 | 1 | 2 | 3): number {
+  if (tier >= 3) return DRIFT_CHARGE.color3;
+  if (tier === 2) return DRIFT_CHARGE.color2;
+  return DRIFT_CHARGE.color1;
+}
+
+function makeSparkMesh(): THREE.Mesh {
+  const geo = new THREE.ConeGeometry(0.045, 0.22, 3);
+  geo.rotateX(Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0x00e5ff,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.visible = false;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+function makeRingMesh(): THREE.Mesh {
+  const mesh = new THREE.Mesh(
+    new THREE.TorusGeometry(0.42, 0.035, 6, 20),
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  mesh.rotation.x = Math.PI / 2;
+  mesh.visible = false;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+function makeRibbon(maxSeg: number): SkidRibbon {
+  const vertCount = maxSeg * 4;
+  const positions = new Float32Array(vertCount * 3);
+  const colors = new Float32Array(vertCount * 4);
+  const indices: number[] = [];
+  for (let i = 0; i < maxSeg; i += 1) {
+    const b = i * 4;
+    indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 4));
+  geometry.setIndex(indices);
+  const material = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  mesh.userData.driveSurface = true;
+  mesh.userData.visualOnly = true;
+  return {
+    mesh,
+    positions,
+    colors,
+    ages: new Float32Array(maxSeg),
+    cursor: 0,
+    count: 0,
+    lastX: 0,
+    lastZ: 0,
+    active: false,
+  };
+}
+
+export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
+  let lite = false;
+  let sparkCap = SPARK_POOL;
+  let skidCap = SKID_SEGMENT_MAX;
+  const sparks: Spark[] = [];
+  const rings: RingFx[] = [];
+  for (let i = 0; i < SPARK_POOL; i += 1) {
+    const mesh = makeSparkMesh();
+    scene.add(mesh);
+    sparks.push({ mesh, life: 0, maxLife: 0.28, vx: 0, vy: 0, vz: 0 });
+  }
+  for (let i = 0; i < RING_POOL; i += 1) {
+    const mesh = makeRingMesh();
+    scene.add(mesh);
+    rings.push({ mesh, life: 0, maxLife: SHOCKWAVE_SEC, grow: 8 });
+  }
+  let sparkCursor = 0;
+  let ringCursor = 0;
+  const leftSkid = makeRibbon(SKID_SEGMENT_MAX);
+  const rightSkid = makeRibbon(SKID_SEGMENT_MAX);
+  scene.add(leftSkid.mesh, rightSkid.mesh);
+
+  const sparkDir = new THREE.Vector3();
+  const sparkForward = new THREE.Vector3(0, 0, 1);
+  const exhaustL = new THREE.Mesh(
+    new THREE.ConeGeometry(0.09, 1, 7, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0xff7a2a,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const exhaustR = exhaustL.clone();
+  exhaustL.rotation.x = Math.PI / 2;
+  exhaustR.rotation.x = Math.PI / 2;
+  exhaustL.visible = false;
+  exhaustR.visible = false;
+  scene.add(exhaustL, exhaustR);
+
+  const applyLite = (): void => {
+    sparkCap = Math.max(8, Math.round(SPARK_POOL * (lite ? VFX_LITE_SCALE : 1)));
+    skidCap = Math.max(24, Math.round(SKID_SEGMENT_MAX * (lite ? VFX_LITE_SCALE : 1)));
+  };
+
+  const takeSpark = (): Spark => {
+    const spark = sparks[sparkCursor % sparkCap];
+    sparkCursor = (sparkCursor + 1) % sparkCap;
+    return spark;
+  };
+
+  const takeRing = (): RingFx => {
+    const ring = rings[ringCursor];
+    ringCursor = (ringCursor + 1) % RING_POOL;
+    return ring;
+  };
+
+  const hideRibbon = (ribbon: SkidRibbon): void => {
+    ribbon.cursor = 0;
+    ribbon.count = 0;
+    ribbon.active = false;
+    ribbon.colors.fill(0);
+    (ribbon.mesh.geometry.getAttribute("color") as THREE.BufferAttribute).needsUpdate = true;
+  };
+
+  const pushSkid = (ribbon: SkidRibbon, x: number, y: number, z: number, yaw: number): void => {
+    if (ribbon.active) {
+      const dx = x - ribbon.lastX;
+      const dz = z - ribbon.lastZ;
+      if (dx * dx + dz * dz < 0.045) return;
+    }
+    const i = ribbon.cursor;
+    const px = Math.cos(yaw) * SKID_WIDTH;
+    const pz = -Math.sin(yaw) * SKID_WIDTH;
+    const base = i * 4;
+    const write = (vert: number, vx: number, vz: number): void => {
+      const o = (base + vert) * 3;
+      ribbon.positions[o] = vx;
+      ribbon.positions[o + 1] = y + 0.03;
+      ribbon.positions[o + 2] = vz;
+    };
+    if (!ribbon.active) {
+      write(0, x + px, z + pz);
+      write(1, x - px, z - pz);
+      write(2, x + px, z + pz);
+      write(3, x - px, z - pz);
+    } else {
+      const prev = ((i - 1 + skidCap) % skidCap) * 4;
+      write(0, ribbon.positions[prev * 3 + 6], ribbon.positions[prev * 3 + 8]);
+      write(1, ribbon.positions[prev * 3 + 9], ribbon.positions[prev * 3 + 11]);
+      write(2, x + px, z + pz);
+      write(3, x - px, z - pz);
+    }
+    for (let v = 0; v < 4; v += 1) {
+      const c = (base + v) * 4;
+      ribbon.colors[c] = 0.08;
+      ribbon.colors[c + 1] = 0.08;
+      ribbon.colors[c + 2] = 0.08;
+      ribbon.colors[c + 3] = 0.55;
+    }
+    ribbon.ages[i] = 0;
+    ribbon.cursor = (ribbon.cursor + 1) % skidCap;
+    ribbon.count = Math.min(skidCap, ribbon.count + 1);
+    ribbon.lastX = x;
+    ribbon.lastZ = z;
+    ribbon.active = true;
+    (ribbon.mesh.geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
+    (ribbon.mesh.geometry.getAttribute("color") as THREE.BufferAttribute).needsUpdate = true;
+  };
+
+  const fadeSkid = (ribbon: SkidRibbon, dt: number): void => {
+    let dirty = false;
+    for (let i = 0; i < skidCap; i += 1) {
+      if (ribbon.ages[i] >= SKID_LIFE && ribbon.colors[i * 16 + 3] <= 0) continue;
+      ribbon.ages[i] += dt;
+      const alpha = Math.max(0, 1 - ribbon.ages[i] / SKID_LIFE) * 0.55;
+      for (let v = 0; v < 4; v += 1) ribbon.colors[(i * 4 + v) * 4 + 3] = alpha;
+      dirty = true;
+    }
+    if (dirty) (ribbon.mesh.geometry.getAttribute("color") as THREE.BufferAttribute).needsUpdate = true;
+  };
+
+  return {
+    setLite(next) {
+      lite = next;
+      applyLite();
+    },
+    reset() {
+      for (const spark of sparks) {
+        spark.life = 0;
+        spark.mesh.visible = false;
+      }
+      for (const ring of rings) {
+        ring.life = 0;
+        ring.mesh.visible = false;
+      }
+      hideRibbon(leftSkid);
+      hideRibbon(rightSkid);
+      exhaustL.visible = false;
+      exhaustR.visible = false;
+    },
+    update(dt) {
+      for (let i = 0; i < sparkCap; i += 1) {
+        const spark = sparks[i];
+        if (spark.life <= 0) continue;
+        spark.life -= dt;
+        spark.mesh.position.x += spark.vx * dt;
+        spark.mesh.position.y += spark.vy * dt;
+        spark.mesh.position.z += spark.vz * dt;
+        spark.vy -= 7 * dt;
+        (spark.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, spark.life / spark.maxLife);
+        if (spark.life <= 0) spark.mesh.visible = false;
+      }
+      for (const ring of rings) {
+        if (ring.life <= 0) continue;
+        ring.life -= dt;
+        const u = 1 - ring.life / ring.maxLife;
+        ring.mesh.scale.setScalar(1 + u * ring.grow);
+        (ring.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, ring.life / ring.maxLife) * 0.9;
+        if (ring.life <= 0) ring.mesh.visible = false;
+      }
+      fadeSkid(leftSkid, dt);
+      fadeSkid(rightSkid, dt);
+    },
+    syncKart(kart, dt) {
+      const fx = Math.sin(kart.yaw);
+      const fz = Math.cos(kart.yaw);
+      const lx = fz;
+      const lz = -fx;
+      if (kart.local && kart.drifting) {
+        pushSkid(leftSkid, kart.x - fx * 0.72 + lx * 0.46, kart.y, kart.z - fz * 0.72 + lz * 0.46, kart.yaw);
+        pushSkid(rightSkid, kart.x - fx * 0.72 - lx * 0.46, kart.y, kart.z - fz * 0.72 - lz * 0.46, kart.yaw);
+        if (kart.chargeTier > 0) {
+          const spark = takeSpark();
+          const side = sparkCursor % 2 === 0 ? 1 : -1;
+          spark.mesh.visible = true;
+          spark.mesh.position.set(kart.x - fx * 0.78 + lx * 0.42 * side, kart.y + 0.12, kart.z - fz * 0.78 + lz * 0.42 * side);
+          spark.life = 0.18;
+          spark.maxLife = 0.18;
+          spark.vx = -fx * 2.4 + lx * side * 1.6;
+          spark.vy = 0.8;
+          spark.vz = -fz * 2.4 + lz * side * 1.6;
+          (spark.mesh.material as THREE.MeshBasicMaterial).color.setHex(tierColor(kart.chargeTier));
+          sparkDir.set(spark.vx, 0.2, spark.vz).normalize();
+          spark.mesh.quaternion.setFromUnitVectors(sparkForward, sparkDir);
+        }
+      } else if (kart.local) {
+        leftSkid.active = false;
+        rightSkid.active = false;
+      }
+      if (!kart.local) {
+        void dt;
+        return;
+      }
+      const flameLen = kart.boosting ? Math.min(2.4, 0.7 + kart.speed * 0.035) * (lite ? VFX_LITE_SCALE + 0.35 : 1) : 0;
+      const pulse = 1 + Math.sin(performance.now() * 0.028) * 0.12;
+      exhaustL.visible = kart.boosting;
+      exhaustR.visible = kart.boosting;
+      if (kart.boosting) {
+        exhaustL.position.set(kart.x - fx * 1.05 + lx * 0.28, kart.y + 0.28, kart.z - fz * 1.05 + lz * 0.28);
+        exhaustR.position.set(kart.x - fx * 1.05 - lx * 0.28, kart.y + 0.28, kart.z - fz * 1.05 - lz * 0.28);
+        exhaustL.rotation.y = kart.yaw;
+        exhaustR.rotation.y = kart.yaw;
+        exhaustL.scale.set(pulse, flameLen, pulse);
+        exhaustR.scale.set(pulse, flameLen, pulse);
+        (exhaustL.material as THREE.MeshBasicMaterial).opacity = 0.72;
+        (exhaustR.material as THREE.MeshBasicMaterial).opacity = 0.72;
+      }
+      void dt;
+    },
+    flashTier(x, y, z, tier) {
+      const ring = takeRing();
+      ring.mesh.visible = true;
+      ring.mesh.position.set(x, y + 0.08, z);
+      ring.mesh.scale.setScalar(1);
+      ring.life = 0.22;
+      ring.maxLife = 0.22;
+      ring.grow = 3.2;
+      (ring.mesh.material as THREE.MeshBasicMaterial).color.setHex(tierColor(tier));
+    },
+    burstDriftSparks(x, y, z, yaw, tier) {
+      const fx = Math.sin(yaw);
+      const fz = Math.cos(yaw);
+      const lx = fz;
+      const lz = -fx;
+      const count = lite ? 4 : 10;
+      for (let i = 0; i < count; i += 1) {
+        const spark = takeSpark();
+        const side = i % 2 === 0 ? 1 : -1;
+        spark.mesh.visible = true;
+        spark.mesh.position.set(x - fx * 0.8 + lx * 0.4 * side, y + 0.1, z - fz * 0.8 + lz * 0.4 * side);
+        spark.life = 0.26;
+        spark.maxLife = 0.26;
+        spark.vx = -fx * (3.2 + (i % 3)) + lx * side * (1.8 + (i % 2));
+        spark.vy = 1.1 + (i % 3) * 0.25;
+        spark.vz = -fz * (3.2 + (i % 3)) + lz * side * (1.8 + (i % 2));
+        (spark.mesh.material as THREE.MeshBasicMaterial).color.setHex(tierColor(tier === 0 ? 1 : tier));
+      }
+    },
+    shockwave(x, y, z, yaw, color) {
+      for (let i = 0; i < 2; i += 1) {
+        const ring = takeRing();
+        ring.mesh.visible = true;
+        ring.mesh.position.set(x - Math.sin(yaw) * 0.9, y + 0.16, z - Math.cos(yaw) * 0.9);
+        ring.mesh.scale.setScalar(0.7 + i * 0.25);
+        ring.life = SHOCKWAVE_SEC;
+        ring.maxLife = SHOCKWAVE_SEC;
+        ring.grow = 7.5 + i * 1.4;
+        (ring.mesh.material as THREE.MeshBasicMaterial).color.setHex(color);
+      }
+    },
+    jumpRing(x, y, z) {
+      const ring = takeRing();
+      ring.mesh.visible = true;
+      ring.mesh.position.set(x, y + 0.4, z);
+      ring.mesh.scale.setScalar(1);
+      ring.life = 0.34;
+      ring.maxLife = 0.34;
+      ring.grow = 5.5;
+      (ring.mesh.material as THREE.MeshBasicMaterial).color.setHex(0x7af7ff);
+    },
+    landDust(x, y, z) {
+      const count = lite ? 3 : 8;
+      for (let i = 0; i < count; i += 1) {
+        const spark = takeSpark();
+        const ang = (i / count) * Math.PI * 2;
+        spark.mesh.visible = true;
+        spark.mesh.position.set(x, y + 0.08, z);
+        spark.life = 0.3;
+        spark.maxLife = 0.3;
+        spark.vx = Math.cos(ang) * 1.8;
+        spark.vy = 0.7;
+        spark.vz = Math.sin(ang) * 1.8;
+        (spark.mesh.material as THREE.MeshBasicMaterial).color.setHex(0xd8c3a0);
+      }
+      const ring = takeRing();
+      ring.mesh.visible = true;
+      ring.mesh.position.set(x, y + 0.06, z);
+      ring.mesh.scale.setScalar(1);
+      ring.life = 0.26;
+      ring.maxLife = 0.26;
+      ring.grow = 4.2;
+      (ring.mesh.material as THREE.MeshBasicMaterial).color.setHex(0xe8d7b0);
+    },
+    dispose() {
+      for (const spark of sparks) {
+        spark.mesh.geometry.dispose();
+        (spark.mesh.material as THREE.Material).dispose();
+        scene.remove(spark.mesh);
+      }
+      for (const ring of rings) {
+        ring.mesh.geometry.dispose();
+        (ring.mesh.material as THREE.Material).dispose();
+        scene.remove(ring.mesh);
+      }
+      leftSkid.mesh.geometry.dispose();
+      rightSkid.mesh.geometry.dispose();
+      (leftSkid.mesh.material as THREE.Material).dispose();
+      (rightSkid.mesh.material as THREE.Material).dispose();
+      scene.remove(leftSkid.mesh, rightSkid.mesh);
+      exhaustL.geometry.dispose();
+      (exhaustL.material as THREE.Material).dispose();
+      (exhaustR.material as THREE.Material).dispose();
+      scene.remove(exhaustL, exhaustR);
+    },
+  };
+}

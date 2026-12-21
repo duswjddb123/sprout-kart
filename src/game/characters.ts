@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { DRIFT, getCharacter, type CharacterId, type DriveMode } from "../config/constants";
+import { getCharacter, type CharacterId, type DriveMode } from "../config/constants";
 
 interface Bag {
   geos: THREE.BufferGeometry[];
@@ -808,11 +808,14 @@ export interface KartFeel {
   surface: "sand" | "asphalt" | "wet";
   rose: boolean;
   driftLeft: number;
+  driftChargeTier?: 0 | 1 | 2 | 3;
   express?: boolean;
   impactHop?: number;
   impactRoll?: number;
   impactWobble?: number;
   flying?: boolean;
+  overtake?: boolean;
+  jumped?: boolean;
 }
 
 export function updateKartVisual(
@@ -830,27 +833,29 @@ export function updateKartVisual(
   const drifting = mode === "DRIFTING";
   const express = feel?.express === true;
   const boosting = mode === "DRIFT_BOOST" || feel?.boosting === true || express;
-  const phase = visual.id.length;
   const squash = Math.min(0.22, scrape * 0.45);
-  const hop = 0;
-  const roll = 0;
-  const wobble = 0;
+  const hop = feel?.impactHop ?? 0;
+  const roll = feel?.impactRoll ?? 0;
+  const wobble = feel?.impactWobble ?? 0;
   const flying = feel?.flying === true;
+  const overtake = feel?.overtake === true;
+  const jumped = feel?.jumped === true || flying;
+  const poseCheer = Math.max(cheer, overtake ? 0.85 : 0, jumped ? 0.55 : 0);
   visual.gliderL.visible = flying;
   visual.gliderR.visible = flying;
-  visual.tilt.position.y = Math.sin(time * 2.4 + phase) * 0.012 + (boosting ? -0.045 : 0) + hop;
+  visual.tilt.position.y = (boosting ? -0.045 : 0) + hop;
   visual.tilt.scale.set(1 + squash, 1 - squash * 1.15, 1 + squash * 0.4);
-  visual.tilt.rotation.z = steer * (drifting ? 0.34 : 0.09) + Math.sin(time * 17) * 0.46 * cheer + roll;
-  visual.tilt.rotation.y = Math.sin(time * 11.5) * 0.62 * cheer + Math.sin(time * 28) * wobble;
-  visual.tilt.rotation.x = (flying ? -0.16 : boosting ? -0.14 : drifting ? -0.05 : 0) + Math.sin(time * 9) * 0.12 * cheer + hop * 0.35;
+  visual.tilt.rotation.z = steer * (drifting ? 0.34 : 0.12) + Math.sin(time * 17) * 0.46 * poseCheer + roll + Math.sin(time * 22) * wobble;
+  visual.tilt.rotation.y = Math.sin(time * 11.5) * 0.62 * poseCheer + Math.sin(time * 28) * wobble;
+  visual.tilt.rotation.x = (flying ? -0.16 : boosting ? -0.16 : drifting ? -0.05 : 0) + Math.sin(time * 9) * 0.12 * poseCheer + hop * 0.35;
   if (flying) visual.tilt.rotation.z += Math.sin(time * 2.2) * 0.06;
-  visual.armL.rotation.z = -0.15 - cheer * 2.35 + Math.sin(time * 16) * 0.18 * cheer;
-  visual.armR.rotation.z = 0.15 + cheer * 2.35 + Math.sin(time * 16 + 1) * 0.18 * cheer;
-  visual.lean += (-steer * 0.42 - visual.lean) * Math.min(1, dt * 7);
-  visual.head.rotation.z = visual.lean + Math.sin(time * 5.4 + phase) * 0.07 + Math.sin(time * 19) * 0.28 * cheer;
-  visual.head.rotation.x = (boosting ? 0.12 : 0) + Math.sin(time * 3.1) * 0.045;
-  visual.scarf.rotation.z = visual.lean * 0.8 + Math.sin(time * 7.2) * (drifting ? 0.3 : 0.16);
-  visual.scarf.rotation.x = 0.12 + Math.sin(time * 8.1) * 0.07 + Math.abs(steer) * 0.12;
+  visual.armL.rotation.z = -0.15 - poseCheer * 2.35 + Math.sin(time * 16) * 0.18 * poseCheer;
+  visual.armR.rotation.z = 0.15 + poseCheer * 2.35 + Math.sin(time * 16 + 1) * 0.18 * poseCheer;
+  visual.lean += (-steer * 0.48 - visual.lean) * Math.min(1, dt * 7);
+  visual.head.rotation.z = visual.lean + Math.sin(time * 19) * 0.28 * poseCheer + Math.sin(time * 26) * wobble * 0.8;
+  visual.head.rotation.x = boosting ? -0.18 : jumped ? 0.16 + Math.sin(time * 10) * 0.08 : overtake ? 0.12 : 0;
+  visual.scarf.rotation.z = visual.lean * 0.8 + (drifting ? 0.12 : 0.04);
+  visual.scarf.rotation.x = 0.12 + Math.abs(steer) * 0.12;
   visual.wheelFL.rotation.y = steer * 0.55;
   visual.wheelFR.rotation.y = steer * 0.55;
   visual.wheelSpin += speed * dt * 3.1;
@@ -869,8 +874,8 @@ export function updateKartVisual(
   else if (feel?.surface === "wet") smokeMat.color.setHex(0xd7f4ff);
   else smokeMat.color.setHex(thinSmoke ? 0xb7bdc6 : 0xf4f7fb);
   const sparkMat = visual.sparks.material as THREE.PointsMaterial;
-  const charge = drifting ? 1 - Math.max(0, feel?.driftLeft ?? DRIFT.duration) / DRIFT.duration : 0;
-  sparkMat.color.setHex(charge > 0.55 ? 0xff8a3a : 0x7ecbff);
+  const tier = feel?.driftChargeTier ?? 0;
+  sparkMat.color.setHex(tier >= 3 ? 0xd946ef : tier === 2 ? 0xff9f1c : 0x00e5ff);
   simParticles(visual.sparkParts, visual.sparks, dt, emit || boosting, false, boosting ? 0.7 : 1);
   simParticles(visual.smokeParts, visual.smoke, dt, emit || thinSmoke || boosting, true, thinSmoke ? 0.28 : 1);
   visual.flames.visible = boosting;
@@ -882,7 +887,7 @@ export function updateKartVisual(
     material.color.setHex(express ? 0x7af0ff : 0xfff6d0);
     material.emissive.setHex(express ? 0x22d3ff : 0xfff1a8);
   });
-  if (mode === "DRIFT_BOOST" && visual.prevMode === "DRIFTING") visual.shockLife = 0.32;
+  if (mode === "DRIFT_BOOST" && visual.prevMode === "DRIFTING") visual.shockLife = 0;
   if (scrape > 0.2 || feel?.rose) visual.shockLife = Math.max(visual.shockLife, 0.28);
   visual.prevMode = mode;
   visual.shockLife = Math.max(0, visual.shockLife - dt);

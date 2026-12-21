@@ -7,15 +7,28 @@ import {
   VEHICLE_COLLISION_TIRE_DAMAGE,
   WALL_COLLISION_TIRE_DAMAGE,
   DRIFT,
+  DRIFT_CHARGE,
+  LAND_BOOST_MUL,
+  LAND_BOOST_SEC,
+  CLOVER_AWAKEN_MUL,
+  CLOVER_AWAKEN_SEC,
   KART_COLLISION_COOLDOWN_SEC,
   KART_COLLISION_Y_GAP,
   COURSE_MIN_CLEAR,
+  KART_BODY_LENGTH,
   KART_BODY_WIDTH,
-  MIN_TIRE_SPEED_FLOOR,
+  KNOCKBACK_IMPULSE,
+  SPEED_DECAY_FLOOR,
+  SPEED_DECAY_INTERVAL_SEC,
+  SPEED_DECAY_MAX_STEPS,
+  SPEED_DECAY_STEP,
+  SUSPENSION_PITCH_LAMBDA,
+  SUSPENSION_Y_LAMBDA,
+  WALL_KNOCK_SEC,
+  WALL_SAFE_INSET,
   UNSTUCK_HOLD_SEC,
   UNSTUCK_IMMUNE_SEC,
   UNSTUCK_MOVE_EPS,
-  UNSTUCK_PROGRESS_EPS,
   SHORTCUT_HALF_WIDTH,
   STACK_TEMP_COLLISION_SLOW,
   START_BOOST_DECAY_SEC,
@@ -43,20 +56,21 @@ import {
   RACE,
   DRIVE_SPEED,
   GLOBAL_SPEED_SCALE,
-  PIT_TUNNEL_LANE_WIDTH,
   PIT_APPROACH_WIDTH,
+  PIT_APPROACH_GAP,
+  PIT_APPROACH_CLEAR_OFFSET,
+  PIT_WALL_MARGIN,
   PIT_TUNNEL_SIDE,
   SPEED,
   USE_BLACKHOLE_PIT_TUNNEL,
   STEER,
-  TIRE,
   WRONG_WAY,
   getCharacter,
   type CharacterId,
   type DriveMode,
 } from "../config/constants";
 import { clamp, damp, lerp, positiveMod, wrapAngle } from "./math";
-import { containPitNetwork, pitApproachHit, pitSurfaceY } from "./pitHub";
+import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachHit, pitApproachOpen, pitSurfaceY } from "./pitHub";
 import { rampAt, rampSidePush, rampSurfaceY, straightRunway } from "./ramps";
 import { resolveSolidWalls, substepCount, wallPenetration } from "./solidWalls";
 import { boundaryAt, checkpointCursor, frameAt, loopDelta, onShortcut, pitAt, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
@@ -81,6 +95,16 @@ export interface KartBody {
   speed: number;
   mode: DriveMode;
   driftTimer: number;
+  driftChargeTime: number;
+  driftChargeTier: 0 | 1 | 2 | 3;
+  driftTierFlash: 0 | 1 | 2 | 3;
+  driftReleased: boolean;
+  driftTurboMul: number;
+  driftTurboDuration: number;
+  landBoostTimer: number;
+  cloverAwakenTimer: number;
+  landed: boolean;
+  jumped: boolean;
   boostTimer: number;
   boostCooldown: number;
   steerHold: number;
@@ -108,10 +132,16 @@ export interface KartBody {
   tireBlend: number;
   tireDecayTimer: number;
   tireDecayStarted: boolean;
+  speedDecayTimer: number;
+  decaySteps: number;
+  timeDecayMultiplier: number;
+  speedDecayStarted: boolean;
+  wallKnockTimer: number;
   scrape: number;
   hitCooldown: number;
   wallCooldown: number;
   radius: number;
+  halfLength: number;
   mass: number;
   collisionResist: number;
   inPitLane: boolean;
@@ -197,6 +227,7 @@ export function syncBodyStats(body: KartBody): void {
   body.mass = stats.mass;
   body.collisionResist = stats.collisionResist;
   body.radius = 0.92 * stats.scale;
+  body.halfLength = KART_BODY_LENGTH * 0.5 * stats.scale;
 }
 
 export function createKartBody(id: string, characterId: CharacterId, isPlayer: boolean): KartBody {
@@ -214,6 +245,16 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     speed: 0,
     mode: "NORMAL",
     driftTimer: 0,
+    driftChargeTime: 0,
+    driftChargeTier: 0,
+    driftTierFlash: 0,
+    driftReleased: false,
+    driftTurboMul: 1,
+    driftTurboDuration: DRIFT.boostDuration,
+    landBoostTimer: 0,
+    cloverAwakenTimer: 0,
+    landed: false,
+    jumped: false,
     boostTimer: 0,
     boostCooldown: 0,
     steerHold: 0,
@@ -241,10 +282,16 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     tireBlend: 1,
     tireDecayTimer: 0,
     tireDecayStarted: false,
+    speedDecayTimer: 0,
+    decaySteps: 0,
+    timeDecayMultiplier: 1,
+    speedDecayStarted: false,
+    wallKnockTimer: 0,
     scrape: 0,
     hitCooldown: 0,
     wallCooldown: 0,
     radius: 0.92,
+    halfLength: KART_BODY_LENGTH * 0.5,
     mass: 1,
     collisionResist: 1,
     inPitLane: false,
@@ -325,14 +372,29 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
 export function clearStepFlags(body: KartBody): void {
   body.driftStarted = false;
   body.boostStarted = false;
+  body.driftTierFlash = 0;
+  body.driftReleased = false;
+  body.landed = false;
+  body.jumped = false;
   body.wallHit = false;
   body.kartHit = false;
   body.tireDecayStarted = false;
+  body.speedDecayStarted = false;
 }
 
 export function resetRaceState(body: KartBody): void {
   body.mode = "NORMAL";
   body.driftTimer = 0;
+  body.driftChargeTime = 0;
+  body.driftChargeTier = 0;
+  body.driftTierFlash = 0;
+  body.driftReleased = false;
+  body.driftTurboMul = 1;
+  body.driftTurboDuration = DRIFT.boostDuration;
+  body.landBoostTimer = 0;
+  body.cloverAwakenTimer = 0;
+  body.landed = false;
+  body.jumped = false;
   body.boostTimer = 0;
   body.boostCooldown = 0;
   body.steerHold = 0;
@@ -347,6 +409,11 @@ export function resetRaceState(body: KartBody): void {
   body.tireBlend = 1;
   body.tireDecayTimer = 0;
   body.tireDecayStarted = false;
+  body.speedDecayTimer = 0;
+  body.decaySteps = 0;
+  body.timeDecayMultiplier = 1;
+  body.speedDecayStarted = false;
+  body.wallKnockTimer = 0;
   body.scrape = 0;
   body.hitCooldown = 0;
   body.wallCooldown = 0;
@@ -469,14 +536,34 @@ export function tireView(body: KartBody): TireView {
   const tone: TireTone = tireConditionPercent >= 70 ? "good" : tireConditionPercent >= 45 ? "warn" : "bad";
   return {
     tireConditionPercent,
-    nextDecayInSec: Math.max(0, TIRE.interval - body.tireDecayTimer),
+    nextDecayInSec: Math.max(0, SPEED_DECAY_INTERVAL_SEC - (body.speedDecayTimer % SPEED_DECAY_INTERVAL_SEC)),
     tone,
   };
 }
 
-/** 타이어를 새것으로 바꿔 속도 배율과 감소 타이머를 즉시 100%로 되돌린다. */
+function safeDecayMultiplier(body: KartBody): number {
+  const mul = body.timeDecayMultiplier;
+  if (!Number.isFinite(mul) || mul <= 0) return SPEED_DECAY_FLOOR;
+  return Math.max(SPEED_DECAY_FLOOR, Math.min(1, mul));
+}
+
+export function resetSpeedDecay(body: KartBody): void {
+  body.speedDecayTimer = 0;
+  body.decaySteps = 0;
+  body.timeDecayMultiplier = 1;
+  body.tireSpeedMultiplier = 1;
+  body.tireTarget = 1;
+  body.tireFrom = 1;
+  body.tireBlend = 1;
+  body.tireDecayTimer = 0;
+  body.tireTime = 0;
+  body.speedDecayStarted = false;
+  body.tireDecayStarted = false;
+}
+
+/** 타이어 체력은 표시용으로만 쓰고, 속도 배율은 시간 감속 값을 유지한다. */
 export function syncTireSpeedFromHealth(body: KartBody): void {
-  const ratio = Math.max(MIN_TIRE_SPEED_FLOOR, body.tireHealth / 100);
+  const ratio = safeDecayMultiplier(body);
   body.tireTarget = ratio;
   body.tireSpeedMultiplier = ratio;
   body.tireFrom = ratio;
@@ -495,9 +582,7 @@ export function scaleTire(body: KartBody, factor: number): void {
 export function replaceTires(body: KartBody): void {
   body.tireHealth = 100;
   body.collisionTireCooldown = 0;
-  syncTireSpeedFromHealth(body);
-  body.tireDecayTimer = 0;
-  body.tireTime = 0;
+  resetSpeedDecay(body);
 }
 
 /**
@@ -521,42 +606,32 @@ export function switchCharacter(player: KartBody, newCharId: CharacterId, racers
   return other;
 }
 
-function advanceTire(body: KartBody, dt: number): void {
-  const stats = getCharacter(body.characterId);
-  body.tireDecayTimer += dt;
-  body.tireTime = body.tireDecayTimer;
-  while (body.tireDecayTimer >= TIRE.interval) {
-    body.tireDecayTimer -= TIRE.interval;
-    const keep = 1 - stats.tireDecay;
-    const nextHealth = Math.max(0, body.tireHealth * keep);
-    if (nextHealth < body.tireHealth - 0.0001) {
-      body.tireDecayStarted = true;
-      const loss = stats.tireDecay * 100;
-      body.speedNotes.push({ kind: "slow", percent: Number.isInteger(loss) ? loss : Number(loss.toFixed(1)) });
-    }
-    body.tireHealth = nextHealth;
-    body.tireFrom = body.tireSpeedMultiplier;
-    body.tireTarget = Math.max(MIN_TIRE_SPEED_FLOOR, body.tireHealth / 100);
-    body.tireBlend = 0;
+function advanceSpeedDecay(body: KartBody, dt: number): void {
+  body.speedDecayTimer += dt;
+  body.tireDecayTimer = body.speedDecayTimer;
+  body.tireTime = body.speedDecayTimer;
+  const steps = Math.min(SPEED_DECAY_MAX_STEPS, Math.floor(body.speedDecayTimer / SPEED_DECAY_INTERVAL_SEC));
+  if (steps > body.decaySteps) {
+    body.decaySteps = steps;
+    body.speedDecayStarted = true;
+    body.tireDecayStarted = true;
+    const cumulative = Math.round(steps * SPEED_DECAY_STEP * 100);
+    body.speedNotes.push({ kind: "slow", percent: cumulative, note: `${cumulative}%↓` });
   }
-  if (body.tireBlend < 1) {
-    body.tireBlend = Math.min(1, body.tireBlend + dt / TIRE.blend);
-    const t = body.tireBlend * body.tireBlend * (3 - 2 * body.tireBlend);
-    body.tireSpeedMultiplier = lerp(body.tireFrom, body.tireTarget, t);
-  } else {
-    body.tireSpeedMultiplier = Math.max(MIN_TIRE_SPEED_FLOOR, body.tireHealth / 100);
-  }
+  const mul = Math.max(SPEED_DECAY_FLOOR, 1 - body.decaySteps * SPEED_DECAY_STEP);
+  body.timeDecayMultiplier = Number.isFinite(mul) ? mul : SPEED_DECAY_FLOOR;
+  body.tireSpeedMultiplier = body.timeDecayMultiplier;
+  body.tireTarget = body.timeDecayMultiplier;
 }
 
 export function speedFactors(body: KartBody): SpeedFactors {
   const stats = getCharacter(body.characterId);
-  const tire = body.tireSpeedMultiplier;
+  const tire = safeDecayMultiplier(body);
   let mode = 1;
   if (body.mode === "DRIFTING") {
     mode = DRIFT.slowBase * stats.driftSlowRatio;
   } else if (body.mode === "DRIFT_BOOST") {
-    const t = clamp(1 - body.boostTimer / DRIFT.boostDuration, 0, 1);
-    mode = lerp(stats.boostMax, DRIFT.boostEnd, t);
+    mode = body.driftTurboMul;
   }
   const steer = body.mode === "DRIFTING" ? 1 : body.steerMul;
   const collision = body.tempCollisionSlowTimer > 0 ? COLLISION_TEMP_SLOW_MULT : 1;
@@ -606,12 +681,37 @@ export function applyCollisionPenalty(body: KartBody, source: "wall" | "vehicle"
     else body.tempCollisionSlowTimer = COLLISION_TEMP_SLOW_SEC;
     body.speedNotes.push({ kind: "slow", percent: 10 });
   }
+  if (source === "wall") {
+    body.tireHealth = Math.max(0, body.tireHealth - WALL_COLLISION_TIRE_DAMAGE);
+    body.speedNotes.push({ kind: "slow", percent: WALL_COLLISION_TIRE_DAMAGE, note: "타이어 -10%" });
+    return;
+  }
   if (body.collisionTireCooldown > 0) return;
-  const damage = source === "wall" ? WALL_COLLISION_TIRE_DAMAGE : VEHICLE_COLLISION_TIRE_DAMAGE;
   body.collisionTireCooldown = COLLISION_TIRE_DAMAGE_COOLDOWN_SEC;
-  body.tireHealth = Math.max(0, Number((body.tireHealth - damage).toFixed(1)));
-  syncTireSpeedFromHealth(body);
-  body.speedNotes.push({ kind: "slow", percent: damage, note: `타이어 -${damage}%` });
+  body.tireHealth = Math.max(0, Number((body.tireHealth - VEHICLE_COLLISION_TIRE_DAMAGE).toFixed(1)));
+  body.speedNotes.push({ kind: "slow", percent: VEHICLE_COLLISION_TIRE_DAMAGE, note: `타이어 -${VEHICLE_COLLISION_TIRE_DAMAGE}%` });
+}
+
+function releaseDriftCharge(body: KartBody): void {
+  const tier = body.driftChargeTier;
+  body.driftReleased = true;
+  body.driftChargeTime = 0;
+  body.driftTimer = 0;
+  body.boostCooldown = DRIFT.retriggerCooldown;
+  if (tier <= 0) {
+    body.mode = "NORMAL";
+    body.boostTimer = 0;
+    body.driftTurboMul = 1;
+    return;
+  }
+  const mul = tier === 3 ? DRIFT_CHARGE.turbo3Mul : tier === 2 ? DRIFT_CHARGE.turbo2Mul : DRIFT_CHARGE.turbo1Mul;
+  const duration = tier === 3 ? DRIFT_CHARGE.turbo3Sec : tier === 2 ? DRIFT_CHARGE.turbo2Sec : DRIFT_CHARGE.turbo1Sec;
+  body.mode = "DRIFT_BOOST";
+  body.boostTimer = duration;
+  body.driftTurboMul = mul;
+  body.driftTurboDuration = duration;
+  body.boostStarted = true;
+  body.speedNotes.push({ kind: "fast", percent: Math.round((mul - 1) * 100) });
 }
 
 export function judgeStartPedal(holdSec: number): "normal" | "boost" | "stun" {
@@ -656,7 +756,9 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   // 좌/우 + 브레이크가 동시에 눌리면 즉시 드리프트. 부스트 직후 0.25초는 재발동 금지.
   if (steer !== 0 && input.brake && body.boostCooldown <= 0 && body.mode !== "DRIFTING") {
     body.mode = "DRIFTING";
-    body.driftTimer = DRIFT.duration;
+    body.driftTimer = DRIFT_CHARGE.maxHold;
+    body.driftChargeTime = 0;
+    body.driftChargeTier = 0;
     body.driftStarted = true;
     body.steerVisual = steer;
     const slow = Math.round((1 - DRIFT.slowBase * getCharacter(body.characterId).driftSlowRatio) * 100);
@@ -665,13 +767,15 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
 
   if (body.mode === "DRIFTING") {
     if (steer !== 0) body.steerVisual = steer;
-    body.driftTimer -= dt;
-    if (body.driftTimer <= 0) {
-      body.mode = "DRIFT_BOOST";
-      body.boostTimer = DRIFT.boostDuration;
-      body.boostCooldown = DRIFT.retriggerCooldown;
-      body.boostStarted = true;
-      body.speedNotes.push({ kind: "fast", percent: Math.round((getCharacter(body.characterId).boostMax - 1) * 100) });
+    body.driftChargeTime += dt;
+    body.driftTimer = Math.max(0, DRIFT_CHARGE.maxHold - body.driftChargeTime);
+    const nextTier: 0 | 1 | 2 | 3 =
+      body.driftChargeTime >= DRIFT_CHARGE.tier3 ? 3 : body.driftChargeTime >= DRIFT_CHARGE.tier2 ? 2 : body.driftChargeTime >= DRIFT_CHARGE.tier1 ? 1 : 0;
+    if (nextTier > body.driftChargeTier) body.driftTierFlash = nextTier;
+    body.driftChargeTier = nextTier;
+    const holding = steer !== 0 && input.brake;
+    if (!holding || body.driftChargeTime >= DRIFT_CHARGE.maxHold) {
+      releaseDriftCharge(body);
     }
   }
 
@@ -752,6 +856,14 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     body.stairBoostTimer = Math.max(0, body.stairBoostTimer - dt);
     target *= body.flying ? BLUE_RAMP_BOOST_MULT : STAIR_BOOST_MULT;
   }
+  if (body.landBoostTimer > 0) {
+    body.landBoostTimer = Math.max(0, body.landBoostTimer - dt);
+    target *= LAND_BOOST_MUL;
+  }
+  if (body.cloverAwakenTimer > 0) {
+    body.cloverAwakenTimer = Math.max(0, body.cloverAwakenTimer - dt);
+    target *= CLOVER_AWAKEN_MUL;
+  }
   if (body.pitStopping) target = 0;
   if (body.roseTimer > 0 && body.roseShield <= 0) target *= PICKUP.roseSlow;
   if (body.slowTimer > 0 && body.roseShield <= 0) target *= body.slowFactor;
@@ -764,6 +876,8 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.boostStarted && body.speed < target) body.speed = target;
 
   if (body.freezeTimer > 0) body.speed = 0;
+  if (!Number.isFinite(target) || target < 0) target = DRIVE_SPEED * SPEED_DECAY_FLOOR;
+  if (!Number.isFinite(body.speed) || body.speed < 0) body.speed = 0;
   const rate = body.speed < target ? SPEED.accel * stats.accel : SPEED.brakeDecel;
   const diff = target - body.speed;
   body.speed = clamp(body.speed + clamp(diff, -rate * dt, rate * dt), 0, DRIVE_SPEED * 2.3);
@@ -779,7 +893,9 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   const speedScale = clamp(0.7 + body.speed / (DRIVE_SPEED * 1.5), 0.6, 1.2);
   let yawRate = steer * STEER.rate * stats.corner * track.def.steerMul * speedScale;
   if (body.mode === "DRIFTING") yawRate *= DRIFT.steerMultiplier;
-  if (body.spinTimer > 0) body.yaw = wrapAngle(body.yaw + dt * 5.5);
+  if (body.wallKnockTimer > 0) {
+    body.wallKnockTimer = Math.max(0, body.wallKnockTimer - dt);
+  } else if (body.spinTimer > 0) body.yaw = wrapAngle(body.yaw + dt * 5.5);
   else if (body.slipTimer > 0) body.yaw = wrapAngle(body.yaw + Math.sin(body.slipTimer * 18) * dt * 1.4);
   else body.yaw = wrapAngle(body.yaw + yawRate * dt);
 
@@ -787,7 +903,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   const fz = Math.cos(body.yaw);
   let vx = fx;
   let vz = fz;
-  if (body.mode === "DRIFTING") {
+  if (body.mode === "DRIFTING" && body.wallKnockTimer <= 0) {
     const slide = -body.steerVisual * DRIFT.slip;
     vx = fx + fz * slide;
     vz = fz - fx * slide;
@@ -795,34 +911,47 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     vx /= mag;
     vz /= mag;
   }
+  if (body.wallKnockTimer > 0) {
+    const fade = body.wallKnockTimer / WALL_KNOCK_SEC;
+    vx += body.wallBounceNx * 1.25 * fade;
+    vz += body.wallBounceNz * 1.25 * fade;
+    const mag = Math.hypot(vx, vz) || 1;
+    vx /= mag;
+    vz /= mag;
+  }
   const driveScale = 1;
-  body.wallBounceTimer = 0;
+  body.wallBounceTimer = Math.max(0, body.wallBounceTimer - dt);
   body.impactHop = Math.max(0, body.impactHop - dt * 1.6);
   body.impactWobble = Math.max(0, body.impactWobble - dt * 1.8);
-  const steps = substepCount(body.speed, dt);
+  const steps = substepCount(body.speed, dt, body.radius);
   const sub = dt / steps;
   for (let step = 0; step < steps; step += 1) {
     const prevX = body.x;
     const prevZ = body.z;
     body.x += vx * body.speed * driveScale * sub;
     body.z += vz * body.speed * driveScale * sub;
-    const hit = resolveSolidWalls(body, prevX, prevZ, track, sub);
-    if (hit && !body.flying && body.wallCollisionCooldown <= 0) {
-      body.wallCollisionCooldown = WALL_COLLISION_COOLDOWN_SEC;
-      applyCollisionPenalty(body, "wall");
-    }
-    collideTrack(body, track, sub);
-    resolveSolidWalls(body, body.x, body.z, track, sub);
+    const solidHit = resolveSolidWalls(body, prevX, prevZ, track, sub);
+    const trackHit = collideTrack(body, track, sub);
+    const again = resolveSolidWalls(body, body.x, body.z, track, sub);
+    const wall = solidHit ?? again ?? trackHit;
+    if (wall && !body.flying) handleWallContact(body, wall.nx, wall.nz);
   }
+  const wasAir = body.flying || body.airTime > 0;
   if (body.flying) tickFlight(body, track, dt);
   if (body.airTime > 0) body.airTime = Math.max(0, body.airTime - dt);
-  if (!body.flying) advanceTire(body, dt);
+  if (wasAir && !body.flying && body.airTime <= 0) {
+    body.landed = true;
+    body.landBoostTimer = LAND_BOOST_SEC;
+    body.speedNotes.push({ kind: "fast", percent: 15, note: "+15%↑" });
+  }
+  advanceSpeedDecay(body, dt);
 }
 
 export function resolveKartWalls(karts: KartBody[], track: TrackRuntime, isKinematic: (body: KartBody) => boolean = () => false): void {
   for (const body of karts) {
     if (isKinematic(body) || body.flying) continue;
-    resolveSolidWalls(body, body.x, body.z, track, 0);
+    const hit = resolveSolidWalls(body, body.x, body.z, track, 0);
+    if (hit) handleWallContact(body, hit.nx, hit.nz);
   }
 }
 
@@ -879,7 +1008,7 @@ export function resolveKartCollisions(
   }
 }
 
-function knock(body: KartBody, awayX: number, awayZ: number, otherMass = body.mass): void {
+export function applyKnockbackImpulse(body: KartBody, awayX: number, awayZ: number, otherMass = body.mass): void {
   const len = Math.hypot(awayX, awayZ) || 1;
   const ix = awayX / len;
   const iz = awayZ / len;
@@ -893,8 +1022,6 @@ function knock(body: KartBody, awayX: number, awayZ: number, otherMass = body.ma
   body.z += latZ * Math.sign(lateral || 1) * push;
   body.x += ix * push * 0.18;
   body.z += iz * push * 0.18;
-  body.bumpTimer = COLLISION.bumpTime;
-  body.kartHit = true;
   body.scrape = Math.max(body.scrape, 0.22);
   body.impactHop = Math.max(body.impactHop, 0.28);
   body.impactRoll = lateral >= 0 ? -10 : 10;
@@ -902,9 +1029,53 @@ function knock(body: KartBody, awayX: number, awayZ: number, otherMass = body.ma
   body.impactStrength = Math.max(body.impactStrength, ratio > 0.55 ? 0.9 : 0.6);
 }
 
+function knock(body: KartBody, awayX: number, awayZ: number, otherMass = body.mass): void {
+  applyKnockbackImpulse(body, awayX, awayZ, otherMass);
+  body.bumpTimer = COLLISION.bumpTime;
+  body.kartHit = true;
+}
+
+function handleWallContact(body: KartBody, nx: number, nz: number): void {
+  body.wallHit = true;
+  body.scrape = Math.max(body.scrape, 0.2);
+  if (body.flying || body.wallCollisionCooldown > 0) return;
+  body.wallCollisionCooldown = WALL_COLLISION_COOLDOWN_SEC;
+  applyKnockbackImpulse(body, nx, nz, body.mass);
+  const len = Math.hypot(nx, nz) || 1;
+  const ix = nx / len;
+  const iz = nz / len;
+  const fx = Math.sin(body.yaw);
+  const fz = Math.cos(body.yaw);
+  let vx = fx * body.speed;
+  let vz = fz * body.speed;
+  const vn = vx * ix + vz * iz;
+  if (vn < 0) {
+    vx -= vn * ix;
+    vz -= vn * iz;
+  }
+  const impulse = KNOCKBACK_IMPULSE / Math.max(0.55, body.collisionResist);
+  vx += ix * impulse;
+  vz += iz * impulse;
+  const mag = Math.hypot(vx, vz);
+  if (mag > 0.2) {
+    body.yaw = Math.atan2(vx, vz);
+    body.speed = mag;
+  }
+  body.wallKnockTimer = WALL_KNOCK_SEC;
+  body.wallBounceTimer = WALL_KNOCK_SEC;
+  body.wallBounceNx = ix;
+  body.wallBounceNz = iz;
+  body.bumpTimer = Math.max(body.bumpTimer, COLLISION.bumpTime * 0.35);
+  applyCollisionPenalty(body, "wall");
+}
+
 export function grantBoost(body: KartBody, factor: number, time: number): void {
   body.itemBoostFactor = Math.max(body.itemBoostTimer > 0 ? body.itemBoostFactor : 1, factor);
   body.itemBoostTimer = Math.max(body.itemBoostTimer, time);
+}
+
+export function grantCloverAwaken(body: KartBody): void {
+  body.cloverAwakenTimer = Math.max(body.cloverAwakenTimer, CLOVER_AWAKEN_SEC);
 }
 
 export function applySlow(body: KartBody, factor: number, time: number): boolean {
@@ -992,6 +1163,7 @@ function advanceProgress(body: KartBody, track: TrackRuntime, prevS: number, pro
       const after = loopDelta(projS, jumpS, track.length);
       if (before < 0 && after >= 0 && after - before < 40) {
         body.airTime = JUMP.airTime;
+        body.jumped = true;
         break;
       }
     }
@@ -1007,8 +1179,47 @@ function advanceProgress(body: KartBody, track: TrackRuntime, prevS: number, pro
   if (!body.flying) body.wrongWay = body.wrongWayTime >= WRONG_WAY.hold;
 }
 
-function collideTrack(body: KartBody, track: TrackRuntime, dt: number): void {
+function clampDriveCorridor(body: KartBody, track: TrackRuntime, s: number): { nx: number; nz: number } | null {
+  if (body.flying) return null;
+  const proj = projectNear(track, body.x, body.z, s, body.y);
+  const corridor = driveCorridor(track, proj.s);
+  const margin = body.radius + Math.max(PIT_WALL_MARGIN, WALL_SAFE_INSET);
+  const pit = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z) : null;
+  if (pit && corridor.split) {
+    const limit = PIT_APPROACH_WIDTH * 0.5 - margin;
+    if (Math.abs(pit.lateral) > limit) {
+      const push = (pit.lateral > 0 ? limit : -limit) - pit.lateral;
+      body.x += pit.sample.nx * push;
+      body.z += pit.sample.nz * push;
+      const sign = pit.lateral > 0 ? -1 : 1;
+      return { nx: pit.sample.nx * sign, nz: pit.sample.nz * sign };
+    }
+    return null;
+  }
+  let maxLat = corridor.leftWall - margin;
+  let minLat = -(corridor.rightWall - margin);
+  if (corridor.split && corridor.dividerLat !== null && !pit) {
+    if (corridor.dividerLat < 0) minLat = Math.max(minLat, corridor.dividerLat + margin);
+    else maxLat = Math.min(maxLat, corridor.dividerLat - margin);
+  }
+  if (proj.lateral > maxLat) {
+    const delta = maxLat - proj.lateral;
+    body.x += proj.frame.nx * delta;
+    body.z += proj.frame.nz * delta;
+    return { nx: -proj.frame.nx, nz: -proj.frame.nz };
+  }
+  if (proj.lateral < minLat) {
+    const delta = minLat - proj.lateral;
+    body.x += proj.frame.nx * delta;
+    body.z += proj.frame.nz * delta;
+    return { nx: proj.frame.nx, nz: proj.frame.nz };
+  }
+  return null;
+}
+
+function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: number; nz: number } | null {
   const prevS = body.s;
+  let wallContact: { nx: number; nz: number } | null = null;
   const cut = body.committedPit === 0 ? onShortcut(track, body.x, body.z, body.y) : null;
   if (cut && track.shortcut) {
     const limitCut = SHORTCUT_HALF_WIDTH - body.radius * 0.4;
@@ -1017,6 +1228,8 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): void {
       const push = (cut.lateral > 0 ? limitCut : -limitCut) - cut.lateral;
       body.x += sample.nx * push;
       body.z += sample.nz * push;
+      const sign = cut.lateral > 0 ? -1 : 1;
+      wallContact = { nx: sample.nx * sign, nz: sample.nz * sign };
     }
     const span = loopDelta(track.shortcut.s1, track.shortcut.s0, track.length);
     const mapped = positiveMod(track.shortcut.s0 + Math.max(0, span) * cut.u, track.length);
@@ -1024,12 +1237,17 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): void {
     body.y = frame.y;
     body.pitch = Math.atan2(frame.ty, 1);
     advanceProgress(body, track, prevS, mapped, frame.tx, frame.tz, dt);
-    return;
+    return wallContact;
   }
   let proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
+  wallContact = clampDriveCorridor(body, track, proj.s);
+  proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
   const bound = boundaryAt(track, proj.s);
   const half = Math.abs(bound.leftOffset);
-  const limit = half - body.radius * 0.92;
+  const heading = Math.sin(body.yaw) * proj.frame.tx + Math.cos(body.yaw) * proj.frame.tz;
+  const sideAmt = Math.sin(body.yaw) * proj.frame.nx + Math.cos(body.yaw) * proj.frame.nz;
+  const extent = Math.abs(sideAmt) * body.halfLength + Math.abs(heading) * body.radius;
+  const limit = half - extent - 0.22;
   const lane = pitAt(track, proj.s);
   const committed = track.pits.find((pit) => pit.id === body.committedPit) ?? null;
   let positiveOuter = limit;
@@ -1044,35 +1262,68 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): void {
   const leftCommitted = committed?.side === 1 || (committed?.side ?? 0) > 0;
   const rightCommitted = (committed?.side ?? 0) < 0;
   const onApproach = USE_BLACKHOLE_PIT_TUNNEL && body.isPlayer && pitApproachHit(track, body.x, body.z) !== null;
+  const pitOuter = half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH + PIT_APPROACH_CLEAR_OFFSET - body.radius * 0.35;
+  const leftPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, 1);
+  const rightPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, -1);
   if (!onApproach && leftCommitted && proj.lateral > positiveOuter) {
     const delta = positiveOuter - proj.lateral;
     body.x += proj.frame.nx * delta;
     body.z += proj.frame.nz * delta;
+    wallContact = { nx: -proj.frame.nx, nz: -proj.frame.nz };
     proj = projectNear(track, body.x, body.z, proj.s, body.y);
   } else if (!onApproach && bound.hasLeftWall && proj.lateral > limit) {
     const delta = limit - proj.lateral;
     body.x += proj.frame.nx * delta;
     body.z += proj.frame.nz * delta;
+    wallContact = { nx: -proj.frame.nx, nz: -proj.frame.nz };
+    proj = projectNear(track, body.x, body.z, body.s, body.y);
+  } else if (!onApproach && leftPitOpen && proj.lateral > pitOuter) {
+    const delta = pitOuter - proj.lateral;
+    body.x += proj.frame.nx * delta;
+    body.z += proj.frame.nz * delta;
+    wallContact = { nx: -proj.frame.nx, nz: -proj.frame.nz };
+    proj = projectNear(track, body.x, body.z, body.s, body.y);
+  } else if (!onApproach && !bound.hasLeftWall && !leftPitOpen && proj.lateral > limit) {
+    const delta = limit - proj.lateral;
+    body.x += proj.frame.nx * delta;
+    body.z += proj.frame.nz * delta;
+    wallContact = { nx: -proj.frame.nx, nz: -proj.frame.nz };
     proj = projectNear(track, body.x, body.z, body.s, body.y);
   }
   if (!onApproach && rightCommitted && proj.lateral < negativeOuter) {
     const delta = negativeOuter - proj.lateral;
     body.x += proj.frame.nx * delta;
     body.z += proj.frame.nz * delta;
+    wallContact = { nx: proj.frame.nx, nz: proj.frame.nz };
     proj = projectNear(track, body.x, body.z, proj.s, body.y);
   } else if (!onApproach && bound.hasRightWall && proj.lateral < -limit) {
     const delta = -limit - proj.lateral;
     body.x += proj.frame.nx * delta;
     body.z += proj.frame.nz * delta;
+    wallContact = { nx: proj.frame.nx, nz: proj.frame.nz };
+    proj = projectNear(track, body.x, body.z, body.s, body.y);
+  } else if (!onApproach && rightPitOpen && proj.lateral < -pitOuter) {
+    const delta = -pitOuter - proj.lateral;
+    body.x += proj.frame.nx * delta;
+    body.z += proj.frame.nz * delta;
+    wallContact = { nx: proj.frame.nx, nz: proj.frame.nz };
+    proj = projectNear(track, body.x, body.z, body.s, body.y);
+  } else if (!onApproach && !bound.hasRightWall && !rightPitOpen && proj.lateral < -limit) {
+    const delta = -limit - proj.lateral;
+    body.x += proj.frame.nx * delta;
+    body.z += proj.frame.nz * delta;
+    wallContact = { nx: proj.frame.nx, nz: proj.frame.nz };
     proj = projectNear(track, body.x, body.z, body.s, body.y);
   }
   const approach = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z) : null;
   if (approach && body.isPlayer) {
-    const limitA = PIT_APPROACH_WIDTH * 0.5 - body.radius * 0.35;
+    const limitA = PIT_APPROACH_WIDTH * 0.5 - body.radius - 0.06;
     if (Math.abs(approach.lateral) > limitA) {
       const push = (approach.lateral > 0 ? limitA : -limitA) - approach.lateral;
       body.x += approach.sample.nx * push;
       body.z += approach.sample.nz * push;
+      const sign = approach.lateral > 0 ? -1 : 1;
+      wallContact = { nx: approach.sample.nx * sign, nz: approach.sample.nz * sign };
     }
     body.y = approach.sample.y;
   } else if (!committed) {
@@ -1085,13 +1336,14 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): void {
     const inTunnelMouth = USE_BLACKHOLE_PIT_TUNNEL && track.pitLanes.some((lane) => {
       const mouthS = lane.entryTrackT * track.length - lane.approachLength;
       const ahead = loopDelta(proj.s, mouthS, track.length);
-      return ahead >= -1 && ahead <= 6;
+      return ahead >= -1 && ahead <= lane.approachLength + 1.2;
     });
-    const outer = inTunnelMouth && side === tunnelSide ? half + PIT_TUNNEL_LANE_WIDTH - body.radius * 0.4 : limit;
+    const outer = inTunnelMouth && side === tunnelSide ? half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH + PIT_APPROACH_CLEAR_OFFSET - body.radius * 0.35 : limit;
     if ((closed || (inTunnelMouth && side === tunnelSide)) && dist > outer + 0.02) {
       const pull = dist - outer;
       body.x -= (dx / dist) * pull;
       body.z -= (dz / dist) * pull;
+      wallContact = { nx: -(dx / dist), nz: -(dz / dist) };
       proj = projectNear(track, body.x, body.z, body.s, body.y);
     }
   }
@@ -1107,7 +1359,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): void {
       body.y = proj.frame.y;
       body.inPitLane = false;
       advanceProgress(body, track, prevS, proj.s, proj.frame.tx, proj.frame.tz, dt);
-      return;
+      return wallContact;
     }
     const held = containPitNetwork(track, body.x, body.z, body.y, body.radius);
     if (held) {
@@ -1118,7 +1370,12 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): void {
       body.y = pitY;
     }
     body.inPitLane = true;
-    return;
+    const along = pitApproachHit(track, body.x, body.z);
+    if (along) {
+      const mouthS = along.lane.entryTrackT * track.length - along.lane.approachLength;
+      body.s = positiveMod(mouthS + along.sample.s, track.length);
+    }
+    return wallContact;
   }
   body.inPitLane = body.committedPit !== 0;
 
@@ -1132,7 +1389,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): void {
   }
   if (body.flying) {
     advanceProgress(body, track, prevS, proj.s, proj.frame.tx, proj.frame.tz, dt);
-    return;
+    return wallContact;
   }
   const side = rampSidePush(track, body.x, body.z, body.radius);
   if (side) {
@@ -1149,32 +1406,33 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): void {
     ? local.y
     : proj.frame.y;
   const targetY = rampY ?? roadY;
-  const follow = 1 - Math.exp(-14 * dt);
-  if (Math.abs(targetY - body.y) < 0.045) body.y = targetY;
-  else body.y += (targetY - body.y) * follow;
+  const follow = 1 - Math.exp(-SUSPENSION_Y_LAMBDA * dt);
+  body.y += (targetY - body.y) * follow;
   if (Math.abs(proj.lateral) <= track.def.roadHalfWidth + 0.2 && body.y < roadY - 0.35) body.y = roadY;
   if (ramp) {
     const along = (body.x - ramp.x) * ramp.tx + (body.z - ramp.z) * ramp.tz + ramp.length * 0.5;
     const slope = along < ramp.length * 0.58 ? ramp.height / (ramp.length * 0.58) : -ramp.height / (ramp.length * 0.42);
-    body.pitch += (Math.atan(slope) - body.pitch) * Math.min(1, dt * 12);
+    body.pitch += (Math.atan(slope) - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
     const facing = Math.sin(body.yaw) * ramp.tx + Math.cos(body.yaw) * ramp.tz;
     if (!body.rampLatch && facing > 0.35 && body.stairBoostCooldown <= 0) beginFlight(body, track);
     body.rampLatch = true;
   } else {
     body.rampLatch = false;
-    body.pitch += (Math.atan2(proj.frame.ty, 1) - body.pitch) * Math.min(1, dt * 10);
+    body.pitch += (Math.atan2(proj.frame.ty, 1) - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
   }
   const forward = Math.sin(body.yaw) * proj.frame.tx + Math.cos(body.yaw) * proj.frame.tz;
   if (Math.abs(proj.lateral) < track.def.roadHalfWidth - 0.8 && forward > 0.25 && Math.abs(body.y - roadY) < 1.4) {
     body.lastValidS = proj.s;
   }
   advanceProgress(body, track, prevS, proj.s, proj.frame.tx, proj.frame.tz, dt);
+  return wallContact;
 }
 
 function beginFlight(body: KartBody, track: TrackRuntime): void {
   const runway = straightRunway(track, body.s, DRIVE_SPEED * BLUE_RAMP_FLIGHT_SEC);
   const want = Math.max(body.speed, DRIVE_SPEED) * BLUE_RAMP_BOOST_MULT * BLUE_RAMP_FLIGHT_SEC;
   body.flying = true;
+  body.jumped = true;
   body.flightTime = 0;
   body.flightStartS = body.s;
   body.flightDist = Math.max(16, Math.min(want, Math.max(16, runway - 6)));
@@ -1276,11 +1534,14 @@ export function tickUnstuck(body: KartBody, track: TrackRuntime, dt: number, ena
     body.unstuckMarkZ = body.z;
     return false;
   }
-  const progress = Math.abs(body.s / track.length - body.unstuckMarkT);
   const moved = Math.hypot(body.x - body.unstuckMarkX, body.z - body.unstuckMarkZ);
-  const stalled = progress < UNSTUCK_PROGRESS_EPS || moved < UNSTUCK_MOVE_EPS;
-  if (stalled) body.unstuckHold += dt;
-  else {
+  const inside = insideDriveBounds(track, body.x, body.z, body.y, body.radius);
+  const stalled = moved < UNSTUCK_MOVE_EPS && body.speed < 3.2;
+  if (!inside) {
+    body.unstuckHold = UNSTUCK_HOLD_SEC;
+  } else if (stalled) {
+    body.unstuckHold += dt;
+  } else {
     body.unstuckHold = 0;
     body.unstuckMarkT = body.s / track.length;
     body.unstuckMarkX = body.x;
@@ -1298,7 +1559,7 @@ export function tickUnstuck(body: KartBody, track: TrackRuntime, dt: number, ena
   body.pitch = Math.atan2(frame.ty, 1);
   body.stairBoostTimer = 0;
   body.pitExpressSpeed = 0;
-  const cruise = DRIVE_SPEED * body.tireSpeedMultiplier;
+  const cruise = DRIVE_SPEED * safeDecayMultiplier(body);
   const floor = 10 * GLOBAL_SPEED_SCALE;
   body.speed = Math.min(Math.max(body.speed, floor), Math.max(cruise, floor));
   body.unstuckImmune = UNSTUCK_IMMUNE_SEC;

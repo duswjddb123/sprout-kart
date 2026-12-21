@@ -96,9 +96,15 @@ export function charcoalAsphalt(): SurfaceSet {
     (x, y) => {
       const grain = fbm(x * 28, y * 28);
       const pebble = noise(x * 90, y * 70);
-      let r = mix(48, 62, grain) + pebble * 7;
-      let g = mix(54, 68, grain) + pebble * 6;
-      let b = mix(64, 80, grain) + pebble * 4;
+      let r = mix(58, 74, grain) + pebble * 6;
+      let g = mix(62, 78, grain) + pebble * 5;
+      let b = mix(70, 86, grain) + pebble * 4;
+      const lane = Math.abs(x - 0.32) < 0.045 || Math.abs(x - 0.68) < 0.045;
+      if (lane) {
+        r *= 0.9;
+        g *= 0.9;
+        b *= 0.9;
+      }
       const shoulder = x < 0.07 || x > 0.93;
       const yellow = x < 0.045 || x > 0.955;
       const dash = x > 0.47 && x < 0.53 && Math.floor(y * 10) % 2 === 0;
@@ -370,6 +376,26 @@ export function glowPanel(): SurfaceSet {
       return ring || core ? [255, 230, 140] : [40, 20, 0];
     },
   );
+}
+
+export function barrierPaint(colors: [string, string, string]): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = colors[2];
+    ctx.fillRect(0, 0, 256, 64);
+    for (let i = 0; i < 8; i += 1) {
+      ctx.fillStyle = i % 2 === 0 ? colors[0] : colors[1];
+      ctx.fillRect(i * 32, 10, 32, 42);
+    }
+    ctx.fillStyle = "rgba(255,255,255,0.28)";
+    ctx.fillRect(0, 0, 256, 8);
+    ctx.fillStyle = "rgba(20,24,30,0.28)";
+    ctx.fillRect(0, 54, 256, 10);
+  }
+  return asTexture(canvas, true);
 }
 
 export function curbStripe(colors: [string, string, string]): THREE.CanvasTexture {

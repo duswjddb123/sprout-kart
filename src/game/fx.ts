@@ -48,7 +48,7 @@ export function createSkids(scene: THREE.Scene): SkidField {
 }
 
 export interface SpeedLines {
-  set: (on: boolean) => void;
+  set: (on: boolean, intensity?: number) => void;
   impact: (seconds: number) => void;
   update: (dt: number) => void;
   dispose: () => void;
@@ -60,8 +60,10 @@ export function createSpeedLines(parent: HTMLElement): SpeedLines {
   parent.append(node);
   let impactLeft = 0;
   return {
-    set(on) {
-      node.classList.toggle("is-on", on || impactLeft > 0);
+    set(on, intensity = 1) {
+      const active = on || impactLeft > 0;
+      node.classList.toggle("is-on", active);
+      node.style.opacity = active ? String(Math.max(0.12, Math.min(0.42, 0.16 + intensity * 0.26))) : "0";
     },
     impact(seconds) {
       impactLeft = Math.max(impactLeft, seconds);

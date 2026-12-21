@@ -1,5 +1,8 @@
 import {
   COURSE_MIN_CLEAR,
+  CCD_MAX_SUBSTEPS,
+  CCD_MIN_SUBSTEPS,
+  CCD_SUBSTEP_DIST,
   PHYSICS_MAX_SUBSTEP_DIST,
   PIT_GATE_OPEN_WIDTH,
   PIT_ROAD_WIDTH,
@@ -7,8 +10,6 @@ import {
   SIDE_FENCE_HEIGHT,
   USE_BLACKHOLE_PIT_TUNNEL,
   PIT_APPROACH_WIDTH,
-  PIT_APPROACH_LENGTH,
-  PIT_MOUTH_WIDTH,
   PIT_SEPARATOR_HEIGHT,
   WALL_BLOCK_Y_MAX,
   WALL_LAYER_Y_TOLERANCE,
@@ -17,9 +18,21 @@ import {
 import { clamp } from "./math";
 import type { KartBody } from "./physics";
 import { pitRailBlocked } from "./pitHub";
-import { frameAt, loopDelta, projectNear, safeFenceLateral, type TrackRuntime } from "./tracks/trackData";
+import { gridFor } from "./sampleGrid";
+import { frameAt, loopDelta, projectNear, safeFenceLateral, type Frame, type TrackRuntime } from "./tracks/trackData";
 
-export type WallSource = "main" | "pit-road" | "pit-hub" | "shortcut" | "mouth";
+const sampleIndexMaps = new WeakMap<Frame[], Map<Frame, number>>();
+
+function sampleIndex(track: TrackRuntime, frame: Frame): number {
+  let map = sampleIndexMaps.get(track.samples);
+  if (!map) {
+    map = new Map(track.samples.map((sample, index) => [sample, index]));
+    sampleIndexMaps.set(track.samples, map);
+  }
+  return map.get(frame) ?? 0;
+}
+
+export type WallSource = "main" | "pit-road" | "pit-hub" | "shortcut" | "mouth" | "divider";
 
 export interface SolidWallSegment {
   x1: number;
@@ -33,6 +46,7 @@ export interface SolidWallSegment {
   source: WallSource;
   segIdx: number;
   side: number;
+  twoSided?: boolean;
 }
 
 export interface SolidWallWorld {
@@ -200,7 +214,7 @@ function localRoadS(track: TrackRuntime, x: number, z: number, y: number): numbe
 function wallInvadesRoad(track: TrackRuntime, x: number, z: number, y: number): boolean {
   const half = track.def.roadHalfWidth;
   const selfS = localRoadS(track, x, z, y);
-  for (const frame of track.samples) {
+  for (const frame of gridFor(track.samples).nearby(x, z, half * 0.92)) {
     if (Math.abs(loopDelta(frame.s, selfS, track.length)) < 36) continue;
     if (Math.abs(frame.y - y) >= 2.4) continue;
     if (Math.hypot(frame.x - x, frame.z - z) < half * 0.92) return true;
@@ -233,12 +247,22 @@ function wallCrossesDriveLane(track: TrackRuntime, seg: SolidWallSegment): boole
     const z = seg.z1 + (seg.z2 - seg.z1) * u;
     if (wallInvadesRoad(track, x, z, seg.yMin)) return true;
   }
-  for (let i = 0; i < track.samples.length; i += 1) {
-    const a = track.samples[i];
-    const b = track.samples[(i + 1) % track.samples.length];
-    if (Math.abs(a.y - seg.yMin) >= 2.4 && Math.abs(b.y - seg.yMin) >= 2.4) continue;
-    for (const lat of [0, half * 0.4, -half * 0.4, half * 0.8, -half * 0.8]) {
-      if (crosses(a.x + a.nx * lat, a.z + a.nz * lat, b.x + b.nx * lat, b.z + b.nz * lat)) return true;
+  const count = track.samples.length;
+  const mx = (seg.x1 + seg.x2) * 0.5;
+  const mz = (seg.z1 + seg.z2) * 0.5;
+  const reach = Math.hypot(seg.x2 - seg.x1, seg.z2 - seg.z1) * 0.5 + half + 6;
+  const seen = new Set<number>();
+  for (const frame of gridFor(track.samples).nearby(mx, mz, reach)) {
+    const index = sampleIndex(track, frame);
+    for (const i of [index, (index - 1 + count) % count]) {
+      if (seen.has(i)) continue;
+      seen.add(i);
+      const a = track.samples[i];
+      const b = track.samples[(i + 1) % count];
+      if (Math.abs(a.y - seg.yMin) >= 2.4 && Math.abs(b.y - seg.yMin) >= 2.4) continue;
+      for (const lat of [0, half * 0.4, -half * 0.4, half * 0.8, -half * 0.8]) {
+        if (crosses(a.x + a.nx * lat, a.z + a.nz * lat, b.x + b.nx * lat, b.z + b.nz * lat)) return true;
+      }
     }
   }
   if (track.shortcut) {
@@ -280,26 +304,43 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
   for (const lane of track.pitLanes) {
     const samples = lane.approachSamples;
     if (samples.length < 2) continue;
-    for (const side of [1, -1] as const) {
-      for (let i = 1; i < samples.length; i += 1) {
-        const a = samples[i - 1];
-        const b = samples[i];
-        if (b.s <= 4.8 && side === (lane.entrySide === "left" ? -1 : 1)) continue;
-        pushSegment(
-          segments,
-          a.x + a.nx * side * half,
-          a.z + a.nz * side * half,
-          b.x + b.nx * side * half,
-          b.z + b.nz * side * half,
-          Math.min(a.y, b.y) - 0.4,
-          Math.max(a.y, b.y) + PIT_SEPARATOR_HEIGHT + 1.2,
-          (a.x + b.x) * 0.5,
-          (a.z + b.z) * 0.5,
-          "pit-road",
-          i,
-          side,
-        );
-      }
+    const outer = lane.entrySide === "right" ? -1 : 1;
+    const inner = -outer;
+    for (let i = 1; i < samples.length; i += 1) {
+      const a = samples[i - 1];
+      const b = samples[i];
+      pushSegment(
+        segments,
+        a.x + a.nx * outer * (half + 0.12),
+        a.z + a.nz * outer * (half + 0.12),
+        b.x + b.nx * outer * (half + 0.12),
+        b.z + b.nz * outer * (half + 0.12),
+        Math.min(a.y, b.y) - 0.4,
+        Math.max(a.y, b.y) + SIDE_FENCE_HEIGHT + 1.2,
+        (a.x + b.x) * 0.5,
+        (a.z + b.z) * 0.5,
+        "pit-road",
+        i,
+        outer,
+      );
+      if (a.s < 22) continue;
+      const before = segments.length;
+      pushSegment(
+        segments,
+        a.x + a.nx * inner * (half + 0.18),
+        a.z + a.nz * inner * (half + 0.18),
+        b.x + b.nx * inner * (half + 0.18),
+        b.z + b.nz * inner * (half + 0.18),
+        Math.min(a.y, b.y) - 0.4,
+        Math.max(a.y, b.y) + PIT_SEPARATOR_HEIGHT + 1.4,
+        (a.x + b.x) * 0.5,
+        (a.z + b.z) * 0.5,
+        "divider",
+        i,
+        inner,
+      );
+      const added = segments[segments.length - 1];
+      if (added && segments.length > before) added.twoSided = true;
     }
   }
 }
@@ -632,14 +673,27 @@ function fillClosedMainHoles(track: TrackRuntime, segments: SolidWallSegment[]):
 function closestSampleIndex(track: TrackRuntime, x: number, z: number, y: number): number {
   let best = 0;
   let bestD = Infinity;
-  for (let i = 0; i < track.samples.length; i += 1) {
-    const sample = track.samples[i];
+  const nearby = gridFor(track.samples).nearby(x, z, 48);
+  const pool = nearby.length > 0 ? nearby : track.samples;
+  for (const sample of pool) {
     const dy = Math.abs(sample.y - y);
     if (dy > 3.4) continue;
     const d = Math.hypot(sample.x - x, sample.z - z) + dy * 1.6;
     if (d < bestD) {
       bestD = d;
-      best = i;
+      best = sampleIndex(track, sample);
+    }
+  }
+  if (bestD === Infinity) {
+    for (let i = 0; i < track.samples.length; i += 1) {
+      const sample = track.samples[i];
+      const dy = Math.abs(sample.y - y);
+      if (dy > 3.4) continue;
+      const d = Math.hypot(sample.x - x, sample.z - z) + dy * 1.6;
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
     }
   }
   return best;
@@ -652,10 +706,10 @@ function intendedOpening(track: TrackRuntime, t: number, side: 1 | -1): boolean 
   return track.pitLanes.some((lane) => {
     const laneSide = lane.entrySide === "left" ? 1 : -1;
     if (laneSide !== side) return false;
-    const mouthS = lane.entryTrackT * track.length - PIT_APPROACH_LENGTH;
+    const mouthS = lane.entryTrackT * track.length - lane.approachLength;
     const ahead = ((t * track.length - mouthS) % track.length + track.length) % track.length;
     const wrapped = ahead > track.length * 0.5 ? ahead - track.length : ahead;
-    return wrapped >= -1 && wrapped <= PIT_MOUTH_WIDTH;
+    return wrapped >= -1 && wrapped <= lane.approachLength + 1.2;
   });
 }
 
@@ -693,9 +747,34 @@ function sealOpenBoundaryGaps(track: TrackRuntime, segments: SolidWallSegment[])
 }
 
 function weldFenceEndpoints(segments: SolidWallSegment[]): void {
+  previewLength = -1;
+  const cell = 2;
+  const buckets = new Map<number, number[]>();
+  const addEnd = (x: number, z: number, index: number): void => {
+    const key = previewKey(Math.floor(x / cell), Math.floor(z / cell));
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(index);
+    else buckets.set(key, [index]);
+  };
+  for (let i = 0; i < segments.length; i += 1) {
+    addEnd(segments[i].x1, segments[i].z1, i);
+    addEnd(segments[i].x2, segments[i].z2, i);
+  }
   for (let i = 0; i < segments.length; i += 1) {
     const a = segments[i];
-    for (let j = i + 1; j < segments.length; j += 1) {
+    const nearby = new Set<number>();
+    for (const point of [{ x: a.x1, z: a.z1 }, { x: a.x2, z: a.z2 }]) {
+      const cx = Math.floor(point.x / cell);
+      const cz = Math.floor(point.z / cell);
+      for (let ix = cx - 1; ix <= cx + 1; ix += 1) {
+        for (let iz = cz - 1; iz <= cz + 1; iz += 1) {
+          for (const index of buckets.get(previewKey(ix, iz)) ?? []) {
+            if (index > i) nearby.add(index);
+          }
+        }
+      }
+    }
+    for (const j of nearby) {
       const b = segments[j];
       if (Math.abs(((a.yMin + a.yMax) * 0.5) - ((b.yMin + b.yMax) * 0.5)) > 3.2) continue;
       const pairs: [{ x: number; z: number; end: "a1" | "a2" }, { x: number; z: number; end: "b1" | "b2" }][] = [
@@ -814,7 +893,9 @@ function fenceOwner(track: TrackRuntime, x: number, z: number, y: number): Track
   const half = track.def.roadHalfWidth;
   let best = track.samples[closestSampleIndex(track, x, z, y)];
   let bestD = Infinity;
-  for (const frame of track.samples) {
+  const nearby = gridFor(track.samples).nearby(x, z, 36);
+  const pool = nearby.length > 0 ? nearby : track.samples;
+  for (const frame of pool) {
     if (Math.abs(frame.y - y) > 3.4) continue;
     for (const side of [1, -1]) {
       const wall = pointOnWall(frame, side, half + 0.55);
@@ -846,7 +927,7 @@ function wallOnClosedFence(track: TrackRuntime, seg: SolidWallSegment): boolean 
 
 function fenceInvadesDriveLane(track: TrackRuntime, x: number, z: number, y: number, ownerS?: number): boolean {
   const half = track.def.roadHalfWidth;
-  for (const frame of track.samples) {
+  for (const frame of gridFor(track.samples).nearby(x, z, half - 0.55)) {
     if (Math.abs(frame.y - y) >= 2.4) continue;
     if (ownerS !== undefined && Math.abs(loopDelta(frame.s, ownerS, track.length)) < 12) continue;
     const dist = Math.hypot(frame.x - x, frame.z - z);
@@ -868,7 +949,7 @@ function clearDriveLaneIntruders(track: TrackRuntime, segments: SolidWallSegment
       const u = step / 2;
       const x = seg.x1 + (seg.x2 - seg.x1) * u;
       const z = seg.z1 + (seg.z2 - seg.z1) * u;
-      for (const frame of track.samples) {
+      for (const frame of gridFor(track.samples).nearby(x, z, half - 0.55)) {
         if (Math.abs(frame.y - y) >= 2.4) continue;
         const dist = Math.hypot(frame.x - x, frame.z - z);
         if (dist >= half - 0.55) continue;
@@ -930,7 +1011,7 @@ function sealKeepsCourseClear(track: TrackRuntime, seg: SolidWallSegment): boole
     const u = step / 2;
     const x = seg.x1 + (seg.x2 - seg.x1) * u;
     const z = seg.z1 + (seg.z2 - seg.z1) * u;
-    for (const frame of track.samples) {
+    for (const frame of gridFor(track.samples).nearby(x, z, COURSE_MIN_CLEAR)) {
       if (Math.abs(frame.y - y) >= 2.4) continue;
       if (Math.hypot(frame.x - x, frame.z - z) < COURSE_MIN_CLEAR) return false;
     }
@@ -949,7 +1030,9 @@ function wallInsideAnyRoad(track: TrackRuntime, seg: SolidWallSegment): boolean 
     let bestD = Infinity;
     let bestLat = Infinity;
     let bestS = 0;
-    for (const frame of track.samples) {
+    const nearby = gridFor(track.samples).nearby(x, z, Math.max(half + 8, 28));
+    const pool = nearby.length > 0 ? nearby : track.samples;
+    for (const frame of pool) {
       if (Math.abs(frame.y - y) >= 2.4) continue;
       const dx = x - frame.x;
       const dz = z - frame.z;
@@ -963,7 +1046,7 @@ function wallInsideAnyRoad(track: TrackRuntime, seg: SolidWallSegment): boolean 
     if (local) {
       if (bestD < half - 0.55 && Math.abs(bestLat) < half - 0.45) return true;
     } else if (bestD < half - 0.25 && Math.abs(bestLat) < half - 0.4) return true;
-    for (const frame of track.samples) {
+    for (const frame of pool) {
       if (Math.abs(frame.y - y) >= 2.4) continue;
       if (ownS !== null && Math.abs(loopDelta(frame.s, ownS, track.length)) < 26) continue;
       const dx = x - frame.x;
@@ -1026,8 +1109,40 @@ function dropInteriorMainWalls(track: TrackRuntime, segments: SolidWallSegment[]
   }
 }
 
+let previewSegments: SolidWallSegment[] | null = null;
+let previewLength = -1;
+let previewGrid = new Map<number, SolidWallSegment[]>();
+
+function previewKey(cx: number, cz: number): number {
+  return (cx + 32768) * 65536 + (cz + 32768);
+}
+
+function rebuildPreviewGrid(segments: SolidWallSegment[]): void {
+  previewSegments = segments;
+  previewLength = segments.length;
+  previewGrid = new Map();
+  const cell = 8;
+  for (const seg of segments) {
+    const minX = Math.floor((Math.min(seg.x1, seg.x2) - 1.4) / cell);
+    const maxX = Math.floor((Math.max(seg.x1, seg.x2) + 1.4) / cell);
+    const minZ = Math.floor((Math.min(seg.z1, seg.z2) - 1.4) / cell);
+    const maxZ = Math.floor((Math.max(seg.z1, seg.z2) + 1.4) / cell);
+    for (let cx = minX; cx <= maxX; cx += 1) {
+      for (let cz = minZ; cz <= maxZ; cz += 1) {
+        const key = previewKey(cx, cz);
+        const bucket = previewGrid.get(key);
+        if (bucket) bucket.push(seg);
+        else previewGrid.set(key, [seg]);
+      }
+    }
+  }
+}
+
 function queryPreview(segments: SolidWallSegment[], x: number, z: number): SolidWallSegment[] {
-  return segments.filter((seg) => {
+  if (previewSegments !== segments || previewLength !== segments.length) rebuildPreviewGrid(segments);
+  const cell = 8;
+  const bucket = previewGrid.get(previewKey(Math.floor(x / cell), Math.floor(z / cell))) ?? [];
+  return bucket.filter((seg) => {
     const minX = Math.min(seg.x1, seg.x2) - 1.4;
     const maxX = Math.max(seg.x1, seg.x2) + 1.4;
     const minZ = Math.min(seg.z1, seg.z2) - 1.4;
@@ -1062,7 +1177,6 @@ export function buildSolidWalls(track: TrackRuntime): SolidWallWorld {
   const segments: SolidWallSegment[] = [];
   addMainWalls(track, segments);
   addPitRoadWalls(track, segments);
-  addApproachWalls(track, segments);
   addHubWalls(track, segments);
   addShortcutWalls(track, segments);
   addMouthWelds(track, segments);
@@ -1123,6 +1237,7 @@ export function buildSolidWalls(track: TrackRuntime): SolidWallWorld {
   clearDriveLaneIntruders(track, segments);
   sealOpenBoundaryGaps(track, segments);
   weldFenceEndpoints(segments);
+  addApproachWalls(track, segments);
   measureInward(segments, track);
   const world = {
     segments,
@@ -1220,8 +1335,11 @@ function wallBelongsToKart(track: TrackRuntime, body: KartBody, seg: SolidWallSe
   const proj = projectNear(track, body.x, body.z, body.s, body.y);
   if (Math.abs(proj.frame.y - roadY) > 2.4) return false;
   const closest = closestOnSegment(body.x, body.z, seg);
+  const dist = Math.hypot(body.x - closest.x, body.z - closest.z);
   const side = (body.x - closest.x) * seg.nx + (body.z - closest.z) * seg.nz;
   const centerSide = (proj.frame.x - closest.x) * seg.nx + (proj.frame.z - closest.z) * seg.nz;
+  if (dist <= body.radius + body.halfLength + 0.35) return true;
+  if (side < -0.04 && centerSide > 0.2) return true;
   if (side < -0.04 && centerSide < -0.04) return false;
   const mx = (seg.x1 + seg.x2) * 0.5;
   const mz = (seg.z1 + seg.z2) * 0.5;
@@ -1256,7 +1374,7 @@ export function wallPenetration(track: TrackRuntime, x: number, z: number, y: nu
   return worst;
 }
 
-function applyWallResponse(body: KartBody, track: TrackRuntime, contact: WallContact, _dt: number): void {
+function applyWallResponse(body: KartBody, _track: TrackRuntime, contact: WallContact, _dt: number): void {
   const fx = Math.sin(body.yaw);
   const fz = Math.cos(body.yaw);
   const into = -(fx * contact.nx + fz * contact.nz);
@@ -1265,94 +1383,113 @@ function applyWallResponse(body: KartBody, track: TrackRuntime, contact: WallCon
   contact.headOn = angleDeg > WALL_SLIDE_MAX_ANGLE_DEG;
   body.wallHit = true;
   body.scrape = Math.max(body.scrape, contact.headOn ? 0.28 : 0.16);
-  body.impactHop = 0;
-  body.impactRoll = 0;
-  body.impactWobble = 0;
   body.impactX = contact.x;
   body.impactZ = contact.z;
   body.impactStrength = Math.max(body.impactStrength, contact.headOn ? 0.7 : 0.4);
-  body.wallBounceTimer = 0;
-  let vx = fx * body.speed;
-  let vz = fz * body.speed;
-  const vn = vx * contact.nx + vz * contact.nz;
-  if (vn < 0) {
-    vx -= vn * contact.nx;
-    vz -= vn * contact.nz;
-  }
-  const frame = projectNear(track, body.x, body.z, body.s, body.y).frame;
-  let forward = vx * frame.tx + vz * frame.tz;
-  const floor = Math.max(8, body.speed * 0.62);
-  if (forward < floor) {
-    vx += frame.tx * (floor - forward);
-    vz += frame.tz * (floor - forward);
-    forward = floor;
-  }
-  const slideSpeed = Math.hypot(vx, vz);
-  if (slideSpeed > 0.4) {
-    const targetYaw = Math.atan2(vx, vz);
-    let delta = targetYaw - body.yaw;
-    while (delta > Math.PI) delta -= Math.PI * 2;
-    while (delta < -Math.PI) delta += Math.PI * 2;
-    body.yaw += Math.max(-0.12, Math.min(0.12, delta));
-    body.speed = Math.max(forward, Math.min(slideSpeed, Math.max(body.speed, floor)));
-  } else {
-    body.yaw = Math.atan2(frame.tx, frame.tz);
-    body.speed = Math.max(body.speed, floor);
-  }
+  body.wallBounceNx = contact.nx;
+  body.wallBounceNz = contact.nz;
 }
 
-function collectWallHits(body: KartBody, prevX: number, prevZ: number, track: TrackRuntime): { seg: SolidWallSegment; dist: number; side: number; crossed: boolean }[] {
-  const radius = body.radius;
+function kartProbes(body: KartBody): { x: number; z: number; r: number }[] {
+  const fx = Math.sin(body.yaw);
+  const fz = Math.cos(body.yaw);
+  const reach = body.halfLength * 0.74;
+  return [
+    { x: body.x, z: body.z, r: body.radius },
+    { x: body.x + fx * reach, z: body.z + fz * reach, r: body.radius },
+    { x: body.x - fx * reach, z: body.z - fz * reach, r: body.radius },
+  ];
+}
+
+function collectWallHits(body: KartBody, prevX: number, prevZ: number, track: TrackRuntime): { seg: SolidWallSegment; dist: number; side: number; crossed: boolean; probeX: number; probeZ: number; probeR: number }[] {
+  const radius = body.radius + body.halfLength;
   const nearby = queryWalls(track.solidWalls, body.x, body.z, radius + Math.hypot(body.x - prevX, body.z - prevZ) + 1.8);
-  const hits: { seg: SolidWallSegment; dist: number; side: number; crossed: boolean }[] = [];
+  const hits: { seg: SolidWallSegment; dist: number; side: number; crossed: boolean; probeX: number; probeZ: number; probeR: number }[] = [];
+  const probes = kartProbes(body);
   for (const seg of nearby) {
     if (!wallBelongsToKart(track, body, seg)) continue;
     if (ignoresPitWallOnMain(track, body.x, body.z, body.y, seg.source) && ignoresPitWallOnMain(track, prevX, prevZ, body.y, seg.source)) continue;
-    const closest = closestOnSegment(body.x, body.z, seg);
-    const dist = Math.hypot(body.x - closest.x, body.z - closest.z);
-    const side = (body.x - closest.x) * seg.nx + (body.z - closest.z) * seg.nz;
     const prevClosest = closestOnSegment(prevX, prevZ, seg);
     const prevSide = (prevX - prevClosest.x) * seg.nx + (prevZ - prevClosest.z) * seg.nz;
     const swept = segmentDistance(prevX, prevZ, body.x, body.z, seg.x1, seg.z1, seg.x2, seg.z2);
     const crossed = segmentsIntersect(prevX, prevZ, body.x, body.z, seg.x1, seg.z1, seg.x2, seg.z2);
-    const escaped = side < 0 && prevSide >= -0.02 && dist <= radius + 2.8;
-    const near = dist <= radius + 0.45 || swept < radius + 0.02 || crossed || escaped;
-    if (!near) continue;
-    const hit = crossed || swept < radius || escaped || (dist <= radius + PUSH_PAD && side < radius + PUSH_PAD);
-    if (!hit) continue;
-    hits.push({ seg, dist, side, crossed });
+    for (const probe of probes) {
+      const closest = closestOnSegment(probe.x, probe.z, seg);
+      const dist = Math.hypot(probe.x - closest.x, probe.z - closest.z);
+      const side = (probe.x - closest.x) * seg.nx + (probe.z - closest.z) * seg.nz;
+      const escaped = side < 0 && prevSide >= -0.02 && dist <= probe.r + 2.8;
+      const near = dist <= probe.r + 0.45 || swept < probe.r + 0.02 || crossed || escaped;
+      if (!near) continue;
+      const hit = crossed || swept < probe.r || escaped || (dist <= probe.r + PUSH_PAD && side < probe.r + PUSH_PAD);
+      if (!hit) continue;
+      hits.push({ seg, dist, side, crossed, probeX: probe.x, probeZ: probe.z, probeR: probe.r });
+    }
   }
   hits.sort((a, b) => a.dist - b.dist);
   return hits;
 }
 
-function projectOffWall(body: KartBody, prevX: number, prevZ: number, seg: SolidWallSegment, crossed: boolean, side: number): void {
-  const radius = body.radius;
-  const pushTo = closestOnSegment(body.x, body.z, seg);
-  const usePrev = crossed || side < 0;
-  const anchor = usePrev ? closestOnSegment(prevX, prevZ, seg) : pushTo;
-  body.x = anchor.x + seg.nx * (radius + PUSH_PAD);
-  body.z = anchor.z + seg.nz * (radius + PUSH_PAD);
+function projectOffWall(body: KartBody, seg: SolidWallSegment, probeX: number, probeZ: number, probeR: number, prevX: number, prevZ: number): void {
+  const closest = closestOnSegment(probeX, probeZ, seg);
+  let nx = seg.nx;
+  let nz = seg.nz;
+  if (seg.twoSided || seg.source === "divider") {
+    const prevClosest = closestOnSegment(prevX, prevZ, seg);
+    const prevSide = (prevX - prevClosest.x) * seg.nx + (prevZ - prevClosest.z) * seg.nz;
+    if (prevSide < 0) {
+      nx = -nx;
+      nz = -nz;
+    }
+  }
+  const side = (probeX - closest.x) * nx + (probeZ - closest.z) * nz;
+  const push = probeR + PUSH_PAD - side;
+  if (push <= 0) return;
+  body.x += nx * push;
+  body.z += nz * push;
 }
 
 export function resolveSolidWalls(body: KartBody, prevX: number, prevZ: number, track: TrackRuntime, dt: number): WallContact | null {
-  const radius = body.radius;
   let contact: WallContact | null = null;
-  for (let iter = 0; iter < 3; iter += 1) {
+  for (let iter = 0; iter < 8; iter += 1) {
     const hits = collectWallHits(body, prevX, prevZ, track);
     if (hits.length === 0) break;
     const first = hits[0];
     const second = hits.find((hit) => hit.seg !== first.seg && Math.abs(hit.seg.nx * first.seg.nx + hit.seg.nz * first.seg.nz) < 0.82);
-    projectOffWall(body, prevX, prevZ, first.seg, first.crossed, first.side);
-    contact = { nx: first.seg.nx, nz: first.seg.nz, x: body.x, z: body.z, source: first.seg.source, headOn: false, angleDeg: 0 };
+    projectOffWall(body, first.seg, first.probeX, first.probeZ, first.probeR, prevX, prevZ);
+    let nx = first.seg.nx;
+    let nz = first.seg.nz;
+    if (first.seg.twoSided || first.seg.source === "divider") {
+      const closest = closestOnSegment(prevX, prevZ, first.seg);
+      const prevSide = (prevX - closest.x) * nx + (prevZ - closest.z) * nz;
+      if (prevSide < 0) {
+        nx = -nx;
+        nz = -nz;
+      }
+    }
+    contact = { nx, nz, x: body.x, z: body.z, source: first.seg.source, headOn: false, angleDeg: 0 };
     if (second) {
-      const closest = closestOnSegment(body.x, body.z, second.seg);
-      const dist = Math.hypot(body.x - closest.x, body.z - closest.z);
-      const side = (body.x - closest.x) * second.seg.nx + (body.z - closest.z) * second.seg.nz;
-      if (dist < radius + PUSH_PAD || side < radius) {
-        projectOffWall(body, prevX, prevZ, second.seg, second.crossed, side);
-        const nx = first.seg.nx + second.seg.nx;
-        const nz = first.seg.nz + second.seg.nz;
+      const probes = kartProbes(body);
+      let worst: { x: number; z: number; r: number; side: number; dist: number } | null = null;
+      for (const probe of probes) {
+        const closest = closestOnSegment(probe.x, probe.z, second.seg);
+        const dist = Math.hypot(probe.x - closest.x, probe.z - closest.z);
+        const side = (probe.x - closest.x) * second.seg.nx + (probe.z - closest.z) * second.seg.nz;
+        if (!worst || side < worst.side) worst = { x: probe.x, z: probe.z, r: probe.r, side, dist };
+      }
+      if (worst && (worst.dist < worst.r + PUSH_PAD || worst.side < worst.r)) {
+        projectOffWall(body, second.seg, worst.x, worst.z, worst.r, prevX, prevZ);
+        let nx2 = second.seg.nx;
+        let nz2 = second.seg.nz;
+        if (second.seg.twoSided || second.seg.source === "divider") {
+          const closest = closestOnSegment(prevX, prevZ, second.seg);
+          const prevSide = (prevX - closest.x) * nx2 + (prevZ - closest.z) * nz2;
+          if (prevSide < 0) {
+            nx2 = -nx2;
+            nz2 = -nz2;
+          }
+        }
+        const nx = contact.nx + nx2;
+        const nz = contact.nz + nz2;
         const len = Math.hypot(nx, nz) || 1;
         contact = { nx: nx / len, nz: nz / len, x: body.x, z: body.z, source: first.seg.source, headOn: false, angleDeg: 0 };
       }
@@ -1362,8 +1499,11 @@ export function resolveSolidWalls(body: KartBody, prevX: number, prevZ: number, 
   return contact;
 }
 
-export function substepCount(speed: number, dt: number): number {
-  return Math.max(1, Math.ceil((Math.abs(speed) * dt) / PHYSICS_MAX_SUBSTEP_DIST));
+export function substepCount(speed: number, dt: number, radius = 0.92): number {
+  const dist = Math.abs(speed) * dt;
+  const limit = Math.min(CCD_SUBSTEP_DIST, Math.max(0.28, radius * 0.4), PHYSICS_MAX_SUBSTEP_DIST);
+  if (dist <= limit) return 1;
+  return Math.min(CCD_MAX_SUBSTEPS, Math.max(CCD_MIN_SUBSTEPS, Math.ceil(dist / limit)));
 }
 
 export function decorOutsideWalls(track: TrackRuntime, x: number, z: number, y: number): boolean {

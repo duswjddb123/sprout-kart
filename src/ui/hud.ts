@@ -1,5 +1,14 @@
 import { el } from "./dom";
 import type { TireTone } from "../game/physics";
+import type { RaceAudio } from "../game/audio";
+import { createAudioControls } from "./audioControls";
+
+export interface RankRow {
+  place: number;
+  name: string;
+  accent: string;
+  me: boolean;
+}
 
 export interface HudModel {
   visible: boolean;
@@ -11,18 +20,41 @@ export interface HudModel {
   tireTone: TireTone;
   tireHint: boolean;
   cloverText: string;
+  clovers: number;
+  driftGauge: number;
+  boostGauge: number;
   lapText: string;
   remainText: string;
   timeText: string;
   toast: string;
+  decayBanner: string;
   pitBanner: boolean;
   paused: boolean;
   countdown: string;
+  lights: number;
   wrongWay: boolean;
   castText: string;
   damageText: string;
+  techText: string;
+  techTone: "cyan" | "gold" | "magenta" | "lime";
   warpHide: boolean;
   blackout: number;
+  roulette: boolean;
+  rouletteIcon: string;
+  rouletteLock: boolean;
+  rearWarn: boolean;
+  rearWarnIcon: string;
+  roseVignette: boolean;
+  splash: boolean;
+  awakenGlow: boolean;
+  ranks: RankRow[];
+  finalLap: boolean;
+  finishText: string;
+  recordFlash: boolean;
+  startFlame: boolean;
+  deltaText: string;
+  deltaTone: "ahead" | "behind" | "";
+  ghostOn: boolean;
 }
 
 export interface MapPin {
@@ -52,53 +84,65 @@ export interface HudController {
   drawMap: (samples: { x: number; y?: number; z: number }[], pins: MapPin[], extras?: MapExtras) => void;
 }
 
-export function createHud(handlers: { onPause: () => void; onRestart: () => void }): HudController {
+export function createHud(handlers: { onPause: () => void; onRestart: () => void; onGhostToggle: () => void; audio: RaceAudio }): HudController {
   const root = el("div", "hud");
   const left = el("div", "hud-left");
+  const roulette = el("div", "item-roulette hidden");
+  roulette.dataset.testid = "item-roulette";
+  const rouletteIcon = el("strong");
+  roulette.append(rouletteIcon);
+  const ranks = el("ol", "rank-board");
+  ranks.dataset.testid = "rank-board";
+  const damage = el("div", "damage-badge hidden");
+  damage.dataset.testid = "hud-damage";
+  left.append(roulette, ranks, damage);
+
+  const dash = el("div", "race-dash");
+  dash.dataset.testid = "race-dash";
   const speed = el("div", "speed-badge");
   const speedNum = el("strong");
   speedNum.dataset.testid = "hud-speed";
   speed.append(speedNum, el("small", undefined, "km/h"));
+  const gauge = el("div", "dash-gauge");
+  const gaugeFill = el("i");
+  gauge.append(gaugeFill);
+  const cloverDots = el("div", "clover-dots");
+  cloverDots.dataset.testid = "hud-clover";
+  const dots = Array.from({ length: 7 }, () => el("i"));
+  cloverDots.append(...dots);
   const tire = el("div", "tire-badge");
   tire.dataset.testid = "hud-tire";
   const tireLabel = el("span", "tire-label");
   const tireBar = el("span", "tire-bar");
   const tireFill = el("i");
   tireBar.append(tireFill);
-  tire.append(tireLabel, tireBar);
+  const tireHint = el("span", "tire-hint hidden", "피트 교체 추천!");
+  tire.append(tireLabel, tireBar, tireHint);
+  dash.append(speed, gauge, cloverDots, tire);
   let lastTire = 100;
   let tireFlashUntil = 0;
-  const clover = el("div", "clover-badge");
-  clover.dataset.testid = "hud-clover";
-  const damage = el("div", "damage-badge hidden");
-  damage.dataset.testid = "hud-damage";
-  left.append(speed, tire, clover, damage);
 
   const toast = el("div", "toast hidden");
   toast.dataset.testid = "hud-toast";
+  const tech = el("div", "tech-badge hidden");
+  tech.dataset.testid = "hud-tech";
   const pitBanner = el("div", "pit-banner hidden", "PIT!");
   pitBanner.dataset.testid = "pit-banner";
 
   const right = el("div", "hud-right");
-  const lapBadge = el("div", "lap-badge");
-  const lap = el("strong");
-  lap.dataset.testid = "hud-lap";
-  const remain = el("span");
-  remain.dataset.testid = "hud-remain";
-  lapBadge.append(lap);
-  remain.classList.add("hidden");
-  const mini = el("div", "mini-tire");
-  mini.dataset.testid = "hud-tire-mini";
-  const miniIcon = el("i", "mini-dot");
-  const miniText = el("span", undefined, "교체 추천!");
-  mini.append(miniIcon, miniText);
-  const time = el("div", "time-badge");
-  time.dataset.testid = "hud-time";
   const map = document.createElement("canvas");
   map.className = "minimap";
   map.width = 180;
   map.height = 124;
   map.dataset.testid = "minimap";
+  const lapBadge = el("div", "lap-badge");
+  const lap = el("strong");
+  lap.dataset.testid = "hud-lap";
+  lapBadge.append(lap);
+  const time = el("div", "time-badge");
+  time.dataset.testid = "hud-time";
+  const delta = el("div", "ghost-delta hidden");
+  delta.dataset.testid = "ghost-delta";
   const tools = el("div", "hud-tools");
   const pause = el("button", "hud-btn", "||");
   const restart = el("button", "hud-btn", "↻");
@@ -111,14 +155,22 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
   pause.addEventListener("click", () => handlers.onPause());
   restart.addEventListener("click", () => handlers.onRestart());
   tools.append(pause, restart);
-  right.append(map, lapBadge, time, tools);
-  left.append(mini);
+  right.append(map, lapBadge, time, delta, tools);
 
+  const lights = el("div", "start-lights hidden");
+  lights.dataset.testid = "start-lights";
+  const lamps = [0, 1, 2].map(() => el("i"));
+  lights.append(...lamps);
   const countdown = el("div", "countdown");
   countdown.dataset.testid = "countdown";
   const wrongWay = el("div", "wrong-way hidden", "역주행!");
   wrongWay.dataset.testid = "wrong-way";
-  const paused = el("div", "pause-overlay hidden", "일시정지");
+  const paused = el("div", "pause-overlay hidden");
+  const ghostToggle = el("button", "ghost-toggle", "고스트(내 최고기록) 표시 ON");
+  ghostToggle.type = "button";
+  ghostToggle.dataset.testid = "ghost-toggle";
+  ghostToggle.addEventListener("click", () => handlers.onGhostToggle());
+  paused.append(el("strong", undefined, "일시정지"), createAudioControls(handlers.audio), ghostToggle);
   const cast = el("div", "cast-badge hidden");
   cast.dataset.testid = "cast-badge";
   const veil = el("div", "warp-veil");
@@ -127,8 +179,41 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
   veil.style.background = "#000";
   veil.style.pointerEvents = "none";
   veil.style.opacity = "0";
+  const rearWarn = el("div", "rear-warn hidden");
+  rearWarn.dataset.testid = "rear-warn";
+  const rearIcon = el("strong");
+  rearWarn.append(rearIcon);
+  const roseVignette = el("div", "rose-vignette hidden");
+  const splash = el("div", "rose-splash hidden");
+  splash.dataset.testid = "rose-splash";
+  const awakenGlow = el("div", "awaken-glow hidden");
+  const finalLap = el("div", "final-lap-banner hidden", "FINAL LAP! 마지막 바퀴!");
+  finalLap.dataset.testid = "final-lap";
+  const finishBanner = el("div", "finish-banner hidden");
+  finishBanner.dataset.testid = "finish-banner";
+  const startFlame = el("div", "start-flame hidden");
 
-  root.append(left, toast, pitBanner, right, countdown, wrongWay, paused, cast, veil);
+  root.append(
+    left,
+    dash,
+    toast,
+    pitBanner,
+    right,
+    lights,
+    countdown,
+    wrongWay,
+    paused,
+    cast,
+    tech,
+    veil,
+    rearWarn,
+    roseVignette,
+    splash,
+    awakenGlow,
+    finalLap,
+    finishBanner,
+    startFlame,
+  );
 
   return {
     root,
@@ -137,28 +222,40 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
       speedNum.textContent = model.speedText;
       speed.classList.toggle("is-boost", model.boosting);
       speed.classList.toggle("is-hot", model.hot);
+      gaugeFill.style.width = `${Math.round(Math.max(0, Math.min(1, model.boosting ? model.boostGauge : model.driftGauge)) * 100)}%`;
+      gauge.dataset.kind = model.boosting ? "boost" : "drift";
+      dots.forEach((dot, index) => dot.classList.toggle("is-on", index < model.clovers));
       tireLabel.textContent = model.tireText;
       tire.dataset.tone = model.tireTone;
       tireFill.style.width = `${Math.max(0, Math.min(100, model.tireRatio))}%`;
       if (model.tireRatio < lastTire - 0.4) tireFlashUntil = performance.now() + 280;
       lastTire = model.tireRatio;
       tire.classList.toggle("is-hit", performance.now() < tireFlashUntil);
-      clover.textContent = model.cloverText;
+      tire.classList.toggle("is-warn", model.tireRatio <= 35);
+      tireHint.classList.toggle("hidden", model.tireRatio > 35);
       damage.textContent = model.damageText;
       damage.classList.toggle("hidden", model.damageText.length === 0);
-      mini.dataset.tone = model.tireTone;
-      mini.classList.toggle("is-hint", model.tireHint);
+      tech.textContent = model.techText;
+      tech.dataset.tone = model.techTone;
+      tech.classList.toggle("hidden", model.techText.length === 0);
       lap.textContent = model.lapText;
-      remain.textContent = "";
       time.textContent = model.timeText;
-      toast.textContent = model.toast;
-      toast.classList.toggle("hidden", model.toast.length === 0);
+      delta.textContent = model.deltaText;
+      delta.dataset.tone = model.deltaTone;
+      delta.classList.toggle("hidden", model.deltaText.length === 0);
+      ghostToggle.textContent = model.ghostOn ? "고스트(내 최고기록) 표시 ON" : "고스트(내 최고기록) 표시 OFF";
+      const banner = model.decayBanner.length > 0 ? model.decayBanner : model.toast;
+      toast.textContent = banner;
+      toast.classList.toggle("hidden", banner.length === 0);
       pitBanner.classList.toggle("hidden", !model.pitBanner);
       pause.textContent = model.paused ? "▶" : "||";
       paused.classList.toggle("hidden", !model.paused);
       countdown.textContent = model.countdown;
       countdown.classList.toggle("hidden", model.countdown.length === 0);
       countdown.classList.toggle("is-go", model.countdown === "GO!");
+      lights.classList.toggle("hidden", model.countdown.length === 0);
+      lamps.forEach((lamp, index) => lamp.classList.toggle("is-on", model.lights > index || model.countdown === "GO!"));
+      lights.classList.toggle("is-go", model.countdown === "GO!");
       wrongWay.classList.toggle("hidden", !model.wrongWay);
       cast.textContent = model.castText;
       cast.classList.toggle("hidden", model.castText.length === 0);
@@ -167,6 +264,27 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
       lapBadge.style.opacity = warpOpacity;
       time.style.opacity = warpOpacity;
       veil.style.opacity = String(Math.max(0, Math.min(1, model.blackout)));
+      roulette.classList.toggle("hidden", !model.roulette);
+      roulette.classList.toggle("is-lock", model.rouletteLock);
+      rouletteIcon.textContent = model.rouletteIcon;
+      rearWarn.classList.toggle("hidden", !model.rearWarn);
+      rearIcon.textContent = model.rearWarnIcon;
+      roseVignette.classList.toggle("hidden", !model.roseVignette);
+      splash.classList.toggle("hidden", !model.splash);
+      awakenGlow.classList.toggle("hidden", !model.awakenGlow);
+      ranks.replaceChildren();
+      for (const row of model.ranks) {
+        const item = el("li", row.me ? "rank-row is-me" : "rank-row");
+        const dot = el("i");
+        dot.style.background = row.accent;
+        item.append(el("b", undefined, `${row.place}`), dot, el("span", undefined, row.name));
+        ranks.append(item);
+      }
+      finalLap.classList.toggle("hidden", !model.finalLap);
+      finishBanner.textContent = model.finishText;
+      finishBanner.classList.toggle("hidden", model.finishText.length === 0);
+      finishBanner.classList.toggle("is-record", model.recordFlash);
+      startFlame.classList.toggle("hidden", !model.startFlame);
     },
     drawMap(samples, pins, extras) {
       const ctx = map.getContext("2d");
@@ -243,7 +361,7 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
         const edge = project(extras.hub.x + extras.hub.radius, extras.hub.z);
         const radius = Math.max(7, Math.hypot(edge[0] - hx, edge[1] - hy));
         ctx.beginPath();
-        ctx.fillStyle = "rgba(16, 48, 56, 0.92)";
+        ctx.fillStyle = "rgba(16, 48, 56, 0.72)";
         ctx.strokeStyle = "#7dfff2";
         ctx.lineWidth = 1.6;
         for (let i = 0; i < 8; i += 1) {
@@ -260,7 +378,7 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
         ctx.font = "800 9px Nunito, Arial";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText("PIT", hx, hy);
+        ctx.fillText("P", hx, hy);
         ctx.textAlign = "left";
         ctx.textBaseline = "alphabetic";
       }
@@ -293,7 +411,7 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
           ctx.lineTo(x - fx * 4 + fz * 4, y - fz * 4 - fx * 4);
           ctx.closePath();
         } else {
-          ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+          ctx.arc(x, y, pin.kind === "pit" || pin.kind === "pit-used" ? 5 : 3.5, 0, Math.PI * 2);
         }
         ctx.fill();
         if (pin.kind === "me" || pin.kind === "pit" || pin.kind === "pit-used") {
@@ -301,13 +419,14 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
           ctx.lineWidth = 1.5;
           ctx.stroke();
         }
-        if (pin.label) {
+        const label = pin.kind === "pit" || pin.kind === "pit-used" ? "P" : pin.label;
+        if (label) {
           ctx.fillStyle = "#fff";
           ctx.font = "700 10px Nunito, Arial";
-          const labelW = ctx.measureText(pin.label).width;
+          const labelW = ctx.measureText(label).width;
           const lx = Math.max(2, Math.min(map.width - labelW - 2, x + 6));
           const ly = Math.max(10, Math.min(map.height - 2, y - 6));
-          ctx.fillText(pin.label, lx, ly);
+          ctx.fillText(label, lx, ly);
         }
       }
     },

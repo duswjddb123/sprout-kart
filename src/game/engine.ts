@@ -11,6 +11,33 @@ import {
   CAM_COLLISION_YAW_LOCK_SEC,
   CAM_FOLLOW_K,
   CAM_LOOK_K,
+  CAM_LOOK_Y_K,
+  CAM_Y_FOLLOW_K,
+  BOOST_FOV_LAMBDA,
+  CAM_BASE_FOV,
+  CAM_BOOST_FOV,
+  DRIFT_CHARGE,
+  TECH_BADGE_SEC,
+  ITEM_ROULETTE_SEC,
+  ITEM_LOCKON_SEC,
+  ITEM_HITSTOP_SEC,
+  ITEM_HIT_SHAKE_SEC,
+  ITEM_HIT_SPIN_SEC,
+  ITEM_HIT_HOP_M,
+  ROSE_VIGNETTE_SEC,
+  ROSE_SPLASH_SEC,
+  CLOVER_AWAKEN_SEC,
+  REAR_WARN_SEC,
+  INTRO_CAM_SEC,
+  FINAL_LAP_BANNER_SEC,
+  CEREMONY_SEC,
+  VISUAL_ROLL_DRIFT_DEG,
+  VISUAL_ROLL_STEER_DEG,
+  WILLY_PITCH_DEG,
+  CAM_RETRACT_K,
+  SUSPENSION_PITCH_LAMBDA,
+  SUSPENSION_ROLL_LAMBDA,
+  SUSPENSION_Y_LAMBDA,
   CAM_NORMAL_YAW_RATE_DEG,
   SPEED_LINES_IMPACT_SEC,
   REAR_CAM_DIST,
@@ -18,7 +45,6 @@ import {
   REAR_LOOK_AHEAD,
   ANIMAL_ITEM_CAST_DURATION_SEC,
   CAMERA,
-  CAM_BASE_FOV,
   CHARACTERS,
   ELEPHANT_MAX_TARGETS,
   ELEPHANT_SLOW_MULT,
@@ -54,6 +80,7 @@ import {
   CAM_MAX_HEIGHT,
   CAM_MIN_BACK,
   CAM_MAX_BACK,
+  CAMERA_WALL_CLEAR,
   ROAD_SURFACE_LIFT,
   START_BOOST_MULT,
   START_STUN_SEC,
@@ -83,9 +110,26 @@ import {
 } from "./characters";
 import { ANIMAL_ITEMS, createAnimalCastView, type AnimalCastView, type AnimalItemId } from "./animalItems";
 import { createImpacts, createSkids, createSpeedLines, type ImpactField, type SkidField, type SpeedLines } from "./fx";
+import { createDrivingVfx, type DrivingVfx } from "../vfx/drivingVfx";
+import { createItemVfx, type ItemVfx } from "../vfx/itemVfx";
+import { blobShadowTexture } from "../visuals/trackTextures";
+import {
+  createGhostKart,
+  ghostTimeNear,
+  GHOST_DELTA_SEC,
+  GHOST_SECTORS_PER_LAP,
+  GhostRecorder,
+  loadGhost,
+  loadGhostPref,
+  sampleGhost,
+  saveGhost,
+  saveGhostPref,
+  type GhostKartView,
+  type GhostRecord,
+} from "../race/ghostReplay";
 import { createPitAnimalShow, type PitAnimalShow } from "./pitCrewAnimals";
 import { createPitSwapShow, type PitSwapShow } from "./pitSwapShow";
-import { clamp, damp, lerpAngle, wrapAngle } from "./math";
+import { clamp, lerpAngle, wrapAngle } from "./math";
 import { connectRaceNet, type NetPose, type RaceNet } from "./net";
 import { buildPickups, type PickupField } from "./pickups";
 import { buildPitCrews, disposePitCrews, updatePitCrews, type CrewService, type PitCrew } from "./pit";
@@ -98,7 +142,7 @@ import {
   snapToBay,
   stepPitExpress,
 } from "./pitExpress";
-import { pitSurfaceY, setPitPortalSpent } from "./pitHub";
+import { driveCorridor, pitApproachHit, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, setPitPortalSpent } from "./pitHub";
 import { createPitBlackholeScene, type PitBlackholeScene } from "./pitBlackholeScene";
 import {
   aiDriveInput,
@@ -107,6 +151,7 @@ import {
   clearStepFlags,
   createKartBody,
   grantBoost,
+  grantCloverAwaken,
   judgeStartPedal,
   placeKart,
   tickUnstuck,
@@ -124,9 +169,8 @@ import {
   tireView,
   type KartBody,
 } from "./physics";
-import { buildTrackView, type TrackView } from "./tracks/trackBuilder";
+import { buildTrackView, getTrackAtmosphere, type TrackView } from "./tracks/trackBuilder";
 import { boundaryAt, createTrackRuntime, frameAt, inTunnel, pitApproach, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
-import { auditDeadEndsAndLap } from "./deadEndAudit";
 import { createAutopilot, snapshotKart, type AutopilotController } from "./autopilot";
 
 function createIdleAutopilot(): AutopilotController {
@@ -147,6 +191,17 @@ function createIdleAutopilot(): AutopilotController {
 interface Racer {
   body: KartBody;
   visual: KartVisual;
+  visY: number;
+  visPitch: number;
+  visRoll: number;
+  visReady: boolean;
+  willy: number;
+  landDip: number;
+  trickSpin: number;
+  hitSpin: number;
+  lastRank: number;
+  overtakeUntil: number;
+  blob: THREE.Mesh;
 }
 
 const AI_SLOTS = [
@@ -183,8 +238,10 @@ class Game {
   private readonly forward = new THREE.Vector3();
   private readonly left = new THREE.Vector3();
   private readonly resizeObserver: ResizeObserver;
-  private runtime: TrackRuntime;
+  private runtime!: TrackRuntime;
   private view: TrackView | null = null;
+  private currentBuiltTrackId: TrackId | null = null;
+  private isStartingRace = false;
   private state: GameState = "MENU";
   private playerId: CharacterId = "bear";
   private trackId: TrackId = "village";
@@ -211,6 +268,27 @@ class Game {
   private lapTimes: number[] = [];
   private lastLapMark = 0;
   private lastLaps = 0;
+  private introLeft = 0;
+  private ceremonyLeft = 0;
+  private resultsShown = false;
+  private finalLapUntil = 0;
+  private finishText = "";
+  private recordFlash = false;
+  private readonly ghostRecorder = new GhostRecorder();
+  private ghostRecord: GhostRecord | null = null;
+  private ghostKart: GhostKartView | null = null;
+  private ghostPref = loadGhostPref();
+  private ghostOn = loadGhostPref();
+  private ghostDelta = "";
+  private ghostDeltaTone: "ahead" | "behind" | "" = "";
+  private ghostDeltaUntil = 0;
+  private lastGhostSector = 0;
+  private startFlameUntil = 0;
+  private driftCount = 0;
+  private boostCount = 0;
+  private wallHitCount = 0;
+  private kartHitCount = 0;
+  private cloverGot = 0;
   private toast = "";
   private toastUntil = 0;
   private sawSteer = false;
@@ -235,18 +313,47 @@ class Game {
   private clovers = 0;
   private blackhole: PitBlackholeScene | null = null;
   private blackholeHome: THREE.Object3D | null = null;
-  private flightShadow = new THREE.Mesh(
-    new THREE.CircleGeometry(1.15, 18),
-    new THREE.MeshBasicMaterial({ color: 0x1a120c, transparent: true, opacity: 0.28, depthWrite: false }),
-  );
-  private skidTimer = 0;
+  private readonly blobMap = blobShadowTexture();
+  private readonly blobGeo = new THREE.PlaneGeometry(2.4, 2.4);
   private skids: SkidField;
   private impacts: ImpactField;
   private speedLines: SpeedLines;
+  private drivingVfx: DrivingVfx;
+  private itemVfx: ItemVfx;
+  private rouletteUntil = 0;
+  private rouletteLockUntil = 0;
+  private rouletteIcon = "";
+  private nextRouletteTick = 0;
+  private rouletteLockSounded = false;
+  private lastCountBeep = 0;
+  private goSounded = false;
+  private rearWarnSounded = false;
+  private rearWarnUntil = 0;
+  private rearWarnIcon = "!";
+  private roseVignetteUntil = 0;
+  private splashUntil = 0;
+  private awakenUntil = 0;
+  private itemHitStop = 0;
+  private itemShake = 0;
+  private heldItem = "";
+  private heldItemUntil = 0;
+  private techText = "";
+  private techTone: "cyan" | "gold" | "magenta" | "lime" = "cyan";
+  private techUntil = 0;
+  private prevBoostFx = false;
   private cameraYaw = 0;
   private cameraLock = 0;
   private cameraRecover = false;
   private impactContact = false;
+  private chaseBack = CHASE_CAM_DIST;
+  private cameraY = 0;
+  private lookY = 0;
+  private decayBanner = "";
+  private decayBannerUntil = 0;
+  private lastTireHealth = 100;
+  private wallTireUntil = 0;
+  private prevPlayer = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
+  private playerPoseReady = false;
   private pendingOffers = 0;
   private offerOpen = false;
   private readonly autopilot: AutopilotController;
@@ -270,13 +377,14 @@ class Game {
     this.stage.append(this.renderer.domElement);
     this.speedLines = createSpeedLines(this.stage);
     this.skids = createSkids(this.scene);
+    this.drivingVfx = createDrivingVfx(this.scene);
+    this.drivingVfx.setLite(prefersLite());
+    this.itemVfx = createItemVfx(this.scene);
+    this.itemVfx.setLite(prefersLite());
     this.impacts = createImpacts(this.scene);
     this.animalView = createAnimalCastView();
     this.pitAnimals = createPitAnimalShow();
     this.pitSwap = createPitSwapShow();
-    this.flightShadow.rotation.x = -Math.PI / 2;
-    this.flightShadow.visible = false;
-    this.scene.add(this.flightShadow);
     this.scene.add(this.animalView.object, this.pitAnimals.object, this.pitSwap.object);
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -289,17 +397,17 @@ class Game {
     this.hemi = new THREE.HemisphereLight(0x9fd8ff, 0xf2c48a, 0.95);
     this.ambient = new THREE.AmbientLight(0xfff0dc, 0.2);
     this.sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.castShadow = !prefersLite();
+    this.sun.shadow.mapSize.set(prefersLite() ? 1024 : 2048, prefersLite() ? 1024 : 2048);
     this.sun.shadow.bias = -0.00025;
     this.sun.shadow.normalBias = 0.04;
-    const shadow = 22;
+    const shadow = 46;
     this.sun.shadow.camera.left = -shadow;
     this.sun.shadow.camera.right = shadow;
     this.sun.shadow.camera.top = shadow;
     this.sun.shadow.camera.bottom = -shadow;
     this.sun.shadow.camera.near = 2;
-    this.sun.shadow.camera.far = 80;
+    this.sun.shadow.camera.far = 140;
     this.rim = new THREE.DirectionalLight(0xc5e4ff, 0.5);
     this.scene.add(this.hemi, this.ambient, this.sun, this.sun.target, this.rim, this.rim.target);
     this.composer = new EffectComposer(this.renderer);
@@ -317,10 +425,9 @@ class Game {
       const visual = createCharacterKart(character.id);
       this.scene.add(visual.root);
       this.paint(visual);
-      this.racers.push({ body, visual });
+      this.racers.push({ body, visual, visY: 0, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() });
     }
 
-    this.runtime = createTrackRuntime(getTrack(this.trackId));
     this.rebuildTrack();
     this.autopilot = import.meta.env.DEV
       ? createAutopilot(() => {
@@ -336,6 +443,8 @@ class Game {
       onStart: () => this.startRace(),
       onCreateRoom: () => this.net?.createRoom(),
       onJoinRoom: (code) => this.net?.joinRoom(code),
+      onGhostToggle: () => this.toggleGhost(),
+      audio: this.audio,
     });
     this.net = connectRaceNet({
       onStatus: (text) => this.lobby.setOnline(text),
@@ -353,6 +462,8 @@ class Game {
     this.hud = createHud({
       onPause: () => this.togglePause(),
       onRestart: () => this.restartRace(),
+      onGhostToggle: () => this.toggleGhost(),
+      audio: this.audio,
     });
     this.controls = createControls(this.stage);
     this.overhead = createOverheadLayer(this.stage);
@@ -380,7 +491,11 @@ class Game {
     qualityButton.addEventListener("click", () => this.setQuality(this.quality === "high" ? "lite" : "high"));
     this.stage.append(this.lobby.root, this.hud.root, this.pitUi.root, this.results.root, this.itemPick.root, qualityButton);
     this.lobby.qualitySlot.append(qualityButton);
+    this.lobby.root.dataset.track = this.trackId;
     this.syncQualityLabel();
+    this.ghostKart = createGhostKart();
+    this.scene.add(this.ghostKart.object);
+    this.syncGhostToggle();
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this.stage);
@@ -401,16 +516,17 @@ class Game {
     this.controls.dispose();
     this.audio.dispose();
     this.net?.close();
-    this.view?.dispose();
-    this.pickups?.dispose();
+    this.releaseBuiltTrack();
     this.skids.dispose();
     this.impacts.dispose();
     this.speedLines.dispose();
+    this.drivingVfx.dispose();
+    this.itemVfx.dispose();
     this.animalView.dispose();
     this.pitAnimals.dispose();
     this.pitSwap.dispose();
-    disposePitCrews(this.crews);
     for (const racer of this.racers) disposeKartVisual(racer.visual);
+    this.ghostKart?.dispose();
     this.composer.dispose();
     this.scene.environment?.dispose();
     this.renderer.dispose();
@@ -418,7 +534,12 @@ class Game {
   }
 
   private frame(): void {
-    const dt = Math.min(this.clock.getDelta(), TIMESTEP.maxDt);
+    const rawDt = Math.min(this.clock.getDelta(), TIMESTEP.maxDt);
+    let dt = rawDt;
+    if (this.itemHitStop > 0) {
+      this.itemHitStop = Math.max(0, this.itemHitStop - rawDt);
+      dt = rawDt * 0.25;
+    }
     if (!this.paused) {
       this.acc += dt;
       let guard = 0;
@@ -431,7 +552,9 @@ class Game {
     this.syncVisuals(dt);
     this.sendPose(dt);
     this.updateCamera(dt);
+    this.audio.update();
     this.updateHud();
+    if (this.state === "FINISH" && this.ceremonyLeft <= 0 && !this.resultsShown) this.showResults();
     this.bloom.strength = isPitLocked(this.state) ? 0 : 0.28;
     const warp = USE_BLACKHOLE_PIT_TUNNEL && isPitExpress(this.state) && this.blackhole;
     if (warp && this.blackhole) this.renderer.render(this.blackhole.scene, this.blackhole.camera);
@@ -440,7 +563,8 @@ class Game {
     if (import.meta.env.DEV) {
       const body = this.racers.find((racer) => racer.body.isPlayer)?.body;
       if (body) {
-        const projected = new THREE.Vector3(body.x, body.y + 0.6, body.z).project(this.camera);
+        const pose = this.chasePose();
+        const projected = new THREE.Vector3(pose.x, pose.y + 0.6, pose.z).project(this.camera);
         (window as unknown as { __sproutDebug?: unknown }).__sproutDebug = {
           state: this.state,
           countdown: this.countdown,
@@ -476,8 +600,47 @@ class Game {
     }
   }
 
+  private rememberPlayerPose(): void {
+    const body = this.racers.find((racer) => racer.body.isPlayer)?.body;
+    if (!body) return;
+    this.prevPlayer.x = body.x;
+    this.prevPlayer.y = body.y;
+    this.prevPlayer.z = body.z;
+    this.prevPlayer.yaw = body.yaw;
+    this.prevPlayer.pitch = body.pitch;
+    this.playerPoseReady = true;
+  }
+
+  private chasePose(): { x: number; y: number; z: number; yaw: number; pitch: number } {
+    const body = this.player().body;
+    if (!this.playerPoseReady || this.paused || this.snapCam) {
+      return { x: body.x, y: body.y, z: body.z, yaw: body.yaw, pitch: body.pitch };
+    }
+    const alpha = Math.max(0, Math.min(1, this.acc / TIMESTEP.fixed));
+    let yawDelta = body.yaw - this.prevPlayer.yaw;
+    while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+    while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+    return {
+      x: this.prevPlayer.x + (body.x - this.prevPlayer.x) * alpha,
+      y: this.prevPlayer.y + (body.y - this.prevPlayer.y) * alpha,
+      z: this.prevPlayer.z + (body.z - this.prevPlayer.z) * alpha,
+      yaw: this.prevPlayer.yaw + yawDelta * alpha,
+      pitch: this.prevPlayer.pitch + (body.pitch - this.prevPlayer.pitch) * alpha,
+    };
+  }
+
   private fixedUpdate(dt: number): void {
-    if (this.state === "MENU" || this.state === "FINISH") return;
+    if (this.state === "MENU") return;
+    if (this.state === "FINISH") {
+      if (this.ceremonyLeft > 0) {
+        const player = this.player().body;
+        player.speed *= Math.exp(-1.8 * dt);
+        player.x += Math.sin(player.yaw) * player.speed * dt;
+        player.z += Math.cos(player.yaw) * player.speed * dt;
+      }
+      return;
+    }
+    this.rememberPlayerPose();
     if (isPitLocked(this.state)) this.tickService(dt);
     if (this.state === "RACING" && this.countdown > 0) {
       if (this.controls.accelHeld()) this.startPedalHoldSec += dt;
@@ -500,19 +663,26 @@ class Game {
         : aiDriveInput(racer.body, this.runtime, this.racers.map((item) => item.body));
       stepKart(racer.body, input, this.runtime, dt);
       const canUnstuck = this.state === "RACING" && this.countdown <= 0 && !pitting && !expressing && racer.body.startStunTimer <= 0;
-      if (racer.body.isPlayer) this.autopilot.noteUnstuckImminent(racer.body, this.runtime, canUnstuck, dt);
       if (tickUnstuck(racer.body, this.runtime, dt, canUnstuck)) {
-        if (racer.body.isPlayer) {
-          this.autopilot.noteUnstuck(racer.body, this.runtime);
-          this.cameraYaw = racer.body.yaw;
-          this.pushToast("코스 자동 복귀!");
-        }
+        this.autopilot.noteUnstuck(racer.body, this.runtime);
+        if (racer.body.isPlayer) this.pushToast("코스 자동 복귀!");
       }
       if (!racer.body.isPlayer) continue;
-      if (racer.body.driftStarted) this.audio.drift();
-      if (racer.body.boostStarted) this.audio.boost();
-      if (racer.body.wallHit || racer.body.kartHit) {
-        this.audio.hit();
+      if (racer.body.driftStarted) {
+        this.audio.drift();
+        this.driftCount += 1;
+      }
+      if (racer.body.boostStarted) {
+        this.audio.boost();
+        this.boostCount += 1;
+      }
+      if (racer.body.wallHit) {
+        this.audio.wallHit();
+        this.wallHitCount += 1;
+      }
+      if (racer.body.kartHit) {
+        this.audio.kartHit();
+        this.kartHitCount += 1;
       }
     }
     if (expressing) this.tickPitExpress(dt);
@@ -529,9 +699,15 @@ class Game {
     this.impactContact = impacting;
     const player = this.player();
     const engineMax = Math.max(1, DRIVE_SPEED * getCharacter(player.body.characterId).speed * this.runtime.def.speedMul);
-    this.audio.engine(player.body.speed / engineMax, player.body.mode === "DRIFTING", player.body.mode === "DRIFT_BOOST");
+    this.audio.engine(
+      player.body.speed / engineMax,
+      player.body.mode === "DRIFTING",
+      player.body.mode === "DRIFT_BOOST",
+      Math.min(1, Math.abs(player.body.steerVisual) * 0.7 + player.body.speed / Math.max(1, engineMax) * 0.3),
+    );
     this.gatherGifts();
     this.tickAnimal(dt);
+    this.recordGhostSample();
     this.checkRaceEvents();
     this.observeAutopilot(dt);
   }
@@ -549,12 +725,35 @@ class Game {
       this.lapTimes.push(this.raceTime - this.lastLapMark);
       this.lastLapMark = this.raceTime;
       this.lastLaps = player.body.lapsCompleted;
+      if (player.body.lapsCompleted === finishAt - 1) {
+        this.audio.finalLap();
+        this.finalLapUntil = this.time + FINAL_LAP_BANNER_SEC;
+      }
     }
     if (player.body.kartHit) this.pushToast("BUMP -10%");
     if (player.body.driftStarted) this.pushToast("DRIFT -20%");
+    if (player.body.driftTierFlash === 1 || player.body.driftTierFlash === 2 || player.body.driftTierFlash === 3) {
+      this.drivingVfx.flashTier(player.body.x, player.body.y, player.body.z, player.body.driftTierFlash);
+      this.audio.driftTier(player.body.driftTierFlash);
+    }
     if (player.body.boostStarted) {
-      const bonus = Math.round((getCharacter(player.body.characterId).boostMax - 1) * 100);
+      const bonus = Math.round((player.body.driftTurboMul - 1) * 100);
       this.pushToast(`BOOST +${bonus}%`);
+      this.drivingVfx.burstDriftSparks(player.body.x, player.body.y, player.body.z, player.body.yaw, player.body.driftChargeTier);
+      this.drivingVfx.shockwave(player.body.x, player.body.y, player.body.z, player.body.yaw, player.body.driftChargeTier >= 3 ? DRIFT_CHARGE.color3 : player.body.driftChargeTier === 2 ? DRIFT_CHARGE.color2 : DRIFT_CHARGE.color1);
+      player.willy = (WILLY_PITCH_DEG * Math.PI) / 180;
+      if (player.body.driftChargeTier >= 3) this.showTech("울트라 터보!", "magenta");
+      else if (player.body.driftChargeTier === 2) this.showTech("슈퍼 터보!", "gold");
+      else this.showTech("숏 드리프트!", "cyan");
+    }
+    if (player.body.jumped) {
+      this.drivingVfx.jumpRing(player.body.x, player.body.y, player.body.z);
+      player.trickSpin = 0;
+    }
+    if (player.body.landed) {
+      this.drivingVfx.landDust(player.body.x, player.body.y, player.body.z);
+      player.landDip = 0.12;
+      this.showTech("점프 트릭!", "lime");
     }
     const penalized = speedFactors(player.body).steer < 0.96;
     if (penalized && !this.sawSteer) this.pushToast("STEER -10%");
@@ -563,19 +762,29 @@ class Game {
       player.body.pitBoostAnnounce = false;
       this.pushToast("PIT BOOST +40%!");
       player.body.speedNotes.push({ kind: "fast", percent: 40 });
+      this.drivingVfx.shockwave(player.body.x, player.body.y, player.body.z, player.body.yaw, 0x00e5ff);
     }
     if (player.body.pitFlybyAnnounce) {
       player.body.pitFlybyAnnounce = false;
       this.pushToast("이번 랩 피트 완료 — 통과!");
     }
-    if (player.body.tireDecayStarted) {
-      const loss = getCharacter(player.body.characterId).tireDecay * 100;
-      const label = Number.isInteger(loss) ? `${loss}` : loss.toFixed(1);
-      this.pushToast(`속도 -${label}% (타이어 마모!)`);
+    if (player.body.speedDecayStarted) {
+      const cumulative = Math.round(player.body.decaySteps * 7);
+      this.decayBanner = player.body.decaySteps <= 1
+        ? "속도 -7% (20초 경과!)"
+        : `속도 -7% (20초 경과!) · 누적 -${cumulative}%`;
+      this.decayBannerUntil = this.time + 1.8;
+      this.pushToast(this.decayBanner);
     }
+    if (player.body.wallHit && player.body.tireHealth < this.lastTireHealth - 0.4) {
+      this.pushToast("타이어 -10%");
+      this.wallTireUntil = this.time + 0.9;
+    }
+    this.lastTireHealth = player.body.tireHealth;
     const ahead = this.state === "RACING" && this.countdown <= 0 && pitApproach(this.runtime, player.body.s);
     if (ahead && !this.pitHint) this.pushToast(PIT_TUNNEL_SIDE === "left" ? "앞에 피트 있음 ←" : "앞에 피트 있음 →");
     this.pitHint = ahead;
+    this.noteGhostSector(player.body);
     if (this.state === "RACING" && player.body.finished) {
       this.enterFinish();
       return;
@@ -592,12 +801,9 @@ class Game {
     const proj = projectNear(this.runtime, player.x, player.z, player.s, player.y, Math.sin(player.yaw), Math.cos(player.yaw));
     const onPit = pitSurfaceY(this.runtime, player.x, player.z) !== null && Math.abs(proj.lateral) > this.runtime.def.roadHalfWidth + 0.15;
     if (pitUsedThisLap(player)) {
-      if (onPit && Math.abs(proj.lateral) > this.runtime.def.roadHalfWidth + 6) {
-        this.pushToast("이번 랩 완료 - 통과!");
-        const pitId = (lane?.id ?? player.activePitId) || 1;
-        player.activePitId = pitId;
-        snapToBay(player, this.runtime, pitId);
-        this.startExitExpress(true);
+      if (pitTunnelTrigger(this.runtime, player.x, player.z) || (onPit && Math.abs(proj.lateral) > this.runtime.def.roadHalfWidth + 2)) {
+        this.pushToast("이번 랩 피트 완료!");
+        returnKartToMain(player, this.runtime);
         return;
       }
       if (crossed || onPit) {
@@ -609,11 +815,16 @@ class Game {
       }
       return;
     }
+    const trigger = pitTunnelTrigger(this.runtime, player.x, player.z);
+    if (trigger) {
+      this.startEntryExpress(trigger.id, false);
+      return;
+    }
     if (lane && crossed) {
       this.startEntryExpress(lane.id, false);
       return;
     }
-    if (crossed || onPit) returnKartToMain(player, this.runtime);
+    if (pitApproachHit(this.runtime, player.x, player.z)) return;
   }
 
   private startEntryExpress(pitId: PitId, passThrough: boolean): void {
@@ -624,7 +835,7 @@ class Game {
     this.armBlackhole("entry");
     this.pushToast("피트 급행 진입! (가속 버프)");
     player.speedNotes.push({ kind: "fast", percent, note: `+${percent}%↑` });
-    this.audio.boost();
+    this.audio.warp();
   }
 
   private startExitExpress(passThrough: boolean): void {
@@ -645,7 +856,7 @@ class Game {
     this.snapCam = true;
     if (!passThrough) this.pushToast("트랙 급행 복귀! (가속 버프)");
     player.speedNotes.push({ kind: "fast", percent, note: `+${percent}%↑` });
-    this.audio.boost();
+    this.audio.exitBoost();
   }
 
   private tickPitExpress(dt: number): void {
@@ -728,10 +939,13 @@ class Game {
     if (ratio < 1) return;
     this.service.done = true;
     if (this.service.kind === "tire") {
-      const oldTire = player.tireSpeedMultiplier;
+      const oldTire = player.timeDecayMultiplier;
       replaceTires(player);
-      if (oldTire < 0.995) player.speedNotes.push({ kind: "fast", percent: Math.round((1 / oldTire - 1) * 100) });
+      resetPitSpeedDecay(player);
+      if (oldTire < 0.995) player.speedNotes.push({ kind: "fast", percent: Math.round((1 / oldTire - 1) * 100), note: "속도 100%" });
       this.tireSwapUsed[player.characterId] = true;
+    } else {
+      resetPitSpeedDecay(player);
     }
     this.pitStops += 1;
     this.player().body.pitStopsThisLap += 1;
@@ -743,39 +957,101 @@ class Game {
   private syncVisuals(dt: number): void {
     this.time += dt;
     const lift = this.service?.kind === "tire" && !this.service.done ? tireLift(this.service.time) : 0;
+    const ranked = this.racers
+      .filter((item) => !item.body.asleep && item.body.x < 4000)
+      .sort((a, b) => b.body.travel - a.body.travel);
+    ranked.forEach((item, index) => {
+      const rank = index + 1;
+      if (item.lastRank > 0 && rank < item.lastRank) item.overtakeUntil = this.time + 0.75;
+      item.lastRank = rank;
+    });
     for (const racer of this.racers) {
-      const pose = this.netTargets.get(racer.body.id);
-      if (pose) {
-        racer.body.x += (pose.x - racer.body.x) * 0.4;
-        racer.body.y += (pose.y - racer.body.y) * 0.4;
-        racer.body.z += (pose.z - racer.body.z) * 0.4;
-        racer.body.yaw = lerpAngle(racer.body.yaw, pose.yaw, 0.4);
-        racer.body.speed = pose.speed;
-        racer.body.lapsCompleted = pose.lap;
-        racer.body.finished = pose.finished;
-        racer.body.finishTime = pose.finishTime;
-        if (typeof pose.clover === "number") racer.body.cloverCount = pose.clover;
-        if (typeof pose.badgeSeq === "number" && pose.badgeSeq !== this.remoteBadgeSeq.get(pose.id) && typeof pose.badge === "number" && (pose.badgeKind === "fast" || pose.badgeKind === "slow")) {
-          this.remoteBadgeSeq.set(pose.id, pose.badgeSeq);
-          this.overhead?.emit(pose.id, pose.badge, pose.badgeKind, pose.badgeKind === "fast" ? `+${pose.badge}%↑` : undefined);
+      const netPose = this.netTargets.get(racer.body.id);
+      if (netPose) {
+        racer.body.x += (netPose.x - racer.body.x) * 0.4;
+        racer.body.y += (netPose.y - racer.body.y) * 0.4;
+        racer.body.z += (netPose.z - racer.body.z) * 0.4;
+        racer.body.yaw = lerpAngle(racer.body.yaw, netPose.yaw, 0.4);
+        racer.body.speed = netPose.speed;
+        racer.body.lapsCompleted = netPose.lap;
+        racer.body.finished = netPose.finished;
+        racer.body.finishTime = netPose.finishTime;
+        if (typeof netPose.clover === "number") racer.body.cloverCount = netPose.clover;
+        if (typeof netPose.badgeSeq === "number" && netPose.badgeSeq !== this.remoteBadgeSeq.get(netPose.id) && typeof netPose.badge === "number" && (netPose.badgeKind === "fast" || netPose.badgeKind === "slow")) {
+          this.remoteBadgeSeq.set(netPose.id, netPose.badgeSeq);
+          this.overhead?.emit(netPose.id, netPose.badge, netPose.badgeKind, netPose.badgeKind === "fast" ? `+${netPose.badge}%↑` : undefined);
         }
       }
       const raised = racer.body.isPlayer ? lift : 0;
       const hop = racer.body.airTime > 0 ? Math.sin((1 - racer.body.airTime / JUMP.airTime) * Math.PI) * 1.35 : 0;
+      const cheer = this.state === "FINISH" && racer.body.isPlayer && this.ceremonyLeft > 0 ? Math.abs(Math.sin(this.time * 9)) * 0.28 : 0;
+      const hitU = racer.hitSpin > 0 ? 1 - racer.hitSpin / ITEM_HIT_SPIN_SEC : 0;
+      const hitHop = racer.hitSpin > 0 ? Math.sin(hitU * Math.PI) * ITEM_HIT_HOP_M : 0;
+      if (racer.hitSpin > 0) racer.hitSpin = Math.max(0, racer.hitSpin - dt);
       const parked = USE_BLACKHOLE_PIT_TUNNEL && racer.body.isPlayer && isPitExpress(this.state);
       const surfaceLift = racer.body.flying || racer.body.airTime > 0 ? 0 : ROAD_SURFACE_LIFT;
-      if (!parked) racer.visual.root.position.set(racer.body.x, racer.body.y + raised + hop + surfaceLift, racer.body.z);
-      if (racer.body.isPlayer) {
-        this.flightShadow.visible = racer.body.flying;
-        if (racer.body.flying) {
-          const ground = frameAt(this.runtime, racer.body.s);
-          this.flightShadow.position.set(racer.body.x, ground.y + 0.06, racer.body.z);
-        }
+      const pose = racer.body.isPlayer ? this.chasePose() : { x: racer.body.x, y: racer.body.y, z: racer.body.z, yaw: racer.body.yaw, pitch: racer.body.pitch };
+      const targetY = pose.y + raised + hop + surfaceLift - racer.landDip;
+      const rollDeg = racer.body.mode === "DRIFTING" ? VISUAL_ROLL_DRIFT_DEG : VISUAL_ROLL_STEER_DEG;
+      const targetPitch = pose.pitch - racer.willy;
+      const targetRoll = racer.body.steerVisual * ((rollDeg * Math.PI) / 180);
+      racer.willy += (0 - racer.willy) * (1 - Math.exp(-7 * dt));
+      racer.landDip += (0 - racer.landDip) * (1 - Math.exp(-9 * dt));
+      if (racer.body.flying || racer.body.airTime > 0) racer.trickSpin += dt * Math.PI * 2 * 0.85;
+      else racer.trickSpin += (0 - racer.trickSpin) * (1 - Math.exp(-10 * dt));
+      if (!racer.visReady) {
+        racer.visY = targetY;
+        racer.visPitch = targetPitch;
+        racer.visRoll = targetRoll;
+        racer.visReady = true;
+      } else {
+        racer.visY += (targetY - racer.visY) * (1 - Math.exp(-SUSPENSION_Y_LAMBDA * dt));
+        racer.visPitch += (targetPitch - racer.visPitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
+        racer.visRoll += (targetRoll - racer.visRoll) * (1 - Math.exp(-SUSPENSION_ROLL_LAMBDA * dt));
       }
+      if (!parked) racer.visual.root.position.set(pose.x, racer.visY + hitHop + cheer, pose.z);
+      this.syncBlob(racer);
       if (!parked) {
-        racer.visual.root.rotation.y = racer.body.yaw;
-        racer.visual.root.rotation.x = racer.body.pitch;
+        racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + hitU * Math.PI * 2;
+        racer.visual.root.rotation.x = racer.visPitch;
+        racer.visual.root.rotation.z = racer.visRoll;
       }
+      if ((racer.body.driftTierFlash === 1 || racer.body.driftTierFlash === 2 || racer.body.driftTierFlash === 3) && !racer.body.isPlayer) {
+        this.drivingVfx.flashTier(racer.body.x, racer.body.y, racer.body.z, racer.body.driftTierFlash);
+      }
+      const boostingNow =
+        racer.body.mode === "DRIFT_BOOST" ||
+        racer.body.itemBoostTimer > 0 ||
+        racer.body.pitBoostElapsed > 0 ||
+        racer.body.pitMergeBoostElapsed > 0 ||
+        racer.body.stairBoostTimer > 0 ||
+        racer.body.startBoostElapsed > 0 ||
+        racer.body.landBoostTimer > 0;
+      this.drivingVfx.syncKart(
+        {
+          id: racer.body.id,
+          x: racer.body.x,
+          y: racer.body.y,
+          z: racer.body.z,
+          yaw: racer.body.yaw,
+          speed: racer.body.speed,
+          drifting: racer.body.mode === "DRIFTING",
+          boosting: boostingNow,
+          chargeTier: racer.body.driftChargeTier,
+          local: racer.body.isPlayer,
+        },
+        dt,
+      );
+      this.itemVfx.syncKart({
+        id: racer.body.id,
+        x: racer.body.x,
+        y: racer.visY + hitHop,
+        z: racer.body.z,
+        yaw: racer.body.yaw,
+        clovers: racer.body.isPlayer ? this.clovers : racer.body.cloverCount,
+        shield: racer.body.roseShield > 0 || racer.body.bumperTimer > 0,
+        emblem: this.kartEmblem(racer),
+      });
       const glow = racer.body.isPlayer && inTunnel(this.runtime, racer.body.s);
       racer.visual.headLight.intensity = glow ? 7 : 0;
       for (const bulb of racer.visual.headBulbs) {
@@ -790,10 +1066,13 @@ class Game {
         surface: roadSurface(this.trackId, racer.body.s / this.runtime.length),
         rose: racer.body.roseTimer > 0,
         driftLeft: racer.body.driftTimer,
+        driftChargeTier: racer.body.driftChargeTier,
         impactHop: 0,
         impactRoll: 0,
-        impactWobble: 0,
+        impactWobble: racer.hitSpin > 0 ? 0.14 : racer.body.scrape * 0.08,
         flying: racer.body.flying,
+        overtake: this.time < racer.overtakeUntil,
+        jumped: racer.body.airTime > 0 || racer.body.flying,
       };
       const tireService = this.service?.kind === "tire" ? this.service.time : -1;
       if (racer.body.isPlayer) {
@@ -812,6 +1091,7 @@ class Game {
         feel,
       );
     }
+    this.syncGhostKart();
     this.syncPitCinema();
     this.syncPitCinemaHide();
     this.dropSkids(dt);
@@ -838,21 +1118,11 @@ class Game {
   }
 
   private dropSkids(dt: number): void {
-    const body = this.player().body;
-    const sliding = body.mode === "DRIFTING" || (Math.abs(body.steerVisual) > 0.72 && body.speed > 10);
-    this.skidTimer -= dt;
-    if (this.state === "RACING" && sliding && this.skidTimer <= 0) {
-      this.skidTimer = 0.07;
-      const fx = Math.sin(body.yaw);
-      const fz = Math.cos(body.yaw);
-      const lx = fz;
-      const lz = -fx;
-      this.skids.drop(body.x - fx * 0.72 + lx * 0.48, body.y, body.z - fz * 0.72 + lz * 0.48, body.yaw);
-      this.skids.drop(body.x - fx * 0.72 - lx * 0.48, body.y, body.z - fz * 0.72 - lz * 0.48, body.yaw);
-    }
     this.skids.update(dt);
     this.impacts.update(dt);
     this.speedLines.update(dt);
+    this.drivingVfx.update(dt);
+    this.itemVfx.update(dt, this.time);
   }
 
   private noteImpact(body: KartBody): void {
@@ -862,9 +1132,9 @@ class Game {
     if (body.impactStrength >= 0.55) this.speedLines.impact(SPEED_LINES_IMPACT_SEC);
   }
 
-  private followCameraYaw(body: KartBody, dt: number): void {
+  private followCameraYaw(body: KartBody, yaw: number, dt: number): void {
     if (this.snapCam) {
-      this.cameraYaw = body.yaw;
+      this.cameraYaw = yaw;
       this.cameraLock = 0;
       this.cameraRecover = false;
       this.impactContact = false;
@@ -876,12 +1146,12 @@ class Game {
       return;
     }
     const follow = 1 - Math.exp(-CAM_FOLLOW_K * dt);
-    const delta = wrapAngle(body.yaw - this.cameraYaw);
+    const delta = wrapAngle(yaw - this.cameraYaw);
     const rateDeg = this.cameraRecover ? CAM_COLLISION_MAX_YAW_RATE_DEG : CAM_NORMAL_YAW_RATE_DEG;
     const maxStep = (rateDeg * Math.PI / 180) * dt;
     const stepped = clamp(delta * follow, -maxStep, maxStep);
     this.cameraYaw = wrapAngle(this.cameraYaw + stepped);
-    if (this.cameraRecover && Math.abs(wrapAngle(body.yaw - this.cameraYaw)) < 0.04) this.cameraRecover = false;
+    if (this.cameraRecover && Math.abs(wrapAngle(yaw - this.cameraYaw)) < 0.04) this.cameraRecover = false;
   }
 
   private updateCamera(dt: number): void {
@@ -897,10 +1167,34 @@ class Game {
       return;
     }
     const pitting = isPitLocked(this.state);
+    const pose = this.chasePose();
     this.camera.up.set(0, 1, 0);
-    this.followCameraYaw(body, dt);
+    if (this.state === "RACING" && this.introLeft > 0) {
+      this.introLeft = Math.max(0, this.introLeft - dt);
+      const u = 1 - this.introLeft / INTRO_CAM_SEC;
+      const ease = u * u * (3 - 2 * u);
+      const orbit = pose.yaw + Math.PI * ease;
+      const dist = 3.4 + ease * (CHASE_CAM_DIST - 3.4);
+      const height = 1.35 + ease * (CHASE_CAM_HEIGHT - 1.35);
+      this.camera.position.set(pose.x + Math.sin(orbit) * dist, pose.y + height, pose.z + Math.cos(orbit) * dist);
+      this.lookTarget.set(pose.x, pose.y + 0.85, pose.z);
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(this.lookTarget);
+      this.snapCam = this.introLeft <= 0;
+      return;
+    }
+    if (this.state === "FINISH" && this.ceremonyLeft > 0) {
+      this.ceremonyLeft = Math.max(0, this.ceremonyLeft - dt);
+      const orbit = pose.yaw + Math.PI * 0.72 + (CEREMONY_SEC - this.ceremonyLeft) * 0.55;
+      this.camera.position.set(pose.x + Math.sin(orbit) * 4.6, pose.y + 1.7, pose.z + Math.cos(orbit) * 4.6);
+      this.lookTarget.set(pose.x, pose.y + 0.9, pose.z);
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(this.lookTarget);
+      return;
+    }
+    this.followCameraYaw(body, pose.yaw, dt);
     const rear = this.controls.rearCamHeld() && this.state !== "MENU" && !(USE_BLACKHOLE_PIT_TUNNEL && isPitExpress(this.state));
-    const viewYaw = rear ? body.yaw : this.cameraYaw;
+    const viewYaw = rear ? pose.yaw : this.cameraYaw;
     this.forward.set(Math.sin(viewYaw), 0, Math.cos(viewYaw));
     this.left.set(this.forward.z, 0, -this.forward.x);
     if (pitting) {
@@ -927,7 +1221,7 @@ class Game {
       this.desired.set(body.x, body.y + REAR_CAM_HEIGHT, body.z);
       this.desired.addScaledVector(this.forward, REAR_CAM_DIST);
       this.clampRearCamera(body);
-      this.retractChaseCamera(body, REAR_CAM_HEIGHT);
+      this.retractChaseCamera(body, REAR_CAM_HEIGHT, dt);
       this.look.set(body.x, body.y + 1.1, body.z);
       this.look.addScaledVector(this.forward, -REAR_LOOK_AHEAD);
       this.camera.position.copy(this.desired);
@@ -936,21 +1230,25 @@ class Game {
     } else {
       const back = Math.max(CAM_MIN_BACK, Math.min(CAM_MAX_BACK, CHASE_CAM_DIST));
       const height = Math.max(CAM_MIN_HEIGHT, Math.min(CAM_MAX_HEIGHT, CHASE_CAM_HEIGHT));
-      this.desired.set(body.x, body.y + height, body.z);
+      this.desired.set(pose.x, pose.y + height, pose.z);
       this.desired.addScaledVector(this.forward, -back);
-      this.look.set(body.x, body.y + CAM_LOOK_LIFT, body.z);
+      this.look.set(pose.x, pose.y + CAM_LOOK_LIFT, pose.z);
       this.look.addScaledVector(this.forward, CAM_LOOK_FORWARD);
-      this.retractChaseCamera(body, height);
+      this.camera.position.x = this.desired.x;
+      this.camera.position.z = this.desired.z;
+      const yAlpha = this.snapCam ? 1 : 1 - Math.exp(-CAM_Y_FOLLOW_K * dt);
+      const lookAlpha = this.snapCam ? 1 : 1 - Math.exp(-CAM_LOOK_Y_K * dt);
       if (this.snapCam) {
-        this.camera.position.copy(this.desired);
-        this.lookTarget.copy(this.look);
-        this.snapCam = false;
+        this.cameraY = this.desired.y;
+        this.lookY = this.look.y;
       } else {
-        const follow = 1 - Math.exp(-CAM_FOLLOW_K * dt);
-        const lookFollow = 1 - Math.exp(-CAM_LOOK_K * dt);
-        this.camera.position.lerp(this.desired, follow);
-        this.lookTarget.lerp(this.look, lookFollow);
+        this.cameraY += (this.desired.y - this.cameraY) * yAlpha;
+        this.lookY += (this.look.y - this.lookY) * lookAlpha;
       }
+      this.camera.position.y = this.cameraY;
+      this.lookTarget.x = this.look.x;
+      this.lookTarget.z = this.look.z;
+      this.lookTarget.y = this.lookY;
     }
     if (pitting) {
       if (this.snapCam) {
@@ -962,18 +1260,33 @@ class Game {
         this.lookTarget.lerp(this.look, 1 - Math.exp(-CAM_LOOK_K * dt));
       }
     }
-    if (!pitting && !this.controls.rearCamHeld()) this.enforceChaseRig(body);
-    this.guardLookTarget(body);
+    if (!pitting && !this.controls.rearCamHeld()) this.enforceChaseRig(pose, dt);
+    if (!pitting) this.clampCameraInsideWalls(body);
+    this.guardLookTarget(pose);
+    if (!pitting && !this.controls.rearCamHeld()) this.lookTarget.y = this.lookY;
+    this.snapCam = false;
+    if (this.itemShake > 0) {
+      this.itemShake = Math.max(0, this.itemShake - dt);
+      const amp = 0.07 * (this.itemShake / ITEM_HIT_SHAKE_SEC);
+      this.camera.position.x += Math.sin(this.time * 68) * amp;
+      this.camera.position.y += Math.cos(this.time * 61) * amp * 0.35;
+    }
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(this.lookTarget);
     this.fadeOccluders();
     const expressing = isPitExpress(this.state);
-    const boosting = body.mode === "DRIFT_BOOST" || body.itemBoostTimer > 0 || body.pitBoostElapsed > 0 || body.pitMergeBoostElapsed > 0 || body.stairBoostTimer > 0 || expressing;
+    const boosting = body.mode === "DRIFT_BOOST" || body.itemBoostTimer > 0 || body.pitBoostElapsed > 0 || body.pitMergeBoostElapsed > 0 || body.stairBoostTimer > 0 || body.startBoostElapsed > 0 || body.landBoostTimer > 0 || expressing;
     const punch = pitting && this.service?.kind === "character" && this.service.time > 1.15 && this.service.time < 1.4;
     const expressFov = CAMERA.fov + 9;
-    const speedRatio = Math.max(0, Math.min(1.35, body.speed / Math.max(1, DRIVE_SPEED * getCharacter(body.characterId).speed)));
-    const cruiseFov = CAMERA.fov + speedRatio * 3.2;
-    this.fov = damp(this.fov, punch ? CAM_BASE_FOV - 4 : expressing ? expressFov : boosting ? CAMERA.boostFov : cruiseFov, 5.5, dt);
+    const cruiseFov = CAMERA.fov;
+    const targetFov = punch ? CAM_BASE_FOV - 4 : expressing ? expressFov : boosting ? CAM_BOOST_FOV : cruiseFov;
+    this.fov += (targetFov - this.fov) * (1 - Math.exp(-BOOST_FOV_LAMBDA * dt));
+    if (boosting && !this.prevBoostFx) {
+      const color = body.pitBoostElapsed > 0 || expressing ? 0x00e5ff : body.startBoostElapsed > 0 ? 0xff9f1c : 0xff5a3a;
+      this.drivingVfx.shockwave(body.x, body.y, body.z, body.yaw, color);
+      this.player().willy = (WILLY_PITCH_DEG * Math.PI) / 180;
+    }
+    this.prevBoostFx = boosting;
     this.camera.fov = horizontalFov(this.fov, this.camera.aspect);
     this.camera.updateProjectionMatrix();
   }
@@ -989,13 +1302,43 @@ class Game {
     let countdown = "";
     if (this.state === "RACING" && this.countdown > 0) countdown = String(Math.ceil(this.countdown - 1e-4));
     else if (this.state === "RACING" && this.goTimer < RACE.goBanner) countdown = "GO!";
+    if (this.state === "RACING" && this.countdown > 0) {
+      const beep = Math.ceil(this.countdown - 1e-4);
+      if (beep !== this.lastCountBeep) {
+        this.lastCountBeep = beep;
+        this.audio.countdown();
+      }
+    } else if (this.state === "RACING" && this.goTimer < RACE.goBanner && !this.goSounded) {
+      this.goSounded = true;
+      this.audio.go();
+    }
+    if (this.time < this.rouletteUntil && this.time >= this.nextRouletteTick) {
+      this.audio.rouletteTick();
+      this.nextRouletteTick = this.time + 0.07;
+    } else if (this.time >= this.rouletteUntil && this.time < this.rouletteLockUntil && !this.rouletteLockSounded) {
+      this.rouletteLockSounded = true;
+      this.audio.rouletteLock();
+    }
+    if (this.time < this.rearWarnUntil) {
+      if (!this.rearWarnSounded) {
+        this.rearWarnSounded = true;
+        this.audio.rearWarn();
+      }
+    } else {
+      this.rearWarnSounded = false;
+    }
     if (this.time > this.toastUntil) this.toast = "";
+    if (this.time > this.decayBannerUntil) this.decayBanner = "";
+    if (this.time > this.techUntil) this.techText = "";
     this.hud.update({
       visible: this.state !== "MENU",
       speedText: `${kmh}`,
       boosting,
       hot: body.speed / Math.max(1, DRIVE_SPEED * getCharacter(body.characterId).speed) >= 1.02 || boosting,
       cloverText: `클로버 ${this.clovers}/${PICKUP.goal}`,
+      clovers: this.clovers,
+      driftGauge: Math.max(0, Math.min(1, body.driftChargeTime / DRIFT_CHARGE.maxHold)),
+      boostGauge: Math.max(body.mode === "DRIFT_BOOST" ? 0.7 : 0, body.itemBoostTimer > 0 ? 1 : 0, boosting ? 0.85 : 0),
       tireText: `${tire.tireConditionPercent}%`,
       tireRatio: tire.tireConditionPercent,
       tireTone: tire.tone,
@@ -1004,19 +1347,40 @@ class Game {
       remainText: "",
       timeText: formatClock(this.raceTime),
       toast: this.toast,
+      decayBanner: this.decayBanner,
       pitBanner: expressing && this.countdown <= 0,
       paused: this.paused,
       countdown,
+      lights: this.countdown > 2 ? 1 : this.countdown > 1 ? 2 : this.countdown > 0 ? 3 : countdown === "GO!" ? 3 : 0,
       wrongWay: this.state === "RACING" && this.countdown <= 0 && body.wrongWay,
       castText: this.castLabel,
-      damageText: "",
+      damageText: this.time < this.wallTireUntil ? "타이어 -10%" : "",
+      techText: this.techText,
+      techTone: this.techTone,
       warpHide: USE_BLACKHOLE_PIT_TUNNEL && isPitExpress(this.state) && body.pitTransitTimer < 0.35,
       blackout: USE_BLACKHOLE_PIT_TUNNEL && this.state === "PIT_ENTRY_EXPRESS" && body.pitTransitTimer >= 2.45 && body.pitTransitTimer < 2.6
         ? 1
         : USE_BLACKHOLE_PIT_TUNNEL && this.state === "PIT_ENTRY_EXPRESS" && body.pitTransitTimer >= 2.6
           ? Math.max(0, 1 - (body.pitTransitTimer - 2.6) / 0.2)
           : 0,
+      roulette: this.time < this.rouletteUntil || this.time < this.rouletteLockUntil,
+      rouletteIcon: this.time < this.rouletteUntil ? this.spinIcon() : this.rouletteIcon,
+      rouletteLock: this.time >= this.rouletteUntil && this.time < this.rouletteLockUntil,
+      rearWarn: this.time < this.rearWarnUntil,
+      rearWarnIcon: this.rearWarnIcon,
+      roseVignette: this.time < this.roseVignetteUntil,
+      splash: this.time < this.splashUntil,
+      awakenGlow: this.time < this.awakenUntil,
+      ranks: this.rankRows(),
+      finalLap: this.time < this.finalLapUntil,
+      finishText: this.finishText,
+      recordFlash: this.recordFlash,
+      startFlame: this.time < this.startFlameUntil,
+      deltaText: this.time < this.ghostDeltaUntil ? this.ghostDelta : "",
+      deltaTone: this.time < this.ghostDeltaUntil ? this.ghostDeltaTone : "",
+      ghostOn: this.ghostOn,
     });
+    this.scanRearDanger();
     const counting = this.state === "RACING" && this.countdown > 0;
     this.controls.setCountdown(counting && SHOW_START_PEDAL_GUIDE, this.startPedalHoldSec);
     this.syncOverhead();
@@ -1025,10 +1389,10 @@ class Game {
     this.controls.setVisible((this.state === "RACING" || (expressing && !warpDrive)) && !this.paused);
     this.controls.setEnabled((this.state === "RACING" || (expressing && !warpDrive)) && !this.paused);
     this.placeQuality();
-    const cruise = DRIVE_SPEED * getCharacter(body.characterId).speed;
-    this.speedLines.set((this.state === "RACING" || expressing) && (body.speed / Math.max(1, cruise) >= 1.15 || boosting || body.flying));
+    const linePower = boosting ? 1 : Math.min(1, body.speed / Math.max(1, DRIVE_SPEED * 1.15));
+    this.speedLines.set((this.state === "RACING" || expressing) && (boosting || body.flying || body.speed > DRIVE_SPEED * 0.92), boosting ? 1 : linePower * 0.55);
     const pitBlocked = MAX_PIT_STOPS_PER_LAP > 0 && body.pitStopsThisLap >= MAX_PIT_STOPS_PER_LAP;
-    this.hud.drawMap(this.runtime.samples, mapPins(this.runtime, this.racers, pitBlocked), {
+    this.hud.drawMap(this.runtime.samples, this.mapPinsWithGhost(pitBlocked), {
       shortcut: this.runtime.shortcut?.samples,
       crossings: this.runtime.crossings,
       pitEntry: this.runtime.pitLanes.map((lane) => lane.entrySamples),
@@ -1100,19 +1464,39 @@ class Game {
   private setTrack(id: TrackId, broadcast = true): void {
     if (this.state !== "MENU" || id === this.trackId) return;
     this.trackId = id;
+    if (broadcast && this.roomCode) this.net?.sendTrack(id);
+    this.lobby.setSelection(this.playerId, this.trackId);
+    this.applyLobbyTheme(id);
+  }
+
+  private applyLobbyTheme(id: TrackId): void {
+    const atmo = getTrackAtmosphere(id);
+    this.applyAtmosphere(atmo);
+    this.stage.style.background = `#${atmo.fog.toString(16).padStart(6, "0")}`;
+    this.lobby.root.dataset.track = id;
+  }
+
+  private ensureSelectedTrack(): void {
+    if (this.currentBuiltTrackId === this.trackId && this.view && this.pickups) return;
     this.rebuildTrack();
     this.snapCam = true;
-    if (broadcast && this.roomCode) this.net?.sendTrack(id);
   }
 
   private startRace(fromNet = false): void {
+    if (this.isStartingRace) return;
     if (this.state !== "MENU" && this.state !== "FINISH") return;
     if (this.roomCode && !this.roomHost && !fromNet) {
       this.lobby.setOnline("호스트가 시작하면 같이 달려요");
       return;
     }
-    if (!fromNet && this.roomCode && this.roomHost) this.net?.sendStart(this.trackId);
-    this.restartRace();
+    this.isStartingRace = true;
+    try {
+      this.ensureSelectedTrack();
+      if (!fromNet && this.roomCode && this.roomHost) this.net?.sendStart(this.trackId);
+      this.restartRace();
+    } finally {
+      this.isStartingRace = false;
+    }
   }
 
   private restartRace(): void {
@@ -1129,6 +1513,18 @@ class Game {
     this.state = "RACING";
     this.paused = false;
     this.countdown = RACE.countdown;
+    this.introLeft = INTRO_CAM_SEC;
+    this.ceremonyLeft = 0;
+    this.resultsShown = false;
+    this.finalLapUntil = 0;
+    this.finishText = "";
+    this.recordFlash = false;
+    this.startFlameUntil = 0;
+    this.driftCount = 0;
+    this.boostCount = 0;
+    this.wallHitCount = 0;
+    this.kartHitCount = 0;
+    this.cloverGot = 0;
     this.startPedalHoldSec = 0;
     this.startJudged = false;
     this.overhead?.clear();
@@ -1150,18 +1546,32 @@ class Game {
     this.tireSwapUsed = { bear: false, hamster: false, bull: false, tanuki: false };
     this.clearAnimalCast();
     this.crewService = null;
+    this.drivingVfx.reset();
+    this.itemVfx.reset();
+    this.rouletteUntil = 0;
+    this.heldItem = "";
+    this.itemHitStop = 0;
+    this.itemShake = 0;
+    this.techText = "";
+    this.prevBoostFx = false;
     this.snapCam = true;
     this.cameraLock = 0;
     this.cameraRecover = false;
     this.impactContact = false;
     this.autopilot.resetMonitor();
     this.audio.unlock();
-    this.audio.startRace();
+    this.audio.startRace(this.trackId);
+    this.syncQualityLabel();
+    this.beginGhostRun();
+    this.lastCountBeep = 0;
+    this.goSounded = false;
+    this.rearWarnSounded = false;
   }
 
   private togglePause(): void {
     if (this.state === "MENU" || this.state === "FINISH") return;
     this.paused = !this.paused;
+    this.audio.setPaused(this.paused);
   }
 
   private toLobby(): void {
@@ -1173,9 +1583,13 @@ class Game {
     this.paused = false;
     this.state = "MENU";
     this.countdown = 0;
+    this.audio.stopRace();
     this.layoutGrid();
     this.lobby.show(true);
     this.lobby.setSelection(this.playerId, this.trackId);
+    this.syncQualityLabel();
+    this.hideGhostKart();
+    this.ghostRecorder.reset();
     this.snapCam = true;
     this.autopilot.resetMonitor();
   }
@@ -1257,6 +1671,8 @@ class Game {
     }
     this.playerId = player.body.characterId;
     this.usedCharacterIds.add(id);
+    this.audio.transform();
+    this.itemVfx.transformPillar(player.body.x, player.body.y, player.body.z);
   }
 
   private leavePit(): void {
@@ -1269,7 +1685,11 @@ class Game {
     const verdict = judgeStartPedal(this.startPedalHoldSec);
     if (verdict === "boost") {
       player.startBoostElapsed = 0.001;
+      this.startFlameUntil = this.time + 0.9;
+      this.audio.startBoost();
       this.pushToast("START BOOST +40%!");
+      this.showTech("완벽 출발!", "gold");
+      this.drivingVfx.shockwave(player.x, player.y, player.z, player.yaw, 0xff9f1c);
       this.overhead?.emit(player.id, Math.round((START_BOOST_MULT - 1) * 100), "fast");
     } else if (verdict === "stun") {
       player.startStunTimer = START_STUN_SEC;
@@ -1314,14 +1734,46 @@ class Game {
     this.toastUntil = this.time + 1.4;
   }
 
+  private showTech(text: string, tone: "cyan" | "gold" | "magenta" | "lime"): void {
+    this.techText = text;
+    this.techTone = tone;
+    this.techUntil = this.time + TECH_BADGE_SEC;
+  }
+
   private enterFinish(): void {
     this.state = "FINISH";
     this.clearAnimalCast();
     this.itemPick.close();
     this.offerOpen = false;
     this.paused = false;
-    this.audio.finish();
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    const player = this.player().body;
+    const place = 1 + this.racers.filter((racer) => !racer.body.asleep && !racer.body.isPlayer && (racer.body.finished ? racer.body.finishTime < player.finishTime : racer.body.travel > player.travel)).length;
+    this.audio.finish(place);
+    this.ceremonyLeft = CEREMONY_SEC;
+    this.resultsShown = false;
+    const key = `sprout-kart-best-${this.trackId}`;
+    let prev = 0;
+    try {
+      prev = Number(localStorage.getItem(key) ?? "0");
+    } catch {
+      prev = 0;
+    }
+    this.recordFlash = !(prev > 0) || player.finishTime < prev;
+    if (this.recordFlash) {
+      try {
+        localStorage.setItem(key, String(player.finishTime));
+      } catch {
+        /* ignore */
+      }
+    }
+    this.finishText = this.recordFlash ? "FINISH!  NEW RECORD!" : "FINISH!";
+    this.saveGhostIfBest(player.finishTime);
+  }
+
+  private showResults(): void {
+    this.resultsShown = true;
+    this.finishText = "";
     const player = this.player().body;
     const target = this.runtime.def.targetTime;
     const total = player.finishTime;
@@ -1352,6 +1804,11 @@ class Game {
       characterText: `캐릭터 ${getCharacter(this.startCharacter).name} → ${getCharacter(player.characterId).name}`,
       pitText: `피트 ${this.pitStops}회`,
       bestLapText: best === null ? "베스트 랩 —" : `베스트 랩 ${formatTime(best)}`,
+      driftText: `드리프트 ${this.driftCount}회`,
+      boostText: `부스터 ${this.boostCount}회`,
+      hitText: `벽 충돌 ${this.wallHitCount}회 · 차량 충돌 ${this.kartHitCount}회`,
+      cloverText: `클로버 ${this.cloverGot}개`,
+      newRecord: this.recordFlash,
       rows,
     };
     this.results.show(report);
@@ -1364,25 +1821,40 @@ class Game {
     for (const racer of ordered) {
       for (const kind of this.pickups.gather(racer.body.id, racer.body.x, racer.body.y, racer.body.z)) {
         if (kind === "clover") {
+          this.itemVfx.burst(racer.body.x, racer.body.y, racer.body.z, "clover");
+          const before = racer.body.isPlayer ? this.clovers : racer.body.cloverCount;
           racer.body.cloverCount = Math.min(PICKUP.goal, racer.body.cloverCount + 1);
-          if (!racer.body.isPlayer) continue;
+          if (!racer.body.isPlayer) {
+            if (before < PICKUP.goal && racer.body.cloverCount >= PICKUP.goal) this.triggerAwaken(racer);
+            continue;
+          }
           this.clovers += 1;
+          this.cloverGot += 1;
+          this.audio.clover(this.clovers);
           if (this.clovers >= PICKUP.goal) {
+            this.audio.cloverAwaken();
+            this.triggerAwaken(racer);
             this.clovers = 0;
             racer.body.cloverCount = 0;
             this.openOffer();
-            this.pushToast("클로버 7개!");
+            this.pushToast("클로버 7개! 각성 +25%");
           }
           continue;
         }
         if (racer.body.roseShield > 0) {
+          this.itemVfx.burst(racer.body.x, racer.body.y, racer.body.z, "cube");
           if (racer.body.isPlayer) this.pushToast("꽃방패!");
           continue;
         }
+        this.itemVfx.roseBurst(racer.body.x, racer.body.y, racer.body.z);
+        this.triggerHit(racer, false);
+        if (racer.body.isPlayer) this.audio.roseHit();
         if (racer.body.isPlayer) {
           const before = this.clovers;
           this.clovers = Math.max(0, this.clovers - PICKUP.roseLoss);
           this.pushToast(before === 0 ? "장미 · 속도 -10%" : "장미 -2 · 속도 -10%");
+          this.roseVignetteUntil = this.time + ROSE_VIGNETTE_SEC;
+          this.splashUntil = this.time + ROSE_SPLASH_SEC;
         }
         racer.body.roseTimer = PICKUP.roseSlowTime;
         racer.body.speedNotes.push({ kind: "slow", percent: Math.round((1 - PICKUP.roseSlow) * 100) });
@@ -1400,6 +1872,10 @@ class Game {
   }
 
   private chooseItem(id: string): void {
+    this.beginRoulette(id);
+    this.itemVfx.burst(this.player().body.x, this.player().body.y, this.player().body.z, "cube");
+    this.heldItem = id;
+    this.heldItemUntil = this.time + 2.2;
     if (this.isAnimalItem(id)) {
       this.queueAnimal(id);
       if (this.pendingOffers > 0) {
@@ -1423,6 +1899,12 @@ class Game {
     else if (id === "freeze") note = this.freezeLeader(body);
     else if (id === "bloom") note = this.bloomAround(body);
     else note = this.mistRivals(body);
+    if (id === "snare" || id === "freeze" || id === "bloom" || id === "mist") {
+      this.itemVfx.shockRing(body.x, body.y, body.z, 0xff6b4a);
+      this.audio.itemCast();
+    } else {
+      this.itemVfx.shockRing(body.x, body.y, body.z, 0x7dffb0);
+    }
     const name = ITEMS.find((item) => item.id === id)?.name ?? id;
     this.pushToast(note ?? name);
     if (this.pendingOffers > 0) {
@@ -1489,6 +1971,7 @@ class Game {
     const target = this.animalTarget(id);
     this.animalCast = { id, time: 0, applied: false, targetId: target?.id ?? null };
     this.animalView.begin(id);
+    this.audio.itemCast();
   }
 
   private animalTarget(id: AnimalItemId): KartBody | null {
@@ -1520,6 +2003,13 @@ class Game {
     const spec = ANIMAL_ITEMS.find((item) => item.id === cast.id);
     const left = Math.max(0, ANIMAL_ITEM_CAST_DURATION_SEC - cast.time);
     this.castLabel = spec ? `${spec.name} ${left.toFixed(1)}s` : "";
+    if (target && spec?.attack && left <= ITEM_LOCKON_SEC && left > 0) {
+      this.itemVfx.lockOn(target.id, target.x, target.y, target.z);
+      if (target.isPlayer) {
+        this.rearWarnUntil = this.time + REAR_WARN_SEC;
+        this.rearWarnIcon = "⚠";
+      }
+    }
     if (!cast.applied && cast.time >= ANIMAL_ITEM_CAST_DURATION_SEC) {
       cast.applied = true;
       this.applyAnimal(cast.id, target);
@@ -1537,10 +2027,12 @@ class Game {
   private applyAnimal(id: AnimalItemId, target: KartBody | null): void {
     const player = this.player().body;
     if (id === "WOLF_STOP") {
+      this.itemVfx.shockRing(player.x, player.y, player.z, 0x8d8f98);
       if (target) {
         applyFreeze(target, WOLF_STUN_SEC);
         target.spinTimer = WOLF_STUN_SEC;
         target.speedNotes.push({ kind: "slow", percent: 100 });
+        this.hitBody(target);
       }
       this.pushToast(target ? "늑대 정지!" : "대상 없음");
       return;
@@ -1549,15 +2041,18 @@ class Game {
       grantBoost(player, EAGLE_BOOST_MULT, EAGLE_BOOST_SEC);
       player.roseShield = Math.max(player.roseShield, EAGLE_BOOST_SEC);
       player.speedNotes.push({ kind: "fast", percent: Math.round((EAGLE_BOOST_MULT - 1) * 100) });
+      this.itemVfx.shockRing(player.x, player.y, player.z, 0xf0c14a);
       this.pushToast("독수리 순풍!");
       return;
     }
     if (id === "FROG_SHIELD") {
       player.roseShield = Math.max(player.roseShield, FROG_SHIELD_SEC);
+      this.itemVfx.shockRing(player.x, player.y, player.z, 0x3dba6a);
       this.pushToast("개구리 보호막!");
       return;
     }
     if (id === "ELEPHANT_QUAKE") {
+      this.itemVfx.shockRing(player.x, player.y, player.z, 0xb7c4d6);
       const rivals = this.racingKarts()
         .filter((body) => body !== player)
         .sort((a, b) => Math.hypot(a.x - player.x, a.z - player.z) - Math.hypot(b.x - player.x, b.z - player.z))
@@ -1566,6 +2061,7 @@ class Game {
         applySlow(rival, ELEPHANT_SLOW_MULT, ELEPHANT_SLOW_SEC);
         rival.slipTimer = ELEPHANT_SLOW_SEC;
         rival.speedNotes.push({ kind: "slow", percent: Math.round((1 - ELEPHANT_SLOW_MULT) * 100) });
+        this.hitBody(rival);
       }
       this.pushToast("쿵쿵 감속!");
       return;
@@ -1574,6 +2070,8 @@ class Game {
       target.spinTimer = MONKEY_SPIN_SEC;
       scaleTire(target, 1 - MONKEY_TIRE_LOSS);
       target.speedNotes.push({ kind: "slow", percent: Math.round(MONKEY_TIRE_LOSS * 100) });
+      this.itemVfx.shockRing(player.x, player.y, player.z, 0xc47a3a);
+      this.hitBody(target);
     } else shiftTire(player, FALLBACK_TIRE_HEAL);
     shiftTire(player, MONKEY_TIRE_HEAL);
     player.speedNotes.push({ kind: "fast", percent: Math.round(MONKEY_TIRE_HEAL * 100) });
@@ -1586,6 +2084,71 @@ class Game {
     this.animalView.clear();
   }
 
+  private beginRoulette(id: string): void {
+    const animal = ANIMAL_ITEMS.find((item) => item.id === id);
+    const classic = ITEMS.find((item) => item.id === id);
+    this.rouletteIcon = animal?.name ?? classic?.name ?? id;
+    this.rouletteUntil = this.time + ITEM_ROULETTE_SEC;
+    this.rouletteLockUntil = this.rouletteUntil + 0.28;
+    this.nextRouletteTick = this.time;
+    this.rouletteLockSounded = false;
+  }
+
+  private spinIcon(): string {
+    const pool = [...ANIMAL_ITEMS.map((item) => item.name), ...ITEMS.map((item) => item.name)];
+    return pool[Math.floor(this.time * 18) % pool.length] ?? this.rouletteIcon;
+  }
+
+  private kartEmblem(racer: Racer): string {
+    if (racer.body.isPlayer && this.animalCast) return this.animalCast.id;
+    if (racer.body.isPlayer && this.heldItem && this.time < this.heldItemUntil) return this.heldItem;
+    if (racer.body.roseShield > 0) return "shield";
+    if (racer.body.bumperTimer > 0) return "bumper";
+    if (racer.body.itemBoostTimer > 0) return "boost";
+    return "";
+  }
+
+  private triggerAwaken(racer: Racer): void {
+    grantCloverAwaken(racer.body);
+    this.itemVfx.awaken(racer.body.x, racer.body.y, racer.body.z);
+    if (racer.body.isPlayer) this.awakenUntil = this.time + CLOVER_AWAKEN_SEC;
+  }
+
+  private triggerHit(racer: Racer, attack: boolean): void {
+    racer.hitSpin = ITEM_HIT_SPIN_SEC;
+    this.itemVfx.hitImpact(racer.body.x, racer.body.y, racer.body.z);
+    if (racer.body.isPlayer) {
+      this.itemHitStop = ITEM_HITSTOP_SEC;
+      this.itemShake = ITEM_HIT_SHAKE_SEC;
+      if (attack) this.splashUntil = Math.max(this.splashUntil, this.time + ROSE_SPLASH_SEC);
+      this.audio.hitImpact();
+    }
+  }
+
+  private hitBody(body: KartBody): void {
+    const racer = this.racers.find((item) => item.body === body);
+    if (racer) this.triggerHit(racer, true);
+  }
+
+  private scanRearDanger(): void {
+    if (this.state !== "RACING" || this.countdown > 0) return;
+    const player = this.player().body;
+    const fx = Math.sin(player.yaw);
+    const fz = Math.cos(player.yaw);
+    for (const racer of this.racers) {
+      if (racer.body.isPlayer || racer.body.asleep || racer.body.finished) continue;
+      const dx = racer.body.x - player.x;
+      const dz = racer.body.z - player.z;
+      const dist = Math.hypot(dx, dz);
+      const behind = dx * fx + dz * fz < -0.4;
+      if (behind && dist < 9.5 && racer.body.speed > player.speed * 0.92) {
+        this.rearWarnUntil = this.time + REAR_WARN_SEC;
+        this.rearWarnIcon = "!";
+        return;
+      }
+    }
+  }
+
   private racingKarts(): KartBody[] {
     return this.racers.map((racer) => racer.body).filter((body) => !body.asleep && !body.finished);
   }
@@ -1596,6 +2159,8 @@ class Game {
     const ahead = index > 0 ? ranked[index - 1] : null;
     if (!ahead) return "앞에 카트가 없어요";
     if (!applySlow(ahead, PICKUP.snare, PICKUP.snareTime)) return "꽃방패에 막혔어요";
+    this.itemVfx.lockOn(ahead.id, ahead.x, ahead.y, ahead.z);
+    this.hitBody(ahead);
     return null;
   }
 
@@ -1604,6 +2169,8 @@ class Game {
     const target = ranked[0] === body ? ranked[1] : ranked[0];
     if (!target) return "멈출 카트가 없어요";
     if (!applyFreeze(target, PICKUP.freezeTime)) return "꽃방패에 막혔어요";
+    this.itemVfx.lockOn(target.id, target.x, target.y, target.z);
+    this.hitBody(target);
     return null;
   }
 
@@ -1617,7 +2184,10 @@ class Game {
       if (dist > PICKUP.bloomRadius || dist < 0.001) continue;
       const shoved = shoveKart(other, dx / dist, dz / dist);
       const slowed = applySlow(other, PICKUP.bloom, PICKUP.bloomTime);
-      if (shoved || slowed) hit += 1;
+      if (shoved || slowed) {
+        hit += 1;
+        this.hitBody(other);
+      }
     }
     return hit === 0 ? "주변에 카트가 없어요" : null;
   }
@@ -1626,7 +2196,10 @@ class Game {
     let hit = 0;
     for (const other of this.racingKarts()) {
       if (other === body) continue;
-      if (applySlow(other, PICKUP.mist, PICKUP.mistTime)) hit += 1;
+      if (applySlow(other, PICKUP.mist, PICKUP.mistTime)) {
+        hit += 1;
+        this.hitBody(other);
+      }
     }
     return hit === 0 ? "안개가 막혔어요" : null;
   }
@@ -1649,32 +2222,47 @@ class Game {
   }
 
   private rebuildTrack(): void {
+    this.releaseBuiltTrack();
+    const runtime = createTrackRuntime(getTrack(this.trackId));
+    this.runtime = runtime;
+    this.view = buildTrackView(runtime, this.quality === "lite");
+    this.pickups = buildPickups(runtime);
+    this.crews = buildPitCrews(runtime);
+    this.scene.add(this.view.object);
+    this.scene.add(this.pickups.object);
+    for (const crew of this.crews) this.scene.add(crew.group);
+    this.applyAtmosphere(this.view.atmosphere);
+    this.currentBuiltTrackId = this.trackId;
+    this.drivingVfx.reset();
+    this.itemVfx.reset();
+    this.layoutGrid();
+  }
+
+  private releaseBuiltTrack(): void {
+    this.view?.object.removeFromParent();
+    this.pickups?.object.removeFromParent();
+    for (const crew of this.crews) crew.group.removeFromParent();
     this.view?.dispose();
     this.pickups?.dispose();
-    this.runtime = createTrackRuntime(getTrack(this.trackId));
-    if (import.meta.env.DEV) auditDeadEndsAndLap(this.runtime, true);
     disposePitCrews(this.crews);
-    this.crews = buildPitCrews(this.runtime);
-    for (const crew of this.crews) this.scene.add(crew.group);
-    this.view = buildTrackView(this.runtime);
-    this.scene.add(this.view.object);
-    this.pickups = buildPickups(this.runtime);
-    this.scene.add(this.pickups.object);
-    this.applyAtmosphere(this.view.atmosphere);
-    this.layoutGrid();
+    this.view = null;
+    this.pickups = null;
+    this.crews = [];
+    this.currentBuiltTrackId = null;
   }
 
   private applyAtmosphere(atmo: TrackView["atmosphere"]): void {
     this.scene.background = new THREE.Color(atmo.fog);
     this.scene.fog = new THREE.FogExp2(atmo.fog, atmo.fogDensity);
-    this.hemi.color.setHex(atmo.sky === "nebula" ? 0x6d78c4 : 0x9fd8ff);
-    this.hemi.groundColor.setHex(atmo.sky === "nebula" ? 0xc48a6a : 0xf2c48a);
-    this.hemi.intensity = 0.95;
-    this.ambient.color.setHex(0xfff0dc);
-    this.ambient.intensity = 0.2;
-    this.sun.color.setHex(0xfff1d6);
-    this.sun.intensity = 2.2;
-    this.renderer.toneMappingExposure = 1.08;
+    this.hemi.color.setHex(atmo.hemiSky);
+    this.hemi.groundColor.setHex(atmo.hemiGround);
+    this.hemi.intensity = atmo.hemiIntensity;
+    this.ambient.color.setHex(atmo.ambient);
+    this.ambient.intensity = atmo.ambientIntensity;
+    this.sun.color.setHex(atmo.sun);
+    this.sun.intensity = atmo.sunIntensity;
+    this.renderer.toneMappingExposure = atmo.exposure;
+    this.rim.intensity = atmo.sky === "nebula" ? 0.72 : 0.58;
   }
 
   private layoutGrid(): void {
@@ -1685,6 +2273,7 @@ class Game {
         continue;
       }
       racer.body.isPlayer = racer.body.characterId === this.playerId;
+      racer.hitSpin = 0;
       resetRaceState(racer.body);
     }
     const playerBody = this.player().body;
@@ -1711,6 +2300,9 @@ class Game {
   private joinRoom(code: string, host: boolean): void {
     this.roomCode = code;
     this.roomHost = host;
+    this.ghostOn = false;
+    this.syncGhostToggle();
+    this.hideGhostKart();
     const link = `${location.origin}${location.pathname}?room=${code}`;
     if (host) void navigator.clipboard?.writeText(link).catch(() => undefined);
     this.lobby.setOnline(host ? `방 ${code} · 초대 링크를 복사했어요` : `방 ${code} · 호스트를 기다려요`);
@@ -1763,7 +2355,7 @@ class Game {
       body.y = pose.y;
       body.z = pose.z;
       body.yaw = pose.yaw;
-      racer = { body, visual };
+      racer = { body, visual, visY: pose.y, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() };
       this.racers.push(racer);
       return;
     }
@@ -1779,6 +2371,7 @@ class Game {
     const index = this.racers.findIndex((racer) => racer.body.id === id);
     if (index < 0) return;
     const [racer] = this.racers.splice(index, 1);
+    racer.blob.removeFromParent();
     disposeKartVisual(racer.visual);
   }
 
@@ -1787,6 +2380,7 @@ class Game {
     const created = createCharacterKart(racer.body.characterId);
     this.scene.add(created.root);
     racer.visual = created;
+    racer.visReady = false;
     disposeKartVisual(previous);
     this.paint(created);
   }
@@ -1841,15 +2435,41 @@ class Game {
 
   private setQuality(next: "high" | "lite"): void {
     this.quality = next;
+    this.drivingVfx.setLite(next === "lite");
+    this.itemVfx.setLite(next === "lite");
     const size = next === "high" ? 2048 : 1024;
+    this.sun.castShadow = next === "high";
     this.sun.shadow.mapSize.set(size, size);
     this.sun.shadow.map?.dispose();
     this.sun.shadow.map = null;
     this.syncQualityLabel();
     this.resize();
+    if (this.state === "MENU" && this.view) this.rebuildTrack();
   }
 
-  private retractChaseCamera(body: KartBody, height: number): void {
+  private makeBlob(): THREE.Mesh {
+    const mesh = new THREE.Mesh(
+      this.blobGeo,
+      new THREE.MeshBasicMaterial({ map: this.blobMap, transparent: true, opacity: 0.72, depthWrite: false }),
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.renderOrder = 1;
+    this.scene.add(mesh);
+    return mesh;
+  }
+
+  private syncBlob(racer: Racer): void {
+    const ground = frameAt(this.runtime, racer.body.s);
+    const height = Math.max(0, racer.body.y - ground.y);
+    const fade = Math.max(0.18, 1 - height / 4.2);
+    racer.blob.visible = !racer.body.asleep && racer.body.x < 4000;
+    racer.blob.position.set(racer.body.x, ground.y + 0.05, racer.body.z);
+    racer.blob.scale.setScalar(Math.max(0.42, 1 - height * 0.16));
+    const material = racer.blob.material as THREE.MeshBasicMaterial;
+    material.opacity = 0.72 * fade;
+  }
+
+  private retractChaseCamera(body: KartBody, height: number, dt: number): void {
     this.desired.y = body.y + height;
     if (!this.view) return;
     const origin = new THREE.Vector3(body.x, body.y + 1.2, body.z);
@@ -1857,38 +2477,77 @@ class Game {
     const dist = dir.length();
     if (dist < 0.6) return;
     dir.multiplyScalar(1 / dist);
+    let targetBack = dist;
     const ray = new THREE.Raycaster(origin, dir, 0.2, dist);
     const hits = ray.intersectObject(this.view.object, true);
     for (const hit of hits) {
       const mesh = hit.object as THREE.Mesh;
-      if (!mesh.isMesh || mesh.userData.driveSurface || hit.distance < 1.2) continue;
-      const pull = Math.max(CAM_MIN_BACK_DIST, hit.distance - 0.45);
-      this.desired.copy(origin).addScaledVector(dir, pull);
-      this.desired.y = body.y + height;
-      return;
+      if (!mesh.isMesh || mesh.userData.driveSurface || mesh.userData.visualOnly || hit.distance < 1.2) continue;
+      targetBack = Math.max(CAM_MIN_BACK_DIST, hit.distance - 0.45);
+      break;
     }
+    const follow = 1 - Math.exp(-CAM_RETRACT_K * dt);
+    this.chaseBack += (targetBack - this.chaseBack) * follow;
+    this.desired.copy(origin).addScaledVector(dir, this.chaseBack);
+    this.desired.y = body.y + height;
   }
 
-  private enforceChaseRig(body: KartBody): void {
-    const backX = this.camera.position.x - body.x;
-    const backZ = this.camera.position.z - body.z;
+  private enforceChaseRig(pose: { x: number; y: number; z: number }, dt: number): void {
+    const backX = this.camera.position.x - pose.x;
+    const backZ = this.camera.position.z - pose.z;
     const behind = -(backX * this.forward.x + backZ * this.forward.z);
     const dist = Math.hypot(backX, backZ);
+    let targetX = this.camera.position.x;
+    let targetZ = this.camera.position.z;
     if (behind < CAM_MIN_BACK_DIST || dist < CAM_MIN_BACK_DIST) {
-      this.camera.position.x = body.x - this.forward.x * CAM_MIN_BACK_DIST;
-      this.camera.position.z = body.z - this.forward.z * CAM_MIN_BACK_DIST;
+      targetX = pose.x - this.forward.x * CAM_MIN_BACK_DIST;
+      targetZ = pose.z - this.forward.z * CAM_MIN_BACK_DIST;
     } else if (dist > CAM_MAX_BACK + 0.4) {
       const scale = CAM_MAX_BACK / dist;
-      this.camera.position.x = body.x + backX * scale;
-      this.camera.position.z = body.z + backZ * scale;
+      targetX = pose.x + backX * scale;
+      targetZ = pose.z + backZ * scale;
     }
-    this.camera.position.y = Math.max(body.y + CAM_MIN_HEIGHT, Math.min(body.y + CAM_MAX_HEIGHT, this.camera.position.y));
+    this.camera.position.x = targetX;
+    this.camera.position.z = targetZ;
+    const targetY = Math.max(pose.y + CAM_MIN_HEIGHT, Math.min(pose.y + CAM_MAX_HEIGHT, this.camera.position.y));
+    const yAlpha = this.snapCam ? 1 : 1 - Math.exp(-CAM_Y_FOLLOW_K * dt);
+    this.cameraY += (targetY - this.cameraY) * yAlpha;
+    this.camera.position.y = this.cameraY;
   }
 
-  private guardLookTarget(body: KartBody): void {
+  private clampCameraInsideWalls(body: KartBody): void {
+    const proj = projectNear(this.runtime, this.camera.position.x, this.camera.position.z, body.s, body.y);
+    const corridor = driveCorridor(this.runtime, proj.s);
+    const margin = CAMERA_WALL_CLEAR;
+    let lateral = proj.lateral;
+    const maxLat = corridor.leftWall - margin;
+    const minLat = -(corridor.rightWall - margin);
+    if (lateral > maxLat) lateral = maxLat;
+    if (lateral < minLat) lateral = minLat;
+    if (lateral !== proj.lateral) {
+      this.camera.position.x = proj.frame.x + proj.frame.nx * lateral;
+      this.camera.position.z = proj.frame.z + proj.frame.nz * lateral;
+    }
+    const origin = new THREE.Vector3(body.x, body.y + 1.1, body.z);
+    const dir = this.camera.position.clone().sub(origin);
+    const dist = dir.length();
+    if (dist < 0.4 || !this.view) return;
+    dir.multiplyScalar(1 / dist);
+    const ray = new THREE.Raycaster(origin, dir, 0.2, dist);
+    const hits = ray.intersectObject(this.view.object, true);
+    for (const hit of hits) {
+      const mesh = hit.object as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData.driveSurface || mesh.userData.visualOnly || hit.distance < 0.8) continue;
+      const pull = Math.max(0.8, hit.distance - CAMERA_WALL_CLEAR);
+      this.camera.position.copy(origin).addScaledVector(dir, pull);
+      break;
+    }
+  }
+
+  private guardLookTarget(pose: { x: number; y: number; z: number }): void {
     const gap = Math.hypot(this.camera.position.x - this.lookTarget.x, this.camera.position.z - this.lookTarget.z);
     if (gap >= 0.5) return;
-    this.lookTarget.set(body.x, body.y + CAM_LOOK_LIFT, body.z);
+    this.lookTarget.set(pose.x, pose.y + CAM_LOOK_LIFT, pose.z);
     this.lookTarget.addScaledVector(this.forward, CAM_LOOK_FORWARD);
   }
 
@@ -1930,22 +2589,138 @@ class Game {
     }
   }
 
+  private rankRows(): { place: number; name: string; accent: string; me: boolean }[] {
+    return [...this.racers]
+      .filter((racer) => !racer.body.asleep && racer.body.x < 4000)
+      .sort((a, b) => {
+        if (a.body.finished !== b.body.finished) return a.body.finished ? -1 : 1;
+        if (a.body.finished && b.body.finished) return a.body.finishTime - b.body.finishTime;
+        return b.body.travel - a.body.travel;
+      })
+      .slice(0, 4)
+      .map((racer, index) => {
+        const stats = getCharacter(racer.body.characterId);
+        return { place: index + 1, name: stats.name, accent: stats.accent, me: racer.body.isPlayer };
+      });
+  }
+
   private placeQuality(): void {
     const button = this.stage.querySelector<HTMLButtonElement>("[data-testid=quality]");
     if (!button) return;
     if (this.state === "MENU") this.lobby.qualitySlot.append(button);
     else {
-      const left = this.hud.root.querySelector(".hud-left");
-      const damage = left?.querySelector(".damage-badge");
-      if (damage) damage.after(button);
-      else left?.append(button);
+      const tools = this.hud.root.querySelector(".hud-tools");
+      tools?.prepend(button);
     }
+  }
+
+  private playerBoosting(body: KartBody): boolean {
+    return (
+      body.mode === "DRIFT_BOOST" ||
+      body.itemBoostTimer > 0 ||
+      body.pitBoostElapsed > 0 ||
+      body.pitMergeBoostElapsed > 0 ||
+      body.stairBoostTimer > 0 ||
+      body.startBoostElapsed > 0 ||
+      body.landBoostTimer > 0 ||
+      isPitExpress(this.state)
+    );
+  }
+
+  private recordGhostSample(): void {
+    if (this.state !== "RACING" && !isPitExpress(this.state)) return;
+    if (this.countdown > 0) return;
+    const body = this.player().body;
+    this.ghostRecorder.capture(this.raceTime, body.x, body.y, body.z, body.yaw, this.playerBoosting(body));
+  }
+
+  private beginGhostRun(): void {
+    this.ghostRecorder.reset();
+    this.ghostRecord = loadGhost(this.trackId);
+    this.ghostDelta = "";
+    this.ghostDeltaTone = "";
+    this.ghostDeltaUntil = 0;
+    this.lastGhostSector = 0;
+    this.ghostOn = this.roomCode ? false : this.ghostPref;
+    this.syncGhostToggle();
+    this.syncGhostKart();
+  }
+
+  private hideGhostKart(): void {
+    this.ghostKart?.setVisible(false);
+  }
+
+  private syncGhostKart(): void {
+    if (!this.ghostKart) return;
+    const racing = this.state === "RACING" || isPitExpress(this.state) || this.state === "FINISH";
+    if (!this.ghostOn || !this.ghostRecord || !racing || this.countdown > 0) {
+      this.ghostKart.setVisible(false);
+      return;
+    }
+    const pose = sampleGhost(this.ghostRecord.samples, Math.round(this.raceTime * 1000));
+    if (!pose) {
+      this.ghostKart.setVisible(false);
+      return;
+    }
+    this.ghostKart.setVisible(true);
+    this.ghostKart.update(pose, this.time);
+  }
+
+  private noteGhostSector(body: KartBody): void {
+    if (!this.ghostOn || !this.ghostRecord || this.countdown > 0 || this.state !== "RACING") return;
+    const t = body.s / Math.max(1, this.runtime.length);
+    const sector = body.lapsCompleted * GHOST_SECTORS_PER_LAP + Math.min(GHOST_SECTORS_PER_LAP - 1, Math.floor(t * GHOST_SECTORS_PER_LAP));
+    if (sector <= this.lastGhostSector) return;
+    this.lastGhostSector = sector;
+    const ghostMs = ghostTimeNear(this.ghostRecord.samples, body.x, body.z);
+    if (ghostMs === null) return;
+    const delta = this.raceTime - ghostMs / 1000;
+    const sign = delta <= 0 ? "-" : "+";
+    this.ghostDelta = `${sign}${Math.abs(delta).toFixed(2)}s`;
+    this.ghostDeltaTone = delta <= 0 ? "ahead" : "behind";
+    this.ghostDeltaUntil = this.time + GHOST_DELTA_SEC;
+  }
+
+  private saveGhostIfBest(finishTime: number): void {
+    this.recordGhostSample();
+    const bestTimeMs = Math.round(finishTime * 1000);
+    const prev = this.ghostRecord?.bestTimeMs ?? loadGhost(this.trackId)?.bestTimeMs ?? 0;
+    if (prev > 0 && bestTimeMs >= prev) return;
+    saveGhost(this.trackId, bestTimeMs, this.ghostRecorder.samples);
+  }
+
+  private toggleGhost(): void {
+    this.ghostOn = !this.ghostOn;
+    if (!this.roomCode) {
+      this.ghostPref = this.ghostOn;
+      saveGhostPref(this.ghostPref);
+    }
+    this.syncGhostToggle();
+    this.syncGhostKart();
+  }
+
+  private syncGhostToggle(): void {
+    this.lobby.setGhost(this.roomCode ? this.ghostOn : this.ghostPref);
+  }
+
+  private mapPinsWithGhost(pitBlocked: boolean): MapPin[] {
+    const pins = mapPins(this.runtime, this.racers, pitBlocked);
+    if (this.ghostOn && this.ghostKart?.object.visible) {
+      pins.push({
+        x: this.ghostKart.object.position.x,
+        z: this.ghostKart.object.position.z,
+        yaw: this.ghostKart.object.rotation.y,
+        kind: "ghost",
+        label: "BEST",
+      });
+    }
+    return pins;
   }
 
   private syncQualityLabel(): void {
     const button = this.stage.querySelector<HTMLButtonElement>("[data-testid=quality]");
     if (!button) return;
-    button.textContent = this.quality === "high" ? "화질 높음" : "화질 절약";
+    button.textContent = this.state === "MENU" ? (this.quality === "high" ? "화질 높음" : "화질 절약") : this.quality === "high" ? "HQ" : "LQ";
     button.setAttribute("aria-pressed", this.quality === "high" ? "true" : "false");
   }
 }

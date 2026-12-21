@@ -16,6 +16,11 @@ export interface RaceReport {
   characterText: string;
   pitText: string;
   bestLapText: string;
+  driftText: string;
+  boostText: string;
+  hitText: string;
+  cloverText: string;
+  newRecord: boolean;
   rows: ResultRow[];
 }
 
@@ -35,7 +40,11 @@ export function createResults(handlers: { onAgain: () => void; onLobby: () => vo
   const character = el("p");
   const pits = el("p");
   const best = el("p");
-  summary.append(total, character, pits, best);
+  const drift = el("p");
+  const boost = el("p");
+  const hits = el("p");
+  const clover = el("p");
+  summary.append(total, best, drift, boost, hits, clover, character, pits);
   const list = el("ol", "result-list");
   const again = el("button", "start-btn", "같은 트랙 다시하기");
   const lobby = el("button", "ghost-btn", "트랙·캐릭터 바꾸기");
@@ -51,16 +60,22 @@ export function createResults(handlers: { onAgain: () => void; onLobby: () => vo
   return {
     root,
     show(report) {
-      title.textContent = report.success ? "목표 달성!" : "완주 기록";
+      title.textContent = report.newRecord ? "NEW RECORD!" : report.success ? "목표 달성!" : "완주 기록";
       total.textContent = `총 기록 ${report.totalText} · 목표 ${report.targetText} (${report.deltaText})`;
       character.textContent = report.characterText;
       pits.textContent = report.pitText;
       best.textContent = report.bestLapText;
+      drift.textContent = report.driftText;
+      boost.textContent = report.boostText;
+      hits.textContent = report.hitText;
+      clover.textContent = report.cloverText;
       list.replaceChildren();
       for (const row of report.rows) {
-        const item = el("li", row.isPlayer ? "result-row is-player" : "result-row");
+        const medal = row.position === 1 ? "podium-gold" : row.position === 2 ? "podium-silver" : row.position === 3 ? "podium-bronze" : "";
+        const item = el("li", `result-row ${medal}${row.isPlayer ? " is-player" : ""}`.trim());
         item.style.borderColor = row.accent;
-        item.append(el("span", "result-pos", `${row.position}`), el("span", "result-name", row.name), el("span", "result-time", row.time));
+        const badge = el("span", "result-pos", row.position <= 3 ? `${row.position}` : `${row.position}`);
+        item.append(badge, el("span", "result-name", row.name), el("span", "result-time", row.time));
         list.append(item);
       }
       root.classList.remove("hidden");

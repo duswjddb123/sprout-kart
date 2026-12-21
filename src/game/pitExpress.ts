@@ -10,7 +10,7 @@ import {
   getCharacter,
 } from "../config/constants";
 import { passNextCheckpoint, type DriveInput, type KartBody } from "./physics";
-import { pitApproachHit, pitSurfaceY, type PitLaneRoad, type PitRoadSample } from "./pitHub";
+import { pitApproachHit, pitSurfaceY, pitTunnelTrigger, type PitLaneRoad, type PitRoadSample } from "./pitHub";
 import { frameAt, loopDelta, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
 
 const GATE_ALONG = 8;
@@ -52,15 +52,17 @@ export function detectPitGate(body: KartBody, track: TrackRuntime, input: DriveI
   const onPit = !USE_BLACKHOLE_PIT_TUNNEL && pitSurfaceY(track, body.x, body.z) !== null && Math.abs(proj.lateral) > half + 0.15;
   for (const lane of track.pitLanes) {
     const entryS = lane.entryTrackT * track.length;
-    if (Math.abs(loopDelta(body.s, entryS, track.length)) > GATE_ALONG && !onPit) continue;
-    const side = sideSign(lane);
     const approach = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z) : null;
-    const laneEdge = USE_BLACKHOLE_PIT_TUNNEL ? half - 1.1 : half * 0.72;
-    const crossed = approach?.lane.id === lane.id && approach.sample.s > lane.approachLength * 0.72
-      ? true
+    if (Math.abs(loopDelta(body.s, entryS, track.length)) > GATE_ALONG && !onPit && approach?.lane.id !== lane.id) continue;
+    const side = sideSign(lane);
+    const laneEdge = USE_BLACKHOLE_PIT_TUNNEL ? half + 0.22 : half * 0.72;
+    const trigger = USE_BLACKHOLE_PIT_TUNNEL ? pitTunnelTrigger(track, body.x, body.z) : null;
+    const crossed = USE_BLACKHOLE_PIT_TUNNEL
+      ? trigger?.id === lane.id || (approach?.lane.id === lane.id && approach.sample.s > lane.approachLength - 5.5)
       : side > 0 ? proj.lateral > laneEdge : proj.lateral < -laneEdge;
     const steered = side > 0 ? input.left || body.steerVisual > 0.12 : input.right || body.steerVisual < -0.12;
-    const nearGate = Math.abs(loopDelta(body.s, entryS, track.length)) <= GATE_ALONG + 6;
+    const nearGate = Math.abs(loopDelta(body.s, entryS, track.length)) <= GATE_ALONG + 6
+      || (approach?.lane.id === lane.id && approach.sample.s > lane.approachLength * 0.55);
     if ((crossed || onPit) && (steered || onPit || USE_BLACKHOLE_PIT_TUNNEL) && nearGate) return lane;
   }
   return null;
@@ -69,13 +71,15 @@ export function detectPitGate(body: KartBody, track: TrackRuntime, input: DriveI
 export function kartCrossedGate(body: KartBody, track: TrackRuntime): boolean {
   const half = track.def.roadHalfWidth;
   const proj = projectNear(track, body.x, body.z, body.s, body.y);
-  if (pitSurfaceY(track, body.x, body.z) !== null && Math.abs(proj.lateral) > half + 0.15) return true;
+  if (!USE_BLACKHOLE_PIT_TUNNEL && pitSurfaceY(track, body.x, body.z) !== null && Math.abs(proj.lateral) > half + 0.15) return true;
   for (const lane of track.pitLanes) {
+    const approach = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z) : null;
+    if (pitTunnelTrigger(track, body.x, body.z)?.id === lane.id) return true;
+    if (approach && approach.lane.id === lane.id && approach.sample.s > lane.approachLength - 5.5) return true;
     if (Math.abs(loopDelta(body.s, lane.entryTrackT * track.length, track.length)) > GATE_ALONG) continue;
     const side = sideSign(lane);
-    const approach = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z) : null;
-    if (approach && approach.sample.s > 2) return true;
-    const edge = USE_BLACKHOLE_PIT_TUNNEL ? half - 1.1 : half + 0.15;
+    if (USE_BLACKHOLE_PIT_TUNNEL) continue;
+    const edge = half + 0.15;
     if (side > 0 ? proj.lateral > edge : proj.lateral < -edge) return true;
   }
   return false;
@@ -259,6 +263,7 @@ export function mergePitExit(body: KartBody, track: TrackRuntime, lane: PitLaneR
   }
   body.yaw = Math.atan2(frame.tx, frame.tz);
   body.pitch = Math.atan2(frame.ty, 1);
+  body.s = exitS;
   body.speed = Math.max(body.speed, body.pitExpressSpeed * 0.72);
   body.wrongWay = false;
   body.wrongWayTime = 0;

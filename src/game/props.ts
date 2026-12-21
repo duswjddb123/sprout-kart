@@ -1,13 +1,13 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { ROAD_SURFACE_LIFT, SIDE_FENCE_HEIGHT, TERRAIN_CARVE_DEPTH, type TrackId } from "../config/constants";
-import { positiveMod } from "./math";
 import { glowPanel, listTextures } from "./textures";
 import { pitSurfaceY } from "./pitHub";
 import { decorOutsideWalls, nudgeDecorOutside } from "./solidWalls";
+import { gridFor } from "./sampleGrid";
 import { frameAt, pitAt, projectNear, tInRange, type Frame, type TrackRuntime } from "./tracks/trackData";
 
-export type VisualTheme = "desert" | "forest" | "sea" | "space";
+export type VisualTheme = "desert" | "forest" | "sea" | "space" | "village";
 
 export interface MeshStore {
   geos: THREE.BufferGeometry[];
@@ -24,8 +24,8 @@ const dummy = new THREE.Object3D();
 export function visualTheme(id: TrackId): VisualTheme {
   if (id === "ice") return "sea";
   if (id === "mine") return "space";
-  if (id === "forest") return "forest";
-  return "desert";
+  if (id === "forest") return "desert";
+  return "village";
 }
 
 function keepGeo(store: MeshStore, geometry: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -64,6 +64,8 @@ function bake(store: MeshStore, root: THREE.Object3D, geometry: THREE.BufferGeom
   const mesh = new THREE.InstancedMesh(keepGeo(store, geometry), keepMat(store, material), matrices.length);
   matrices.forEach((matrix, index) => mesh.setMatrixAt(index, matrix));
   mesh.instanceMatrix.needsUpdate = true;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
   root.add(mesh);
   return mesh;
 }
@@ -88,6 +90,15 @@ function seatOutside(track: TrackRuntime, frame: Frame, side: number, extra: num
     return new THREE.Vector3(proj.frame.x + proj.frame.nx * fix, proj.frame.y + lift, proj.frame.z + proj.frame.nz * fix);
   }
   return new THREE.Vector3(x, frame.y + lift, z);
+}
+
+function seatNearRoad(track: TrackRuntime, frame: Frame, side: number, extra: number): THREE.Vector3 | null {
+  const sign = side >= 0 ? 1 : -1;
+  const lat = track.def.roadHalfWidth + 6.2 + extra;
+  const placed = nudgeDecorOutside(track, frame.x + frame.nx * sign * lat, frame.z + frame.nz * sign * lat, frame.y);
+  if (!decorOutsideWalls(track, placed.x, placed.z, frame.y)) return null;
+  if (nearPitWorks(track, placed.x, placed.z, 8)) return null;
+  return new THREE.Vector3(placed.x, frame.y, placed.z);
 }
 
 function nearPitWorks(track: TrackRuntime, x: number, z: number, pad: number): boolean {
@@ -154,7 +165,7 @@ function flowTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-export function dressCircuit(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, theme: VisualTheme): ScenicMotion {
+export function dressCircuit(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, theme: VisualTheme, lite = false): ScenicMotion {
   const half = track.def.roadHalfWidth;
   const pads = [0xe23b3b, 0xffd84a, 0x2f7de0, 0x3ecf6e].map(() => [] as THREE.Matrix4[]);
   const bolts: THREE.Matrix4[] = [];
@@ -166,7 +177,7 @@ export function dressCircuit(store: MeshStore, root: THREE.Object3D, track: Trac
   const glows: THREE.Matrix4[] = [];
   const arrows: THREE.Matrix4[] = [];
   const sideLamps: { x: number; y: number; z: number; s: number }[][] = [[], []];
-  const step = 4.8;
+  const step = lite ? 9.6 : 4.8;
   const count = Math.floor(track.length / step);
   let startIntrusion = 0;
   for (let i = 0; i < count; i += 1) {
@@ -233,15 +244,6 @@ export function dressCircuit(store: MeshStore, root: THREE.Object3D, track: Trac
       if (Math.abs(proj.lateral) < half + 2.5) continue;
       const span = Math.hypot(b.x - a.x, b.z - a.z);
       wires.push(place(mx, (a.y + b.y) * 0.5, mz, Math.atan2(b.x - a.x, b.z - a.z), 1, 1, span));
-    }
-  }
-  const lead = 90;
-  for (const pit of track.pits) {
-    for (let dist = 18; dist < lead; dist += 9) {
-      const s = positiveMod(pit.t0 * track.length - dist, track.length);
-      const frame = frameAt(track, s);
-      const yaw = Math.atan2(frame.tx, frame.tz);
-      arrows.push(lay(frame.x + frame.nx * 3.2, frame.y + 0.12, frame.z + frame.nz * 3.2, yaw, 2.4, 3.6));
     }
   }
   const padMat = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0.04 });
@@ -552,22 +554,23 @@ function awning(): THREE.CanvasTexture {
   return texture;
 }
 
-export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, theme: VisualTheme, reach: number): ScenicMotion {
+export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, theme: VisualTheme, reach: number, lite = false): ScenicMotion {
   const groundTex = theme === "desert" ? sandCanvas() : theme === "sea" ? sandCanvas() : theme === "space" ? plateCanvas() : mossCanvas();
   groundTex.repeat.set(theme === "space" ? 18 : 24, theme === "space" ? 18 : 24);
   store.textures.push(groundTex);
   const width = reach * 2.5;
-  const groundGeo = keepGeo(store, new THREE.PlaneGeometry(width, width, 128, 128));
+  const groundGeo = keepGeo(store, new THREE.PlaneGeometry(width, width, lite ? 64 : 128, lite ? 64 : 128));
   groundGeo.rotateX(-Math.PI / 2);
   const positions = groundGeo.attributes.position;
   for (let i = 0; i < positions.count; i += 1) {
     const x = positions.getX(i);
     const z = positions.getZ(i);
-    const amp = theme === "desert" ? 1.8 : theme === "forest" ? 1.2 : 0.45;
+    const amp = theme === "desert" ? 1.8 : theme === "forest" || theme === "village" ? 1.2 : 0.45;
     let y = -2.5 + Math.sin(x * 0.018) * Math.cos(z * 0.016) * amp;
     let nearest = Infinity;
     let roadY = 0;
-    for (const frame of track.samples) {
+    const cut = track.def.roadHalfWidth + 10;
+    for (const frame of gridFor(track.samples).nearby(x, z, cut + 18)) {
       const dist = Math.hypot(frame.x - x, frame.z - z);
       if (dist < nearest) {
         nearest = dist;
@@ -587,7 +590,6 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
         }
       }
     }
-    const cut = track.def.roadHalfWidth + 10;
     if (nearest < cut) y = Math.min(y, roadY - TERRAIN_CARVE_DEPTH);
     else if (nearest < cut + 18) {
       const blend = (nearest - cut) / 18;
@@ -601,6 +603,7 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
     groundGeo,
     keepMat(store, new THREE.MeshStandardMaterial({
       map: groundTex,
+      color: theme === "village" ? 0x68b838 : theme === "desert" ? 0xe8c170 : theme === "space" ? 0x3a404d : 0xffffff,
       roughness: theme === "space" ? 0.45 : 0.92,
       metalness: theme === "space" ? 0.55 : 0.02,
       envMapIntensity: theme === "space" ? 0.8 : 0.25,
@@ -630,10 +633,11 @@ function sandCanvas(): THREE.CanvasTexture {
     for (let y = 0; y < 256; y += 1) {
       for (let x = 0; x < 256; x += 1) {
         const ripple = Math.sin(x * 0.18 + Math.sin(y * 0.05) * 2);
+        const grain = Math.sin(x * 0.07 + y * 0.11) * 10;
         const i = (y * 256 + x) * 4;
-        image.data[i] = 210 + ripple * 24;
-        image.data[i + 1] = 164 + ripple * 16;
-        image.data[i + 2] = 92 + ripple * 8;
+        image.data[i] = 214 + ripple * 22 + grain;
+        image.data[i + 1] = 168 + ripple * 14 + grain * 0.6;
+        image.data[i + 2] = 96 + ripple * 8;
         image.data[i + 3] = 255;
       }
     }
@@ -653,10 +657,12 @@ function mossCanvas(): THREE.CanvasTexture {
   canvas.height = 128;
   const ctx = canvas.getContext("2d");
   if (ctx) {
-    ctx.fillStyle = "#6f8f45";
+    ctx.fillStyle = "#5cae32";
     ctx.fillRect(0, 0, 128, 128);
-    ctx.fillStyle = "#8fb56a";
-    for (let i = 0; i < 80; i += 1) ctx.fillRect(Math.random() * 128, Math.random() * 128, 6, 3);
+    ctx.fillStyle = "#8ad142";
+    for (let i = 0; i < 90; i += 1) ctx.fillRect(Math.random() * 128, Math.random() * 128, 7, 3);
+    ctx.fillStyle = "#2e6b24";
+    for (let i = 0; i < 36; i += 1) ctx.fillRect(Math.random() * 128, Math.random() * 128, 5, 4);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -733,7 +739,7 @@ function addWater(store: MeshStore, root: THREE.Object3D, width: number): (time:
 
 function addLandmarks(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, theme: VisualTheme, reach: number, motions: ((time: number) => void)[]): void {
   if (theme === "desert") addDesertSet(store, root, track, reach);
-  if (theme === "forest") addForestSet(store, root, track);
+  if (theme === "forest" || theme === "village") addForestSet(store, root, track);
   if (theme === "sea") addSeaSet(store, root, track, reach);
   if (theme === "space") addSpaceSet(store, root, track, reach, motions);
 }
@@ -763,27 +769,68 @@ function cactusGeometry(): THREE.BufferGeometry {
 }
 
 function canopyGeometry(): THREE.BufferGeometry {
-  const trunk = new THREE.CylinderGeometry(0.22, 0.32, 2.2, 6);
-  trunk.translate(0, 1.1, 0);
-  const top = new THREE.SphereGeometry(1.35, 8, 6);
-  top.translate(0, 2.8, 0);
-  return merged([trunk, top]);
+  const trunk = new THREE.CylinderGeometry(0.22, 0.34, 2.4, 6);
+  trunk.translate(0, 1.2, 0);
+  const top = new THREE.SphereGeometry(1.45, 8, 6);
+  top.translate(0, 3.05, 0);
+  const side = new THREE.SphereGeometry(0.95, 7, 5);
+  side.translate(0.85, 2.55, 0.15);
+  const sideB = new THREE.SphereGeometry(0.82, 7, 5);
+  sideB.translate(-0.7, 2.7, -0.2);
+  return merged([trunk, top, side, sideB]);
+}
+
+function bushGeometry(): THREE.BufferGeometry {
+  const a = new THREE.SphereGeometry(0.7, 7, 5);
+  a.translate(0, 0.55, 0);
+  const b = new THREE.SphereGeometry(0.48, 6, 5);
+  b.translate(0.42, 0.42, 0.1);
+  return merged([a, b]);
+}
+
+function rockGeometry(): THREE.BufferGeometry {
+  const rock = new THREE.DodecahedronGeometry(0.85, 0);
+  rock.scale(1.2, 0.7, 1);
+  rock.translate(0, 0.4, 0);
+  return rock;
 }
 
 function addDesertSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, reach: number): void {
   const palms: THREE.Matrix4[] = [];
   const cacti: THREE.Matrix4[] = [];
-  const stride = Math.floor(track.length / 36);
-  for (let i = 0; i < 36; i += 1) {
+  const rocks: THREE.Matrix4[] = [];
+  const bushes: THREE.Matrix4[] = [];
+  const stride = Math.floor(track.length / 56);
+  for (let i = 0; i < 56; i += 1) {
     const frame = frameAt(track, i * stride + 20);
-    const seat = seatOutside(track, frame, i % 2 === 0 ? 1 : -1, 4 + (i % 4) * 3, 0);
+    const seat = seatOutside(track, frame, i % 2 === 0 ? 1 : -1, 3 + (i % 5) * 2.4, 0);
     if (nearPitWorks(track, seat.x, seat.z, 7)) continue;
     const yaw = Math.atan2(frame.tx, frame.tz);
-    if (i % 3 === 0) cacti.push(place(seat.x, seat.y, seat.z, yaw));
+    if (i % 4 === 0) cacti.push(place(seat.x, seat.y, seat.z, yaw));
+    else if (i % 4 === 1) rocks.push(place(seat.x, seat.y, seat.z, yaw, 0.8 + (i % 3) * 0.2, 0.8, 0.9));
+    else if (i % 4 === 2) bushes.push(place(seat.x, seat.y, seat.z, yaw, 1, 0.9 + (i % 3) * 0.1, 1));
     else palms.push(place(seat.x, seat.y, seat.z, yaw, 1, 1 + (i % 3) * 0.08, 1));
   }
   bake(store, root, palmGeometry(), new THREE.MeshStandardMaterial({ color: 0x2f9a4a, roughness: 0.6 }), palms);
   bake(store, root, cactusGeometry(), new THREE.MeshStandardMaterial({ color: 0x3f8f45, roughness: 0.55 }), cacti);
+  bake(store, root, rockGeometry(), new THREE.MeshStandardMaterial({ color: 0xc9844a, roughness: 0.78 }), rocks);
+  bake(store, root, bushGeometry(), new THREE.MeshStandardMaterial({ color: 0x6aaa3a, roughness: 0.7 }), bushes);
+  const nearPalms: THREE.Matrix4[] = [];
+  const nearRocks: THREE.Matrix4[] = [];
+  const nearBushes: THREE.Matrix4[] = [];
+  const nearStride = Math.floor(track.length / 72);
+  for (let i = 0; i < 72; i += 1) {
+    const frame = frameAt(track, i * nearStride + 8);
+    const seat = seatNearRoad(track, frame, i % 2 === 0 ? 1 : -1, (i % 3) * 1.4);
+    if (!seat) continue;
+    const yaw = Math.atan2(frame.tx, frame.tz);
+    if (i % 3 === 0) nearPalms.push(place(seat.x, seat.y, seat.z, yaw, 0.92, 0.95 + (i % 3) * 0.06, 0.92));
+    else if (i % 3 === 1) nearRocks.push(place(seat.x, seat.y, seat.z, yaw, 0.7 + (i % 2) * 0.25, 0.7, 0.8));
+    else nearBushes.push(place(seat.x, seat.y, seat.z, yaw));
+  }
+  bake(store, root, palmGeometry(), new THREE.MeshStandardMaterial({ color: 0x2f9a4a, roughness: 0.6 }), nearPalms);
+  bake(store, root, rockGeometry(), new THREE.MeshStandardMaterial({ color: 0xc9844a, roughness: 0.78 }), nearRocks);
+  bake(store, root, bushGeometry(), new THREE.MeshStandardMaterial({ color: 0x7cb342, roughness: 0.7 }), nearBushes);
   const stone = new THREE.MeshStandardMaterial({ color: 0xe7c48a, roughness: 0.78 });
   const gold = new THREE.MeshStandardMaterial({ color: 0xffd56a, metalness: 0.65, roughness: 0.28, emissive: 0xffc14a, emissiveIntensity: 0.25 });
   for (const angle of [0.4, 2.4]) {
@@ -814,23 +861,38 @@ function addDesertSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntim
 
 function addForestSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntime): void {
   const trees: THREE.Matrix4[] = [];
-  const stride = Math.floor(track.length / 40);
-  for (let i = 0; i < 40; i += 1) {
+  const bushes: THREE.Matrix4[] = [];
+  const stride = Math.floor(track.length / 64);
+  for (let i = 0; i < 64; i += 1) {
     const frame = frameAt(track, i * stride);
-    const seat = seatOutside(track, frame, i % 2 === 0 ? 1 : -1, 3 + (i % 5) * 2, 0);
+    const seat = seatOutside(track, frame, i % 2 === 0 ? 1 : -1, 2.4 + (i % 5) * 1.8, 0);
     if (nearPitWorks(track, seat.x, seat.z, 7)) continue;
-    trees.push(place(seat.x, seat.y, seat.z, i, 1, 0.9 + (i % 4) * 0.12, 1));
+    if (i % 3 === 0) bushes.push(place(seat.x, seat.y, seat.z, i, 1.05, 0.95, 1.05));
+    else trees.push(place(seat.x, seat.y, seat.z, i, 1, 0.9 + (i % 4) * 0.12, 1));
   }
   bake(store, root, canopyGeometry(), new THREE.MeshStandardMaterial({ color: 0x3e8f3a, roughness: 0.62 }), trees);
+  bake(store, root, bushGeometry(), new THREE.MeshStandardMaterial({ color: 0x6db84a, roughness: 0.68 }), bushes);
+  const nearTrees: THREE.Matrix4[] = [];
+  const nearBushes: THREE.Matrix4[] = [];
+  const nearStride = Math.floor(track.length / 80);
+  for (let i = 0; i < 80; i += 1) {
+    const frame = frameAt(track, i * nearStride);
+    const seat = seatNearRoad(track, frame, i % 2 === 0 ? 1 : -1, (i % 4) * 1.1);
+    if (!seat) continue;
+    if (i % 2 === 0) nearTrees.push(place(seat.x, seat.y, seat.z, i, 0.95, 0.92 + (i % 3) * 0.08, 0.95));
+    else nearBushes.push(place(seat.x, seat.y, seat.z, i));
+  }
+  bake(store, root, canopyGeometry(), new THREE.MeshStandardMaterial({ color: 0x34843a, roughness: 0.62 }), nearTrees);
+  bake(store, root, bushGeometry(), new THREE.MeshStandardMaterial({ color: 0x79c24e, roughness: 0.68 }), nearBushes);
 }
 
 function addSeaSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, reach: number): void {
   const umbrellas: THREE.Matrix4[] = [];
   const buoys: THREE.Matrix4[] = [];
-  const stride = Math.floor(track.length / 24);
-  for (let i = 0; i < 24; i += 1) {
+  const stride = Math.floor(track.length / 36);
+  for (let i = 0; i < 36; i += 1) {
     const frame = frameAt(track, i * stride + 30);
-    const seat = seatOutside(track, frame, i % 2 === 0 ? -1 : 1, 6, 0);
+    const seat = seatOutside(track, frame, i % 2 === 0 ? -1 : 1, 5 + (i % 3), 0);
     if (i % 2 === 0) umbrellas.push(place(seat.x, seat.y + 1.3, seat.z, i));
     else buoys.push(place(seat.x, seat.y + 0.5, seat.z, i));
   }
@@ -888,10 +950,10 @@ function highBeam(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, t
 
 function addSpaceSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, reach: number, motions: ((time: number) => void)[]): void {
   const crystals: THREE.Matrix4[] = [];
-  const stride = Math.floor(track.length / 20);
-  for (let i = 0; i < 20; i += 1) {
+  const stride = Math.floor(track.length / 32);
+  for (let i = 0; i < 32; i += 1) {
     const frame = frameAt(track, i * stride);
-    const seat = seatOutside(track, frame, i % 2 === 0 ? 1 : -1, 5, 0);
+    const seat = seatOutside(track, frame, i % 2 === 0 ? 1 : -1, 4 + (i % 3), 0);
     crystals.push(place(seat.x, seat.y + 1.4, seat.z, i, 0.7, 1.4 + (i % 3) * 0.3, 0.7));
   }
   bake(store, root, new THREE.OctahedronGeometry(1, 0), new THREE.MeshStandardMaterial({

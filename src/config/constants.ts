@@ -56,6 +56,50 @@ export const DRIFT = {
   slip: 0.58,
 } as const;
 
+/** 드리프트 유지 시간 기반 3단계 차지. 해제 시 티어별 미니 터보. */
+export const DRIFT_CHARGE = {
+  tier1: 0.55,
+  tier2: 1.25,
+  tier3: 2.1,
+  maxHold: 2.25,
+  turbo1Mul: 1.18,
+  turbo1Sec: 0.65,
+  turbo2Mul: 1.28,
+  turbo2Sec: 1,
+  turbo3Mul: 1.38,
+  turbo3Sec: 1.35,
+  color1: 0x00e5ff,
+  color2: 0xff9f1c,
+  color3: 0xd946ef,
+} as const;
+
+export const LAND_BOOST_MUL = 1.15;
+export const LAND_BOOST_SEC = 0.55;
+export const BOOST_FOV_ADD_DEG = 12;
+export const BOOST_FOV_LAMBDA = 8;
+export const WILLY_PITCH_DEG = 5;
+export const VISUAL_ROLL_STEER_DEG = 8;
+export const VISUAL_ROLL_DRIFT_DEG = 12;
+export const VFX_LITE_SCALE = 0.4;
+export const SKID_SEGMENT_MAX = 240;
+export const SHOCKWAVE_SEC = 0.28;
+export const TECH_BADGE_SEC = 0.9;
+export const ITEM_VFX_LITE_SCALE = 0.5;
+export const ITEM_ROULETTE_SEC = 0.65;
+export const ITEM_LOCKON_SEC = 0.7;
+export const ITEM_HITSTOP_SEC = 0.055;
+export const ITEM_HIT_SHAKE_SEC = 0.18;
+export const ITEM_HIT_SPIN_SEC = 0.65;
+export const ITEM_HIT_HOP_M = 0.9;
+export const ROSE_VIGNETTE_SEC = 0.35;
+export const ROSE_SPLASH_SEC = 2.5;
+export const CLOVER_AWAKEN_MUL = 1.25;
+export const CLOVER_AWAKEN_SEC = 1.2;
+export const REAR_WARN_SEC = 1.0;
+export const INTRO_CAM_SEC = 2.2;
+export const FINAL_LAP_BANNER_SEC = 1.4;
+export const CEREMONY_SEC = 2.8;
+
 export const COLLISION = {
   wallRetain: 0.65,
   grazeDrag: 1.85,
@@ -124,10 +168,11 @@ export const SIDE_FENCE_HEIGHT = Math.max(2, KART_TOTAL_CHAR_HEIGHT * 1.05);
 export const ROAD_SURFACE_LIFT = 0.08;
 export const TERRAIN_CARVE_DEPTH = 1.5;
 export const KART_BODY_WIDTH = 1.84;
+export const KART_BODY_LENGTH = 2.24;
 export const ROAD_CLEAR_GAP = KART_BODY_WIDTH * 3;
 export const MIN_PASS_WIDTH = KART_BODY_WIDTH * 2.6;
 export const UNSTUCK_SPEED_KMH = 20;
-export const UNSTUCK_HOLD_SEC = 1.5;
+export const UNSTUCK_HOLD_SEC = 2.5;
 export const UNSTUCK_IMMUNE_SEC = 1.2;
 export const UNSTUCK_PROGRESS_EPS = 0.002;
 export const UNSTUCK_MOVE_EPS = 2;
@@ -155,11 +200,39 @@ export const PIT_TUNNEL_LANE_WIDTH = KART_BODY_WIDTH * 1.95;
 export const PIT_PORTAL_INNER_WIDTH = KART_BODY_WIDTH * 1.95;
 export const PIT_PORTAL_INNER_HEIGHT = KART_TOTAL_CHAR_HEIGHT * 2.45;
 export const PIT_PORTAL_FRAME = 0.16;
-export const PIT_APPROACH_CLEAR_OFFSET = 8;
-export const PIT_APPROACH_LENGTH = 21;
-export const PIT_APPROACH_WIDTH = KART_BODY_WIDTH * 2.6;
-export const PIT_SEPARATOR_HEIGHT = 0.95;
+export const PIT_APPROACH_CLEAR_OFFSET = 0;
+export const PIT_FORK_PREVIEW_M = 22;
+export const PIT_FORK_LANE_M = 55;
+export const PIT_APPROACH_LENGTH = PIT_FORK_LANE_M;
+export const PIT_FORK_LEAD = PIT_FORK_PREVIEW_M;
+export const PIT_APPROACH_WIDTH = 7.8;
+export const PIT_APPROACH_GAP = 0.9;
+export const PIT_SEPARATOR_HEIGHT = 1.15;
+export const PIT_DIVIDER_HALF = 0.42;
+export const PIT_WALL_MARGIN = 0.35;
+export const PIT_TRIGGER_DEPTH = 5.5;
+export const PIT_SIGN_GANTRY_AHEAD = 10;
+export const PIT_SIGN_PREVIEW_AHEAD = 45;
+export const WALL_PENALTY_COOLDOWN_SEC = 0.7;
+export const WALL_SAFE_INSET = 0.35;
+export const KNOCKBACK_IMPULSE = 11.5;
+export const WALL_KNOCK_SEC = 0.3;
+export const SPEED_DECAY_INTERVAL_SEC = 20;
+export const SPEED_DECAY_STEP = 0.07;
+export const SPEED_DECAY_MAX = 0.63;
+export const SPEED_DECAY_MAX_STEPS = 9;
+export const SPEED_DECAY_FLOOR = 0.37;
+export const SUSPENSION_Y_LAMBDA = 16;
+export const SUSPENSION_PITCH_LAMBDA = 11;
+export const SUSPENSION_ROLL_LAMBDA = 12;
+export const DECAL_VISUAL_LIFT = 0.02;
+export const WALL_SLIDE_RESTITUTION = 0.2;
+export const CAMERA_WALL_CLEAR = 0.5;
+export const CCD_SUBSTEP_DIST = 0.45;
+export const CCD_MIN_SUBSTEPS = 2;
+export const CCD_MAX_SUBSTEPS = 4;
 export const PIT_MOUTH_WIDTH = KART_BODY_WIDTH * 2.6;
+export const PIT_MOUTH_LENGTH = 9.5;
 export const SHOW_PIT_KO_LABEL = true;
 export const PIT_ARCH_INNER_WIDTH = KART_BODY_WIDTH * 3.5;
 export const PIT_ARCH_INNER_HEIGHT = KART_TOTAL_CHAR_HEIGHT * 4.5;
@@ -187,15 +260,15 @@ export const MONKEY_TIRE_LOSS = 0.25;
 export const MONKEY_TIRE_HEAL = 0.1;
 export const FALLBACK_TIRE_HEAL = 0.15;
 export const KART_WIDTH = 1.15;
-export const CAM_HEIGHT = 3.2;
-export const CAM_BACK_DIST = 7.4;
+export const CAM_HEIGHT = 2.92;
+export const CAM_BACK_DIST = 6.55;
 export const CAM_LOOK_AHEAD_DIST = 12;
 export const CAM_LOOK_FORWARD = 8;
 export const CAM_MIN_BACK_DIST = 3.2;
-export const CAM_MIN_HEIGHT = 2.6;
-export const CAM_MAX_HEIGHT = 3.8;
-export const CAM_MIN_BACK = 6.5;
-export const CAM_MAX_BACK = 8.5;
+export const CAM_MIN_HEIGHT = 2.45;
+export const CAM_MAX_HEIGHT = 3.45;
+export const CAM_MIN_BACK = 5.7;
+export const CAM_MAX_BACK = 7.5;
 export const CAM_LOOK_LIFT = 1.1;
 export const CAM_PITCH_ADD_DEG = 10;
 export const CAM_PITCH_MAX_DEG = 55;
@@ -203,16 +276,16 @@ export const CAM_PREV_HEIGHT = 2.15;
 export const CAM_PREV_BACK_DIST = 5.8;
 export const CAM_LOOK_BLEND = 0.58;
 export const CAM_BASE_FOV = 60;
-export const CAM_BOOST_FOV = 70;
+export const CAM_BOOST_FOV = CAM_BASE_FOV + BOOST_FOV_ADD_DEG;
 
 export const COLLISION_TEMP_SLOW_MULT = 0.9;
 export const COLLISION_TEMP_SLOW_SEC = 2;
 export const COLLISION_TIRE_DAMAGE = 7;
 export const VEHICLE_COLLISION_TIRE_DAMAGE = 7;
-export const WALL_COLLISION_TIRE_DAMAGE = 5;
+export const WALL_COLLISION_TIRE_DAMAGE = 10;
 export const COLLISION_TIRE_DAMAGE_COOLDOWN_SEC = 2;
 export const MIN_TIRE_SPEED_FLOOR = 0.35;
-export const WALL_COLLISION_COOLDOWN_SEC = 2;
+export const WALL_COLLISION_COOLDOWN_SEC = 0.7;
 export const KART_COLLISION_COOLDOWN_SEC = 1;
 export const STACK_TEMP_COLLISION_SLOW = false;
 export const CHASE_CAM_LOCK_HEADING = true;
@@ -234,7 +307,7 @@ export const MAX_TRACK_SLOPE_DEG = 18;
 export const GRADE_CROSS_MIN_DY = 8.5;
 export const TUNNEL_CLEARANCE = 9;
 export const OCCLUDER_FADE_OPACITY = 0.22;
-export const PHYSICS_MAX_SUBSTEP_DIST = 0.5;
+export const PHYSICS_MAX_SUBSTEP_DIST = 0.45;
 export const WALL_SLIDE_MAX_ANGLE_DEG = 72;
 export const WALL_HEADON_BOUNCE_SEC = 0.28;
 export const WALL_BOUNCE_IMPULSE_SCALE = 0.35;
@@ -254,21 +327,24 @@ export const WALL_BLOCK_Y_MAX = BLUE_RAMP_PEAK_HEIGHT + 3.5;
 export const COURSE_KART_WIDTH = KART_BODY_WIDTH;
 export const COURSE_MIN_CLEAR = COURSE_KART_WIDTH * 3.2;
 export const COURSE_SEAL_CLEAR = COURSE_KART_WIDTH * 2.0;
-export const CAM_NORMAL_YAW_RATE_DEG = 220;
+export const CAM_NORMAL_YAW_RATE_DEG = 160;
 export const CAM_COLLISION_YAW_LOCK_SEC = 0.32;
-export const CAM_COLLISION_MAX_YAW_RATE_DEG = 135;
+export const CAM_COLLISION_MAX_YAW_RATE_DEG = 140;
 export const CAM_KART_SOFT_SCREEN_MARGIN = 0.14;
 export const CAM_IMPACT_SHAKE_AMP = 0;
 export const CAM_IMPACT_SHAKE_SEC = 0;
-export const CAM_FOLLOW_K = 6.2;
-export const CAM_LOOK_K = 7.4;
+export const CAM_FOLLOW_K = 14;
+export const CAM_LOOK_K = 16;
+export const CAM_Y_FOLLOW_K = 8.5;
+export const CAM_LOOK_Y_K = 8.5;
+export const CAM_RETRACT_K = 7.4;
 export const SPEED_LINES_IMPACT_SEC = 0.32;
 export const CHECKPOINT_FRACTIONS = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875] as const;
 export const CLOVER_GOAL_COUNT = 7;
-export const SPEED_BADGE_DURATION_SEC = 1;
+export const SPEED_BADGE_DURATION_SEC = 0.7;
 export const SPEED_BADGE_SLOW_COLOR = "#FF3B30";
 export const SPEED_BADGE_FAST_COLOR = "#0088FF";
-export const SPEED_BADGE_MAX_STACK = 2;
+export const SPEED_BADGE_MAX_STACK = 1;
 export const COUNTDOWN_DURATION_SEC = 3;
 export const START_PEDAL_NORMAL_MAX_SEC = 1;
 export const START_PEDAL_BOOST_MAX_SEC = 1.5;
@@ -281,13 +357,13 @@ export const SHORTCUT_HALF_WIDTH = Math.max(6.4, COURSE_MIN_CLEAR * 0.5);
 export const OVERPASS_DECK_Y = 7.2;
 
 export const TIRE = {
-  interval: 15,
-  /** 곰을 뺀 캐릭터는 15초마다 현재 배율의 10%를 잃는다. */
-  baseDecay: 0.1,
+  interval: SPEED_DECAY_INTERVAL_SEC,
+  /** 속도 감소는 캐릭터와 무관하게 20초마다 7%씩 적용한다. */
+  baseDecay: SPEED_DECAY_STEP,
   /** 감소 순간이 끊기지 않도록 이 시간 동안 이전 배율에서 새 배율로 잇는다. */
   blend: 0.8,
   /** 노피트여도 완전히 멈추지 않는 바닥. */
-  minTireSpeedMultiplier: MIN_TIRE_SPEED_FLOOR,
+  minTireSpeedMultiplier: SPEED_DECAY_FLOOR,
 } as const;
 
 export const PIT = {
@@ -469,3 +545,40 @@ export function getTrack(id: TrackId): TrackDef {
   if (!found) throw new Error(`unknown track: ${id}`);
   return found;
 }
+
+/** STYLE_GUIDE 도로·맵 팔레트. 주행면은 공통 아스팔트, 연석·하늘만 맵별로 갈린다. */
+export const ROAD_PALETTE = {
+  base: "#4A4F57",
+  wear: "#5C626B",
+  edge: "#32363C",
+  dash: "#F2F4F7",
+} as const;
+
+export const MAP_PALETTE = {
+  village: {
+    grass: "#68B838",
+    hill: "#5CAE32",
+    ridge: "#8AD142",
+    stone: "#EDE3D2",
+    curb: "#D94A38",
+    skyZenith: "#1A75D1",
+    skyHorizon: "#8FD3F4",
+  },
+  desert: {
+    sand: "#E8C170",
+    mesa: "#CC6E38",
+    mesaDark: "#8C4120",
+    curb: "#E57A44",
+    cream: "#F7E3A8",
+    skyZenith: "#2EA1D4",
+    skyHorizon: "#FCE3B6",
+  },
+  mine: {
+    slate: "#2B303A",
+    rock: "#3A404D",
+    cyan: "#00E5FF",
+    amber: "#FFB300",
+    skyZenith: "#0B0F1A",
+    skyHorizon: "#1F2A3E",
+  },
+} as const;

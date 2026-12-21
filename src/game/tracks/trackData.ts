@@ -10,7 +10,6 @@ import {
   PIT_ENTRY_TARGET_SEC,
   PIT_GATE_OPEN_WIDTH,
   PIT_NORM_POSITIONS,
-  COURSE_MIN_CLEAR,
   COURSE_SEAL_CLEAR,
   SHORTCUT_HALF_WIDTH,
   USE_BLACKHOLE_PIT_TUNNEL,
@@ -21,6 +20,7 @@ import {
   type TrackDef,
 } from "../../config/constants";
 import { positiveMod } from "../math";
+import { buildSampleGrid, gridFor } from "../sampleGrid";
 import { buildPitNetwork, pitGateOpen, verifyPitNetwork, type PitNetwork } from "../pitHub";
 import { planStairs, type BoostRamp, type StairSpec } from "../ramps";
 import { buildSolidWalls, type SolidWallWorld } from "../solidWalls";
@@ -269,29 +269,46 @@ function outwardSide(curve: THREE.CatmullRomCurve3, length: number, t: number): 
 }
 
 
+function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+}
+
+function catmullRomDeriv(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  const t2 = t * t;
+  return 0.5 * (-p0 + p2 + 2 * (2 * p0 - 5 * p1 + 4 * p2 - p3) * t + 3 * (-p0 + 3 * p1 - 3 * p2 + p3) * t2);
+}
+
 export function frameAt(track: TrackRuntime, s: number): Frame {
   if (track.samples.length < 2) return frameFromCurve(track.curve, track.length, s);
   const wrapped = positiveMod(s, track.length);
   const count = track.samples.length;
   const scaled = (wrapped / track.length) * count;
   const index = Math.floor(scaled) % count;
-  const next = (index + 1) % count;
-  const u = scaled - Math.floor(scaled);
+  const prev = track.samples[(index - 1 + count) % count];
   const a = track.samples[index];
-  const b = track.samples[next];
-  const tx = a.tx + (b.tx - a.tx) * u;
-  const tz = a.tz + (b.tz - a.tz) * u;
-  const horiz = Math.hypot(tx, tz) || 1;
+  const b = track.samples[(index + 1) % count];
+  const next = track.samples[(index + 2) % count];
+  const u = scaled - Math.floor(scaled);
+  const x = catmullRom(prev.x, a.x, b.x, next.x, u);
+  const y = catmullRom(prev.y, a.y, b.y, next.y, u);
+  const z = catmullRom(prev.z, a.z, b.z, next.z, u);
+  const dx = catmullRomDeriv(prev.x, a.x, b.x, next.x, u);
+  const dy = catmullRomDeriv(prev.y, a.y, b.y, next.y, u);
+  const dz = catmullRomDeriv(prev.z, a.z, b.z, next.z, u);
+  const horiz = Math.hypot(dx, dz) || 1;
+  const span = track.length / count;
   return {
     s: wrapped,
-    x: a.x + (b.x - a.x) * u,
-    y: a.y + (b.y - a.y) * u,
-    z: a.z + (b.z - a.z) * u,
-    tx: tx / horiz,
-    ty: a.ty + (b.ty - a.ty) * u,
-    tz: tz / horiz,
-    nx: tz / horiz,
-    nz: -tx / horiz,
+    x,
+    y,
+    z,
+    tx: dx / horiz,
+    ty: dy / Math.max(span, 1e-4),
+    tz: dz / horiz,
+    nx: dz / horiz,
+    nz: -dx / horiz,
   };
 }
 
@@ -436,20 +453,23 @@ function sealTowardOtherRoad(track: TrackRuntime, frame: Frame, side: 1 | -1): {
 
 function separateOverlappingRoads(samples: Frame[], length: number, half: number): void {
   const target = half * 2 + 3.4;
+  const indexOf = new Map(samples.map((sample, index) => [sample, index]));
   for (let pass = 0; pass < 16; pass += 1) {
     const shift = samples.map(() => ({ x: 0, z: 0 }));
+    const grid = buildSampleGrid(samples);
     for (let i = 0; i < samples.length; i += 1) {
       const frame = samples[i];
       let best = -1;
       let bestDist = target;
-      for (let j = 0; j < samples.length; j += 1) {
-        const other = samples[j];
+      const nearby = grid.nearby(frame.x, frame.z, target);
+      for (const other of nearby) {
+        if (other === frame) continue;
         if (Math.abs(loopDelta(other.s, frame.s, length)) < 28) continue;
         if (Math.abs(other.y - frame.y) >= 2.4) continue;
         const dist = Math.hypot(other.x - frame.x, other.z - frame.z);
         if (dist < bestDist) {
           bestDist = dist;
-          best = j;
+          best = indexOf.get(other) ?? -1;
         }
       }
       if (best < 0 || bestDist < 0.2) continue;
@@ -481,17 +501,21 @@ function separateOverlappingRoads(samples: Frame[], length: number, half: number
 }
 
 function smoothSampleLine(samples: Frame[]): void {
-  for (let pass = 0; pass < 3; pass += 1) {
+  for (let pass = 0; pass < 4; pass += 1) {
     const next = samples.map((sample, index) => {
       const prev = samples[(index - 1 + samples.length) % samples.length];
       const after = samples[(index + 1) % samples.length];
+      const prev2 = samples[(index - 2 + samples.length) % samples.length];
+      const after2 = samples[(index + 2) % samples.length];
       return {
         x: sample.x * 0.5 + (prev.x + after.x) * 0.25,
+        y: sample.y * 0.4 + (prev.y + after.y) * 0.22 + (prev2.y + after2.y) * 0.08,
         z: sample.z * 0.5 + (prev.z + after.z) * 0.25,
       };
     });
     for (let i = 0; i < samples.length; i += 1) {
       samples[i].x = next[i].x;
+      samples[i].y = next[i].y;
       samples[i].z = next[i].z;
     }
   }
@@ -499,11 +523,12 @@ function smoothSampleLine(samples: Frame[]): void {
     const prev = samples[(i - 1 + samples.length) % samples.length];
     const after = samples[(i + 1) % samples.length];
     const tx = after.x - prev.x;
+    const ty = after.y - prev.y;
     const tz = after.z - prev.z;
     const horiz = Math.hypot(tx, tz) || 1;
     samples[i].tx = tx / horiz;
     samples[i].tz = tz / horiz;
-    samples[i].ty = (after.y - prev.y) / horiz;
+    samples[i].ty = ty / horiz;
     samples[i].nx = samples[i].tz;
     samples[i].nz = -samples[i].tx;
   }
@@ -550,7 +575,7 @@ function separateShortcut(track: TrackRuntime): void {
 
 function wallBlocksOtherRoad(track: TrackRuntime, x: number, z: number, y: number, s: number): boolean {
   const half = track.def.roadHalfWidth;
-  for (const other of track.samples) {
+  for (const other of gridFor(track.samples).nearby(x, z, half * 0.95)) {
     if (Math.abs(loopDelta(other.s, s, track.length)) < 28) continue;
     if (Math.abs(other.y - y) >= 2.4) continue;
     if (Math.hypot(other.x - x, other.z - z) < half * 0.95) return true;
@@ -811,8 +836,9 @@ export function pitApproach(track: TrackRuntime, s: number): boolean {
   if (lanes.length > 0) {
     for (const lane of lanes) {
       const entry = lane.entryTrackT * track.length;
-      const rel = positiveMod(entry - along, track.length);
-      if (rel > 12 && rel < 150) return true;
+      const mouth = entry - lane.approachLength;
+      const rel = positiveMod(mouth - along, track.length);
+      if (rel > 8 && rel < 52) return true;
     }
     return false;
   }
@@ -832,13 +858,13 @@ export function inTunnel(track: TrackRuntime, s: number): boolean {
 
 export function safeFenceLateral(track: TrackRuntime, frame: Frame, side: 1 | -1, base: number): number {
   const half = track.def.roadHalfWidth;
-  const minLat = Math.max(COURSE_MIN_CLEAR * 0.5 + 1.15, half - 1.55);
-  let lat = base;
+  const minLat = half + 0.28;
+  let lat = Math.max(base, minLat);
   for (let step = 0; step < 20; step += 1) {
     const x = frame.x + frame.nx * side * lat;
     const z = frame.z + frame.nz * side * lat;
     let invade = false;
-    for (const other of track.samples) {
+    for (const other of gridFor(track.samples).nearby(x, z, half - 0.45)) {
       if (Math.abs(other.y - frame.y) >= 2.4) continue;
       if (Math.abs(loopDelta(other.s, frame.s, track.length)) < 12) continue;
       if (Math.hypot(other.x - x, other.z - z) < half - 0.45) {
@@ -847,10 +873,9 @@ export function safeFenceLateral(track: TrackRuntime, frame: Frame, side: 1 | -1
       }
     }
     if (!invade) return lat;
-    lat -= 0.3;
-    if (lat <= minLat) return minLat;
+    lat += 0.3;
   }
-  return Math.max(minLat, lat);
+  return lat;
 }
 
 export function loopDelta(s: number, gate: number, length: number): number {
@@ -874,6 +899,17 @@ export function checkpointCursor(length: number, s: number): number {
     }
   }
   return best;
+}
+
+const sampleIndexMaps = new WeakMap<Frame[], Map<Frame, number>>();
+
+function sampleIndexOf(samples: Frame[], sample: Frame): number {
+  let map = sampleIndexMaps.get(samples);
+  if (!map) {
+    map = new Map(samples.map((item, index) => [item, index]));
+    sampleIndexMaps.set(samples, map);
+  }
+  return map.get(sample) ?? 0;
 }
 
 export function projectNear(track: TrackRuntime, x: number, z: number, hintS?: number, kartY?: number, forwardX?: number, forwardZ?: number): Projection {
@@ -905,8 +941,28 @@ export function projectNear(track: TrackRuntime, x: number, z: number, hintS?: n
     scan(hintIndex - back, hintIndex + ahead, true);
     if (!Number.isFinite(bestScore)) scan(hintIndex - back, hintIndex + ahead, false);
   } else {
-    scan(0, count - 1, kartY !== undefined);
-    if (!Number.isFinite(bestScore)) scan(0, count - 1, false);
+    const nearby = gridFor(samples).nearby(x, z, 42);
+    if (nearby.length > 0) {
+      const consider = (sample: Frame, useDeck: boolean): void => {
+        if (useDeck && kartY !== undefined && Math.abs(sample.y - kartY) > TRACK_DECK_Y_TOLERANCE) return;
+        const dy = kartY === undefined ? 0 : sample.y - kartY;
+        const dist = (sample.x - x) ** 2 + dy * dy * 2.4 + (sample.z - z) ** 2;
+        const heading = forwardX === undefined || forwardZ === undefined ? 0 : Math.max(0, -(forwardX * sample.tx + forwardZ * sample.tz)) * 28;
+        const score = dist + heading;
+        if (score < bestScore) {
+          bestScore = score;
+          best = sampleIndexOf(samples, sample);
+        }
+      };
+      for (const sample of nearby) consider(sample, kartY !== undefined);
+      if (!Number.isFinite(bestScore)) {
+        for (const sample of nearby) consider(sample, false);
+      }
+    }
+    if (!Number.isFinite(bestScore)) {
+      scan(0, count - 1, kartY !== undefined);
+      if (!Number.isFinite(bestScore)) scan(0, count - 1, false);
+    }
   }
 
   let bestS = samples[best].s;

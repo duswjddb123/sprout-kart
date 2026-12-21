@@ -63,7 +63,8 @@ export function createPitUi(handlers: {
     fillPortrait(portrait, character.id);
     const meta = el("span", "pit-char-meta");
     const badge = el("i", "used-badge hidden", "사용 완료");
-    meta.append(el("strong", undefined, character.name), badge, el("em", undefined, ROLE[character.id]));
+    const stats = el("small", "pit-char-stats", `속도 ${Math.round(character.speed * 100)} · 가속 ${Math.round(character.accel * 100)} · 코너 ${Math.round(character.corner * 100)}`);
+    meta.append(el("strong", undefined, character.name), badge, el("em", undefined, ROLE[character.id]), stats);
     button.append(portrait, meta);
     button.addEventListener("click", () => handlers.onCharacter(character.id));
     grid.append(button);
