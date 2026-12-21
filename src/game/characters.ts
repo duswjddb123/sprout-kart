@@ -23,6 +23,8 @@ export interface KartVisual {
   root: THREE.Group;
   tilt: THREE.Group;
   head: THREE.Group;
+  leftShoulderOffset: THREE.Vector3;
+  rightShoulderOffset: THREE.Vector3;
   scarf: THREE.Group;
   armL: THREE.Group;
   armR: THREE.Group;
@@ -567,11 +569,14 @@ function finishRig(store: Bag, id: CharacterId, root: THREE.Group, tilt: THREE.G
   tilt.add(gliderR);
   const armL = raiseArm(store, tilt, -1);
   const armR = raiseArm(store, tilt, 1);
+  const shoulder = driverShoulderOffsets(id, head.position.y);
   const visual: KartVisual = {
     id,
     root,
     tilt,
     head,
+    leftShoulderOffset: shoulder.left,
+    rightShoulderOffset: shoulder.right,
     scarf,
     armL,
     armR,
@@ -601,6 +606,15 @@ function finishRig(store: Bag, id: CharacterId, root: THREE.Group, tilt: THREE.G
   };
   applyPortrait(visual, null);
   return visual;
+}
+
+export function driverShoulderOffsets(id: CharacterId, headY: number): { left: THREE.Vector3; right: THREE.Vector3 } {
+  const wide = id === "bull" ? 0.4 : id === "hamster" ? 0.28 : id === "tanuki" ? 0.34 : 0.33;
+  const y = Math.max(0.78, headY - 0.2);
+  return {
+    left: new THREE.Vector3(-wide, y, 0.02),
+    right: new THREE.Vector3(wide, y, 0.02),
+  };
 }
 
 function emptyRig(): { store: Bag; root: THREE.Group; tilt: THREE.Group; head: THREE.Group; scarf: THREE.Group } {

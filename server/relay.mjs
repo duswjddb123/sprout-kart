@@ -210,6 +210,8 @@ function readPose(msg, id) {
     pose.badgeKind = msg.badgeKind;
     pose.badgeSeq = msg.badgeSeq;
   }
+  if (typeof msg.inPit === "boolean") pose.inPit = msg.inPit;
+  if (typeof msg.pitExitBuff === "boolean") pose.pitExitBuff = msg.pitExitBuff;
   return pose;
 }
 

@@ -58,6 +58,8 @@ import {
   PIT_EXIT_BOOST_DECAY_SEC,
   PIT_EXIT_BOOST_HOLD_SEC,
   PIT_EXIT_BOOST_MULT,
+  PIT_EXIT_BUFF_DURATION,
+  PIT_EXIT_SPEED_BONUS,
   PIT_POST_MERGE_BOOST_DECAY_SEC,
   PIT_POST_MERGE_BOOST_MULT,
   RACE,
@@ -179,6 +181,7 @@ export interface KartBody {
   pitGateBlockTimer: number;
   pitBoostElapsed: number;
   pitBoostAnnounce: boolean;
+  pitExitBuffTimer: number;
   pitFlybyAnnounce: boolean;
   spinTimer: number;
   slipTimer: number;
@@ -332,6 +335,7 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     pitGateBlockTimer: 0,
     pitBoostElapsed: 0,
     pitBoostAnnounce: false,
+    pitExitBuffTimer: 0,
     pitFlybyAnnounce: false,
     spinTimer: 0,
     slipTimer: 0,
@@ -490,6 +494,7 @@ export function resetRaceState(body: KartBody): void {
   body.pitGateBlockTimer = 0;
   body.pitBoostElapsed = 0;
   body.pitBoostAnnounce = false;
+  body.pitExitBuffTimer = 0;
   body.pitFlybyAnnounce = false;
   body.spinTimer = 0;
   body.slipTimer = 0;
@@ -759,8 +764,23 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
   return { left, right, brake };
 }
 
+export function pitExitBuffActive(body: KartBody): boolean {
+  return body.pitExitBuffTimer > 0;
+}
+
+export function grantPitExitBuff(body: KartBody): void {
+  body.pitExitBuffTimer = PIT_EXIT_BUFF_DURATION;
+  body.roseTimer = 0;
+  body.slowTimer = 0;
+  body.slowFactor = 1;
+  body.freezeTimer = 0;
+  body.bumpTimer = 0;
+  body.tempCollisionSlowTimer = 0;
+  body.speedNotes.push({ kind: "fast", percent: Math.round(PIT_EXIT_SPEED_BONUS * 100), note: "▲ +30%" });
+}
+
 export function applyCollisionPenalty(body: KartBody, source: "wall" | "vehicle" = "vehicle"): void {
-  if (body.roseShield > 0 || body.startStunTimer > 0 || body.collisionPenaltyLocked || body.unstuckImmune > 0) return;
+  if (pitExitBuffActive(body) || body.roseShield > 0 || body.startStunTimer > 0 || body.collisionPenaltyLocked || body.unstuckImmune > 0) return;
   if (body.tempCollisionSlowTimer <= 0) {
     if (STACK_TEMP_COLLISION_SLOW) body.tempCollisionSlowTimer += COLLISION_TEMP_SLOW_SEC;
     else body.tempCollisionSlowTimer = COLLISION_TEMP_SLOW_SEC;
@@ -824,6 +844,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.itemBoostTimer > 0) body.itemBoostTimer = Math.max(0, body.itemBoostTimer - dt);
   else body.itemBoostFactor = 1;
   if (body.roseShield > 0) body.roseShield = Math.max(0, body.roseShield - dt);
+  if (body.pitExitBuffTimer > 0) body.pitExitBuffTimer = Math.max(0, body.pitExitBuffTimer - dt);
   if (body.steerGuard > 0) body.steerGuard = Math.max(0, body.steerGuard - dt);
   if (body.bumperTimer > 0) body.bumperTimer = Math.max(0, body.bumperTimer - dt);
   if (body.slowTimer > 0) body.slowTimer = Math.max(0, body.slowTimer - dt);
@@ -956,13 +977,18 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     target *= CLOVER_AWAKEN_MUL;
   }
   if (body.pitStopping) target = 0;
-  if (body.roseTimer > 0 && body.roseShield <= 0) target *= PICKUP.roseSlow;
-  if (body.slowTimer > 0 && body.roseShield <= 0) target *= body.slowFactor;
+  const buffed = pitExitBuffActive(body);
+  if (!buffed && body.roseTimer > 0 && body.roseShield <= 0) target *= PICKUP.roseSlow;
+  if (!buffed && body.slowTimer > 0 && body.roseShield <= 0) target *= body.slowFactor;
   if (body.bumpTimer > 0) {
     body.bumpTimer = Math.max(0, body.bumpTimer - dt);
-    if (body.roseShield <= 0) target *= COLLISION.bumpSlow;
+    if (!buffed && body.roseShield <= 0) target *= COLLISION.bumpSlow;
   }
-  if (body.freezeTimer > 0 || body.spinTimer > 0) target = 0;
+  if ((!buffed && body.freezeTimer > 0) || body.spinTimer > 0) target = 0;
+  if (buffed) {
+    const fade = body.pitExitBuffTimer < 0.25 ? body.pitExitBuffTimer / 0.25 : 1;
+    target *= 1 + PIT_EXIT_SPEED_BONUS * fade;
+  }
   if (body.driftStarted && body.speed > target) body.speed = target;
   if (body.boostStarted && body.speed < target) body.speed = target;
 
@@ -1087,8 +1113,8 @@ export function resolveKartCollisions(
       b.z += nz * overlap * (invB / inv);
       if (ghost) continue;
       if ((a.kartCollisionCooldowns.get(b.id) ?? 0) > 0 || (b.kartCollisionCooldowns.get(a.id) ?? 0) > 0) continue;
-      if (!kinA && !guardA) knock(a, -nx, -nz, b.mass);
-      if (!kinB && !guardB) knock(b, nx, nz, a.mass);
+      if (!kinA && !guardA && !pitExitBuffActive(a)) knock(a, -nx, -nz, b.mass);
+      if (!kinB && !guardB && !pitExitBuffActive(b)) knock(b, nx, nz, a.mass);
       a.kartCollisionCooldowns.set(b.id, KART_COLLISION_COOLDOWN_SEC);
       b.kartCollisionCooldowns.set(a.id, KART_COLLISION_COOLDOWN_SEC);
       if (!kinA && !guardA) applyCollisionPenalty(a, "vehicle");
@@ -1131,6 +1157,15 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
   body.scrape = Math.max(body.scrape, 0.2);
   if (body.flying || body.wallCollisionCooldown > 0) return;
   if (USE_BLACKHOLE_PIT_TUNNEL && pitTunnelTrigger(track, body.x, body.z)) return;
+  if (pitExitBuffActive(body)) {
+    const frame = frameAt(track, body.s);
+    const tangent = Math.atan2(frame.tx, frame.tz);
+    const maxYaw = (WALL_YAW_MAX_DEG * Math.PI) / 180;
+    let yawDelta = wrapAngle(body.yaw - tangent);
+    yawDelta = clamp(yawDelta, -maxYaw, maxYaw);
+    body.yaw = wrapAngle(tangent + yawDelta);
+    return;
+  }
   body.wallCollisionCooldown = WALL_COLLISION_COOLDOWN_SEC;
   const len = Math.hypot(nx, nz) || 1;
   const ix = nx / len;
@@ -1165,21 +1200,21 @@ export function grantCloverAwaken(body: KartBody): void {
 }
 
 export function applySlow(body: KartBody, factor: number, time: number): boolean {
-  if (body.asleep || body.finished || body.roseShield > 0) return false;
+  if (body.asleep || body.finished || body.roseShield > 0 || pitExitBuffActive(body)) return false;
   if (body.slowTimer <= 0 || factor < body.slowFactor) body.slowFactor = factor;
   body.slowTimer = Math.max(body.slowTimer, time);
   return true;
 }
 
 export function applyFreeze(body: KartBody, time: number): boolean {
-  if (body.asleep || body.finished || body.roseShield > 0) return false;
+  if (body.asleep || body.finished || body.roseShield > 0 || pitExitBuffActive(body)) return false;
   body.freezeTimer = Math.max(body.freezeTimer, time);
   body.speed = 0;
   return true;
 }
 
 export function shoveKart(body: KartBody, awayX: number, awayZ: number): boolean {
-  if (body.asleep || body.finished || body.bumperTimer > 0 || body.roseShield > 0) return false;
+  if (body.asleep || body.finished || body.bumperTimer > 0 || body.roseShield > 0 || pitExitBuffActive(body)) return false;
   knock(body, awayX, awayZ);
   return true;
 }

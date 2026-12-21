@@ -15,6 +15,8 @@ export interface NetPose {
   badge?: number;
   badgeKind?: "fast" | "slow";
   badgeSeq?: number;
+  inPit?: boolean;
+  pitExitBuff?: boolean;
 }
 
 interface Handlers {

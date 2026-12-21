@@ -73,6 +73,8 @@ import {
   getTrack,
   isPitExpress,
   isPitLocked,
+  isPitCutscene,
+  PIT_EXIT_BUFF_DURATION,
   USE_BLACKHOLE_PIT_TUNNEL,
   CAM_LOOK_FORWARD,
   CAM_LOOK_LIFT,
@@ -143,7 +145,7 @@ import {
   snapToBay,
   stepPitExpress,
 } from "./pitExpress";
-import { driveCorridor, pitApproachHit, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, setPitPortalSpent } from "./pitHub";
+import { createPitCutscene, driveCorridor, pitApproachHit, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, setPitPortalSpent, type PitCutsceneController } from "./pitHub";
 import { createPitBlackholeScene, type PitBlackholeScene } from "./pitBlackholeScene";
 import {
   aiDriveInput,
@@ -153,6 +155,8 @@ import {
   createKartBody,
   grantBoost,
   grantCloverAwaken,
+  grantPitExitBuff,
+  pitExitBuffActive,
   judgeStartPedal,
   placeKart,
   tickUnstuck,
@@ -173,6 +177,78 @@ import {
 import { buildTrackView, getTrackAtmosphere, type TrackView } from "./tracks/trackBuilder";
 import { boundaryAt, createTrackRuntime, frameAt, inTunnel, pitApproach, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
 import { createAutopilot, snapshotKart, type AutopilotController } from "./autopilot";
+
+interface PitBuffFx {
+  root: THREE.Group;
+  shield: THREE.Mesh;
+  ringA: THREE.Mesh;
+  ringB: THREE.Mesh;
+  sparks: THREE.Points;
+  doveL: THREE.Group;
+  doveR: THREE.Group;
+  wingL: THREE.Mesh[];
+  wingR: THREE.Mesh[];
+  trail: THREE.Points;
+}
+
+function makeDove(): { root: THREE.Group; wings: THREE.Mesh[] } {
+  const root = new THREE.Group();
+  const gold = new THREE.MeshStandardMaterial({ color: 0xffd700, emissive: 0xffe57f, emissiveIntensity: 0.55, roughness: 0.28, metalness: 0.35 });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), gold);
+  body.scale.set(1.15, 0.85, 1.35);
+  root.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), gold);
+  head.position.set(0, 0.07, 0.1);
+  root.add(head);
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.06, 5), new THREE.MeshStandardMaterial({ color: 0xffb347, emissive: 0xffd27a, emissiveIntensity: 0.3 }));
+  beak.rotation.x = Math.PI / 2;
+  beak.position.set(0, 0.06, 0.16);
+  root.add(beak);
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.12, 5), gold);
+  tail.rotation.x = -Math.PI / 2;
+  tail.position.set(0, 0.02, -0.14);
+  root.add(tail);
+  const wings: THREE.Mesh[] = [];
+  for (const side of [-1, 1]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 0.06, 0.03, 0);
+    const wing = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 4), gold);
+    wing.scale.set(1.5, 0.18, 0.7);
+    wing.position.set(side * 0.1, 0, 0);
+    pivot.add(wing);
+    root.add(pivot);
+    wings.push(wing);
+    wing.userData.pivot = pivot;
+  }
+  return { root, wings };
+}
+
+function createPitBuffFx(): PitBuffFx {
+  const root = new THREE.Group();
+  const shield = new THREE.Mesh(
+    new THREE.SphereGeometry(1.35, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.26, depthWrite: false, blending: THREE.AdditiveBlending }),
+  );
+  shield.scale.set(1, 0.92, 1.15);
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true, opacity: 0.7, depthWrite: false });
+  const ringA = new THREE.Mesh(new THREE.TorusGeometry(1.28, 0.025, 6, 24), ringMat);
+  const ringB = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.02, 6, 24), ringMat.clone());
+  ringA.rotation.x = Math.PI / 2.4;
+  ringB.rotation.z = Math.PI / 3;
+  const sparkPos = new Float32Array(18 * 3);
+  const sparkGeo = new THREE.BufferGeometry();
+  sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
+  const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({ color: 0xfff3b0, size: 0.08, transparent: true, opacity: 0.85, depthWrite: false }));
+  const trailPos = new Float32Array(8 * 3);
+  const trailGeo = new THREE.BufferGeometry();
+  trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos, 3));
+  const trail = new THREE.Points(trailGeo, new THREE.PointsMaterial({ color: 0xffe57f, size: 0.07, transparent: true, opacity: 0.7, depthWrite: false }));
+  const left = makeDove();
+  const right = makeDove();
+  root.add(shield, ringA, ringB, sparks, trail, left.root, right.root);
+  root.visible = false;
+  return { root, shield, ringA, ringB, sparks, doveL: left.root, doveR: right.root, wingL: left.wings, wingR: right.wings, trail };
+}
 
 function createIdleAutopilot(): AutopilotController {
   return {
@@ -264,6 +340,8 @@ class Game {
   private overhead: OverheadLayer | null = null;
   private snapCam = true;
   private paused = false;
+  private pitCutscene: PitCutsceneController = createPitCutscene();
+  private readonly pitBuffFx = new Map<string, PitBuffFx>();
   private pitStops = 0;
   private startCharacter: CharacterId = "bear";
   private lapTimes: number[] = [];
@@ -554,7 +632,10 @@ class Game {
         guard += 1;
       }
     }
+    this.pitCutscene.update(rawDt, this.paused);
+    this.tickPitCutscene();
     this.syncVisuals(dt);
+    this.updatePitBuffFx(dt);
     this.sendPose(dt);
     this.updateCamera(dt);
     this.audio.update();
@@ -654,7 +735,11 @@ class Game {
       return;
     }
     if (this.state === "RACING") this.goTimer += dt;
-    if (!isPitLocked(this.state)) this.raceTime += dt;
+    if (isPitCutscene(this.state)) {
+      this.tickPitCutscene();
+      return;
+    }
+    if (!isPitLocked(this.state) && !isPitCutscene(this.state)) this.raceTime += dt;
     const pitting = isPitLocked(this.state);
     const expressing = isPitExpress(this.state);
     const penaltyLocked = this.countdown > 0 || pitting || expressing;
@@ -692,10 +777,11 @@ class Game {
         this.kartHitCount += 1;
       }
     }
-    if (expressing) this.tickPitExpress(dt);
+    if (isPitCutscene(this.state)) this.tickPitCutscene();
+    else if (expressing) this.tickPitExpress(dt);
     else if (this.state === "RACING") this.tryPitEntry();
     const pack = this.racers.map((racer) => racer.body);
-    const locked = (body: KartBody) => ((pitting || expressing) && body.isPlayer) || body.asleep || body.id.startsWith("p");
+    const locked = (body: KartBody) => ((pitting || expressing) && body.isPlayer) || body.asleep || body.id.startsWith("p") || Boolean(this.netTargets.get(body.id)?.inPit);
     for (let pass = 0; pass < 3; pass += 1) {
       resolveKartCollisions(pack, locked);
       resolveKartWalls(pack, this.runtime, locked);
@@ -824,25 +910,84 @@ class Game {
     }
     const trigger = pitTunnelTrigger(this.runtime, player.x, player.z);
     if (trigger) {
-      this.startEntryExpress(trigger.id, false);
+      this.startEnterVideo(trigger.id);
       return;
     }
     if (lane && crossed) {
-      this.startEntryExpress(lane.id, false);
+      this.startEnterVideo(lane.id);
       return;
     }
     if (pitApproachHit(this.runtime, player.x, player.z)) return;
   }
 
-  private startEntryExpress(pitId: PitId, passThrough: boolean): void {
+  private pitVideoSoundOn(): boolean {
+    return !this.audio.getSettings().muted;
+  }
+
+  private startEnterVideo(pitId: PitId): void {
     const player = this.player().body;
-    const percent = beginPitExpress(player, this.runtime, pitId, "entry", passThrough);
+    player.speed = 0;
+    player.activePitId = pitId;
+    player.pitUsedThisLap = false;
     this.activePit = pitId;
-    this.state = "PIT_ENTRY_EXPRESS";
-    this.armBlackhole("entry");
-    this.pushToast("피트 급행 진입! (가속 버프)");
-    player.speedNotes.push({ kind: "fast", percent, note: `+${percent}%↑` });
+    this.state = "PIT_ENTER_VIDEO";
+    this.pitCutscene.play("enter", this.pitVideoSoundOn());
     this.audio.warp();
+  }
+
+  private tickPitCutscene(): void {
+    const done = this.pitCutscene.consumeDone();
+    if (!done) return;
+    if (done === "enter") {
+      this.enterPit();
+      return;
+    }
+    this.finishExitVideo();
+  }
+
+  private startExitVideo(): void {
+    const player = this.player().body;
+    const pitId = player.activePitId || this.activePit;
+    const lane = this.runtime.pitLanes.find((item) => item.id === pitId);
+    if (lane) {
+      const exit = frameAt(this.runtime, lane.exitTrackT * this.runtime.length);
+      player.x = exit.x;
+      player.y = exit.y;
+      player.z = exit.z;
+      player.s = exit.s;
+      player.yaw = Math.atan2(exit.tx, exit.tz);
+      player.pitch = Math.atan2(exit.ty, 1);
+    } else {
+      returnKartToMain(player, this.runtime);
+    }
+    player.inPitLane = false;
+    player.pitExpressing = false;
+    player.speed = Math.max(player.speed, DRIVE_SPEED * getCharacter(player.characterId).speed * 0.85);
+    replaceTires(player);
+    resetPitSpeedDecay(player);
+    player.tireWearSteps = 0;
+    player.prevTireWearSteps = 0;
+    player.tireWearMultiplier = 1;
+    player.pitUsedThisLap = true;
+    this.service = null;
+    this.launchDelay = 0;
+    this.softLockLeft = 0;
+    this.crewService = null;
+    this.pitAnimals.hide();
+    this.pitSwap.hide();
+    this.pitUi.close();
+    this.state = "PIT_EXIT_VIDEO";
+    this.snapCam = true;
+    this.pitCutscene.flashThenPlayExit(this.pitVideoSoundOn());
+    this.audio.exitBoost();
+  }
+
+  private finishExitVideo(): void {
+    const player = this.player().body;
+    this.state = "RACING";
+    grantPitExitBuff(player);
+    player.speed = Math.max(player.speed, DRIVE_SPEED * getCharacter(player.characterId).speed * this.runtime.def.speedMul * 1.3);
+    this.snapCam = true;
   }
 
   private startExitExpress(passThrough: boolean): void {
@@ -986,6 +1131,9 @@ class Game {
         racer.body.lapsCompleted = netPose.lap;
         racer.body.finished = netPose.finished;
         racer.body.finishTime = netPose.finishTime;
+        racer.body.pitExitBuffTimer = netPose.pitExitBuff ? Math.max(racer.body.pitExitBuffTimer, 0.2) : 0;
+        racer.visual.root.visible = !netPose.inPit;
+        racer.blob.visible = !netPose.inPit;
         if (typeof netPose.clover === "number") racer.body.cloverCount = netPose.clover;
         if (typeof netPose.badgeSeq === "number" && netPose.badgeSeq !== this.remoteBadgeSeq.get(netPose.id) && typeof netPose.badge === "number" && (netPose.badgeKind === "fast" || netPose.badgeKind === "slow")) {
           this.remoteBadgeSeq.set(netPose.id, netPose.badgeSeq);
@@ -1166,6 +1314,7 @@ class Game {
 
   private updateCamera(dt: number): void {
     const body = this.player().body;
+    if (isPitCutscene(this.state)) return;
     const warp = this.warpFrame();
     if (warp && this.blackhole) {
       this.camera.position.copy(this.blackhole.camera.position);
@@ -1318,7 +1467,10 @@ class Game {
     const timePct = Math.round(body.decaySteps * 7);
     let speedTag = "";
     let speedTone: "fast" | "slow" | "min" | "" = "";
-    if (boosting) {
+    if (pitExitBuffActive(body)) {
+      speedTag = "▲ +30%";
+      speedTone = "fast";
+    } else if (boosting) {
       speedTag = body.mode === "DRIFT_BOOST" ? "▲ +30%" : "▲ UP";
       speedTone = "fast";
     } else if (atFloor) {
@@ -1444,6 +1596,9 @@ class Game {
       deltaText: this.time < this.ghostDeltaUntil ? this.ghostDelta : "",
       deltaTone: this.time < this.ghostDeltaUntil ? this.ghostDeltaTone : "",
       ghostOn: this.ghostOn,
+      pitBuffText: pitExitBuffActive(body) ? "3초간 무적 + 속도 +30%" : "",
+      pitBuffRemain: Math.max(0, body.pitExitBuffTimer),
+      pitBuffRatio: Math.max(0, Math.min(1, body.pitExitBuffTimer / PIT_EXIT_BUFF_DURATION)),
     });
     this.scanRearDanger();
     const counting = this.state === "RACING" && this.countdown > 0;
@@ -1558,6 +1713,7 @@ class Game {
     try {
       this.ensureSelectedTrack();
       if (!fromNet && this.roomCode && this.roomHost) this.net?.sendStart(this.trackId);
+      this.pitCutscene.unlock();
       this.restartRace();
     } finally {
       this.isStartingRace = false;
@@ -1625,6 +1781,9 @@ class Game {
     this.impactContact = false;
     this.autopilot.resetMonitor();
     this.audio.unlock();
+    this.pitCutscene.unlock();
+    this.pitCutscene.reset();
+    this.clearPitBuffFx();
     this.audio.startRace(this.trackId);
     this.syncQualityLabel();
     this.beginGhostRun();
@@ -1649,6 +1808,8 @@ class Game {
     this.state = "MENU";
     this.countdown = 0;
     this.audio.stopRace();
+    this.pitCutscene.reset();
+    this.clearPitBuffFx();
     this.layoutGrid();
     this.lobby.show(true);
     this.lobby.setSelection(this.playerId, this.trackId);
@@ -1741,7 +1902,7 @@ class Game {
   }
 
   private leavePit(): void {
-    this.startExitExpress(false);
+    this.startExitVideo();
   }
 
   private applyStartPedal(): void {
@@ -1906,9 +2067,9 @@ class Game {
           }
           continue;
         }
-        if (racer.body.roseShield > 0) {
+        if (racer.body.roseShield > 0 || pitExitBuffActive(racer.body)) {
           this.itemVfx.burst(racer.body.x, racer.body.y, racer.body.z, "cube");
-          if (racer.body.isPlayer) this.pushToast("꽃방패!");
+          if (racer.body.isPlayer) this.pushToast(pitExitBuffActive(racer.body) ? "무적!" : "꽃방패!");
           continue;
         }
         this.itemVfx.roseBurst(racer.body.x, racer.body.y, racer.body.z);
@@ -2402,6 +2563,8 @@ class Game {
       finished: body.finished,
       finishTime: body.finishTime,
       clover: this.clovers,
+      inPit: isPitLocked(this.state) || isPitCutscene(this.state),
+      pitExitBuff: pitExitBuffActive(body),
       badge: this.poseBadge?.percent,
       badgeKind: this.poseBadge?.kind,
       badgeSeq: this.poseBadge?.seq,
@@ -2448,6 +2611,8 @@ class Game {
     racer.visReady = false;
     disposeKartVisual(previous);
     this.paint(created);
+    const fx = this.pitBuffFx.get(racer.body.id);
+    if (fx) created.tilt.add(fx.root);
   }
 
   private paint(visual: KartVisual): void {
@@ -2780,6 +2945,104 @@ class Game {
       });
     }
     return pins;
+  }
+
+  private clearPitBuffFx(): void {
+    for (const fx of this.pitBuffFx.values()) {
+      fx.root.removeFromParent();
+      fx.root.visible = false;
+    }
+  }
+
+  private ensurePitBuffFx(racer: { body: KartBody; visual: KartVisual }): PitBuffFx {
+    let fx = this.pitBuffFx.get(racer.body.id);
+    if (!fx) {
+      fx = createPitBuffFx();
+      this.pitBuffFx.set(racer.body.id, fx);
+    }
+    if (fx.root.parent !== racer.visual.tilt) racer.visual.tilt.add(fx.root);
+    return fx;
+  }
+
+  private updatePitBuffFx(dt: number): void {
+    const lite = this.quality === "lite";
+    for (const racer of this.racers) {
+      const active = pitExitBuffActive(racer.body) && !racer.body.asleep && racer.visual.root.visible;
+      const fx = active || this.pitBuffFx.has(racer.body.id) ? this.ensurePitBuffFx(racer) : null;
+      if (!fx) continue;
+      fx.root.visible = active;
+      if (!active) continue;
+      const remain = racer.body.pitExitBuffTimer;
+      const elapsed = Math.max(0, PIT_EXIT_BUFF_DURATION - remain);
+      const blink = remain <= 0.6 ? (Math.sin(this.time * 28) > 0 ? 1 : 0.15) : 1;
+      const fade = remain <= 0.6 ? remain / 0.6 : 1;
+      const pulse = 1 + Math.sin(this.time * 6) * 0.04;
+      fx.shield.scale.set(pulse, 0.92 * pulse, 1.15 * pulse);
+      (fx.shield.material as THREE.MeshBasicMaterial).opacity = 0.26 * blink * fade;
+      fx.ringA.rotation.y += dt * 1.8;
+      fx.ringB.rotation.x += dt * 1.4;
+      (fx.ringA.material as THREE.MeshBasicMaterial).opacity = 0.7 * blink * fade;
+      (fx.ringB.material as THREE.MeshBasicMaterial).opacity = 0.55 * blink * fade;
+      fx.sparks.visible = !lite;
+      const left = racer.visual.leftShoulderOffset;
+      const right = racer.visual.rightShoulderOffset;
+      this.poseDove(fx.doveL, fx.wingL, left, elapsed, remain, -1, lite, fx.trail);
+      this.poseDove(fx.doveR, fx.wingR, right, elapsed, remain, 1, lite, fx.trail);
+    }
+  }
+
+  private poseDove(
+    dove: THREE.Group,
+    wings: THREE.Mesh[],
+    shoulder: THREE.Vector3,
+    elapsed: number,
+    remain: number,
+    side: number,
+    lite: boolean,
+    trail: THREE.Points,
+  ): void {
+    const flap = (speed: number, amp: number): void => {
+      wings.forEach((wing, index) => {
+        const pivot = wing.userData.pivot as THREE.Group;
+        pivot.rotation.z = (index === 0 ? -1 : 1) * Math.sin(this.time * speed) * amp;
+      });
+    };
+    if (elapsed < 0.45) {
+      const u = elapsed / 0.45;
+      const ease = u * u * (3 - 2 * u);
+      const start = new THREE.Vector3(side * 2.4, 2.3, -2.2);
+      const mid = new THREE.Vector3(side * 1.3, 1.9, -0.6);
+      const a = start.clone().lerp(mid, ease);
+      const b = mid.clone().lerp(shoulder, ease);
+      dove.position.copy(a.lerp(b, ease));
+      dove.scale.setScalar(0.85);
+      dove.visible = true;
+      flap(22, 0.9);
+      if (!lite) {
+        const attr = trail.geometry.getAttribute("position") as THREE.BufferAttribute;
+        for (let i = 0; i < 3; i += 1) {
+          attr.setXYZ(i + (side > 0 ? 3 : 0), dove.position.x, dove.position.y - i * 0.05, dove.position.z - i * 0.08);
+        }
+        attr.needsUpdate = true;
+        trail.visible = true;
+      }
+      return;
+    }
+    trail.visible = false;
+    if (remain > 0.4) {
+      dove.position.copy(shoulder);
+      dove.position.y += Math.sin(this.time * 5 + side) * 0.015;
+      dove.rotation.y = side * 0.15;
+      dove.scale.setScalar(0.85);
+      dove.visible = true;
+      flap(6, 0.18);
+      return;
+    }
+    const u = Math.min(1, (0.4 - remain) / 0.4);
+    dove.position.set(shoulder.x + side * u * 1.8, shoulder.y + u * 1.6, shoulder.z - u * 0.4);
+    dove.scale.setScalar(0.85 * (1 - u * 0.7));
+    dove.visible = u < 0.98;
+    flap(20, 0.85);
   }
 
   private syncQualityLabel(): void {

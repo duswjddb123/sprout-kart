@@ -61,6 +61,9 @@ export interface HudModel {
   deltaText: string;
   deltaTone: "ahead" | "behind" | "";
   ghostOn: boolean;
+  pitBuffText: string;
+  pitBuffRemain: number;
+  pitBuffRatio: number;
 }
 
 export interface MapPin {
@@ -139,6 +142,14 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
   tech.dataset.testid = "hud-tech";
   const pitBanner = el("div", "pit-banner hidden", "PIT!");
   pitBanner.dataset.testid = "pit-banner";
+  const pitBuff = el("div", "pit-buff-badge hidden");
+  pitBuff.dataset.testid = "pit-buff-badge";
+  const pitBuffLabel = el("span");
+  const pitBuffTime = el("span", "pit-buff-time");
+  const pitBuffBar = el("span", "pit-buff-bar");
+  const pitBuffFill = el("i");
+  pitBuffBar.append(pitBuffFill);
+  pitBuff.append(pitBuffLabel, pitBuffTime, pitBuffBar);
 
   const right = el("div", "hud-right");
   const map = document.createElement("canvas");
@@ -210,6 +221,7 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
     toast,
     speedDelta,
     pitBanner,
+    pitBuff,
     right,
     lights,
     countdown,
@@ -276,6 +288,18 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
         speedDelta.classList.remove("is-pop");
       }
       pitBanner.classList.toggle("hidden", !model.pitBanner);
+      const buffOn = model.pitBuffText.length > 0;
+      pitBuffLabel.textContent = model.pitBuffText;
+      pitBuffTime.textContent = buffOn ? `${model.pitBuffRemain.toFixed(1)}s` : "";
+      pitBuffFill.style.width = `${Math.round(Math.max(0, Math.min(1, model.pitBuffRatio)) * 100)}%`;
+      pitBuff.classList.toggle("hidden", !buffOn && !pitBuff.classList.contains("is-out"));
+      pitBuff.classList.toggle("is-out", !buffOn);
+      if (buffOn) pitBuff.classList.remove("hidden");
+      if (!buffOn) {
+        window.setTimeout(() => {
+          if (pitBuff.classList.contains("is-out")) pitBuff.classList.add("hidden");
+        }, 280);
+      }
       pause.textContent = model.paused ? "▶" : "||";
       paused.classList.toggle("hidden", !model.paused);
       countdown.textContent = model.countdown;

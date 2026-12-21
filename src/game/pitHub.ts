@@ -30,6 +30,14 @@ import {
   PIT_SEPARATOR_HEIGHT,
   SHOW_PIT_KO_LABEL,
   PIT_ARCH_INNER_HEIGHT,
+  PIT_VIDEO_PATH,
+  PIT_VIDEO_FALLBACK_SEC,
+  PIT_VIDEO_FALLBACK_PAD_SEC,
+  PIT_WHITEOUT_TAIL_SEC,
+  PIT_WHITEOUT_MIN_START_SEC,
+  PIT_ENTER_WHITEOUT_FADE_SEC,
+  PIT_EXIT_WHITEOUT_FADE_SEC,
+  PIT_EXIT_FLASH_SEC,
 } from "../config/constants";
 import { pitSlate, surfaceMaterial } from "./textures";
 import { positiveMod } from "./math";
@@ -1745,6 +1753,212 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
         chevron.mesh.position.set(sample.x, sample.y + 0.14, sample.z);
         chevron.mesh.rotation.y = Math.atan2(sample.tx, sample.tz);
       }
+    },
+  };
+}
+
+export type PitCutsceneKind = "enter" | "exit";
+
+export interface PitCutsceneController {
+  unlock: () => void;
+  play: (kind: PitCutsceneKind, allowSound: boolean) => void;
+  flashThenPlayExit: (allowSound: boolean) => void;
+  update: (dt: number, paused: boolean) => void;
+  reset: () => void;
+  whiteout: () => number;
+  consumeDone: () => PitCutsceneKind | null;
+}
+
+function pitVideoUrl(): string {
+  const base = import.meta.env.BASE_URL || "./";
+  return `${base}${PIT_VIDEO_PATH}`;
+}
+
+function videoDuration(video: HTMLVideoElement): number {
+  return Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 1.8;
+}
+
+export function createPitCutscene(): PitCutsceneController {
+  const video = document.getElementById("pit-cutscene-video") as HTMLVideoElement | null;
+  const overlay = document.getElementById("pit-whiteout-overlay");
+  if (video) {
+    video.setAttribute("playsinline", "");
+    video.setAttribute("webkit-playsinline", "");
+    video.playsInline = true;
+    video.preload = "auto";
+    video.muted = true;
+    video.src = pitVideoUrl();
+    video.load();
+  }
+
+  let kind: PitCutsceneKind | null = null;
+  let elapsed = 0;
+  let fadeLeft = 0;
+  let fadeDur = PIT_ENTER_WHITEOUT_FADE_SEC;
+  let flashLeft = 0;
+  let pendingExitSound = false;
+  let white = 0;
+  let done: PitCutsceneKind | null = null;
+  let finishing = false;
+  let playStarted = false;
+
+  const setWhite = (value: number): void => {
+    white = Math.max(0, Math.min(1, value));
+    if (overlay) overlay.style.opacity = String(white);
+  };
+
+  const hideVideo = (): void => {
+    if (!video) return;
+    video.pause();
+    video.classList.remove("is-on");
+  };
+
+  const beginFallback = (): void => {
+    if (!kind || finishing) return;
+    finishing = true;
+    hideVideo();
+    fadeDur = kind === "enter" ? PIT_ENTER_WHITEOUT_FADE_SEC : PIT_EXIT_WHITEOUT_FADE_SEC;
+    fadeLeft = PIT_WHITEOUT_TAIL_SEC;
+    setWhite(0);
+  };
+
+  const finishFade = (): void => {
+    const finished = kind;
+    kind = null;
+    finishing = false;
+    playStarted = false;
+    fadeLeft = 0;
+    setWhite(0);
+    hideVideo();
+    done = finished;
+  };
+
+  video?.addEventListener("ended", () => {
+    if (!kind || finishing) return;
+    finishing = true;
+    setWhite(1);
+    hideVideo();
+    fadeDur = kind === "enter" ? PIT_ENTER_WHITEOUT_FADE_SEC : PIT_EXIT_WHITEOUT_FADE_SEC;
+    fadeLeft = fadeDur;
+  });
+  video?.addEventListener("error", () => beginFallback());
+
+  const startPlayback = (next: PitCutsceneKind, allowSound: boolean): void => {
+    kind = next;
+    elapsed = 0;
+    fadeLeft = 0;
+    finishing = false;
+    playStarted = false;
+    done = null;
+    setWhite(0);
+    if (!video) {
+      beginFallback();
+      return;
+    }
+    video.classList.add("is-on");
+    video.currentTime = 0;
+    video.muted = !allowSound;
+    const attempt = video.play();
+    if (attempt) {
+      void attempt.then(() => {
+        playStarted = true;
+      }).catch(() => {
+        video.muted = true;
+        void video.play().then(() => {
+          playStarted = true;
+        }).catch(() => beginFallback());
+      });
+    } else {
+      playStarted = true;
+    }
+  };
+
+  return {
+    unlock() {
+      if (!video) return;
+      video.muted = true;
+      const attempt = video.play();
+      const reset = (): void => {
+        video.pause();
+        video.currentTime = 0;
+        video.classList.remove("is-on");
+      };
+      if (attempt) void attempt.then(reset).catch(reset);
+      else reset();
+    },
+    play(next, allowSound) {
+      flashLeft = 0;
+      startPlayback(next, allowSound);
+    },
+    flashThenPlayExit(allowSound) {
+      pendingExitSound = allowSound;
+      flashLeft = PIT_EXIT_FLASH_SEC;
+      setWhite(1);
+    },
+    update(dt, paused) {
+      if (paused) {
+        video?.pause();
+        return;
+      }
+      if (kind && video?.paused && playStarted && !finishing) {
+        void video.play().catch(() => beginFallback());
+      }
+      if (flashLeft > 0) {
+        flashLeft = Math.max(0, flashLeft - dt);
+        setWhite(1);
+        if (flashLeft <= 0) startPlayback("exit", pendingExitSound);
+        return;
+      }
+      if (!kind) {
+        if (fadeLeft <= 0 && white > 0 && !finishing) setWhite(0);
+        return;
+      }
+      elapsed += dt;
+      if (fadeLeft > 0 || finishing) {
+        if (!finishing) return;
+        if (fadeLeft === PIT_WHITEOUT_TAIL_SEC && white < 1) {
+          setWhite(Math.min(1, white + dt / PIT_WHITEOUT_TAIL_SEC));
+          if (white >= 1) fadeLeft = fadeDur;
+          return;
+        }
+        fadeLeft = Math.max(0, fadeLeft - dt);
+        setWhite(fadeDur <= 0 ? 0 : fadeLeft / fadeDur);
+        if (fadeLeft <= 0) finishFade();
+        return;
+      }
+      const dur = video ? videoDuration(video) : 1.8;
+      const timeout = Math.max(PIT_VIDEO_FALLBACK_SEC, dur + PIT_VIDEO_FALLBACK_PAD_SEC);
+      if (!video || video.error || elapsed >= timeout) {
+        beginFallback();
+        return;
+      }
+      if (video.paused && playStarted && video.currentTime < dur - 0.05) {
+        void video.play().catch(() => beginFallback());
+      }
+      const whiteoutStart = Math.max(PIT_WHITEOUT_MIN_START_SEC, dur - PIT_WHITEOUT_TAIL_SEC);
+      if (video.currentTime < whiteoutStart) setWhite(0);
+      else {
+        const span = Math.max(0.05, dur - whiteoutStart);
+        setWhite(Math.min(1, (video.currentTime - whiteoutStart) / span));
+      }
+    },
+    reset() {
+      kind = null;
+      elapsed = 0;
+      fadeLeft = 0;
+      flashLeft = 0;
+      finishing = false;
+      playStarted = false;
+      done = null;
+      setWhite(0);
+      hideVideo();
+      if (video) video.currentTime = 0;
+    },
+    whiteout: () => white,
+    consumeDone() {
+      const value = done;
+      done = null;
+      return value;
     },
   };
 }

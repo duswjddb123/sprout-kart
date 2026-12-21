@@ -1,13 +1,17 @@
 export type CharacterId = "bear" | "hamster" | "bull" | "tanuki";
 export type TrackId = "village" | "forest" | "ice" | "mine";
-export type GameState = "MENU" | "RACING" | "PIT_ENTRY_EXPRESS" | "PIT_MENU" | "PIT_TIRE_ANIM" | "PIT_CHAR_ANIM" | "PIT_EXIT_EXPRESS" | "FINISH";
+export type GameState = "MENU" | "RACING" | "PIT_ENTRY_EXPRESS" | "PIT_ENTER_VIDEO" | "PIT_MENU" | "PIT_TIRE_ANIM" | "PIT_CHAR_ANIM" | "PIT_EXIT_EXPRESS" | "PIT_EXIT_VIDEO" | "FINISH";
 
 export function isPitLocked(state: GameState): boolean {
   return state === "PIT_MENU" || state === "PIT_TIRE_ANIM" || state === "PIT_CHAR_ANIM";
 }
 
 export function isPitExpress(state: GameState): boolean {
-  return state === "PIT_ENTRY_EXPRESS" || state === "PIT_EXIT_EXPRESS";
+  return state === "PIT_ENTRY_EXPRESS" || state === "PIT_EXIT_EXPRESS" || state === "PIT_ENTER_VIDEO" || state === "PIT_EXIT_VIDEO";
+}
+
+export function isPitCutscene(state: GameState): boolean {
+  return state === "PIT_ENTER_VIDEO" || state === "PIT_EXIT_VIDEO";
 }
 export type DriveMode = "NORMAL" | "DRIFTING" | "DRIFT_BOOST";
 
@@ -214,6 +218,16 @@ export const PIT_TRIGGER_DEPTH = 3.5;
 export const PIT_TRIGGER_INSIDE = 5;
 export const PIT_TRIGGER_WIDTH_PAD = 1;
 export const PIT_PORTAL_OPEN_M = 5.5;
+export const PIT_VIDEO_PATH = "videos/pit-tunnel.mp4";
+export const PIT_VIDEO_FALLBACK_SEC = 2.8;
+export const PIT_VIDEO_FALLBACK_PAD_SEC = 1.0;
+export const PIT_WHITEOUT_TAIL_SEC = 0.35;
+export const PIT_WHITEOUT_MIN_START_SEC = 1.35;
+export const PIT_ENTER_WHITEOUT_FADE_SEC = 0.3;
+export const PIT_EXIT_WHITEOUT_FADE_SEC = 0.35;
+export const PIT_EXIT_FLASH_SEC = 0.15;
+export const PIT_EXIT_BUFF_DURATION = 3.0;
+export const PIT_EXIT_SPEED_BONUS = 0.3;
 export const FORK_MAIN_CLEAR_WIDTH = 18;
 export const AI_WALL_CLEAR_M = 2.5;
 export const PIT_SIGN_GANTRY_AHEAD = 10;
