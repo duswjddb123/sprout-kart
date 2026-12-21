@@ -22,8 +22,9 @@ import {
   PIT_FORK_LANE_M,
   PIT_APPROACH_WIDTH,
   PIT_APPROACH_GAP,
-  PIT_DIVIDER_HALF,
   PIT_TRIGGER_DEPTH,
+  PIT_TRIGGER_INSIDE,
+  PIT_TRIGGER_WIDTH_PAD,
   PIT_WALL_MARGIN,
   PIT_MOUTH_LENGTH,
   PIT_SEPARATOR_HEIGHT,
@@ -47,6 +48,10 @@ export interface PitSpeedDecayTarget {
   tireTime: number;
   speedDecayStarted: boolean;
   tireDecayStarted: boolean;
+  tireHealth?: number;
+  tireWearSteps?: number;
+  prevTireWearSteps?: number;
+  tireWearMultiplier?: number;
 }
 
 /** 피트 정비 완료 후 20초 감속 타이머와 누적 스택을 초기화한다. */
@@ -62,6 +67,10 @@ export function resetPitSpeedDecay(body: PitSpeedDecayTarget): void {
   body.tireTime = 0;
   body.speedDecayStarted = false;
   body.tireDecayStarted = false;
+  if (body.tireHealth !== undefined) body.tireHealth = 100;
+  if (body.tireWearSteps !== undefined) body.tireWearSteps = 0;
+  if (body.prevTireWearSteps !== undefined) body.prevTireWearSteps = 0;
+  if (body.tireWearMultiplier !== undefined) body.tireWearMultiplier = 1;
 }
 
 export interface PitHubBay {
@@ -619,13 +628,13 @@ export function driveCorridor(track: TrackRuntime, s: number): DriveCorridor {
       base.rightWall = half + widen;
       if (!preview) {
         base.split = true;
-        base.dividerLat = -(half + PIT_DIVIDER_HALF);
+        base.dividerLat = -(half + PIT_APPROACH_GAP * 0.5);
       }
     } else {
       base.leftWall = half + widen;
       if (!preview) {
         base.split = true;
-        base.dividerLat = half + PIT_DIVIDER_HALF;
+        base.dividerLat = half + PIT_APPROACH_GAP * 0.5;
       }
     }
     base.preview = preview;
@@ -654,7 +663,7 @@ export function pitTunnelTrigger(track: TrackRuntime, x: number, z: number): Pit
     const dz = z - end.z;
     const along = dx * end.tx + dz * end.tz;
     const lat = dx * end.nx + dz * end.nz;
-    if (along >= -PIT_TRIGGER_DEPTH && along <= 1.4 && Math.abs(lat) <= PIT_APPROACH_WIDTH * 0.5 + 0.2) return lane;
+    if (along >= -PIT_TRIGGER_DEPTH && along <= PIT_TRIGGER_INSIDE && Math.abs(lat) <= PIT_APPROACH_WIDTH * 0.5 + PIT_TRIGGER_WIDTH_PAD) return lane;
   }
   return null;
 }
@@ -678,8 +687,8 @@ export function pitApproachHit(track: TrackRuntime, x: number, z: number): { lan
   const mouthS = best.lane.entryTrackT * track.length - best.lane.approachLength;
   const ahead = loopDelta(proj.s, mouthS, track.length);
   const onPreview = ahead >= -0.4 && ahead <= PIT_FORK_PREVIEW_M + 0.4;
-  if (!onPreview && proj.lateral * side < track.def.roadHalfWidth - 0.15) return null;
-  if (onPreview && proj.lateral * side < track.def.roadHalfWidth * 0.18) return null;
+  if (!onPreview && proj.lateral * side < track.def.roadHalfWidth - 1.4) return null;
+  if (onPreview && proj.lateral * side < track.def.roadHalfWidth * 0.08) return null;
   return { lane: best.lane, sample: best.sample, lateral: best.lateral };
 }
 
@@ -981,7 +990,12 @@ export function pitSurfaceY(track: TrackRuntime, x: number, z: number): number |
   if (hubDist <= network.hub.radius + 1.2) return network.hub.groundY;
   if (USE_BLACKHOLE_PIT_TUNNEL) {
     const hit = pitApproachHit(track, x, z);
-    return hit ? hit.sample.y : null;
+    if (hit) return hit.sample.y;
+    for (const lane of track.pitLanes) {
+      const near = nearestRoad(lane.approachSamples, x, z);
+      if (near.dist <= PIT_APPROACH_WIDTH * 0.5 + 1.6) return near.sample.y;
+    }
+    return null;
   }
   let bestY: number | null = null;
   let bestDist = ROAD_HALF + 1.6;
@@ -1023,14 +1037,16 @@ export function containPitNetwork(track: TrackRuntime, x: number, z: number, y: 
     return { x, z, y: network.hub.groundY };
   }
   let best: { sample: PitRoadSample; lateral: number; dist: number } | null = null;
+  const roadHalf = USE_BLACKHOLE_PIT_TUNNEL ? PIT_APPROACH_WIDTH * 0.5 : ROAD_HALF;
   for (const lane of network.lanes) {
-    for (const samples of [lane.entrySamples, lane.exitSamples]) {
+    const roads = USE_BLACKHOLE_PIT_TUNNEL ? [lane.approachSamples] : [lane.entrySamples, lane.exitSamples];
+    for (const samples of roads) {
       const hit = nearestRoad(samples, x, z);
       if (!best || hit.dist < best.dist) best = hit;
     }
   }
-  if (!best || best.dist > ROAD_HALF + 3.5 || Math.abs(y - best.sample.y) > 3.4) return null;
-  const limit = ROAD_HALF - radius * 0.92;
+  if (!best || best.dist > roadHalf + 3.5 || Math.abs(y - best.sample.y) > 3.4) return null;
+  const limit = roadHalf - radius * 0.92;
   let nextX = x;
   let nextZ = z;
   if (Math.abs(best.lateral) > limit) {
@@ -1350,7 +1366,7 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
       );
       curb.rotation.y = Math.atan2(b.tx, b.tz);
       root.add(curb);
-      if (a.s >= PIT_FORK_PREVIEW_M) {
+      if (a.s >= PIT_FORK_PREVIEW_M && a.s < lane.approachLength - 5.5) {
         const divider = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.05, span + 0.06), dividerMat);
         divider.position.set(
           (a.x + b.x) * 0.5 + a.nx * inner * (PIT_APPROACH_WIDTH * 0.5 + 0.28),
@@ -1369,7 +1385,7 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
         rail.rotation.y = Math.atan2(b.tx, b.tz);
         root.add(rail);
       }
-      if (i % 2 === 0) {
+      if (a.s < lane.approachLength - 5.5 && i % 2 === 0) {
         const star = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.045, 6, 10), new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffe066, emissiveIntensity: 0.9 }));
         star.position.set((a.x + b.x) * 0.5 + a.nx * (PIT_APPROACH_WIDTH * 0.5 + 0.15), (a.y + b.y) * 0.5 + 0.55, (a.z + b.z) * 0.5 + a.nz * (PIT_APPROACH_WIDTH * 0.5 + 0.15));
         root.add(star);
@@ -1378,6 +1394,9 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
         arrow.rotation.y = Math.atan2(b.tx, b.tz);
         arrow.position.set((a.x + b.x) * 0.5, (a.y + b.y) * 0.5 + 0.06, (a.z + b.z) * 0.5);
         root.add(arrow);
+      }
+      if (a.s >= lane.approachLength - 5.5) {
+        fence.visible = false;
       }
     }
     const postH = innerH;

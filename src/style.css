@@ -974,7 +974,13 @@ button, input { font-family: inherit; }
   pointer-events: none;
 }
 .controls.is-disabled { opacity: 0.45; }
-.steer-pad { display: flex; gap: 14px; pointer-events: auto; max-width: 52vw; }
+.steer-pad { display: flex; gap: 14px; pointer-events: auto; max-width: 58vw; }
+.steer-pad .ctrl-btn {
+  width: clamp(74px, 18vw, 82px);
+  height: clamp(74px, 18vw, 82px);
+  font-size: 34px;
+}
+.steer-pad .ctrl-btn small { font-size: 14px; margin-top: -4px; }
 .ctrl-btn {
   width: clamp(68px, 11.5vw, 96px);
   height: clamp(68px, 11.5vw, 96px);
@@ -1166,15 +1172,61 @@ button, input { font-family: inherit; }
   gap: 18px;
 }
 .speed-note {
-  font-size: 14px;
+  font-size: 21px;
   font-weight: 900;
-  line-height: 1.45;
-  padding: 2px 0;
-  -webkit-text-stroke: 0.6px #fff;
-  text-shadow: 0 0 2px #fff, 0 1px 0 #fff;
+  line-height: 1.2;
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: rgba(8, 12, 18, 0.55);
+  -webkit-text-stroke: 1.4px #111;
+  text-shadow: 0 0 3px #000, 0 2px 0 #000, 1px 0 0 #000, -1px 0 0 #000;
   white-space: nowrap;
   animation: badge-pop 0.28s ease-out;
 }
+.speed-delta {
+  position: absolute;
+  left: 50%;
+  top: calc(18% + env(safe-area-inset-top));
+  transform: translateX(-50%);
+  z-index: 64;
+  min-width: min(280px, 72vw);
+  padding: 8px 16px;
+  border-radius: 16px;
+  font-size: clamp(22px, 4.6vw, 30px);
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  text-align: center;
+  color: #fff;
+  border: 3px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+.speed-delta[data-kind="fast"] {
+  background: linear-gradient(#19d36a, #0b9a48);
+  text-shadow: 0 2px 0 #065c2c;
+}
+.speed-delta[data-kind="slow"] {
+  background: linear-gradient(#ff5a3c, #d7261e);
+  text-shadow: 0 2px 0 #7a120e;
+}
+.speed-delta.is-pop { animation: speed-delta-pop 0.2s ease-out; }
+@keyframes speed-delta-pop {
+  0% { transform: translateX(-50%) scale(0.85); }
+  55% { transform: translateX(-50%) scale(1.12); }
+  100% { transform: translateX(-50%) scale(1); }
+}
+.speed-tag {
+  margin-left: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 900;
+  line-height: 1.2;
+}
+.speed-tag[data-kind="fast"] { background: #19d36a; color: #053816; }
+.speed-tag[data-kind="slow"], .speed-tag[data-kind="min"] { background: #ff4d3a; color: #fff; }
+.speed-badge.is-fast strong { color: #7dffb0; }
+.speed-badge.is-slow strong { color: #ffb199; }
 .accel-btn {
   background: linear-gradient(#e7ffe8, #7ddea0);
   box-shadow: 0 7px 0 #3d9a62, inset 0 2px 0 rgba(255, 255, 255, 0.85);
@@ -1423,6 +1475,11 @@ button, input { font-family: inherit; }
 .controls {
   padding: 8px max(10px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
 }
+.steer-pad .ctrl-btn {
+  width: clamp(74px, 18vw, 82px);
+  height: clamp(74px, 18vw, 82px);
+  font-size: 34px;
+}
 .ctrl-btn, .brake-btn, .accel-btn {
   width: max(56px, clamp(56px, 12vw, 72px));
   height: max(56px, clamp(56px, 12vw, 72px));
@@ -1564,8 +1621,9 @@ button, input { font-family: inherit; }
 .podium-bronze .result-pos { background: #c9844a; color: #2a1608; }
 
 @media (orientation: portrait) {
-  .race-dash { bottom: calc(86px + env(safe-area-inset-bottom)); max-width: min(240px, 70vw); }
+  .race-dash { bottom: calc(104px + env(safe-area-inset-bottom)); max-width: min(240px, 70vw); }
   .rear-btn { top: calc(132px + env(safe-area-inset-top)); }
+  .steer-pad .ctrl-btn { width: clamp(74px, 19vw, 82px); height: clamp(74px, 19vw, 82px); }
 }
 @media (orientation: landscape) and (max-height: 430px) {
   .hud-left { max-width: 132px; }
@@ -1574,7 +1632,9 @@ button, input { font-family: inherit; }
   .race-dash { bottom: calc(6px + env(safe-area-inset-bottom)); padding: 4px 8px; }
   .rear-btn { top: calc(96px + env(safe-area-inset-top)); width: 56px; height: 56px; }
   .minimap { width: 72px; height: 72px; max-width: 72px; }
-  .ctrl-btn, .brake-btn, .accel-btn { width: 56px; height: 56px; }
+  .brake-btn, .accel-btn { width: 56px; height: 56px; }
+  .steer-pad .ctrl-btn { width: 74px; height: 74px; font-size: 30px; }
+  .steer-pad { gap: 12px; }
   .hud-tools .quality-btn, .hud-tools .hud-btn { width: 32px; height: 32px; }
 }
 
@@ -1586,7 +1646,8 @@ button, input { font-family: inherit; }
 
 @media (max-width: 719px) {
   .brand-title { font-size: 24px; }
-  .ctrl-btn, .brake-btn, .accel-btn { width: max(56px, clamp(56px, 14vw, 72px)); height: max(56px, clamp(56px, 14vw, 72px)); }
+  .brake-btn, .accel-btn { width: max(56px, clamp(56px, 14vw, 72px)); height: max(56px, clamp(56px, 14vw, 72px)); }
+  .steer-pad .ctrl-btn { width: clamp(74px, 19vw, 82px); height: clamp(74px, 19vw, 82px); }
   .countdown { font-size: 64px; }
   .pit-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pit-card { padding: 6px; font-size: 12px; }

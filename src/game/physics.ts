@@ -17,7 +17,6 @@ import {
   COURSE_MIN_CLEAR,
   KART_BODY_LENGTH,
   KART_BODY_WIDTH,
-  KNOCKBACK_IMPULSE,
   SPEED_DECAY_FLOOR,
   SPEED_DECAY_INTERVAL_SEC,
   SPEED_DECAY_MAX_STEPS,
@@ -42,6 +41,14 @@ import {
   STAIR_BOOST_COOLDOWN_SEC,
   STAIR_BOOST_MULT,
   WALL_COLLISION_COOLDOWN_SEC,
+  WALL_BOUNCE_RETAIN,
+  WALL_BOUNCE_MIN_KMH,
+  WALL_YAW_MAX_DEG,
+  TIRE_WEAR_STEP_PERCENT,
+  TIRE_WEAR_DECAY_RATE,
+  TIRE_WEAR_MIN_SPEED_KMH,
+  TIRE_WEAR_MAX_STEPS,
+  AI_WALL_CLEAR_M,
   JUMP,
   PICKUP,
   PIT_BOOST_CAP,
@@ -56,6 +63,7 @@ import {
   RACE,
   DRIVE_SPEED,
   GLOBAL_SPEED_SCALE,
+  HUD_KMH_PER_MPS,
   PIT_APPROACH_WIDTH,
   PIT_APPROACH_GAP,
   PIT_APPROACH_CLEAR_OFFSET,
@@ -70,7 +78,7 @@ import {
   type DriveMode,
 } from "../config/constants";
 import { clamp, damp, lerp, positiveMod, wrapAngle } from "./math";
-import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachHit, pitApproachOpen, pitSurfaceY } from "./pitHub";
+import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachHit, pitApproachOpen, pitSurfaceY, pitTunnelTrigger } from "./pitHub";
 import { rampAt, rampSidePush, rampSurfaceY, straightRunway } from "./ramps";
 import { resolveSolidWalls, substepCount, wallPenetration } from "./solidWalls";
 import { boundaryAt, checkpointCursor, frameAt, loopDelta, onShortcut, pitAt, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
@@ -113,6 +121,9 @@ export interface KartBody {
   steerVisual: number;
   tireTime: number;
   tireHealth: number;
+  tireWearSteps: number;
+  prevTireWearSteps: number;
+  tireWearMultiplier: number;
   tireSpeedMultiplier: number;
   tireTarget: number;
   collisionTireCooldown: number;
@@ -263,6 +274,9 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     steerVisual: 0,
     tireTime: 0,
     tireHealth: 100,
+    tireWearSteps: 0,
+    prevTireWearSteps: 0,
+    tireWearMultiplier: 1,
     tireSpeedMultiplier: 1,
     tireTarget: 1,
     collisionTireCooldown: 0,
@@ -403,6 +417,9 @@ export function resetRaceState(body: KartBody): void {
   body.steerVisual = 0;
   body.tireTime = 0;
   body.tireHealth = 100;
+  body.tireWearSteps = 0;
+  body.prevTireWearSteps = 0;
+  body.tireWearMultiplier = 1;
   body.tireSpeedMultiplier = 1;
   body.tireTarget = 1;
   body.tireFrom = 1;
@@ -547,6 +564,39 @@ function safeDecayMultiplier(body: KartBody): number {
   return Math.max(SPEED_DECAY_FLOOR, Math.min(1, mul));
 }
 
+export function tireWearStepsOf(health: number): number {
+  const tireLoss = Math.max(0, 100 - Math.min(100, health));
+  return Math.min(TIRE_WEAR_MAX_STEPS, Math.floor(tireLoss / TIRE_WEAR_STEP_PERCENT));
+}
+
+export function tireWearMultiplierOf(steps: number): number {
+  return Math.pow(1 - TIRE_WEAR_DECAY_RATE, Math.max(0, steps));
+}
+
+export function cruiseFloorMps(): number {
+  return TIRE_WEAR_MIN_SPEED_KMH / HUD_KMH_PER_MPS;
+}
+
+export function refreshTireWear(body: KartBody, announce = true): void {
+  const steps = tireWearStepsOf(body.tireHealth);
+  const mul = tireWearMultiplierOf(steps);
+  body.tireWearSteps = steps;
+  body.tireWearMultiplier = mul;
+  if (!announce || steps <= body.prevTireWearSteps) {
+    if (steps < body.prevTireWearSteps) body.prevTireWearSteps = steps;
+    return;
+  }
+  const stats = getCharacter(body.characterId);
+  const cruiseKmh = DRIVE_SPEED * stats.speed * safeDecayMultiplier(body) * mul * HUD_KMH_PER_MPS;
+  const cumulative = Math.round((1 - mul) * 1000) / 10;
+  if (cruiseKmh <= TIRE_WEAR_MIN_SPEED_KMH + 0.05) {
+    body.speedNotes.push({ kind: "slow", percent: cumulative, note: "▼ 최저속도 95km/h 도달 · 피트 교체 추천!" });
+  } else {
+    body.speedNotes.push({ kind: "slow", percent: 10, note: `▼ 타이어 마모! 속도 -10% (누적 -${cumulative}%)` });
+  }
+  body.prevTireWearSteps = steps;
+}
+
 export function resetSpeedDecay(body: KartBody): void {
   body.speedDecayTimer = 0;
   body.decaySteps = 0;
@@ -559,11 +609,15 @@ export function resetSpeedDecay(body: KartBody): void {
   body.tireTime = 0;
   body.speedDecayStarted = false;
   body.tireDecayStarted = false;
+  body.tireWearSteps = 0;
+  body.prevTireWearSteps = 0;
+  body.tireWearMultiplier = 1;
 }
 
-/** 타이어 체력은 표시용으로만 쓰고, 속도 배율은 시간 감속 값을 유지한다. */
+/** 시간 감속과 타이어 마모 복리 배율을 함께 반영한다. */
 export function syncTireSpeedFromHealth(body: KartBody): void {
-  const ratio = safeDecayMultiplier(body);
+  refreshTireWear(body);
+  const ratio = safeDecayMultiplier(body) * body.tireWearMultiplier;
   body.tireTarget = ratio;
   body.tireSpeedMultiplier = ratio;
   body.tireFrom = ratio;
@@ -581,6 +635,9 @@ export function scaleTire(body: KartBody, factor: number): void {
 
 export function replaceTires(body: KartBody): void {
   body.tireHealth = 100;
+  body.tireWearSteps = 0;
+  body.prevTireWearSteps = 0;
+  body.tireWearMultiplier = 1;
   body.collisionTireCooldown = 0;
   resetSpeedDecay(body);
 }
@@ -620,13 +677,15 @@ function advanceSpeedDecay(body: KartBody, dt: number): void {
   }
   const mul = Math.max(SPEED_DECAY_FLOOR, 1 - body.decaySteps * SPEED_DECAY_STEP);
   body.timeDecayMultiplier = Number.isFinite(mul) ? mul : SPEED_DECAY_FLOOR;
-  body.tireSpeedMultiplier = body.timeDecayMultiplier;
-  body.tireTarget = body.timeDecayMultiplier;
+  refreshTireWear(body, false);
+  body.tireSpeedMultiplier = body.timeDecayMultiplier * body.tireWearMultiplier;
+  body.tireTarget = body.tireSpeedMultiplier;
 }
 
 export function speedFactors(body: KartBody): SpeedFactors {
   const stats = getCharacter(body.characterId);
-  const tire = safeDecayMultiplier(body);
+  refreshTireWear(body, false);
+  const tire = safeDecayMultiplier(body) * body.tireWearMultiplier;
   let mode = 1;
   if (body.mode === "DRIFTING") {
     mode = DRIFT.slowBase * stats.driftSlowRatio;
@@ -644,19 +703,45 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
   const ahead = frameAt(track, body.s + look);
   const proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
   const half = track.def.roadHalfWidth;
-  const margin = 1.84 * 0.9;
+  const margin = Math.max(AI_WALL_CLEAR_M, 1.84 * 0.9);
+  const here = driveCorridor(track, body.s);
+  const aheadCorridor = driveCorridor(track, body.s + look);
+  const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
+  let minLane = -(half - margin);
+  let maxLane = half - margin;
+  const applyMainLane = (corridor: typeof here): void => {
+    if (corridor.split && corridor.dividerLat !== null) {
+      if (pitSide < 0) minLane = Math.max(minLane, corridor.dividerLat + margin);
+      else maxLane = Math.min(maxLane, corridor.dividerLat - margin);
+    } else if (corridor.preview || corridor.lane) {
+      if (pitSide < 0) minLane = Math.max(minLane, -(half - margin));
+      else maxLane = Math.min(maxLane, half - margin);
+    }
+  };
+  applyMainLane(here);
+  applyMainLane(aheadCorridor);
+  const onFork = Boolean(here.lane || aheadCorridor.lane || here.preview || aheadCorridor.preview || here.split || aheadCorridor.split);
   const spread = ((body.id.charCodeAt(body.id.length - 1) % 5) - 2) * (0.35 * half) / 2;
-  let lane = clamp(spread, -(half - margin), half - margin);
-  if (Math.abs(proj.lateral) > 2.4) lane = clamp(proj.lateral * 0.35, -(half - margin), half - margin);
-  if (wallPenetration(track, ahead.x, ahead.z, ahead.y, KART_BODY_WIDTH * 1.1) > 0) lane = 0;
+  let lane = clamp(onFork ? spread * 0.25 : spread, minLane, maxLane);
+  if (!onFork && Math.abs(proj.lateral) > 2.4) lane = clamp(proj.lateral * 0.35, minLane, maxLane);
+  if (onFork) lane = clamp(0, minLane, maxLane);
+  const targetBlocked = (lat: number): boolean => {
+    const tx = ahead.x + ahead.nx * lat;
+    const tz = ahead.z + ahead.nz * lat;
+    return wallPenetration(track, tx, tz, ahead.y, KART_BODY_WIDTH * 1.1) > 0;
+  };
+  if (targetBlocked(lane) || wallPenetration(track, ahead.x, ahead.z, ahead.y, KART_BODY_WIDTH * 1.1) > 0) {
+    lane = clamp(0, minLane, maxLane);
+  }
   const blocked = karts.some((other) => {
     if (other === body || other.asleep || other.finished) return false;
     const gap = loopDelta(other.s, body.s, track.length);
     return gap > 0.4 && gap < 14 && other.speed < body.speed - 1.5 * GLOBAL_SPEED_SCALE;
   });
   if (blocked || body.bumpTimer > 0 || body.wallHit) {
-    const side = spread >= 0 ? 1 : -1;
-    lane = clamp(lane + side * 2.4, -(half - margin), half - margin);
+    const side = onFork ? (pitSide < 0 ? 1 : -1) : spread >= 0 ? 1 : -1;
+    lane = clamp(lane + side * 2.4, minLane, maxLane);
+    if (targetBlocked(lane)) lane = clamp(0, minLane, maxLane);
   }
   const targetX = ahead.x + ahead.nx * lane;
   const targetZ = ahead.z + ahead.nz * lane;
@@ -684,12 +769,14 @@ export function applyCollisionPenalty(body: KartBody, source: "wall" | "vehicle"
   if (source === "wall") {
     body.tireHealth = Math.max(0, body.tireHealth - WALL_COLLISION_TIRE_DAMAGE);
     body.speedNotes.push({ kind: "slow", percent: WALL_COLLISION_TIRE_DAMAGE, note: "타이어 -10%" });
+    refreshTireWear(body);
     return;
   }
   if (body.collisionTireCooldown > 0) return;
   body.collisionTireCooldown = COLLISION_TIRE_DAMAGE_COOLDOWN_SEC;
   body.tireHealth = Math.max(0, Number((body.tireHealth - VEHICLE_COLLISION_TIRE_DAMAGE).toFixed(1)));
   body.speedNotes.push({ kind: "slow", percent: VEHICLE_COLLISION_TIRE_DAMAGE, note: `타이어 -${VEHICLE_COLLISION_TIRE_DAMAGE}%` });
+  refreshTireWear(body);
 }
 
 function releaseDriftCharge(body: KartBody): void {
@@ -723,6 +810,7 @@ export function judgeStartPedal(holdSec: number): "normal" | "boost" | "stun" {
 export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime, dt: number): void {
   if (body.asleep) return;
   if (body.pitExpressing) return;
+  refreshTireWear(body);
   body.tempCollisionSlowTimer = Math.max(0, body.tempCollisionSlowTimer - dt);
   body.wallCollisionCooldown = Math.max(0, body.wallCollisionCooldown - dt);
   body.collisionTireCooldown = Math.max(0, body.collisionTireCooldown - dt);
@@ -800,8 +888,11 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   const stats = getCharacter(body.characterId);
   const factors = speedFactors(body);
   const skill = body.isPlayer ? 1 : RACE.aiSkill;
-  let target =
-    DRIVE_SPEED * stats.speed * track.def.speedMul * skill * factors.tire * factors.mode * factors.steer;
+  const cruise =
+    DRIVE_SPEED * stats.speed * track.def.speedMul * skill * safeDecayMultiplier(body) * body.tireWearMultiplier;
+  const flooredCruise = Math.max(cruiseFloorMps(), cruise);
+  const collision = body.tempCollisionSlowTimer > 0 ? COLLISION_TEMP_SLOW_MULT : 1;
+  let target = flooredCruise * factors.mode * factors.steer * collision;
   if (input.brake && body.mode !== "DRIFTING") target *= SPEED.brakeRatio;
   if (body.itemBoostTimer > 0) target *= body.itemBoostFactor;
   if (body.pitPhase === "entry") {
@@ -934,7 +1025,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     const trackHit = collideTrack(body, track, sub);
     const again = resolveSolidWalls(body, body.x, body.z, track, sub);
     const wall = solidHit ?? again ?? trackHit;
-    if (wall && !body.flying) handleWallContact(body, wall.nx, wall.nz);
+    if (wall && !body.flying) handleWallContact(body, wall.nx, wall.nz, track);
   }
   const wasAir = body.flying || body.airTime > 0;
   if (body.flying) tickFlight(body, track, dt);
@@ -951,7 +1042,7 @@ export function resolveKartWalls(karts: KartBody[], track: TrackRuntime, isKinem
   for (const body of karts) {
     if (isKinematic(body) || body.flying) continue;
     const hit = resolveSolidWalls(body, body.x, body.z, track, 0);
-    if (hit) handleWallContact(body, hit.nx, hit.nz);
+    if (hit) handleWallContact(body, hit.nx, hit.nz, track);
   }
 }
 
@@ -1035,32 +1126,27 @@ function knock(body: KartBody, awayX: number, awayZ: number, otherMass = body.ma
   body.kartHit = true;
 }
 
-function handleWallContact(body: KartBody, nx: number, nz: number): void {
+function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackRuntime): void {
   body.wallHit = true;
   body.scrape = Math.max(body.scrape, 0.2);
   if (body.flying || body.wallCollisionCooldown > 0) return;
+  if (USE_BLACKHOLE_PIT_TUNNEL && pitTunnelTrigger(track, body.x, body.z)) return;
   body.wallCollisionCooldown = WALL_COLLISION_COOLDOWN_SEC;
-  applyKnockbackImpulse(body, nx, nz, body.mass);
   const len = Math.hypot(nx, nz) || 1;
   const ix = nx / len;
   const iz = nz / len;
-  const fx = Math.sin(body.yaw);
-  const fz = Math.cos(body.yaw);
-  let vx = fx * body.speed;
-  let vz = fz * body.speed;
-  const vn = vx * ix + vz * iz;
-  if (vn < 0) {
-    vx -= vn * ix;
-    vz -= vn * iz;
-  }
-  const impulse = KNOCKBACK_IMPULSE / Math.max(0.55, body.collisionResist);
-  vx += ix * impulse;
-  vz += iz * impulse;
-  const mag = Math.hypot(vx, vz);
-  if (mag > 0.2) {
-    body.yaw = Math.atan2(vx, vz);
-    body.speed = mag;
-  }
+  const prevSpeed = body.speed;
+  const minMps = WALL_BOUNCE_MIN_KMH / HUD_KMH_PER_MPS;
+  const retained = prevSpeed * WALL_BOUNCE_RETAIN;
+  body.speed = Math.min(prevSpeed, prevSpeed > minMps ? Math.max(minMps, retained) : retained);
+  const frame = frameAt(track, body.s);
+  const tangent = Math.atan2(frame.tx, frame.tz);
+  const maxYaw = (WALL_YAW_MAX_DEG * Math.PI) / 180;
+  let yawDelta = wrapAngle(body.yaw - tangent);
+  yawDelta = clamp(yawDelta, -maxYaw, maxYaw);
+  body.yaw = wrapAngle(tangent + yawDelta);
+  body.x += ix * 0.18;
+  body.z += iz * 0.18;
   body.wallKnockTimer = WALL_KNOCK_SEC;
   body.wallBounceTimer = WALL_KNOCK_SEC;
   body.wallBounceNx = ix;
@@ -1185,7 +1271,9 @@ function clampDriveCorridor(body: KartBody, track: TrackRuntime, s: number): { n
   const corridor = driveCorridor(track, proj.s);
   const margin = body.radius + Math.max(PIT_WALL_MARGIN, WALL_SAFE_INSET);
   const pit = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z) : null;
-  if (pit && corridor.split) {
+  const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
+  const onPitSide = pit !== null || (corridor.lane !== null && proj.lateral * pitSide > track.def.roadHalfWidth - 0.8);
+  if (onPitSide && pit) {
     const limit = PIT_APPROACH_WIDTH * 0.5 - margin;
     if (Math.abs(pit.lateral) > limit) {
       const push = (pit.lateral > 0 ? limit : -limit) - pit.lateral;
@@ -1198,7 +1286,7 @@ function clampDriveCorridor(body: KartBody, track: TrackRuntime, s: number): { n
   }
   let maxLat = corridor.leftWall - margin;
   let minLat = -(corridor.rightWall - margin);
-  if (corridor.split && corridor.dividerLat !== null && !pit) {
+  if (corridor.split && corridor.dividerLat !== null && !onPitSide) {
     if (corridor.dividerLat < 0) minLat = Math.max(minLat, corridor.dividerLat + margin);
     else maxLat = Math.min(maxLat, corridor.dividerLat - margin);
   }
@@ -1261,7 +1349,10 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   }
   const leftCommitted = committed?.side === 1 || (committed?.side ?? 0) > 0;
   const rightCommitted = (committed?.side ?? 0) < 0;
-  const onApproach = USE_BLACKHOLE_PIT_TUNNEL && body.isPlayer && pitApproachHit(track, body.x, body.z) !== null;
+  const pitHitNow = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z) : null;
+  const corridorNow = driveCorridor(track, proj.s);
+  const pitSideNow = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
+  const onApproach = USE_BLACKHOLE_PIT_TUNNEL && (pitHitNow !== null || (corridorNow.lane !== null && proj.lateral * pitSideNow > half - 0.6));
   const pitOuter = half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH + PIT_APPROACH_CLEAR_OFFSET - body.radius * 0.35;
   const leftPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, 1);
   const rightPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, -1);
@@ -1316,7 +1407,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
     proj = projectNear(track, body.x, body.z, body.s, body.y);
   }
   const approach = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z) : null;
-  if (approach && body.isPlayer) {
+  if (approach && (body.isPlayer || onApproach)) {
     const limitA = PIT_APPROACH_WIDTH * 0.5 - body.radius - 0.06;
     if (Math.abs(approach.lateral) > limitA) {
       const push = (approach.lateral > 0 ? limitA : -limitA) - approach.lateral;
@@ -1325,7 +1416,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
       const sign = approach.lateral > 0 ? -1 : 1;
       wallContact = { nx: approach.sample.nx * sign, nz: approach.sample.nz * sign };
     }
-    body.y = approach.sample.y;
+    body.y = Math.max(approach.sample.y, body.y < approach.sample.y - 0.02 ? approach.sample.y : approach.sample.y);
   } else if (!committed) {
     const dx = body.x - proj.frame.x;
     const dz = body.z - proj.frame.z;
@@ -1365,10 +1456,11 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
     if (held) {
       body.x = held.x;
       body.z = held.z;
-      body.y = held.y;
+      body.y = Math.max(held.y, pitY);
     } else {
       body.y = pitY;
     }
+    if (body.y < pitY) body.y = pitY;
     body.inPitLane = true;
     const along = pitApproachHit(track, body.x, body.z);
     if (along) {
@@ -1409,6 +1501,8 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   const follow = 1 - Math.exp(-SUSPENSION_Y_LAMBDA * dt);
   body.y += (targetY - body.y) * follow;
   if (Math.abs(proj.lateral) <= track.def.roadHalfWidth + 0.2 && body.y < roadY - 0.35) body.y = roadY;
+  const pitFloor = pitSurfaceY(track, body.x, body.z);
+  if (pitFloor !== null && body.y < pitFloor) body.y = pitFloor;
   if (ramp) {
     const along = (body.x - ramp.x) * ramp.tx + (body.z - ramp.z) * ramp.tz + ramp.length * 0.5;
     const slope = along < ramp.length * 0.58 ? ramp.height / (ramp.length * 0.58) : -ramp.height / (ramp.length * 0.42);

@@ -60,6 +60,7 @@ import {
   MONKEY_TIRE_LOSS,
   SOFTLOCK_LEAVE_SEC,
   DRIVE_SPEED,
+  TIRE_WEAR_MIN_SPEED_KMH,
   PIT_TUNNEL_SIDE,
   WOLF_STUN_SEC,
   ITEMS,
@@ -350,6 +351,10 @@ class Game {
   private lookY = 0;
   private decayBanner = "";
   private decayBannerUntil = 0;
+  private speedDeltaHold = "";
+  private speedDeltaHoldKind: "fast" | "slow" | "" = "";
+  private speedDeltaUntil = 0;
+  private speedDeltaSeq = 0;
   private lastTireHealth = 100;
   private wallTireUntil = 0;
   private prevPlayer = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
@@ -661,6 +666,8 @@ class Game {
       const input = racer.body.isPlayer
         ? this.playerDriveInput()
         : aiDriveInput(racer.body, this.runtime, this.racers.map((item) => item.body));
+      if (racer.body.isPlayer && this.state === "RACING") this.tryPitEntry();
+      if (racer.body.isPlayer && this.state !== "RACING") continue;
       stepKart(racer.body, input, this.runtime, dt);
       const canUnstuck = this.state === "RACING" && this.countdown <= 0 && !pitting && !expressing && racer.body.startStunTimer <= 0;
       if (tickUnstuck(racer.body, this.runtime, dt, canUnstuck)) {
@@ -771,8 +778,8 @@ class Game {
     if (player.body.speedDecayStarted) {
       const cumulative = Math.round(player.body.decaySteps * 7);
       this.decayBanner = player.body.decaySteps <= 1
-        ? "속도 -7% (20초 경과!)"
-        : `속도 -7% (20초 경과!) · 누적 -${cumulative}%`;
+        ? "▼ 속도 -7% (20초 경과!)"
+        : `▼ 속도 -7% (20초 경과!) · 누적 -${cumulative}%`;
       this.decayBannerUntil = this.time + 1.8;
       this.pushToast(this.decayBanner);
     }
@@ -801,7 +808,7 @@ class Game {
     const proj = projectNear(this.runtime, player.x, player.z, player.s, player.y, Math.sin(player.yaw), Math.cos(player.yaw));
     const onPit = pitSurfaceY(this.runtime, player.x, player.z) !== null && Math.abs(proj.lateral) > this.runtime.def.roadHalfWidth + 0.15;
     if (pitUsedThisLap(player)) {
-      if (pitTunnelTrigger(this.runtime, player.x, player.z) || (onPit && Math.abs(proj.lateral) > this.runtime.def.roadHalfWidth + 2)) {
+      if (pitTunnelTrigger(this.runtime, player.x, player.z) || pitApproachHit(this.runtime, player.x, player.z) || (onPit && Math.abs(proj.lateral) > this.runtime.def.roadHalfWidth + 2)) {
         this.pushToast("이번 랩 피트 완료!");
         returnKartToMain(player, this.runtime);
         return;
@@ -942,7 +949,10 @@ class Game {
       const oldTire = player.timeDecayMultiplier;
       replaceTires(player);
       resetPitSpeedDecay(player);
-      if (oldTire < 0.995) player.speedNotes.push({ kind: "fast", percent: Math.round((1 / oldTire - 1) * 100), note: "속도 100%" });
+      player.tireWearSteps = 0;
+      player.prevTireWearSteps = 0;
+      player.tireWearMultiplier = 1;
+      if (oldTire < 0.995) player.speedNotes.push({ kind: "fast", percent: Math.round((1 / oldTire - 1) * 100), note: "▲ 속도 회복" });
       this.tireSwapUsed[player.characterId] = true;
     } else {
       resetPitSpeedDecay(player);
@@ -1299,6 +1309,55 @@ class Game {
     const kmh = Math.round(body.speed * HUD_KMH_PER_MPS);
     const expressing = isPitExpress(this.state);
     const boosting = body.mode === "DRIFT_BOOST" || body.itemBoostTimer > 0 || body.pitBoostElapsed > 0 || body.pitMergeBoostElapsed > 0 || body.stairBoostTimer > 0 || expressing;
+    const cruiseKmh = Math.max(
+      TIRE_WEAR_MIN_SPEED_KMH,
+      DRIVE_SPEED * getCharacter(body.characterId).speed * this.runtime.def.speedMul * body.timeDecayMultiplier * body.tireWearMultiplier * HUD_KMH_PER_MPS,
+    );
+    const atFloor = cruiseKmh <= TIRE_WEAR_MIN_SPEED_KMH + 0.05 && (body.tireWearSteps > 0 || body.decaySteps > 0);
+    const wearPct = Math.round((1 - body.tireWearMultiplier) * 1000) / 10;
+    const timePct = Math.round(body.decaySteps * 7);
+    let speedTag = "";
+    let speedTone: "fast" | "slow" | "min" | "" = "";
+    if (boosting) {
+      speedTag = body.mode === "DRIFT_BOOST" ? "▲ +30%" : "▲ UP";
+      speedTone = "fast";
+    } else if (atFloor) {
+      speedTag = "▼ MIN 95";
+      speedTone = "min";
+    } else if (wearPct > 0 || timePct > 0) {
+      speedTag = `▼ -${Math.round((wearPct + timePct) * 10) / 10}%`;
+      speedTone = "slow";
+    } else if (body.mode === "DRIFTING") {
+      speedTag = "▼ -20%";
+      speedTone = "slow";
+    }
+    const latestNote = body.speedNotes[0];
+    if (this.time < this.decayBannerUntil && this.decayBanner.length > 0) {
+      const text = this.decayBanner.startsWith("▼") ? this.decayBanner : `▼ ${this.decayBanner}`;
+      if (text !== this.speedDeltaHold) {
+        this.speedDeltaHold = text;
+        this.speedDeltaHoldKind = "slow";
+        this.speedDeltaUntil = this.time + 1.4;
+        this.speedDeltaSeq += 1;
+      }
+    } else if (latestNote) {
+      let text = latestNote.note
+        ?? (latestNote.kind === "fast" ? `▲ 속도 +${latestNote.percent}%` : `▼ 속도 -${latestNote.percent}%`);
+      if (!text.startsWith("▲") && !text.startsWith("▼")) {
+        text = `${latestNote.kind === "fast" ? "▲" : "▼"} ${text}`;
+      }
+      this.speedDeltaHold = text;
+      this.speedDeltaHoldKind = latestNote.kind;
+      this.speedDeltaUntil = this.time + 1.2;
+      this.speedDeltaSeq += 1;
+    }
+    const speedDeltaText = this.time < this.speedDeltaUntil ? this.speedDeltaHold : "";
+    const speedDeltaKind = speedDeltaText.length > 0 ? this.speedDeltaHoldKind : "";
+    const tireHintText = tire.tireConditionPercent <= 0
+      ? "타이어 0% · 최저속도 95km/h · 피트 교체 필수!"
+      : atFloor
+        ? "▼ 최저속도 95km/h 도달 · 피트 교체 추천!"
+        : "피트 교체 추천!";
     let countdown = "";
     if (this.state === "RACING" && this.countdown > 0) countdown = String(Math.ceil(this.countdown - 1e-4));
     else if (this.state === "RACING" && this.goTimer < RACE.goBanner) countdown = "GO!";
@@ -1342,7 +1401,13 @@ class Game {
       tireText: `${tire.tireConditionPercent}%`,
       tireRatio: tire.tireConditionPercent,
       tireTone: tire.tone,
-      tireHint: tire.tone !== "good",
+      tireHint: tire.tone !== "good" || atFloor || tire.tireConditionPercent <= 0,
+      tireHintText,
+      speedDeltaText,
+      speedDeltaKind,
+      speedDeltaSeq: this.speedDeltaSeq,
+      speedTag,
+      speedTone,
       lapText: `LAP ${lap}/${laps}`,
       remainText: "",
       timeText: formatClock(this.raceTime),

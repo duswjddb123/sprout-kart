@@ -59,7 +59,8 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
   return {
     root,
     emit(kartId, deltaPercent, kind, note) {
-      const label = note ?? `${formatPercent(deltaPercent)}%${kind === "slow" ? "↓" : "↑"}`;
+      const raw = note ?? `${formatPercent(deltaPercent)}%${kind === "slow" ? "↓" : "↑"}`;
+      const label = raw.startsWith("▲") || raw.startsWith("▼") ? raw : `${kind === "slow" ? "▼" : "▲"} ${raw}`;
       badges.set(kartId, [{ text: label, kind, age: 0 }].slice(0, SPEED_BADGE_MAX_STACK));
     },
     sync(karts, camera, width, height, visible) {

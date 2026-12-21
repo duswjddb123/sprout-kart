@@ -19,6 +19,12 @@ export interface HudModel {
   tireRatio: number;
   tireTone: TireTone;
   tireHint: boolean;
+  tireHintText: string;
+  speedDeltaText: string;
+  speedDeltaKind: "fast" | "slow" | "";
+  speedDeltaSeq: number;
+  speedTag: string;
+  speedTone: "fast" | "slow" | "min" | "";
   cloverText: string;
   clovers: number;
   driftGauge: number;
@@ -118,12 +124,17 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
   tireBar.append(tireFill);
   const tireHint = el("span", "tire-hint hidden", "피트 교체 추천!");
   tire.append(tireLabel, tireBar, tireHint);
+  const speedTag = el("span", "speed-tag hidden");
+  speed.append(speedTag);
   dash.append(speed, gauge, cloverDots, tire);
   let lastTire = 100;
   let tireFlashUntil = 0;
 
   const toast = el("div", "toast hidden");
   toast.dataset.testid = "hud-toast";
+  const speedDelta = el("div", "speed-delta hidden");
+  speedDelta.dataset.testid = "hud-speed-delta";
+  let lastSpeedDeltaSeq = 0;
   const tech = el("div", "tech-badge hidden");
   tech.dataset.testid = "hud-tech";
   const pitBanner = el("div", "pit-banner hidden", "PIT!");
@@ -197,6 +208,7 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
     left,
     dash,
     toast,
+    speedDelta,
     pitBanner,
     right,
     lights,
@@ -222,6 +234,11 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
       speedNum.textContent = model.speedText;
       speed.classList.toggle("is-boost", model.boosting);
       speed.classList.toggle("is-hot", model.hot);
+      speed.classList.toggle("is-fast", model.speedTone === "fast");
+      speed.classList.toggle("is-slow", model.speedTone === "slow" || model.speedTone === "min");
+      speedTag.textContent = model.speedTag;
+      speedTag.dataset.kind = model.speedTone;
+      speedTag.classList.toggle("hidden", model.speedTag.length === 0);
       gaugeFill.style.width = `${Math.round(Math.max(0, Math.min(1, model.boosting ? model.boostGauge : model.driftGauge)) * 100)}%`;
       gauge.dataset.kind = model.boosting ? "boost" : "drift";
       dots.forEach((dot, index) => dot.classList.toggle("is-on", index < model.clovers));
@@ -232,7 +249,8 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
       lastTire = model.tireRatio;
       tire.classList.toggle("is-hit", performance.now() < tireFlashUntil);
       tire.classList.toggle("is-warn", model.tireRatio <= 35);
-      tireHint.classList.toggle("hidden", model.tireRatio > 35);
+      tireHint.textContent = model.tireHintText;
+      tireHint.classList.toggle("hidden", !model.tireHint);
       damage.textContent = model.damageText;
       damage.classList.toggle("hidden", model.damageText.length === 0);
       tech.textContent = model.techText;
@@ -244,9 +262,19 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
       delta.dataset.tone = model.deltaTone;
       delta.classList.toggle("hidden", model.deltaText.length === 0);
       ghostToggle.textContent = model.ghostOn ? "고스트(내 최고기록) 표시 ON" : "고스트(내 최고기록) 표시 OFF";
-      const banner = model.decayBanner.length > 0 ? model.decayBanner : model.toast;
-      toast.textContent = banner;
-      toast.classList.toggle("hidden", banner.length === 0);
+      toast.textContent = model.toast;
+      toast.classList.toggle("hidden", model.toast.length === 0);
+      if (model.speedDeltaSeq !== lastSpeedDeltaSeq && model.speedDeltaText.length > 0) {
+        lastSpeedDeltaSeq = model.speedDeltaSeq;
+        speedDelta.textContent = model.speedDeltaText;
+        speedDelta.dataset.kind = model.speedDeltaKind;
+        speedDelta.classList.remove("hidden", "is-pop");
+        void speedDelta.offsetWidth;
+        speedDelta.classList.add("is-pop");
+      } else if (model.speedDeltaText.length === 0) {
+        speedDelta.classList.add("hidden");
+        speedDelta.classList.remove("is-pop");
+      }
       pitBanner.classList.toggle("hidden", !model.pitBanner);
       pause.textContent = model.paused ? "▶" : "||";
       paused.classList.toggle("hidden", !model.paused);

@@ -19,6 +19,8 @@ import {
   PIT_APPROACH_GAP,
   PIT_APPROACH_WIDTH,
   PIT_FORK_PREVIEW_M,
+  PIT_PORTAL_OPEN_M,
+  FORK_MAIN_CLEAR_WIDTH,
   PIT_SIGN_GANTRY_AHEAD,
   PIT_SIGN_PREVIEW_AHEAD,
   DECAL_VISUAL_LIFT,
@@ -28,7 +30,7 @@ import {
 } from "../../config/constants";
 import { rampHeightAt } from "../ramps";
 import { buildPitHubView, pitApproachVisible, pitGateOpen } from "../pitHub";
-import { frameAt, safeFenceLateral, tInRange, type CrossingMark, type Frame, type PitLane, type TrackRuntime } from "./trackData";
+import { frameAt, loopDelta, projectNear, safeFenceLateral, tInRange, type CrossingMark, type Frame, type PitLane, type TrackRuntime } from "./trackData";
 
 export interface Atmosphere {
   background: number;
@@ -796,7 +798,7 @@ function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime):
   arrowMats.up.transparent = false;
   arrowMats.up.opacity = 1;
   store.textures.push(arrowMats.up.map as THREE.Texture, arrowMats.left.map as THREE.Texture, arrowMats.right.map as THREE.Texture);
-  for (let i = 0; i < track.samples.length; i += 16) {
+  for (let i = 0; i < track.samples.length; i += 8) {
     const frame = track.samples[i];
     const next = track.samples[(i + 6) % track.samples.length];
     if (!frame || !next) continue;
@@ -1143,7 +1145,91 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     );
     preview.rotation.y = Math.atan2(-previewFrame.tx, -previewFrame.tz);
     root.add(preview);
+
+    const arrowMat = mat(store, new THREE.MeshBasicMaterial({
+      map: roadArrowTexture("up", "#ffe14a"),
+      transparent: false,
+      depthWrite: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    }));
+    store.textures.push(arrowMat.map as THREE.Texture);
+    const mainLat = side * -Math.min(half * 0.28, Math.max(2.2, FORK_MAIN_CLEAR_WIDTH * 0.12));
+    for (let s = mouthS - 8; s <= endS - 6; s += 6.5) {
+      const frame = frameAt(track, s);
+      const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(3.6, 4.6)), arrowMat);
+      layRoadArrow(arrow, frame.tx, frame.tz);
+      arrow.position.set(frame.x + frame.nx * mainLat, frame.y + ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT, frame.z + frame.nz * mainLat);
+      arrow.userData.driveSurface = true;
+      arrow.userData.visualOnly = true;
+      root.add(arrow);
+    }
+
+    const boardMap = signTexture((ctx, width, height) => {
+      ctx.fillStyle = "#FFE14A";
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = "#1A1D24";
+      ctx.font = "900 92px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(side < 0 ? "<<<" : ">>>", width * 0.5, height * 0.54);
+    }, 512, 160);
+    store.textures.push(boardMap);
+    const chevronBoard = new THREE.Mesh(
+      geo(store, new THREE.PlaneGeometry(5.2, 1.6)),
+      mat(store, new THREE.MeshBasicMaterial({ map: boardMap, side: THREE.DoubleSide })),
+    );
+    chevronBoard.position.set(nose.x + nose.nx * noseLat, nose.y + 2.35, nose.z + nose.nz * noseLat);
+    chevronBoard.rotation.y = Math.atan2(-nose.tx, -nose.tz);
+    root.add(chevronBoard);
+
+    const dividerFrames: Frame[] = [];
+    for (let s = forkS; s <= endS - PIT_PORTAL_OPEN_M + 0.01; s += 2.4) {
+      dividerFrames.push(frameAt(track, s));
+    }
+    if (dividerFrames.length >= 2) {
+      const positions: number[] = [];
+      const indices: number[] = [];
+      const divLat = side * (half + PIT_APPROACH_GAP * 0.5);
+      for (let i = 0; i < dividerFrames.length; i += 1) {
+        const frame = dividerFrames[i];
+        positions.push(frame.x + frame.nx * divLat, frame.y + ROAD_SURFACE_LIFT + 0.18, frame.z + frame.nz * divLat);
+        positions.push(frame.x + frame.nx * divLat, frame.y + ROAD_SURFACE_LIFT + 1.15, frame.z + frame.nz * divLat);
+      }
+      for (let i = 0; i < dividerFrames.length - 1; i += 1) {
+        const a = i * 2;
+        indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo(store, geometry), panel);
+      mesh.userData.sideFence = true;
+      root.add(mesh);
+    }
   }
+}
+
+function clearForkMainLaneVisuals(track: TrackRuntime, root: THREE.Object3D): void {
+  const half = track.def.roadHalfWidth;
+  root.updateMatrixWorld(true);
+  const pos = new THREE.Vector3();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || mesh.userData.driveSurface) return;
+    mesh.getWorldPosition(pos);
+    const proj = projectNear(track, pos.x, pos.z, undefined, pos.y);
+    if (Math.abs(pos.y - proj.frame.y) > 3.4) return;
+    const inFork = track.pitLanes.some((lane) => {
+      const mouthS = lane.entryTrackT * track.length - lane.approachLength;
+      const ahead = loopDelta(proj.s, mouthS, track.length);
+      return ahead >= -1 && ahead <= lane.approachLength + 0.6;
+    });
+    if (!inFork) return;
+    if (Math.abs(proj.lateral) < half - 0.55) mesh.visible = false;
+  });
 }
 
 export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
@@ -1215,6 +1301,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const pitHub = buildPitHubView(track);
   root.add(pitHub.object);
   addPitForkGuides(store, root, track, panel, post);
+  clearForkMainLaneVisuals(track, pitHub.object);
   occluders.push(...pitHub.occluders);
   pitHub.object.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
