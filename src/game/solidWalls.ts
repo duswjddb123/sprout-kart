@@ -11,7 +11,7 @@ import {
   USE_BLACKHOLE_PIT_TUNNEL,
   PIT_APPROACH_GAP,
   PIT_APPROACH_WIDTH,
-  PIT_FORK_PREVIEW_M,
+  PIT_DIVIDER_START_AHEAD,
   PIT_PORTAL_OPEN_M,
   PIT_SEPARATOR_HEIGHT,
   PIT_TUNNEL_SIDE,
@@ -356,15 +356,17 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
         i,
         side,
       );
-      if (a.s < PIT_FORK_PREVIEW_M + 4.4 || ca.dividerLat === null || cb.dividerLat === null) continue;
+      if (b.s < PIT_DIVIDER_START_AHEAD) continue;
+      const divA = ca.dividerLat ?? side * (half + PIT_APPROACH_GAP * 0.5);
+      const divB = cb.dividerLat ?? side * (half + PIT_APPROACH_GAP * 0.5);
       const before = segments.length;
       for (const thick of [-0.16, 0.16]) {
         pushSegment(
           segments,
-          fa.x + fa.nx * (ca.dividerLat + thick),
-          fa.z + fa.nz * (ca.dividerLat + thick),
-          fb.x + fb.nx * (cb.dividerLat + thick),
-          fb.z + fb.nz * (cb.dividerLat + thick),
+          fa.x + fa.nx * (divA + thick),
+          fa.z + fa.nz * (divA + thick),
+          fb.x + fb.nx * (divB + thick),
+          fb.z + fb.nz * (divB + thick),
           Math.min(fa.y, fb.y) - 0.4,
           Math.max(fa.y, fb.y) + PIT_SEPARATOR_HEIGHT + 1.4,
           fa.x,
@@ -377,7 +379,7 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
         if (added && segments.length > before) added.twoSided = true;
       }
     }
-    const noseS = mouthS + PIT_FORK_PREVIEW_M + 3.8;
+    const noseS = mouthS + PIT_DIVIDER_START_AHEAD;
     const nose = frameAt(track, noseS);
     const noseLat = side * (half + PIT_APPROACH_GAP * 0.5);
     const nx = nose.x + nose.nx * noseLat;

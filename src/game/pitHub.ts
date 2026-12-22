@@ -20,6 +20,7 @@ import {
   PIT_FORK_LEAD,
   PIT_FORK_PREVIEW_M,
   PIT_FORK_LANE_M,
+  PIT_DIVIDER_START_AHEAD,
   PIT_APPROACH_WIDTH,
   PIT_APPROACH_GAP,
   PIT_ENTRY_FUNNEL_EXTRA,
@@ -638,15 +639,16 @@ export function driveCorridor(track: TrackRuntime, s: number): DriveCorridor {
     const widen = preview
       ? (PIT_APPROACH_WIDTH + PIT_ENTRY_FUNNEL_EXTRA) * previewT
       : PIT_APPROACH_GAP + PIT_APPROACH_WIDTH;
+    const split = ahead >= PIT_DIVIDER_START_AHEAD;
     if (side < 0) {
       base.rightWall = half + widen;
-      if (!preview) {
+      if (split) {
         base.split = true;
         base.dividerLat = -(half + PIT_APPROACH_GAP * 0.5);
       }
     } else {
       base.leftWall = half + widen;
-      if (!preview) {
+      if (split) {
         base.split = true;
         base.dividerLat = half + PIT_APPROACH_GAP * 0.5;
       }
