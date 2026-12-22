@@ -249,9 +249,11 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   lobbyBtn.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
+    if (document.body.classList.contains("tutorial-open")) return;
     lobbyConfirm.classList.remove("hidden");
   });
   restart.addEventListener("click", () => {
+    if (document.body.classList.contains("tutorial-open")) return;
     closeLobbyConfirm();
     handlers.onRestart();
   });
@@ -307,14 +309,17 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   const ultRing = el("i", "ult-ring");
   const ultPct = el("small", undefined, "0%");
   ultBtn.append(ultRing, el("strong", undefined, "Z"), ultPct);
+  const tutorialBlocking = (): boolean => document.body.classList.contains("tutorial-open");
   skillBtn.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     event.stopPropagation();
+    if (tutorialBlocking()) return;
     handlers.onSkill();
   });
   ultBtn.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     event.stopPropagation();
+    if (tutorialBlocking()) return;
     handlers.onUltimate();
   });
   skillPad.append(skillBtn, ultBtn);

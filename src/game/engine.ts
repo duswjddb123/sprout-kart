@@ -109,6 +109,7 @@ import { createOverheadLayer, type OverheadLayer } from "../ui/overhead";
 import { createHud, type MapPin } from "../ui/hud";
 import { createItemPick } from "../ui/itemPick";
 import { createLobby } from "../ui/lobby";
+import { createTutorial } from "../ui/tutorial";
 import { createPitUi } from "../ui/pitUi";
 import { createResults, type RaceReport, type ResultRow } from "../ui/results";
 import { createAudio, type RaceAudio } from "./audio";
@@ -344,6 +345,7 @@ class Game {
   private readonly ambient: THREE.AmbientLight;
   private readonly audio: RaceAudio;
   private readonly lobby;
+  private readonly tutorial;
   private readonly hud;
   private readonly controls;
   private readonly pitUi;
@@ -613,6 +615,7 @@ class Game {
         })
       : createIdleAutopilot();
 
+    this.tutorial = createTutorial();
     this.lobby = createLobby({
       onCharacter: (id) => this.setCharacter(id),
       onTrack: (id) => this.setTrack(id),
@@ -620,8 +623,10 @@ class Game {
       onCreateRoom: () => this.net?.createRoom(),
       onJoinRoom: (code) => this.net?.joinRoom(code),
       onGhostToggle: () => this.toggleGhost(),
+      onTutorial: () => this.tutorial.open("manual"),
       audio: this.audio,
     });
+    this.tutorial.maybeOpenFirstVisit();
     this.bindNet();
     const pendingRoom = new URLSearchParams(location.search).get("room");
     if (pendingRoom) this.net?.joinRoom(pendingRoom);
@@ -684,6 +689,7 @@ class Game {
     this.itemVfx.dispose();
     this.skillVfx.dispose();
     window.removeEventListener("keydown", this.onSkillKey);
+    this.tutorial.dispose();
     this.animalView.dispose();
     this.pitAnimals.dispose();
     this.pitSwap.dispose();
@@ -1864,6 +1870,10 @@ class Game {
   private startRace(fromNet = false): void {
     if (this.isStartingRace) return;
     if (this.state !== "MENU" && this.state !== "FINISH") return;
+    if (this.tutorial.isOpen()) {
+      if (!fromNet) return;
+      this.tutorial.close("start");
+    }
     if (this.roomCode && !this.roomHost && !fromNet) {
       this.lobby.setOnline("호스트가 시작하면 같이 달려요");
       return;
@@ -1889,6 +1899,7 @@ class Game {
     this.results.hide();
     this.pitUi.close();
     this.itemPick.close();
+    if (this.tutorial.isOpen()) this.tutorial.close("start");
     this.clovers = 0;
     this.pendingOffers = 0;
     this.offerOpen = false;
@@ -2202,6 +2213,7 @@ class Game {
 
   private readonly onSkillKey = (event: KeyboardEvent): void => {
     if (event.repeat) return;
+    if (this.tutorial.isOpen()) return;
     if (event.code === "KeyQ" || event.code === "KeyE") {
       event.preventDefault();
       this.tryCastUniqueSkill(this.player().body);

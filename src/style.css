@@ -2092,3 +2092,375 @@ button, input { font-family: inherit; }
   .pit-card { padding: 6px; font-size: 12px; }
   .race-dash { max-width: min(220px, 58vw); }
 }
+
+body.tutorial-open,
+body.tutorial-open #app,
+body.tutorial-open .stage,
+body.tutorial-open .lobby {
+  touch-action: none;
+}
+
+.tutorial-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding:
+    max(8px, env(safe-area-inset-top))
+    max(10px, env(safe-area-inset-right))
+    max(8px, env(safe-area-inset-bottom))
+    max(10px, env(safe-area-inset-left));
+  background: rgba(28, 52, 70, 0.48);
+  touch-action: none;
+}
+
+.tutorial-card {
+  position: relative;
+  width: min(720px, 100%);
+  height: min(420px, calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-radius: 22px;
+  background: rgba(255, 252, 247, 0.98);
+  box-shadow: 0 10px 0 rgba(190, 214, 228, 0.7);
+  overflow: hidden;
+  touch-action: none;
+}
+
+.tutorial-skip {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 3px 0 rgba(176, 206, 220, 0.8);
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tutorial-skip-x {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.tutorial-head {
+  padding-right: 108px;
+}
+
+.tutorial-kicker {
+  display: block;
+  font-family: Nunito, Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 800;
+  color: #6f8ea4;
+}
+
+.tutorial-title {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.15;
+}
+
+.tutorial-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(168px, 0.9fr) minmax(0, 1.2fr);
+  gap: 10px;
+  overflow: hidden;
+}
+
+.tutorial-visual,
+.tutorial-copy {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tutorial-visual {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 16px;
+  background: linear-gradient(#eef8ff, #fff8ea);
+}
+
+.tutorial-copy {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+.tutorial-line {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.28;
+}
+
+.tutorial-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 6px;
+  align-items: center;
+}
+
+.tutorial-grid-label {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  color: #7a5b4c;
+}
+
+.tutorial-kart {
+  display: grid;
+  place-items: center;
+  min-height: 28px;
+  border-radius: 10px;
+  background: #d7e7f4;
+  font-size: 12px;
+}
+
+.tutorial-kart.is-me {
+  background: #ffe27a;
+  box-shadow: 0 3px 0 #e0a24a;
+}
+
+.tutorial-pads,
+.tutorial-pad-row,
+.tutorial-skills,
+.tutorial-pick,
+.tutorial-choice,
+.tutorial-pit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tut-ctrl,
+.tut-brake,
+.tut-skill,
+.tut-ult,
+.tut-lobby-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  color: #3c2a22;
+  box-shadow: 0 4px 0 #8eb4cc;
+}
+
+.tut-ctrl {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: linear-gradient(#ffffff, #d7e7f4);
+  font-size: 16px;
+}
+
+.tut-brake {
+  width: 58px;
+  height: 40px;
+  border-radius: 999px;
+  background: linear-gradient(#ffe4ec, #ff8fab);
+  box-shadow: 0 4px 0 #e07a96;
+  font-size: 11px;
+}
+
+.tut-ctrl small,
+.tut-brake small,
+.tut-skill small,
+.tut-ult small {
+  font-family: Nunito, Arial, sans-serif;
+  font-size: 10px;
+}
+
+.tut-skill,
+.tut-ult {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(12, 18, 26, 0.82);
+  color: #fffaf4;
+  box-shadow: 0 0 0 3px rgba(56, 217, 255, 0.35);
+}
+
+.tut-ult {
+  box-shadow: 0 0 0 3px rgba(255, 225, 74, 0.7);
+}
+
+.tut-lobby-btn {
+  min-width: 72px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(255, 252, 247, 0.96);
+  font-size: 12px;
+}
+
+.tutorial-chip {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 3px 0 #c5dceb;
+  font-size: 11px;
+}
+
+.tutorial-chip.is-slow { background: #ffe4ec; }
+.tutorial-chip.is-pit { background: #d9f7ff; }
+.tutorial-chip.is-ok { background: #e5f8d8; }
+.tutorial-chip.is-boost { background: #ffe27a; }
+
+.tutorial-token {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 78px;
+  padding: 8px 6px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 3px 0 #c5dceb;
+}
+
+.tutorial-token.is-rose { background: #ffd6de; }
+.tutorial-token.is-clover { background: #d9f8c8; }
+.tutorial-token small { font-size: 10px; color: #7a5b4c; }
+
+.tutorial-choice span {
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 3px 0 #c5dceb;
+  font-size: 12px;
+}
+
+.tutorial-choice em {
+  font-style: normal;
+  font-size: 11px;
+  color: #7a5b4c;
+}
+
+.tutorial-ult-gauge {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  font-size: 11px;
+}
+
+.tutorial-ult-gauge i {
+  display: block;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ffe14a 0 100%, #d7e7f4 0);
+}
+
+.tutorial-nav {
+  display: grid;
+  grid-template-columns: 40px 1fr 40px;
+  align-items: center;
+  gap: 8px;
+}
+
+.tutorial-arrow {
+  width: 40px;
+  height: 36px;
+  border: 0;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 4px 0 #c5dceb;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tutorial-arrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.tutorial-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.tutorial-dot {
+  border: 0;
+  background: transparent;
+  color: #6f8ea4;
+  font-size: 14px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.tutorial-dot.is-on { color: #3c2a22; }
+
+.tutorial-last-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.tutorial-start-btn,
+.tutorial-practice-btn {
+  border: 3px solid #fff;
+  border-radius: 16px;
+  padding: 6px 14px;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.tutorial-start-btn {
+  background: linear-gradient(#ffe27a, #ffc14d);
+  box-shadow: 0 5px 0 #e0a24a;
+}
+
+.tutorial-practice-btn {
+  background: #fff;
+  box-shadow: 0 5px 0 #c5dceb;
+}
+
+@media (orientation: landscape) and (max-height: 430px) {
+  .tutorial-card {
+    height: calc(100dvh - 12px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    padding: 8px 10px 8px;
+    gap: 4px;
+    border-radius: 16px;
+  }
+  .tutorial-title { font-size: 16px; }
+  .tutorial-line { font-size: 11px; line-height: 1.22; }
+  .tutorial-body { gap: 6px; }
+  .tutorial-visual { padding: 6px; gap: 4px; }
+  .tut-ctrl { width: 36px; height: 36px; font-size: 13px; }
+  .tut-brake { width: 50px; height: 32px; }
+  .tut-skill, .tut-ult { width: 40px; height: 40px; }
+  .tutorial-kart { min-height: 22px; font-size: 11px; }
+  .tutorial-start-btn, .tutorial-practice-btn { font-size: 13px; padding: 4px 10px; }
+  .tutorial-skip { min-height: 28px; font-size: 11px; }
+}
+
+@media (max-width: 640px) and (orientation: portrait) {
+  .tutorial-card {
+    height: min(560px, calc(100dvh - 20px));
+  }
+  .tutorial-body {
+    grid-template-columns: 1fr;
+  }
+}

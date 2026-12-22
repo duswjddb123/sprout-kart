@@ -26,6 +26,7 @@ export function createLobby(handlers: {
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
   onGhostToggle: () => void;
+  onTutorial: () => void;
   audio: RaceAudio;
 }): LobbyController {
   const root = el("section", "lobby");
@@ -43,7 +44,7 @@ export function createLobby(handlers: {
   const tutorialBtn = el("button", "lobby-pill-btn", "튜토리얼");
   tutorialBtn.type = "button";
   tutorialBtn.dataset.testid = "tutorial";
-  tutorialBtn.addEventListener("click", () => openTutorialModal());
+  tutorialBtn.addEventListener("click", () => handlers.onTutorial());
   headActions.append(tutorialBtn);
   head.append(title, headActions);
   body.append(head);
@@ -158,27 +159,7 @@ export function createLobby(handlers: {
     if (event.target === charModal) closeCharacterModal();
   });
 
-  const tutorialModal = el("div", "lobby-modal hidden");
-  tutorialModal.dataset.testid = "tutorial-modal";
-  const tutorialSheet = el("div", "lobby-sheet lobby-sheet-sm");
-  const tutorialHead = el("div", "lobby-sheet-head");
-  tutorialHead.append(el("h2", undefined, "튜토리얼"));
-  const tutorialClose = el("button", "lobby-close", "×");
-  tutorialClose.type = "button";
-  tutorialClose.setAttribute("aria-label", "닫기");
-  tutorialClose.addEventListener("click", () => closeTutorialModal());
-  tutorialHead.append(tutorialClose);
-  const tutorialCopy = el("p", "modal-copy", "튜토리얼 준비 중입니다. 곧 조작법과 피트스톱 가이드를 체험할 수 있어요!");
-  const tutorialOk = el("button", "room-btn", "닫기");
-  tutorialOk.type = "button";
-  tutorialOk.addEventListener("click", () => closeTutorialModal());
-  tutorialSheet.append(tutorialHead, tutorialCopy, tutorialOk);
-  tutorialModal.append(tutorialSheet);
-  tutorialModal.addEventListener("click", (event) => {
-    if (event.target === tutorialModal) closeTutorialModal();
-  });
-
-  root.append(body, footer, charModal, tutorialModal);
+  root.append(body, footer, charModal);
 
   trackPrev.addEventListener("click", () => shiftTrack(-1));
   trackNext.addEventListener("click", () => shiftTrack(1));
@@ -236,14 +217,6 @@ export function createLobby(handlers: {
     charModal.classList.add("hidden");
   }
 
-  function openTutorialModal(): void {
-    tutorialModal.classList.remove("hidden");
-  }
-
-  function closeTutorialModal(): void {
-    tutorialModal.classList.add("hidden");
-  }
-
   applyCharacter("bear", false);
   applyTrack("village", false);
   document.body.classList.add("lobby-open");
@@ -263,10 +236,7 @@ export function createLobby(handlers: {
     show(on) {
       root.classList.toggle("hidden", !on);
       document.body.classList.toggle("lobby-open", on);
-      if (!on) {
-        closeCharacterModal();
-        closeTutorialModal();
-      }
+      if (!on) closeCharacterModal();
     },
   };
 }
