@@ -57,6 +57,7 @@ export interface RaceNet {
   sendPose: (pose: Omit<NetPose, "id">) => void;
   sendSkillCast: (cast: Omit<NetSkillCast, "id">) => void;
   sendUltimateCast: (cast: Omit<NetUltimateCast, "id">) => void;
+  leaveRoom: () => void;
   close: () => void;
 }
 
@@ -161,6 +162,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     sendPose: (pose) => send({ t: "pose", ...pose }),
     sendSkillCast: (cast) => send({ t: "skillCast", ...cast }),
     sendUltimateCast: (cast) => send({ t: "ultimateCast", ...cast }),
+    leaveRoom: () => send({ t: "leave" }),
     close: () => socket?.close(),
   };
 }

@@ -1783,8 +1783,9 @@ export interface PitCutsceneController {
   lockPlayback: () => void;
   play: (kind: PitCutsceneKind, allowSound: boolean) => void;
   flashThenPlayExit: (allowSound: boolean) => void;
-  update: (dt: number, paused: boolean) => void;
+  update: (dt: number) => void;
   reset: () => void;
+  abort: () => void;
   whiteout: () => number;
   consumeDone: () => PitCutsceneKind | null;
   releaseWhiteout: () => void;
@@ -1946,12 +1947,7 @@ export function createPitCutscene(): PitCutsceneController {
       flashLeft = PIT_EXIT_FLASH_SEC;
       setWhite(1);
     },
-    update(dt, paused) {
-      if (paused) {
-        video?.pause();
-        wallMark = performance.now();
-        return;
-      }
+    update(dt) {
       const now = performance.now();
       if (kind && !finishing) wallElapsed += Math.max(0, (now - wallMark) / 1000);
       wallMark = now;
@@ -2028,6 +2024,10 @@ export function createPitCutscene(): PitCutsceneController {
         video.currentTime = 0;
         lockPitTunnelVideo(video);
       }
+      if (overlay) overlay.style.opacity = "0";
+    },
+    abort() {
+      this.reset();
     },
     whiteout: () => white,
     consumeDone() {

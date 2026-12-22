@@ -16,6 +16,7 @@ export interface ControlsController {
   setVisible: (on: boolean) => void;
   setEnabled: (on: boolean) => void;
   setCountdown: (on: boolean, holdSec: number) => void;
+  reset: () => void;
   dispose: () => void;
 }
 
@@ -217,6 +218,9 @@ export function createControls(parent: HTMLElement): ControlsController {
     },
     setEnabled(on) {
       root.classList.toggle("is-disabled", !on);
+    },
+    reset() {
+      onBlur();
     },
     dispose() {
       window.removeEventListener("keydown", onDown);

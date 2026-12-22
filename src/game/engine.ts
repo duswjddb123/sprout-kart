@@ -371,7 +371,6 @@ class Game {
   private startJudged = false;
   private overhead: OverheadLayer | null = null;
   private snapCam = true;
-  private paused = false;
   private pitCutscene: PitCutsceneController = createPitCutscene();
   private readonly pitBuffFx = new Map<string, PitBuffFx>();
   private skillVfx!: SkillVfx;
@@ -611,31 +610,14 @@ class Game {
       onGhostToggle: () => this.toggleGhost(),
       audio: this.audio,
     });
-    this.net = connectRaceNet({
-      onStatus: (text) => this.lobby.setOnline(text),
-      onRoom: (code, host, self) => {
-        this.netSelfId = self;
-        this.joinRoom(code, host);
-      },
-      onTrack: (id) => this.setTrack(id, false),
-      onStart: (id) => {
-        if (this.trackId !== id && this.state === "MENU") this.setTrack(id, false);
-        this.startRace(true);
-      },
-      onPose: (pose) => this.applyPose(pose),
-      onSkillCast: (cast) => this.applyRemoteSkill(cast),
-      onUltimateCast: (cast) => this.applyRemoteUltimate(cast),
-      onBye: (id) => this.removeRemote(id),
-    });
+    this.bindNet();
     const pendingRoom = new URLSearchParams(location.search).get("room");
-    if (pendingRoom) this.net.joinRoom(pendingRoom);
+    if (pendingRoom) this.net?.joinRoom(pendingRoom);
     this.hud = createHud({
-      onPause: () => this.togglePause(),
+      onLobby: () => this.exitToLobby(),
       onRestart: () => this.restartRace(),
-      onGhostToggle: () => this.toggleGhost(),
       onSkill: () => this.tryCastUniqueSkill(this.player().body),
       onUltimate: () => this.triggerUltimateSkill(),
-      audio: this.audio,
     });
     window.addEventListener("keydown", this.onSkillKey);
     this.controls = createControls(this.stage);
@@ -654,7 +636,7 @@ class Game {
     });
     this.results = createResults({
       onAgain: () => this.startRace(),
-      onLobby: () => this.toLobby(),
+      onLobby: () => this.exitToLobby(),
     });
     this.itemPick = createItemPick((id) => this.chooseItem(id));
     this.stage.append(this.lobby.root, this.hud.root, this.pitUi.root, this.results.root, this.itemPick.root);
@@ -708,16 +690,14 @@ class Game {
       this.itemHitStop = Math.max(0, this.itemHitStop - rawDt);
       dt = rawDt * 0.25;
     }
-    if (!this.paused) {
-      this.acc += dt;
-      let guard = 0;
-      while (this.acc >= TIMESTEP.fixed && guard < 5) {
-        this.fixedUpdate(TIMESTEP.fixed);
-        this.acc -= TIMESTEP.fixed;
-        guard += 1;
-      }
+    this.acc += dt;
+    let guard = 0;
+    while (this.acc >= TIMESTEP.fixed && guard < 5) {
+      this.fixedUpdate(TIMESTEP.fixed);
+      this.acc -= TIMESTEP.fixed;
+      guard += 1;
     }
-    this.pitCutscene.update(rawDt, this.paused);
+    this.pitCutscene.update(rawDt);
     this.tickPitCutscene();
     this.syncVisuals(dt);
     this.skillVfx.update(dt, this.camera, (id) => {
@@ -816,7 +796,7 @@ class Game {
 
   private chasePose(): { x: number; y: number; z: number; yaw: number; pitch: number } {
     const body = this.player().body;
-    if (!this.playerPoseReady || this.paused || this.snapCam) {
+    if (!this.playerPoseReady || this.snapCam) {
       return { x: body.x, y: body.y, z: body.z, yaw: body.yaw, pitch: body.pitch };
     }
     const alpha = Math.max(0, Math.min(1, this.acc / TIMESTEP.fixed));
@@ -1716,7 +1696,7 @@ class Game {
       toast: this.toast,
       decayBanner: this.decayBanner,
       pitBanner: expressing && this.countdown <= 0,
-      paused: this.paused,
+      online: Boolean(this.roomCode),
       countdown,
       lights: this.countdown > 2 ? 1 : this.countdown > 1 ? 2 : this.countdown > 0 ? 3 : countdown === "GO!" ? 3 : 0,
       wrongWay: this.state === "RACING" && this.countdown <= 0 && body.wrongWay,
@@ -1773,8 +1753,8 @@ class Game {
     this.syncOverhead();
     this.flushSpeedNotes();
     const warpDrive = USE_BLACKHOLE_PIT_TUNNEL && expressing;
-    this.controls.setVisible((this.state === "RACING" || (expressing && !warpDrive)) && !this.paused);
-    this.controls.setEnabled((this.state === "RACING" || (expressing && !warpDrive)) && !this.paused);
+    this.controls.setVisible(this.state === "RACING" || (expressing && !warpDrive));
+    this.controls.setEnabled(this.state === "RACING" || (expressing && !warpDrive));
     const linePower = boosting ? 1 : Math.min(1, body.speed / Math.max(1, DRIVE_SPEED * 1.15));
     this.speedLines.set((this.state === "RACING" || expressing) && (boosting || body.flying || body.speed > DRIVE_SPEED * 0.92), boosting ? 1 : linePower * 0.55);
     const pitBlocked = MAX_PIT_STOPS_PER_LAP > 0 && body.pitStopsThisLap >= MAX_PIT_STOPS_PER_LAP;
@@ -1900,7 +1880,6 @@ class Game {
     this.lobby.show(false);
     this.layoutGrid();
     this.state = "RACING";
-    this.paused = false;
     this.countdown = RACE.countdown;
     this.introLeft = INTRO_CAM_SEC;
     this.ceremonyLeft = 0;
@@ -1968,27 +1947,34 @@ class Game {
     this.rearWarnSounded = false;
   }
 
-  private togglePause(): void {
-    if (this.state === "MENU" || this.state === "FINISH") return;
-    this.paused = !this.paused;
-    this.audio.setPaused(this.paused);
-    if (!this.paused) this.restoreSkillSky();
-  }
-
-  private toLobby(): void {
+  exitToLobby(): void {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     this.results.hide();
     this.pitUi.close();
     this.itemPick.close();
     this.offerOpen = false;
-    this.paused = false;
     this.state = "MENU";
     this.countdown = 0;
     this.audio.stopRace();
-    this.restoreSkillSky();
+    this.audio.setPaused(false);
+    this.releaseBlackhole();
+    this.restoreUltimateVisuals();
+    this.resetUniqueSkills();
     this.skillVfx.reset();
-    this.pitCutscene.reset();
+    this.pitCutscene.abort();
     this.clearPitBuffFx();
+    this.clearAnimalCast();
+    this.leafUntil = 0;
+    this.castLabel = "";
+    this.techText = "";
+    this.fov = CAMERA.fov;
+    this.camera.fov = CAMERA.fov;
+    this.camera.updateProjectionMatrix();
+    this.speedLines.set(false);
+    this.controls.reset();
+    this.drivingVfx.reset();
+    this.itemVfx.reset();
+    this.leaveOnlineRoom();
     this.layoutGrid();
     this.lobby.show(true);
     this.lobby.setSelection(this.playerId, this.trackId);
@@ -1996,6 +1982,44 @@ class Game {
     this.ghostRecorder.reset();
     this.snapCam = true;
     this.autopilot.resetMonitor();
+  }
+
+  private bindNet(): void {
+    this.net = connectRaceNet({
+      onStatus: (text) => this.lobby.setOnline(text),
+      onRoom: (code, host, self) => {
+        this.netSelfId = self;
+        this.joinRoom(code, host);
+      },
+      onTrack: (id) => this.setTrack(id, false),
+      onStart: (id) => {
+        if (this.trackId !== id && this.state === "MENU") this.setTrack(id, false);
+        this.startRace(true);
+      },
+      onPose: (pose) => this.applyPose(pose),
+      onSkillCast: (cast) => this.applyRemoteSkill(cast),
+      onUltimateCast: (cast) => this.applyRemoteUltimate(cast),
+      onBye: (id) => this.removeRemote(id),
+    });
+  }
+
+  private leaveOnlineRoom(): void {
+    if (!this.roomCode) return;
+    this.net?.leaveRoom();
+    this.net?.close();
+    this.net = null;
+    for (const id of [...this.netTargets.keys()]) this.removeRemote(id);
+    this.netTargets.clear();
+    this.roomCode = null;
+    this.roomHost = false;
+    this.netSelfId = "";
+    const url = new URL(location.href);
+    if (url.searchParams.has("room")) {
+      url.searchParams.delete("room");
+      history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+    this.bindNet();
+    this.lobby.setOnline("연결됨");
   }
 
   private enterPit(): void {
@@ -2188,7 +2212,7 @@ class Game {
   }
 
   private skillClockOpen(): boolean {
-    return this.state === "RACING" && this.countdown <= 0 && !this.paused && !isPitLocked(this.state) && !isPitCutscene(this.state);
+    return this.state === "RACING" && this.countdown <= 0 && !isPitLocked(this.state) && !isPitCutscene(this.state);
   }
 
   private playerSkillRemain(): number {
@@ -2909,7 +2933,6 @@ class Game {
     this.clearAnimalCast();
     this.itemPick.close();
     this.offerOpen = false;
-    this.paused = false;
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     const player = this.player().body;
     const place = 1 + this.racers.filter((racer) => !racer.body.asleep && !racer.body.isPlayer && (racer.body.finished ? racer.body.finishTime < player.finishTime : racer.body.travel > player.travel)).length;

@@ -1,7 +1,5 @@
 import { el } from "./dom";
 import type { TireTone } from "../game/physics";
-import type { RaceAudio } from "../game/audio";
-import { createAudioControls } from "./audioControls";
 
 export interface RankRow {
   place: number;
@@ -38,7 +36,7 @@ export interface HudModel {
   toast: string;
   decayBanner: string;
   pitBanner: boolean;
-  paused: boolean;
+  online: boolean;
   countdown: string;
   lights: number;
   wrongWay: boolean;
@@ -113,7 +111,7 @@ export interface HudController {
   drawMap: (samples: { x: number; y?: number; z: number }[], pins: MapPin[], extras?: MapExtras) => void;
 }
 
-export function createHud(handlers: { onPause: () => void; onRestart: () => void; onGhostToggle: () => void; onSkill: () => void; onUltimate: () => void; audio: RaceAudio }): HudController {
+export function createHud(handlers: { onLobby: () => void; onRestart: () => void; onSkill: () => void; onUltimate: () => void }): HudController {
   const root = el("div", "hud");
   const left = el("div", "hud-left");
   const roulette = el("div", "item-roulette hidden");
@@ -206,18 +204,58 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
   time.dataset.testid = "hud-time";
   const delta = el("div", "ghost-delta hidden");
   delta.dataset.testid = "ghost-delta";
+  const lobbyConfirm = el("div", "lobby-exit-modal hidden");
+  lobbyConfirm.dataset.testid = "lobby-exit-confirm";
+  const lobbyCard = el("div", "lobby-exit-card");
+  const lobbyAsk = el("strong", undefined, "로비로 나갈까요?");
+  const lobbyActions = el("div", "lobby-exit-actions");
+  const lobbyStay = el("button", "lobby-exit-stay", "계속");
+  const lobbyLeave = el("button", "lobby-exit-leave", "나가기");
+  lobbyStay.type = "button";
+  lobbyLeave.type = "button";
+  lobbyStay.dataset.testid = "lobby-exit-stay";
+  lobbyLeave.dataset.testid = "lobby-exit-leave";
+  const closeLobbyConfirm = (): void => {
+    lobbyConfirm.classList.add("hidden");
+  };
+  lobbyStay.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeLobbyConfirm();
+  });
+  lobbyLeave.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeLobbyConfirm();
+    handlers.onLobby();
+  });
+  lobbyConfirm.addEventListener("click", (event) => {
+    if (event.target === lobbyConfirm) closeLobbyConfirm();
+  });
+  lobbyCard.addEventListener("click", (event) => event.stopPropagation());
+  lobbyActions.append(lobbyStay, lobbyLeave);
+  lobbyCard.append(lobbyAsk, lobbyActions);
+  lobbyConfirm.append(lobbyCard);
   const tools = el("div", "hud-tools");
-  const pause = el("button", "hud-btn", "||");
+  const lobbyBtn = el("button", "hud-btn hud-lobby-btn");
   const restart = el("button", "hud-btn", "↻");
-  pause.type = "button";
+  lobbyBtn.type = "button";
   restart.type = "button";
-  pause.dataset.testid = "pause";
+  lobbyBtn.dataset.testid = "lobby-exit";
   restart.dataset.testid = "restart";
-  pause.setAttribute("aria-label", "일시정지");
+  lobbyBtn.setAttribute("aria-label", "로비로");
   restart.setAttribute("aria-label", "다시 시작");
-  pause.addEventListener("click", () => handlers.onPause());
-  restart.addEventListener("click", () => handlers.onRestart());
-  tools.append(pause, restart);
+  lobbyBtn.append(el("span", "hud-lobby-icon", "⌂"), el("span", "hud-lobby-label", "로비로"));
+  lobbyBtn.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    lobbyConfirm.classList.remove("hidden");
+  });
+  restart.addEventListener("click", () => {
+    closeLobbyConfirm();
+    handlers.onRestart();
+  });
+  tools.append(lobbyBtn, restart);
   right.append(map, lapBadge, time, delta, tools);
 
   const lights = el("div", "start-lights hidden");
@@ -228,12 +266,6 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
   countdown.dataset.testid = "countdown";
   const wrongWay = el("div", "wrong-way hidden", "역주행!");
   wrongWay.dataset.testid = "wrong-way";
-  const paused = el("div", "pause-overlay hidden");
-  const ghostToggle = el("button", "ghost-toggle", "고스트(내 최고기록) 표시 ON");
-  ghostToggle.type = "button";
-  ghostToggle.dataset.testid = "ghost-toggle";
-  ghostToggle.addEventListener("click", () => handlers.onGhostToggle());
-  paused.append(el("strong", undefined, "일시정지"), createAudioControls(handlers.audio), ghostToggle);
   const cast = el("div", "cast-badge hidden");
   cast.dataset.testid = "cast-badge";
   const veil = el("div", "warp-veil");
@@ -304,7 +336,7 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
     lights,
     countdown,
     wrongWay,
-    paused,
+    lobbyConfirm,
     cast,
     tech,
     veil,
@@ -326,7 +358,9 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
     root,
     update(model) {
       root.classList.toggle("hidden", !model.visible);
+      if (!model.visible) closeLobbyConfirm();
       root.classList.toggle("is-pit-service", model.hideDriveHud);
+      restart.classList.toggle("hidden", model.online);
       dash.classList.toggle("hidden", model.hideDriveHud);
       ultWrap.classList.toggle("hidden", model.hideDriveHud);
       skillPad.classList.toggle("hidden", !model.visible || model.hideDriveHud);
@@ -360,7 +394,6 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
       delta.textContent = model.deltaText;
       delta.dataset.tone = model.deltaTone;
       delta.classList.toggle("hidden", model.deltaText.length === 0);
-      ghostToggle.textContent = model.ghostOn ? "고스트(내 최고기록) 표시 ON" : "고스트(내 최고기록) 표시 OFF";
       toast.textContent = model.toast;
       toast.classList.toggle("hidden", model.toast.length === 0);
       root.querySelectorAll(".road-wear-warn, .center-wear-warn, .kart-wear-warn").forEach((node) => node.remove());
@@ -400,8 +433,6 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
           if (pitBuff.classList.contains("is-out")) pitBuff.classList.add("hidden");
         }, 280);
       }
-      pause.textContent = model.paused ? "▶" : "||";
-      paused.classList.toggle("hidden", !model.paused);
       countdown.textContent = model.countdown;
       countdown.classList.toggle("hidden", model.countdown.length === 0);
       countdown.classList.toggle("is-go", model.countdown === "GO!");
