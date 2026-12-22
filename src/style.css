@@ -354,6 +354,8 @@ button, input { font-family: inherit; }
 .ghost-btn { background: #fff; }
 
 .hud { position: absolute; inset: 0; pointer-events: none; z-index: 60; }
+.hud.is-pit-service .race-dash,
+.hud.is-pit-service .skill-pad { display: none !important; }
 .hud-left, .hud-right {
   position: absolute;
   top: calc(12px + env(safe-area-inset-top));
@@ -1126,9 +1128,19 @@ button, input { font-family: inherit; }
   font-size: 16px;
 }
 .damage-badge {
-  font-size: 11px;
+  position: absolute;
+  left: 50%;
+  top: calc(9% + env(safe-area-inset-top));
+  transform: translateX(-50%);
+  z-index: 64;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(18, 10, 10, 0.72);
+  border: 1px solid #ff8a7a;
+  font-size: 12px;
   font-weight: 800;
-  color: #b42318;
+  color: #ffd2cb;
+  white-space: nowrap;
 }
 .overhead-layer {
   position: fixed;
@@ -1647,9 +1659,11 @@ button, input { font-family: inherit; }
 .pit-cutscene-video {
   position: fixed;
   inset: 0;
-  width: 100%;
-  height: 100%;
+  width: 100vw;
+  height: 100dvh;
   object-fit: cover;
+  object-position: center;
+  transform: scale(1.08);
   pointer-events: none;
   z-index: 10040;
   background: #000;
@@ -1706,7 +1720,126 @@ button, input { font-family: inherit; }
   background: #ffd84d;
 }
 
+#skill-video-pool {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.skill-pad {
+  position: absolute;
+  right: max(8px, env(safe-area-inset-right));
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  width: 188px;
+  height: 196px;
+  pointer-events: none;
+  z-index: 30;
+  display: flex;
+}
+.skill-btn, .ult-btn {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.78);
+  background: rgba(12, 18, 26, 0.42);
+  color: #fffaf4;
+  pointer-events: auto;
+  touch-action: none;
+  font-family: Jua, Nunito, sans-serif;
+  padding: 0;
+}
+.skill-btn {
+  right: 112px;
+  bottom: 56px;
+  width: 60px;
+  height: 60px;
+  --skill-theme: #38D9FF;
+  --skill-cd: 0;
+}
+.ult-btn {
+  right: 26px;
+  bottom: 116px;
+  width: 54px;
+  height: 54px;
+}
+.skill-btn strong, .ult-btn strong {
+  font-size: 22px;
+  line-height: 1;
+}
+.skill-btn small, .ult-btn small {
+  font-size: 10px;
+  margin-top: 1px;
+  font-family: Nunito, Arial, sans-serif;
+}
+.skill-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: conic-gradient(var(--skill-theme) calc(var(--skill-cd) * 1turn), rgba(8, 12, 18, 0.2) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  pointer-events: none;
+}
+.skill-btn.is-cool {
+  opacity: 0.55;
+  filter: grayscale(0.25);
+}
+.skill-btn.is-ready {
+  border-color: var(--skill-theme);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--skill-theme) 70%, transparent);
+  animation: skill-pulse 1.4s ease-in-out infinite;
+}
+.skill-btn.is-burst::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--skill-theme) 0%, transparent 68%);
+  animation: skill-burst 0.45s ease-out forwards;
+  pointer-events: none;
+}
+@keyframes skill-pulse {
+  0%, 100% { box-shadow: 0 0 8px color-mix(in srgb, var(--skill-theme) 45%, transparent); }
+  50% { box-shadow: 0 0 16px color-mix(in srgb, var(--skill-theme) 80%, transparent); }
+}
+@keyframes skill-burst {
+  0% { transform: scale(0.4); opacity: 0.95; }
+  100% { transform: scale(2.1); opacity: 0; }
+}
+.leaf-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 63;
+}
+.leaf-overlay .leaf {
+  position: absolute;
+  width: 28px;
+  height: 16px;
+  border-radius: 80% 0 80% 0;
+  background: #22E58B;
+  opacity: 0.82;
+  animation: leaf-flutter 1.6s ease-in-out infinite;
+}
+.leaf-0 { top: 8%; left: 4%; }
+.leaf-1 { top: 18%; right: 5%; animation-delay: 0.2s; }
+.leaf-2 { bottom: 16%; left: 6%; animation-delay: 0.35s; }
+.leaf-3 { bottom: 10%; right: 7%; animation-delay: 0.5s; }
+.leaf-4 { top: 46%; left: 3%; animation-delay: 0.15s; }
+.leaf-5 { top: 52%; right: 3%; animation-delay: 0.42s; }
+@keyframes leaf-flutter {
+  0%, 100% { transform: translateY(0) rotate(-12deg); }
+  50% { transform: translateY(10px) rotate(16deg); }
+}
+
 @media (max-width: 719px) {
+  .skill-btn { width: 60px; height: 60px; right: 112px; bottom: calc(56px + env(safe-area-inset-bottom)); }
+  .ult-btn { width: 54px; height: 54px; right: 26px; bottom: calc(116px + env(safe-area-inset-bottom)); }
   .brand-title { font-size: 24px; }
   .pit-buff-badge { font-size: 12px; top: calc(12% + env(safe-area-inset-top)); }
   .brake-btn, .accel-btn { width: max(56px, clamp(56px, 14vw, 72px)); height: max(56px, clamp(56px, 14vw, 72px)); }

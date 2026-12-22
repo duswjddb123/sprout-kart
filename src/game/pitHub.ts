@@ -22,6 +22,7 @@ import {
   PIT_FORK_LANE_M,
   PIT_APPROACH_WIDTH,
   PIT_APPROACH_GAP,
+  PIT_ENTRY_FUNNEL_EXTRA,
   PIT_TRIGGER_DEPTH,
   PIT_TRIGGER_INSIDE,
   PIT_TRIGGER_WIDTH_PAD,
@@ -37,7 +38,6 @@ import {
   PIT_TUNNEL_FALLBACK_MIN_SEC,
   PIT_TUNNEL_FALLBACK_PAD_SEC,
   PIT_TUNNEL_WHITEOUT_MIN_RATIO,
-  PIT_WHITEOUT_TAIL_SEC,
   PIT_ENTER_WHITEOUT_FADE_SEC,
   PIT_EXIT_WHITEOUT_FADE_SEC,
   PIT_EXIT_FLASH_SEC,
@@ -567,13 +567,14 @@ function chooseApproachLength(_track: TrackRuntime, _lane: PitLaneRoad): number 
 function pitLaneCenterLat(track: TrackRuntime, along: number, total: number): number {
   const half = track.def.roadHalfWidth;
   const preview = Math.min(PIT_FORK_PREVIEW_M, total * 0.4);
-  const laneLat = half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH * 0.5 + PIT_APPROACH_CLEAR_OFFSET;
+  const funnel = along <= preview ? PIT_ENTRY_FUNNEL_EXTRA * (1 - along / Math.max(1, preview)) : 0;
+  const laneLat = half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH * 0.5 + PIT_APPROACH_CLEAR_OFFSET + funnel;
   if (along <= preview) {
     const t = preview <= 0 ? 1 : along / preview;
     const eased = t * t * (3 - 2 * t);
-    return half * 0.42 + (laneLat - half * 0.42) * eased;
+    return half * 0.28 + (laneLat - half * 0.28) * eased;
   }
-  return laneLat;
+  return half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH * 0.5 + PIT_APPROACH_CLEAR_OFFSET;
 }
 
 function attachApproach(track: TrackRuntime, lane: PitLaneRoad): void {
@@ -632,8 +633,9 @@ export function driveCorridor(track: TrackRuntime, s: number): DriveCorridor {
     if (ahead < -0.4 || ahead > lane.approachLength + 0.6) continue;
     const side = lane.entrySide === "left" ? 1 : -1;
     const preview = ahead <= PIT_FORK_PREVIEW_M;
+    const previewT = Math.max(0, Math.min(1, ahead / Math.max(1, PIT_FORK_PREVIEW_M)));
     const widen = preview
-      ? PIT_APPROACH_WIDTH * Math.max(0, Math.min(1, ahead / Math.max(1, PIT_FORK_PREVIEW_M)))
+      ? (PIT_APPROACH_WIDTH + PIT_ENTRY_FUNNEL_EXTRA) * previewT
       : PIT_APPROACH_GAP + PIT_APPROACH_WIDTH;
     if (side < 0) {
       base.rightWall = half + widen;
@@ -1771,6 +1773,7 @@ export interface PitCutsceneController {
   reset: () => void;
   whiteout: () => number;
   consumeDone: () => PitCutsceneKind | null;
+  releaseWhiteout: () => void;
 }
 
 function pitVideoUrl(): string {
@@ -1821,6 +1824,9 @@ export function createPitCutscene(): PitCutsceneController {
   let done: PitCutsceneKind | null = null;
   let finishing = false;
   let playStarted = false;
+  let holdSwitch = false;
+  let holdFrames = 0;
+  let waitingRelease = false;
 
   const setWhite = (value: number): void => {
     white = Math.max(0, Math.min(1, value));
@@ -1833,34 +1839,32 @@ export function createPitCutscene(): PitCutsceneController {
     video.classList.remove("is-on");
   };
 
-  const beginFallback = (): void => {
+  const beginHoldSwitch = (): void => {
     if (!kind || finishing) return;
     finishing = true;
     hideVideo();
-    fadeDur = kind === "enter" ? PIT_ENTER_WHITEOUT_FADE_SEC : PIT_EXIT_WHITEOUT_FADE_SEC;
-    fadeLeft = fadeDur;
     setWhite(1);
+    holdSwitch = true;
+    holdFrames = 2;
+    waitingRelease = false;
+    fadeLeft = 0;
   };
 
+  const beginFallback = (): void => beginHoldSwitch();
+
   const finishFade = (): void => {
-    const finished = kind;
     kind = null;
     finishing = false;
     playStarted = false;
+    holdSwitch = false;
+    holdFrames = 0;
+    waitingRelease = false;
     fadeLeft = 0;
     setWhite(0);
     hideVideo();
-    done = finished;
   };
 
-  video?.addEventListener("ended", () => {
-    if (!kind || finishing) return;
-    finishing = true;
-    setWhite(1);
-    hideVideo();
-    fadeDur = kind === "enter" ? PIT_ENTER_WHITEOUT_FADE_SEC : PIT_EXIT_WHITEOUT_FADE_SEC;
-    fadeLeft = fadeDur;
-  });
+  video?.addEventListener("ended", () => beginHoldSwitch());
   video?.addEventListener("error", () => beginFallback());
   video?.addEventListener("loadedmetadata", () => {
     if (video) lockPitTunnelVideo(video);
@@ -1876,6 +1880,9 @@ export function createPitCutscene(): PitCutsceneController {
     fadeLeft = 0;
     finishing = false;
     playStarted = false;
+    holdSwitch = false;
+    holdFrames = 0;
+    waitingRelease = false;
     done = null;
     setWhite(0);
     if (!video) {
@@ -1948,13 +1955,22 @@ export function createPitCutscene(): PitCutsceneController {
         if (fadeLeft <= 0 && white > 0 && !finishing) setWhite(0);
         return;
       }
+      if (holdSwitch) {
+        setWhite(1);
+        holdFrames -= 1;
+        if (holdFrames <= 0) {
+          holdSwitch = false;
+          waitingRelease = true;
+          done = kind;
+        }
+        return;
+      }
+      if (waitingRelease) {
+        setWhite(1);
+        return;
+      }
       if (fadeLeft > 0 || finishing) {
         if (!finishing) return;
-        if (fadeLeft === PIT_WHITEOUT_TAIL_SEC && white < 1) {
-          setWhite(Math.min(1, white + dt / PIT_WHITEOUT_TAIL_SEC));
-          if (white >= 1) fadeLeft = fadeDur;
-          return;
-        }
         fadeLeft = Math.max(0, fadeLeft - dt);
         setWhite(fadeDur <= 0 ? 0 : fadeLeft / fadeDur);
         if (fadeLeft <= 0) finishFade();
@@ -1988,6 +2004,9 @@ export function createPitCutscene(): PitCutsceneController {
       flashLeft = 0;
       finishing = false;
       playStarted = false;
+      holdSwitch = false;
+      holdFrames = 0;
+      waitingRelease = false;
       done = null;
       setWhite(0);
       hideVideo();
@@ -2002,5 +2021,17 @@ export function createPitCutscene(): PitCutsceneController {
       done = null;
       return value;
     },
+    releaseWhiteout() {
+      if (!waitingRelease) return;
+      waitingRelease = false;
+      fadeDur = kind === "enter" ? PIT_ENTER_WHITEOUT_FADE_SEC : PIT_EXIT_WHITEOUT_FADE_SEC;
+      fadeLeft = fadeDur;
+      setWhite(1);
+    },
   };
+}
+
+/** 피트 바톤터치로 캐릭터가 바뀌면 고유 스킬 쿨타임을 즉시 사용 가능 상태로 되돌린다. */
+export function resetUniqueSkillOnBaton(): { cooldown: number } {
+  return { cooldown: 0 };
 }

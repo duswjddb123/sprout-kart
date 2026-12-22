@@ -211,6 +211,7 @@ export const PIT_APPROACH_LENGTH = PIT_FORK_LANE_M;
 export const PIT_FORK_LEAD = PIT_FORK_PREVIEW_M;
 export const PIT_APPROACH_WIDTH = 10;
 export const PIT_APPROACH_GAP = 0.9;
+export const PIT_ENTRY_FUNNEL_EXTRA = 1.5;
 export const PIT_SEPARATOR_HEIGHT = 1.15;
 export const PIT_DIVIDER_HALF = 0.42;
 export const PIT_WALL_MARGIN = 0.35;
@@ -315,6 +316,7 @@ export const WALL_COLLISION_TIRE_DAMAGE = 10;
 export const COLLISION_TIRE_DAMAGE_COOLDOWN_SEC = 2;
 export const MIN_TIRE_SPEED_FLOOR = 0.35;
 export const WALL_COLLISION_COOLDOWN_SEC = 0.8;
+export const COLLISION_SLOW_IMMUNITY_SEC = 2.5;
 export const TIRE_WEAR_STEP_PERCENT = 15;
 export const TIRE_WEAR_DECAY_RATE = 0.1;
 export const TIRE_WEAR_MIN_SPEED_KMH = 95;
@@ -614,4 +616,102 @@ export const MAP_PALETTE = {
     skyZenith: "#0B0F1A",
     skyHorizon: "#1F2A3E",
   },
+} as const;
+
+/** 캐릭터 고유 공격 스킬. 클로버 아이템과 완전히 독립된 시간 쿨타임. */
+export const UNIQUE_SKILL_START_DELAY_SEC = 4;
+export const UNIQUE_SKILL_AI_CHECK_MIN_SEC = 2;
+export const UNIQUE_SKILL_AI_CHECK_MAX_SEC = 4;
+export const UNIQUE_SKILL_AI_CHANCE = 0.5;
+export const UNIQUE_SKILL_BURST_SEC = 0.45;
+export const UNIQUE_SKILL_ULT_TOAST_SEC = 1.2;
+
+export interface UniqueSkillSpec {
+  id: CharacterId;
+  name: string;
+  cooldown: number;
+  theme: string;
+  video: "bear.mp4" | "hamster.mp4" | "bull.mp4" | "raccoon.mp4";
+  range: number;
+  slowFactor: number;
+  slowSec: number;
+  extraSlowFactor?: number;
+  extraSlowSec?: number;
+  shoveMul?: number;
+  radius?: number;
+  shots?: number;
+  shotGap?: number;
+  flySec?: number;
+  leafSec?: number;
+}
+
+export const UNIQUE_SKILLS: Record<CharacterId, UniqueSkillSpec> = {
+  bear: {
+    id: "bear",
+    name: "서리 곰 포효",
+    cooldown: 10,
+    theme: "#38D9FF",
+    video: "bear.mp4",
+    range: 24,
+    slowFactor: 0.82,
+    slowSec: 1.5,
+  },
+  hamster: {
+    id: "hamster",
+    name: "황금 도토리 3연탄",
+    cooldown: 9,
+    theme: "#FFD84D",
+    video: "hamster.mp4",
+    range: 28,
+    slowFactor: 0.88,
+    slowSec: 0.8,
+    extraSlowFactor: 0.82,
+    extraSlowSec: 1.5,
+    shots: 3,
+    shotGap: 0.2,
+  },
+  bull: {
+    id: "bull",
+    name: "화염 뿔 충격파",
+    cooldown: 11,
+    theme: "#FF5238",
+    video: "bull.mp4",
+    range: 10,
+    radius: 10,
+    slowFactor: 0.85,
+    slowSec: 1.4,
+    shoveMul: 1.2,
+  },
+  tanuki: {
+    id: "tanuki",
+    name: "에메랄드 잎사귀 회오리",
+    cooldown: 12,
+    theme: "#22E58B",
+    video: "raccoon.mp4",
+    range: 80,
+    slowFactor: 0.85,
+    slowSec: 1.3,
+    flySec: 0.6,
+    leafSec: 2,
+  },
+};
+
+export function getUniqueSkill(id: CharacterId): UniqueSkillSpec {
+  return UNIQUE_SKILLS[id];
+}
+
+export const SKILL_VFX = {
+  total: 2.2,
+  lightningEnd: 0.22,
+  lightningHeight: 18,
+  guardianStart: 0.18,
+  guardianPopEnd: 0.45,
+  whirlStart: 0.35,
+  holdEnd: 1.8,
+  skyHold: 1.8,
+  skyRestore: 0.4,
+  guardianY: 2.6,
+  guardianWidth: 4.4,
+  guardianMaxOpacity: 0.88,
+  acornSpeed: 36,
 } as const;

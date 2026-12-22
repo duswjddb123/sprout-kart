@@ -19,12 +19,23 @@ export interface NetPose {
   pitExitBuff?: boolean;
 }
 
+export interface NetSkillCast {
+  id: string;
+  character: CharacterId;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  targetId: string;
+}
+
 interface Handlers {
   onStatus: (text: string) => void;
-  onRoom: (code: string, host: boolean) => void;
+  onRoom: (code: string, host: boolean, self: string) => void;
   onTrack: (id: TrackId) => void;
   onStart: (id: TrackId) => void;
   onPose: (pose: NetPose) => void;
+  onSkillCast: (cast: NetSkillCast) => void;
   onBye: (id: string) => void;
 }
 
@@ -34,6 +45,7 @@ export interface RaceNet {
   sendTrack: (id: TrackId) => void;
   sendStart: (id: TrackId) => void;
   sendPose: (pose: Omit<NetPose, "id">) => void;
+  sendSkillCast: (cast: Omit<NetSkillCast, "id">) => void;
   close: () => void;
 }
 
@@ -80,14 +92,14 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
   socket?.addEventListener("close", fail);
   socket?.addEventListener("error", fail);
   socket?.addEventListener("message", (event) => {
-    let msg: { t?: string; code?: string; host?: boolean; id?: string; message?: string; track?: TrackId };
+    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; targetId?: string };
     try {
       msg = JSON.parse(String(event.data)) as typeof msg;
     } catch {
       return;
     }
     if (msg.t === "room" && msg.code) {
-      handlers.onRoom(msg.code, Boolean(msg.host));
+      handlers.onRoom(msg.code, Boolean(msg.host), typeof msg.self === "string" ? msg.self : "");
       return;
     }
     if (msg.t === "error") {
@@ -101,6 +113,17 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     if (msg.t === "track" && msg.track) handlers.onTrack(msg.track);
     if (msg.t === "start" && msg.track) handlers.onStart(msg.track);
     if (msg.t === "pose" && msg.id) handlers.onPose(msg as unknown as NetPose);
+    if (msg.t === "skillCast" && msg.id && msg.character) {
+      handlers.onSkillCast({
+        id: msg.id,
+        character: msg.character,
+        x: Number(msg.x) || 0,
+        y: Number(msg.y) || 0,
+        z: Number(msg.z) || 0,
+        yaw: Number(msg.yaw) || 0,
+        targetId: typeof msg.targetId === "string" ? msg.targetId : "",
+      });
+    }
     if (msg.t === "bye" && msg.id) handlers.onBye(msg.id);
   });
 
@@ -115,6 +138,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     sendTrack: (id) => send({ t: "track", track: id }),
     sendStart: (id) => send({ t: "start", track: id }),
     sendPose: (pose) => send({ t: "pose", ...pose }),
+    sendSkillCast: (cast) => send({ t: "skillCast", ...cast }),
     close: () => socket?.close(),
   };
 }

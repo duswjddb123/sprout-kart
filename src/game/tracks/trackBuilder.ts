@@ -18,8 +18,10 @@ import { chevronBanner, guideAsphalt, guideBarrier, guideCurb, themeFromTrack } 
 import {
   PIT_APPROACH_GAP,
   PIT_APPROACH_WIDTH,
+  PIT_ENTRY_FUNNEL_EXTRA,
   PIT_FORK_PREVIEW_M,
   PIT_PORTAL_OPEN_M,
+  PIT_SEPARATOR_HEIGHT,
   FORK_MAIN_CLEAR_WIDTH,
   PIT_SIGN_GANTRY_AHEAD,
   PIT_SIGN_PREVIEW_AHEAD,
@@ -1038,15 +1040,6 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     ctx.font = "800 54px Nunito, sans-serif";
     ctx.fillText("PIT TUNNEL", width * 0.75, height * 0.7);
   }, 1536, 320);
-  const dividerMap = signTexture((ctx, width, height) => {
-    ctx.fillStyle = "#1E222A";
-    ctx.fillRect(0, 0, width, height);
-    ctx.fillStyle = "#F8FAFC";
-    ctx.font = "900 72px Malgun Gothic, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("◀ 트랙 | 피트 ▶", width * 0.5, height * 0.54);
-  }, 768, 160);
   const previewMap = signTexture((ctx, width, height) => {
     ctx.fillStyle = "#FFF4C2";
     ctx.fillRect(0, 0, width, height);
@@ -1059,7 +1052,7 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     ctx.textBaseline = "middle";
     ctx.fillText("앞에 피트 전용 도로 →", width * 0.5, height * 0.54);
   }, 1024, 220);
-  store.textures.push(gantryMap, dividerMap, previewMap);
+  store.textures.push(gantryMap, previewMap);
 
   for (const lane of track.pitLanes) {
     const side = lane.entrySide === "left" ? 1 : -1;
@@ -1076,8 +1069,9 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       for (let i = 0; i < outerFrames.length; i += 1) {
         const frame = outerFrames[i];
         const along = Math.min(lane.approachLength, Math.max(0, frame.s >= mouthS ? frame.s - mouthS : track.length + frame.s - mouthS));
+        const previewT = Math.max(0, Math.min(1, along / Math.max(1, PIT_FORK_PREVIEW_M)));
         const widen = along <= PIT_FORK_PREVIEW_M
-          ? PIT_APPROACH_WIDTH * (along / PIT_FORK_PREVIEW_M)
+          ? (PIT_APPROACH_WIDTH + PIT_ENTRY_FUNNEL_EXTRA) * previewT
           : PIT_APPROACH_GAP + PIT_APPROACH_WIDTH;
         const lat = side * (half + widen + 0.18);
         positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT + 0.28, frame.z + frame.nz * lat);
@@ -1098,19 +1092,67 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
 
     const nose = frameAt(track, forkS);
     const noseLat = side * (half + PIT_APPROACH_GAP * 0.5);
+    const stripeMap = signTexture((ctx, width, height) => {
+      ctx.fillStyle = "#F5C542";
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = "#1A1D24";
+      for (let x = -height; x < width + height; x += 28) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x + 14, 0);
+        ctx.lineTo(x + 14 - height, height);
+        ctx.lineTo(x - height, height);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }, 128, 128);
+    store.textures.push(stripeMap);
     const attenuator = new THREE.Mesh(
-      geo(store, new THREE.CylinderGeometry(0.7, 1.15, 1.3, 10)),
-      mat(store, new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.4, metalness: 0.08 })),
+      geo(store, new THREE.CylinderGeometry(0.42, 1.28, 1.2, 12)),
+      mat(store, new THREE.MeshStandardMaterial({ map: stripeMap, roughness: 0.42, metalness: 0.08 })),
     );
-    attenuator.position.set(nose.x + nose.nx * noseLat, nose.y + 0.7, nose.z + nose.nz * noseLat);
+    attenuator.position.set(nose.x + nose.nx * noseLat, nose.y + 0.62, nose.z + nose.nz * noseLat);
+    attenuator.userData.pitDivider = true;
     root.add(attenuator);
-    const dividerSign = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.4, 0.72),
-      new THREE.MeshBasicMaterial({ map: dividerMap, side: THREE.DoubleSide }),
+    const noseCap = new THREE.Mesh(
+      geo(store, new THREE.SphereGeometry(0.46, 10, 8)),
+      mat(store, new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.38, metalness: 0.1 })),
     );
-    dividerSign.position.set(nose.x + nose.nx * noseLat, nose.y + 1.85, nose.z + nose.nz * noseLat);
-    dividerSign.rotation.y = Math.atan2(-nose.tx, -nose.tz);
-    root.add(dividerSign);
+    noseCap.position.set(nose.x + nose.nx * noseLat - nose.tx * 0.55, nose.y + 0.7, nose.z + nose.nz * noseLat - nose.tz * 0.55);
+    root.add(noseCap);
+    const trackArrowMap = signTexture((ctx, width, height) => {
+      ctx.fillStyle = "#16324F";
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = "#F8FAFC";
+      ctx.font = "900 54px Malgun Gothic, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("← 일반 트랙", width * 0.5, height * 0.54);
+    }, 384, 96);
+    const pitArrowMap = signTexture((ctx, width, height) => {
+      ctx.fillStyle = "#3B2A08";
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = "#FFE566";
+      ctx.font = "900 54px Malgun Gothic, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("피트 →", width * 0.5, height * 0.54);
+    }, 320, 96);
+    store.textures.push(trackArrowMap, pitArrowMap);
+    const trackArrow = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.4, 0.58),
+      new THREE.MeshBasicMaterial({ map: trackArrowMap, side: THREE.DoubleSide }),
+    );
+    trackArrow.position.set(nose.x + nose.nx * (noseLat - side * 1.7), nose.y + 1.72, nose.z + nose.nz * (noseLat - side * 1.7));
+    trackArrow.rotation.y = Math.atan2(-nose.tx, -nose.tz);
+    root.add(trackArrow);
+    const pitArrow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.8, 0.58),
+      new THREE.MeshBasicMaterial({ map: pitArrowMap, side: THREE.DoubleSide }),
+    );
+    pitArrow.position.set(nose.x + nose.nx * (noseLat + side * 1.7), nose.y + 1.72, nose.z + nose.nz * (noseLat + side * 1.7));
+    pitArrow.rotation.y = Math.atan2(-nose.tx, -nose.tz);
+    root.add(pitArrow);
 
     const gantryFrame = frameAt(track, forkS - PIT_SIGN_GANTRY_AHEAD);
     const gantry = new THREE.Group();
@@ -1166,48 +1208,47 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       root.add(arrow);
     }
 
-    const boardMap = signTexture((ctx, width, height) => {
-      ctx.fillStyle = "#FFE14A";
-      ctx.fillRect(0, 0, width, height);
-      ctx.fillStyle = "#1A1D24";
-      ctx.font = "900 92px sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(side < 0 ? "<<<" : ">>>", width * 0.5, height * 0.54);
-    }, 512, 160);
-    store.textures.push(boardMap);
-    const chevronBoard = new THREE.Mesh(
-      geo(store, new THREE.PlaneGeometry(5.2, 1.6)),
-      mat(store, new THREE.MeshBasicMaterial({ map: boardMap, side: THREE.DoubleSide })),
-    );
-    chevronBoard.position.set(nose.x + nose.nx * noseLat, nose.y + 2.35, nose.z + nose.nz * noseLat);
-    chevronBoard.rotation.y = Math.atan2(-nose.tx, -nose.tz);
-    root.add(chevronBoard);
-
     const dividerFrames: Frame[] = [];
-    for (let s = forkS; s <= endS - PIT_PORTAL_OPEN_M + 0.01; s += 2.4) {
+    for (let s = forkS; s <= endS - PIT_PORTAL_OPEN_M + 0.01; s += 2.2) {
       dividerFrames.push(frameAt(track, s));
     }
-    if (dividerFrames.length >= 2) {
-      const positions: number[] = [];
-      const indices: number[] = [];
-      const divLat = side * (half + PIT_APPROACH_GAP * 0.5);
-      for (let i = 0; i < dividerFrames.length; i += 1) {
-        const frame = dividerFrames[i];
-        positions.push(frame.x + frame.nx * divLat, frame.y + ROAD_SURFACE_LIFT + 0.18, frame.z + frame.nz * divLat);
-        positions.push(frame.x + frame.nx * divLat, frame.y + ROAD_SURFACE_LIFT + 1.15, frame.z + frame.nz * divLat);
+    const jerseyMap = signTexture((ctx, width, height) => {
+      ctx.fillStyle = "#F4F1E8";
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = "#D7261E";
+      for (let y = 0; y < height; y += 28) ctx.fillRect(0, y, width, 14);
+    }, 64, 128);
+    store.textures.push(jerseyMap);
+    const jerseyMat = mat(store, new THREE.MeshStandardMaterial({ map: jerseyMap, roughness: 0.55, metalness: 0.04 }));
+    const postMatStripe = mat(store, new THREE.MeshStandardMaterial({ color: 0xffe14a, emissive: 0xaa8800, emissiveIntensity: 0.35, roughness: 0.4 }));
+    const divLat = side * (half + PIT_APPROACH_GAP * 0.5);
+    for (let i = 0; i < dividerFrames.length - 1; i += 1) {
+      const a = dividerFrames[i];
+      const b = dividerFrames[i + 1];
+      const ax = a.x + a.nx * divLat;
+      const az = a.z + a.nz * divLat;
+      const bx = b.x + b.nx * divLat;
+      const bz = b.z + b.nz * divLat;
+      const len = Math.hypot(bx - ax, bz - az) || 0.2;
+      const barrier = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.46, PIT_SEPARATOR_HEIGHT, len + 0.04)), jerseyMat);
+      barrier.position.set((ax + bx) * 0.5, (a.y + b.y) * 0.5 + ROAD_SURFACE_LIFT + PIT_SEPARATOR_HEIGHT * 0.5, (az + bz) * 0.5);
+      barrier.rotation.y = Math.atan2(bx - ax, bz - az);
+      barrier.userData.sideFence = true;
+      barrier.userData.pitDivider = true;
+      root.add(barrier);
+      if (i % 2 === 0) {
+        const post = new THREE.Mesh(geo(store, new THREE.CylinderGeometry(0.05, 0.05, 0.42, 6)), postMatStripe);
+        post.position.set(barrier.position.x, barrier.position.y + PIT_SEPARATOR_HEIGHT * 0.5 + 0.2, barrier.position.z);
+        root.add(post);
+        const chevron = new THREE.Mesh(
+          geo(store, new THREE.ConeGeometry(0.16, 0.34, 3)),
+          mat(store, new THREE.MeshBasicMaterial({ color: 0xffe14a })),
+        );
+        chevron.rotation.x = Math.PI / 2;
+        chevron.rotation.y = barrier.rotation.y;
+        chevron.position.set(barrier.position.x, barrier.position.y + 0.12, barrier.position.z);
+        root.add(chevron);
       }
-      for (let i = 0; i < dividerFrames.length - 1; i += 1) {
-        const a = i * 2;
-        indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
-      }
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-      geometry.setIndex(indices);
-      geometry.computeVertexNormals();
-      const mesh = new THREE.Mesh(geo(store, geometry), panel);
-      mesh.userData.sideFence = true;
-      root.add(mesh);
     }
   }
 }

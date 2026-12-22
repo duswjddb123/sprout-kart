@@ -12,6 +12,7 @@ export interface RankRow {
 
 export interface HudModel {
   visible: boolean;
+  hideDriveHud: boolean;
   speedText: string;
   boosting: boolean;
   hot: boolean;
@@ -64,6 +65,12 @@ export interface HudModel {
   pitBuffText: string;
   pitBuffRemain: number;
   pitBuffRatio: number;
+  skillReady: boolean;
+  skillRemain: number;
+  skillCooldown: number;
+  skillTheme: string;
+  skillBurstSeq: number;
+  leafOverlay: boolean;
 }
 
 export interface MapPin {
@@ -93,7 +100,7 @@ export interface HudController {
   drawMap: (samples: { x: number; y?: number; z: number }[], pins: MapPin[], extras?: MapExtras) => void;
 }
 
-export function createHud(handlers: { onPause: () => void; onRestart: () => void; onGhostToggle: () => void; audio: RaceAudio }): HudController {
+export function createHud(handlers: { onPause: () => void; onRestart: () => void; onGhostToggle: () => void; onSkill: () => void; onUltimate: () => void; audio: RaceAudio }): HudController {
   const root = el("div", "hud");
   const left = el("div", "hud-left");
   const roulette = el("div", "item-roulette hidden");
@@ -214,6 +221,35 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
   const finishBanner = el("div", "finish-banner hidden");
   finishBanner.dataset.testid = "finish-banner";
   const startFlame = el("div", "start-flame hidden");
+  const skillPad = el("div", "skill-pad");
+  const skillBtn = el("button", "skill-btn");
+  skillBtn.type = "button";
+  skillBtn.dataset.testid = "btn-skill";
+  skillBtn.setAttribute("aria-label", "고유스킬");
+  const skillKey = el("strong", undefined, "A");
+  const skillSub = el("small", undefined, "스킬");
+  const skillRing = el("i", "skill-ring");
+  skillBtn.append(skillRing, skillKey, skillSub);
+  const ultBtn = el("button", "ult-btn");
+  ultBtn.type = "button";
+  ultBtn.dataset.testid = "btn-ultimate";
+  ultBtn.setAttribute("aria-label", "필살기");
+  ultBtn.append(el("strong", undefined, "Z"), el("small", undefined, "필살기"));
+  skillBtn.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    handlers.onSkill();
+  });
+  ultBtn.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    handlers.onUltimate();
+  });
+  skillPad.append(skillBtn, ultBtn);
+  const leafOverlay = el("div", "leaf-overlay hidden");
+  leafOverlay.dataset.testid = "leaf-overlay";
+  for (let i = 0; i < 6; i += 1) leafOverlay.append(el("i", `leaf leaf-${i}`));
+  let lastSkillBurst = 0;
 
   root.append(
     left,
@@ -237,12 +273,17 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
     finalLap,
     finishBanner,
     startFlame,
+    skillPad,
+    leafOverlay,
   );
 
   return {
     root,
     update(model) {
       root.classList.toggle("hidden", !model.visible);
+      root.classList.toggle("is-pit-service", model.hideDriveHud);
+      dash.classList.toggle("hidden", model.hideDriveHud);
+      skillPad.classList.toggle("hidden", !model.visible || model.hideDriveHud);
       speedNum.textContent = model.speedText;
       speed.classList.toggle("is-boost", model.boosting);
       speed.classList.toggle("is-hot", model.hot);
@@ -337,6 +378,21 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
       finishBanner.classList.toggle("hidden", model.finishText.length === 0);
       finishBanner.classList.toggle("is-record", model.recordFlash);
       startFlame.classList.toggle("hidden", !model.startFlame);
+      skillPad.classList.toggle("hidden", !model.visible || model.hideDriveHud);
+      skillBtn.style.setProperty("--skill-theme", model.skillTheme);
+      const cdRatio = model.skillCooldown > 0 ? Math.max(0, Math.min(1, model.skillRemain / model.skillCooldown)) : 0;
+      skillBtn.style.setProperty("--skill-cd", String(cdRatio));
+      skillBtn.classList.toggle("is-ready", model.skillReady);
+      skillBtn.classList.toggle("is-cool", !model.skillReady);
+      skillBtn.disabled = !model.skillReady;
+      skillSub.textContent = model.skillReady ? "스킬" : `${Math.max(1, Math.ceil(model.skillRemain - 1e-4))}`;
+      if (model.skillBurstSeq !== lastSkillBurst) {
+        lastSkillBurst = model.skillBurstSeq;
+        skillBtn.classList.remove("is-burst");
+        void skillBtn.offsetWidth;
+        skillBtn.classList.add("is-burst");
+      }
+      leafOverlay.classList.toggle("hidden", !model.leafOverlay);
     },
     drawMap(samples, pins, extras) {
       const ctx = map.getContext("2d");

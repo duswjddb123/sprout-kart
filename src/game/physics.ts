@@ -41,6 +41,7 @@ import {
   STAIR_BOOST_COOLDOWN_SEC,
   STAIR_BOOST_MULT,
   WALL_COLLISION_COOLDOWN_SEC,
+  COLLISION_SLOW_IMMUNITY_SEC,
   WALL_BOUNCE_RETAIN,
   WALL_BOUNCE_MIN_KMH,
   WALL_YAW_MAX_DEG,
@@ -211,9 +212,14 @@ export interface KartBody {
   bumperTimer: number;
   slowTimer: number;
   slowFactor: number;
+  skillSlowTimer: number;
+  skillSlowFactor: number;
+  skillAcornHits: number;
+  skillAcornWindow: number;
   freezeTimer: number;
   tempCollisionSlowTimer: number;
   wallCollisionCooldown: number;
+  collisionSlowImmunityTimer: number;
   kartCollisionCooldowns: Map<string, number>;
   cloverCount: number;
   startBoostElapsed: number;
@@ -365,9 +371,14 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     bumperTimer: 0,
     slowTimer: 0,
     slowFactor: 1,
+    skillSlowTimer: 0,
+    skillSlowFactor: 1,
+    skillAcornHits: 0,
+    skillAcornWindow: 0,
     freezeTimer: 0,
     tempCollisionSlowTimer: 0,
     wallCollisionCooldown: 0,
+    collisionSlowImmunityTimer: 0,
     kartCollisionCooldowns: new Map(),
     cloverCount: 0,
     startBoostElapsed: 0,
@@ -449,9 +460,14 @@ export function resetRaceState(body: KartBody): void {
   body.bumperTimer = 0;
   body.slowTimer = 0;
   body.slowFactor = 1;
+  body.skillSlowTimer = 0;
+  body.skillSlowFactor = 1;
+  body.skillAcornHits = 0;
+  body.skillAcornWindow = 0;
   body.freezeTimer = 0;
   body.tempCollisionSlowTimer = 0;
   body.wallCollisionCooldown = 0;
+  body.collisionSlowImmunityTimer = 0;
   body.collisionTireCooldown = 0;
   body.unstuckImmune = 0;
   body.unstuckHold = 0;
@@ -773,29 +789,38 @@ export function grantPitExitBuff(body: KartBody): void {
   body.roseTimer = 0;
   body.slowTimer = 0;
   body.slowFactor = 1;
+  body.skillSlowTimer = 0;
+  body.skillSlowFactor = 1;
+  body.skillAcornHits = 0;
+  body.skillAcornWindow = 0;
   body.freezeTimer = 0;
   body.bumpTimer = 0;
   body.tempCollisionSlowTimer = 0;
-  body.speedNotes.push({ kind: "fast", percent: Math.round(PIT_EXIT_SPEED_BONUS * 100), note: "▲ +30%" });
+}
+
+function collisionSlowImmune(body: KartBody): boolean {
+  return pitExitBuffActive(body) || body.collisionSlowImmunityTimer > 0;
+}
+
+function armCollisionSlowImmunity(body: KartBody): void {
+  if (body.collisionSlowImmunityTimer <= 0) body.collisionSlowImmunityTimer = COLLISION_SLOW_IMMUNITY_SEC;
 }
 
 export function applyCollisionPenalty(body: KartBody, source: "wall" | "vehicle" = "vehicle"): void {
   if (pitExitBuffActive(body) || body.roseShield > 0 || body.startStunTimer > 0 || body.collisionPenaltyLocked || body.unstuckImmune > 0) return;
-  if (body.tempCollisionSlowTimer <= 0) {
+  const skipSlow = collisionSlowImmune(body);
+  if (!skipSlow && body.tempCollisionSlowTimer <= 0) {
     if (STACK_TEMP_COLLISION_SLOW) body.tempCollisionSlowTimer += COLLISION_TEMP_SLOW_SEC;
     else body.tempCollisionSlowTimer = COLLISION_TEMP_SLOW_SEC;
-    body.speedNotes.push({ kind: "slow", percent: 10 });
   }
   if (source === "wall") {
     body.tireHealth = Math.max(0, body.tireHealth - WALL_COLLISION_TIRE_DAMAGE);
-    body.speedNotes.push({ kind: "slow", percent: WALL_COLLISION_TIRE_DAMAGE, note: "타이어 -10%" });
     refreshTireWear(body);
     return;
   }
   if (body.collisionTireCooldown > 0) return;
   body.collisionTireCooldown = COLLISION_TIRE_DAMAGE_COOLDOWN_SEC;
   body.tireHealth = Math.max(0, Number((body.tireHealth - VEHICLE_COLLISION_TIRE_DAMAGE).toFixed(1)));
-  body.speedNotes.push({ kind: "slow", percent: VEHICLE_COLLISION_TIRE_DAMAGE, note: `타이어 -${VEHICLE_COLLISION_TIRE_DAMAGE}%` });
   refreshTireWear(body);
 }
 
@@ -833,6 +858,9 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   refreshTireWear(body);
   body.tempCollisionSlowTimer = Math.max(0, body.tempCollisionSlowTimer - dt);
   body.wallCollisionCooldown = Math.max(0, body.wallCollisionCooldown - dt);
+  if (!body.inPitLane && !body.pitStopping) {
+    body.collisionSlowImmunityTimer = Math.max(0, body.collisionSlowImmunityTimer - dt);
+  }
   body.collisionTireCooldown = Math.max(0, body.collisionTireCooldown - dt);
   for (const [id, left] of body.kartCollisionCooldowns) {
     const next = left - dt;
@@ -849,6 +877,10 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.bumperTimer > 0) body.bumperTimer = Math.max(0, body.bumperTimer - dt);
   if (body.slowTimer > 0) body.slowTimer = Math.max(0, body.slowTimer - dt);
   else body.slowFactor = 1;
+  if (body.skillSlowTimer > 0) body.skillSlowTimer = Math.max(0, body.skillSlowTimer - dt);
+  else body.skillSlowFactor = 1;
+  if (body.skillAcornWindow > 0) body.skillAcornWindow = Math.max(0, body.skillAcornWindow - dt);
+  else body.skillAcornHits = 0;
   if (body.freezeTimer > 0) body.freezeTimer = Math.max(0, body.freezeTimer - dt);
   if (body.spinTimer > 0) body.spinTimer = Math.max(0, body.spinTimer - dt);
   if (body.slipTimer > 0) body.slipTimer = Math.max(0, body.slipTimer - dt);
@@ -980,6 +1012,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   const buffed = pitExitBuffActive(body);
   if (!buffed && body.roseTimer > 0 && body.roseShield <= 0) target *= PICKUP.roseSlow;
   if (!buffed && body.slowTimer > 0 && body.roseShield <= 0) target *= body.slowFactor;
+  if (!buffed && body.skillSlowTimer > 0 && body.roseShield <= 0) target *= body.skillSlowFactor;
   if (body.bumpTimer > 0) {
     body.bumpTimer = Math.max(0, body.bumpTimer - dt);
     if (!buffed && body.roseShield <= 0) target *= COLLISION.bumpSlow;
@@ -1113,12 +1146,20 @@ export function resolveKartCollisions(
       b.z += nz * overlap * (invB / inv);
       if (ghost) continue;
       if ((a.kartCollisionCooldowns.get(b.id) ?? 0) > 0 || (b.kartCollisionCooldowns.get(a.id) ?? 0) > 0) continue;
-      if (!kinA && !guardA && !pitExitBuffActive(a)) knock(a, -nx, -nz, b.mass);
-      if (!kinB && !guardB && !pitExitBuffActive(b)) knock(b, nx, nz, a.mass);
+      const slowA = !kinA && !guardA && !collisionSlowImmune(a);
+      const slowB = !kinB && !guardB && !collisionSlowImmune(b);
+      if (slowA) knock(a, -nx, -nz, b.mass);
+      if (slowB) knock(b, nx, nz, a.mass);
       a.kartCollisionCooldowns.set(b.id, KART_COLLISION_COOLDOWN_SEC);
       b.kartCollisionCooldowns.set(a.id, KART_COLLISION_COOLDOWN_SEC);
-      if (!kinA && !guardA) applyCollisionPenalty(a, "vehicle");
-      if (!kinB && !guardB) applyCollisionPenalty(b, "vehicle");
+      if (!kinA && !guardA) {
+        applyCollisionPenalty(a, "vehicle");
+        if (slowA) armCollisionSlowImmunity(a);
+      }
+      if (!kinB && !guardB) {
+        applyCollisionPenalty(b, "vehicle");
+        if (slowB) armCollisionSlowImmunity(b);
+      }
       a.hitCooldown = COLLISION.kartCooldown;
       b.hitCooldown = COLLISION.kartCooldown;
     }
@@ -1155,38 +1196,33 @@ function knock(body: KartBody, awayX: number, awayZ: number, otherMass = body.ma
 function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackRuntime): void {
   body.wallHit = true;
   body.scrape = Math.max(body.scrape, 0.2);
-  if (body.flying || body.wallCollisionCooldown > 0) return;
-  if (USE_BLACKHOLE_PIT_TUNNEL && pitTunnelTrigger(track, body.x, body.z)) return;
-  if (pitExitBuffActive(body)) {
-    const frame = frameAt(track, body.s);
-    const tangent = Math.atan2(frame.tx, frame.tz);
-    const maxYaw = (WALL_YAW_MAX_DEG * Math.PI) / 180;
-    let yawDelta = wrapAngle(body.yaw - tangent);
-    yawDelta = clamp(yawDelta, -maxYaw, maxYaw);
-    body.yaw = wrapAngle(tangent + yawDelta);
-    return;
-  }
-  body.wallCollisionCooldown = WALL_COLLISION_COOLDOWN_SEC;
-  const len = Math.hypot(nx, nz) || 1;
-  const ix = nx / len;
-  const iz = nz / len;
-  const prevSpeed = body.speed;
-  const minMps = WALL_BOUNCE_MIN_KMH / HUD_KMH_PER_MPS;
-  const retained = prevSpeed * WALL_BOUNCE_RETAIN;
-  body.speed = Math.min(prevSpeed, prevSpeed > minMps ? Math.max(minMps, retained) : retained);
   const frame = frameAt(track, body.s);
   const tangent = Math.atan2(frame.tx, frame.tz);
   const maxYaw = (WALL_YAW_MAX_DEG * Math.PI) / 180;
   let yawDelta = wrapAngle(body.yaw - tangent);
   yawDelta = clamp(yawDelta, -maxYaw, maxYaw);
   body.yaw = wrapAngle(tangent + yawDelta);
-  body.x += ix * 0.18;
-  body.z += iz * 0.18;
-  body.wallKnockTimer = WALL_KNOCK_SEC;
-  body.wallBounceTimer = WALL_KNOCK_SEC;
-  body.wallBounceNx = ix;
-  body.wallBounceNz = iz;
-  body.bumpTimer = Math.max(body.bumpTimer, COLLISION.bumpTime * 0.35);
+  if (body.flying || body.wallCollisionCooldown > 0) return;
+  if (USE_BLACKHOLE_PIT_TUNNEL && pitTunnelTrigger(track, body.x, body.z)) return;
+  if (pitExitBuffActive(body)) return;
+  body.wallCollisionCooldown = WALL_COLLISION_COOLDOWN_SEC;
+  const len = Math.hypot(nx, nz) || 1;
+  const ix = nx / len;
+  const iz = nz / len;
+  if (!collisionSlowImmune(body)) {
+    const prevSpeed = body.speed;
+    const minMps = WALL_BOUNCE_MIN_KMH / HUD_KMH_PER_MPS;
+    const retained = prevSpeed * WALL_BOUNCE_RETAIN;
+    body.speed = Math.min(prevSpeed, prevSpeed > minMps ? Math.max(minMps, retained) : retained);
+    body.x += ix * 0.18;
+    body.z += iz * 0.18;
+    body.wallKnockTimer = WALL_KNOCK_SEC;
+    body.wallBounceTimer = WALL_KNOCK_SEC;
+    body.wallBounceNx = ix;
+    body.wallBounceNz = iz;
+    body.bumpTimer = Math.max(body.bumpTimer, COLLISION.bumpTime * 0.35);
+    armCollisionSlowImmunity(body);
+  }
   applyCollisionPenalty(body, "wall");
 }
 
@@ -1216,6 +1252,38 @@ export function applyFreeze(body: KartBody, time: number): boolean {
 export function shoveKart(body: KartBody, awayX: number, awayZ: number): boolean {
   if (body.asleep || body.finished || body.bumperTimer > 0 || body.roseShield > 0 || pitExitBuffActive(body)) return false;
   knock(body, awayX, awayZ);
+  return true;
+}
+
+function skillImmune(body: KartBody): boolean {
+  return body.asleep || body.finished || body.roseShield > 0 || pitExitBuffActive(body);
+}
+
+export function applySkillSlow(body: KartBody, factor: number, time: number): boolean {
+  if (skillImmune(body)) return false;
+  if (body.skillSlowTimer <= 0 || factor < body.skillSlowFactor) body.skillSlowFactor = factor;
+  body.skillSlowTimer = Math.max(body.skillSlowTimer, time);
+  body.speedNotes.push({ kind: "slow", percent: Math.round((1 - factor) * 100) });
+  return true;
+}
+
+export function applyHamsterAcornHit(body: KartBody, awayX: number, awayZ: number): boolean {
+  if (skillImmune(body)) return false;
+  body.skillAcornHits = Math.min(2, body.skillAcornHits + 1);
+  body.skillAcornWindow = 1.5;
+  if (body.skillAcornHits >= 2) applySkillSlow(body, 0.82, 1.5);
+  else applySkillSlow(body, 0.88, 0.8);
+  applyKnockbackImpulse(body, awayX, awayZ);
+  return true;
+}
+
+export function applySkillShove(body: KartBody, awayX: number, awayZ: number, mul = 1.2): boolean {
+  if (skillImmune(body)) return false;
+  const beforeX = body.x;
+  const beforeZ = body.z;
+  applyKnockbackImpulse(body, awayX, awayZ);
+  body.x += (body.x - beforeX) * (mul - 1);
+  body.z += (body.z - beforeZ) * (mul - 1);
   return true;
 }
 

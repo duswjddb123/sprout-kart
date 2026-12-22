@@ -289,6 +289,26 @@ function onMessage(socket, raw) {
       const pose = readPose(msg, peer.id);
       if (!pose) return;
       broadcast(room, JSON.stringify(pose), socket);
+      return;
+    }
+    if (msg.t === "skillCast") {
+      if (typeof msg.character !== "string" || !CHARACTERS.has(msg.character)) return;
+      const x = clampFinite(msg.x, -20000, 20000);
+      const y = clampFinite(msg.y, -500, 500);
+      const z = clampFinite(msg.z, -20000, 20000);
+      const yaw = clampFinite(msg.yaw, -1000, 1000);
+      if (x === null || y === null || z === null || yaw === null) return;
+      const targetId = typeof msg.targetId === "string" ? msg.targetId.slice(0, 24) : "";
+      broadcast(room, JSON.stringify({
+        t: "skillCast",
+        id: peer.id,
+        character: msg.character,
+        x,
+        y,
+        z,
+        yaw,
+        targetId,
+      }), socket);
     }
   } catch {
     closePolitely(socket, "연결을 처리하지 못했어요");

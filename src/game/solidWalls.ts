@@ -356,7 +356,7 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
         i,
         side,
       );
-      if (a.s < PIT_FORK_PREVIEW_M || ca.dividerLat === null || cb.dividerLat === null) continue;
+      if (a.s < PIT_FORK_PREVIEW_M + 1.2 || ca.dividerLat === null || cb.dividerLat === null) continue;
       const before = segments.length;
       pushSegment(
         segments,
@@ -375,6 +375,27 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
       const added = segments[segments.length - 1];
       if (added && segments.length > before) added.twoSided = true;
     }
+    const noseS = mouthS + PIT_FORK_PREVIEW_M;
+    const nose = frameAt(track, noseS);
+    const noseLat = side * (half + PIT_APPROACH_GAP * 0.5);
+    const nx = nose.x + nose.nx * noseLat;
+    const nz = nose.z + nose.nz * noseLat;
+    pushSegment(
+      segments,
+      nx - nose.tx * 0.7,
+      nz - nose.tz * 0.7,
+      nx + nose.tx * 0.35,
+      nz + nose.tz * 0.35,
+      nose.y - 0.3,
+      nose.y + PIT_SEPARATOR_HEIGHT + 0.4,
+      nose.x,
+      nose.z,
+      "divider",
+      0,
+      -side,
+    );
+    const noseSeg = segments[segments.length - 1];
+    if (noseSeg) noseSeg.twoSided = true;
   }
 }
 

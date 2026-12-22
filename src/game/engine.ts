@@ -75,6 +75,13 @@ import {
   isPitLocked,
   isPitCutscene,
   PIT_EXIT_BUFF_DURATION,
+  SKILL_VFX,
+  UNIQUE_SKILL_AI_CHANCE,
+  UNIQUE_SKILL_AI_CHECK_MAX_SEC,
+  UNIQUE_SKILL_AI_CHECK_MIN_SEC,
+  UNIQUE_SKILL_START_DELAY_SEC,
+  UNIQUE_SKILL_ULT_TOAST_SEC,
+  getUniqueSkill,
   USE_BLACKHOLE_PIT_TUNNEL,
   CAM_LOOK_FORWARD,
   CAM_LOOK_LIFT,
@@ -133,7 +140,8 @@ import {
 import { createPitAnimalShow, type PitAnimalShow } from "./pitCrewAnimals";
 import { createPitSwapShow, type PitSwapShow } from "./pitSwapShow";
 import { clamp, lerpAngle, wrapAngle } from "./math";
-import { connectRaceNet, type NetPose, type RaceNet } from "./net";
+import { connectRaceNet, type NetPose, type NetSkillCast, type RaceNet } from "./net";
+import { createSkillVfx, type SkillVfx } from "./skillVfx";
 import { buildPickups, type PickupField } from "./pickups";
 import { buildPitCrews, disposePitCrews, updatePitCrews, type CrewService, type PitCrew } from "./pit";
 import {
@@ -145,11 +153,14 @@ import {
   snapToBay,
   stepPitExpress,
 } from "./pitExpress";
-import { createPitCutscene, driveCorridor, pitApproachHit, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, setPitPortalSpent, type PitCutsceneController } from "./pitHub";
+import { createPitCutscene, driveCorridor, pitApproachHit, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, resetUniqueSkillOnBaton, setPitPortalSpent, type PitCutsceneController } from "./pitHub";
 import { createPitBlackholeScene, type PitBlackholeScene } from "./pitBlackholeScene";
 import {
   aiDriveInput,
   applyFreeze,
+  applyHamsterAcornHit,
+  applySkillShove,
+  applySkillSlow,
   applySlow,
   clearStepFlags,
   createKartBody,
@@ -193,7 +204,8 @@ interface PitBuffFx {
 
 function makeDove(): { root: THREE.Group; wings: THREE.Mesh[] } {
   const root = new THREE.Group();
-  const gold = new THREE.MeshStandardMaterial({ color: 0xffd700, emissive: 0xffe57f, emissiveIntensity: 0.55, roughness: 0.28, metalness: 0.35 });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xffd700, emissive: 0xffaa00, emissiveIntensity: 0.65, roughness: 0.28, metalness: 0.35 });
+  const tip = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff4c2, emissiveIntensity: 0.45, roughness: 0.32, metalness: 0.12 });
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), gold);
   body.scale.set(1.15, 0.85, 1.35);
   root.add(body);
@@ -215,7 +227,9 @@ function makeDove(): { root: THREE.Group; wings: THREE.Mesh[] } {
     const wing = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 4), gold);
     wing.scale.set(1.5, 0.18, 0.7);
     wing.position.set(side * 0.1, 0, 0);
-    pivot.add(wing);
+    const wingTip = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 4), tip);
+    wingTip.position.set(side * 0.2, 0, 0);
+    pivot.add(wing, wingTip);
     root.add(pivot);
     wings.push(wing);
     wing.userData.pivot = pivot;
@@ -227,7 +241,7 @@ function createPitBuffFx(): PitBuffFx {
   const root = new THREE.Group();
   const shield = new THREE.Mesh(
     new THREE.SphereGeometry(1.35, 16, 12),
-    new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.26, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   shield.scale.set(1, 0.92, 1.15);
   const ringMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true, opacity: 0.7, depthWrite: false });
@@ -342,6 +356,18 @@ class Game {
   private paused = false;
   private pitCutscene: PitCutsceneController = createPitCutscene();
   private readonly pitBuffFx = new Map<string, PitBuffFx>();
+  private skillVfx!: SkillVfx;
+  private readonly skillCd = new Map<string, number>();
+  private readonly skillAiWait = new Map<string, number>();
+  private skillAcorns: { id: string; ownerId: string; x: number; y: number; z: number; dx: number; dz: number; left: number; hit: Set<string> }[] = [];
+  private skillShots: { ownerId: string; dx: number; dz: number; wait: number; left: number }[] = [];
+  private pendingLeaves: { targetId: string; left: number }[] = [];
+  private skillBurstSeq = 0;
+  private leafUntil = 0;
+  private skillSkyLeft = 0;
+  private lastAtmo: TrackView["atmosphere"] | null = null;
+  private skillSeq = 0;
+  private netSelfId = "";
   private pitStops = 0;
   private startCharacter: CharacterId = "bear";
   private lapTimes: number[] = [];
@@ -366,6 +392,7 @@ class Game {
   private driftCount = 0;
   private boostCount = 0;
   private wallHitCount = 0;
+  private wallHitBannerUntil = 0;
   private kartHitCount = 0;
   private cloverGot = 0;
   private toast = "";
@@ -434,7 +461,6 @@ class Game {
   private speedDeltaUntil = 0;
   private speedDeltaSeq = 0;
   private lastTireHealth = 100;
-  private wallTireUntil = 0;
   private prevPlayer = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
   private playerPoseReady = false;
   private pendingOffers = 0;
@@ -464,6 +490,8 @@ class Game {
     this.drivingVfx.setLite(prefersLite());
     this.itemVfx = createItemVfx(this.scene);
     this.itemVfx.setLite(prefersLite());
+    this.skillVfx = createSkillVfx(this.scene);
+    this.skillVfx.setLite(prefersLite());
     this.impacts = createImpacts(this.scene);
     this.animalView = createAnimalCastView();
     this.pitAnimals = createPitAnimalShow();
@@ -531,13 +559,17 @@ class Game {
     });
     this.net = connectRaceNet({
       onStatus: (text) => this.lobby.setOnline(text),
-      onRoom: (code, host) => this.joinRoom(code, host),
+      onRoom: (code, host, self) => {
+        this.netSelfId = self;
+        this.joinRoom(code, host);
+      },
       onTrack: (id) => this.setTrack(id, false),
       onStart: (id) => {
         if (this.trackId !== id && this.state === "MENU") this.setTrack(id, false);
         this.startRace(true);
       },
       onPose: (pose) => this.applyPose(pose),
+      onSkillCast: (cast) => this.applyRemoteSkill(cast),
       onBye: (id) => this.removeRemote(id),
     });
     const pendingRoom = new URLSearchParams(location.search).get("room");
@@ -546,8 +578,11 @@ class Game {
       onPause: () => this.togglePause(),
       onRestart: () => this.restartRace(),
       onGhostToggle: () => this.toggleGhost(),
+      onSkill: () => this.tryCastUniqueSkill(this.player().body),
+      onUltimate: () => this.triggerUltimateSkill(),
       audio: this.audio,
     });
+    window.addEventListener("keydown", this.onSkillKey);
     this.controls = createControls(this.stage);
     this.overhead = createOverheadLayer(this.stage);
     this.pitUi = createPitUi({
@@ -605,6 +640,8 @@ class Game {
     this.speedLines.dispose();
     this.drivingVfx.dispose();
     this.itemVfx.dispose();
+    this.skillVfx.dispose();
+    window.removeEventListener("keydown", this.onSkillKey);
     this.animalView.dispose();
     this.pitAnimals.dispose();
     this.pitSwap.dispose();
@@ -635,6 +672,13 @@ class Game {
     this.pitCutscene.update(rawDt, this.paused);
     this.tickPitCutscene();
     this.syncVisuals(dt);
+    this.skillVfx.update(dt, this.camera, (id) => {
+      const racer = this.racers.find((item) => item.body.id === id);
+      if (!racer) return null;
+      return { id, characterId: racer.body.characterId, x: racer.body.x, y: racer.body.y, z: racer.body.z, yaw: racer.body.yaw };
+    });
+    this.skillVfx.syncAcorns(this.skillAcorns.map((shot) => ({ id: shot.id, x: shot.x, y: shot.y, z: shot.z })));
+    this.tickSkillSky(dt);
     this.updatePitBuffFx(dt);
     this.sendPose(dt);
     this.updateCamera(dt);
@@ -799,6 +843,7 @@ class Game {
       Math.min(1, Math.abs(player.body.steerVisual) * 0.7 + player.body.speed / Math.max(1, engineMax) * 0.3),
     );
     this.gatherGifts();
+    this.tickUniqueSkills(dt);
     this.tickAnimal(dt);
     this.recordGhostSample();
     this.checkRaceEvents();
@@ -870,8 +915,7 @@ class Game {
       this.pushToast(this.decayBanner);
     }
     if (player.body.wallHit && player.body.tireHealth < this.lastTireHealth - 0.4) {
-      this.pushToast("타이어 -10%");
-      this.wallTireUntil = this.time + 0.9;
+      this.wallHitBannerUntil = this.time + 1.1;
     }
     this.lastTireHealth = player.body.tireHealth;
     const ahead = this.state === "RACING" && this.countdown <= 0 && pitApproach(this.runtime, player.body.s);
@@ -940,9 +984,11 @@ class Game {
     if (!done) return;
     if (done === "enter") {
       this.enterPit();
+      this.pitCutscene.releaseWhiteout();
       return;
     }
     this.finishExitVideo();
+    this.pitCutscene.releaseWhiteout();
   }
 
   private startExitVideo(): void {
@@ -1468,7 +1514,7 @@ class Game {
     let speedTag = "";
     let speedTone: "fast" | "slow" | "min" | "" = "";
     if (pitExitBuffActive(body)) {
-      speedTag = "▲ +30%";
+      speedTag = "+30%";
       speedTone = "fast";
     } else if (boosting) {
       speedTag = body.mode === "DRIFT_BOOST" ? "▲ +30%" : "▲ UP";
@@ -1492,7 +1538,7 @@ class Game {
         this.speedDeltaUntil = this.time + 1.4;
         this.speedDeltaSeq += 1;
       }
-    } else if (latestNote) {
+    } else if (latestNote && !(pitExitBuffActive(body) && latestNote.kind === "fast") && latestNote.note !== "타이어 -10%") {
       let text = latestNote.note
         ?? (latestNote.kind === "fast" ? `▲ 속도 +${latestNote.percent}%` : `▼ 속도 -${latestNote.percent}%`);
       if (!text.startsWith("▲") && !text.startsWith("▼")) {
@@ -1543,6 +1589,7 @@ class Game {
     if (this.time > this.techUntil) this.techText = "";
     this.hud.update({
       visible: this.state !== "MENU",
+      hideDriveHud: isPitLocked(this.state),
       speedText: `${kmh}`,
       boosting,
       hot: body.speed / Math.max(1, DRIVE_SPEED * getCharacter(body.characterId).speed) >= 1.02 || boosting,
@@ -1571,7 +1618,7 @@ class Game {
       lights: this.countdown > 2 ? 1 : this.countdown > 1 ? 2 : this.countdown > 0 ? 3 : countdown === "GO!" ? 3 : 0,
       wrongWay: this.state === "RACING" && this.countdown <= 0 && body.wrongWay,
       castText: this.castLabel,
-      damageText: this.time < this.wallTireUntil ? "타이어 -10%" : "",
+      damageText: this.time < this.wallHitBannerUntil ? "벽 충돌! 타이어 -10%" : "",
       techText: this.techText,
       techTone: this.techTone,
       warpHide: USE_BLACKHOLE_PIT_TUNNEL && isPitExpress(this.state) && body.pitTransitTimer < 0.35,
@@ -1599,6 +1646,12 @@ class Game {
       pitBuffText: pitExitBuffActive(body) ? "3초간 무적 + 속도 +30%" : "",
       pitBuffRemain: Math.max(0, body.pitExitBuffTimer),
       pitBuffRatio: Math.max(0, Math.min(1, body.pitExitBuffTimer / PIT_EXIT_BUFF_DURATION)),
+      skillReady: this.playerSkillReady(),
+      skillRemain: this.playerSkillRemain(),
+      skillCooldown: Math.max(getUniqueSkill(body.characterId).cooldown, this.playerSkillRemain()),
+      skillTheme: getUniqueSkill(body.characterId).theme,
+      skillBurstSeq: this.skillBurstSeq,
+      leafOverlay: this.time < this.leafUntil,
     });
     this.scanRearDanger();
     const counting = this.state === "RACING" && this.countdown > 0;
@@ -1715,6 +1768,7 @@ class Game {
       if (!fromNet && this.roomCode && this.roomHost) this.net?.sendStart(this.trackId);
       this.pitCutscene.unlock();
       this.pitCutscene.lockPlayback();
+      this.skillVfx.unlockVideos();
       this.restartRace();
     } finally {
       this.isStartingRace = false;
@@ -1745,6 +1799,7 @@ class Game {
     this.driftCount = 0;
     this.boostCount = 0;
     this.wallHitCount = 0;
+    this.wallHitBannerUntil = 0;
     this.kartHitCount = 0;
     this.cloverGot = 0;
     this.startPedalHoldSec = 0;
@@ -1784,7 +1839,9 @@ class Game {
     this.audio.unlock();
     this.pitCutscene.unlock();
     this.pitCutscene.lockPlayback();
+    this.skillVfx.unlockVideos();
     this.pitCutscene.reset();
+    this.resetUniqueSkills();
     this.clearPitBuffFx();
     this.audio.startRace(this.trackId);
     this.syncQualityLabel();
@@ -1899,6 +1956,7 @@ class Game {
     }
     this.playerId = player.body.characterId;
     this.usedCharacterIds.add(id);
+    this.skillCd.set(player.body.id, resetUniqueSkillOnBaton().cooldown);
     this.audio.transform();
     this.itemVfx.transformPillar(player.body.x, player.body.y, player.body.z);
   }
@@ -1960,6 +2018,280 @@ class Game {
   private pushToast(text: string): void {
     this.toast = text;
     this.toastUntil = this.time + 1.4;
+  }
+
+  private readonly onSkillKey = (event: KeyboardEvent): void => {
+    if (event.repeat) return;
+    if (event.code === "KeyQ" || event.code === "KeyE") {
+      event.preventDefault();
+      this.tryCastUniqueSkill(this.player().body);
+      return;
+    }
+    if (event.code === "KeyZ") {
+      event.preventDefault();
+      this.triggerUltimateSkill();
+    }
+  };
+
+  private triggerUltimateSkill(): void {
+    if (this.state === "MENU") return;
+    this.toast = "필살기 준비 중!";
+    this.toastUntil = this.time + UNIQUE_SKILL_ULT_TOAST_SEC;
+  }
+
+  private resetUniqueSkills(): void {
+    this.skillCd.clear();
+    this.skillAiWait.clear();
+    this.skillAcorns = [];
+    this.skillShots = [];
+    this.pendingLeaves = [];
+    this.leafUntil = 0;
+    this.skillSkyLeft = 0;
+    this.skillVfx.reset();
+    for (const racer of this.racers) {
+      this.skillCd.set(racer.body.id, UNIQUE_SKILL_START_DELAY_SEC);
+      this.skillAiWait.set(racer.body.id, UNIQUE_SKILL_AI_CHECK_MIN_SEC);
+    }
+  }
+
+  private skillClockOpen(): boolean {
+    return this.state === "RACING" && this.countdown <= 0 && !this.paused && !isPitLocked(this.state) && !isPitCutscene(this.state);
+  }
+
+  private playerSkillRemain(): number {
+    return Math.max(0, this.skillCd.get(this.player().body.id) ?? UNIQUE_SKILL_START_DELAY_SEC);
+  }
+
+  private playerSkillReady(): boolean {
+    return this.skillClockOpen() && this.goTimer >= UNIQUE_SKILL_START_DELAY_SEC && this.playerSkillRemain() <= 0 && !this.player().body.finished;
+  }
+
+  private rankedRacers(): Racer[] {
+    return [...this.racers]
+      .filter((racer) => !racer.body.asleep && !racer.body.finished && racer.body.x < 4000)
+      .sort((a, b) => b.body.travel - a.body.travel);
+  }
+
+  private findSkillTarget(caster: KartBody): KartBody | null {
+    const spec = getUniqueSkill(caster.characterId);
+    const fx = Math.sin(caster.yaw);
+    const fz = Math.cos(caster.yaw);
+    const rivals = this.racers.filter((racer) => racer.body.id !== caster.id && !racer.body.asleep && !racer.body.finished && racer.body.x < 4000);
+    if (caster.characterId === "bear") {
+      let best: KartBody | null = null;
+      let bestDist = spec.range;
+      let behind: KartBody | null = null;
+      let behindDist = spec.range;
+      for (const racer of rivals) {
+        const dx = racer.body.x - caster.x;
+        const dz = racer.body.z - caster.z;
+        const dist = Math.hypot(dx, dz);
+        const ahead = dx * fx + dz * fz;
+        if (ahead >= 0 && dist <= bestDist) {
+          best = racer.body;
+          bestDist = dist;
+        } else if (ahead < 0 && dist <= behindDist) {
+          behind = racer.body;
+          behindDist = dist;
+        }
+      }
+      return best ?? behind;
+    }
+    if (caster.characterId === "tanuki") {
+      const ranked = this.rankedRacers();
+      const index = ranked.findIndex((racer) => racer.body.id === caster.id);
+      if (index < 0) return null;
+      if (index === 0) return ranked[1]?.body ?? null;
+      return ranked[index - 1]?.body ?? null;
+    }
+    if (caster.characterId === "hamster") {
+      const ranked = this.rankedRacers();
+      const first = ranked[0]?.body.id === caster.id;
+      let best: KartBody | null = null;
+      let bestDist = spec.range;
+      for (const racer of rivals) {
+        const dx = racer.body.x - caster.x;
+        const dz = racer.body.z - caster.z;
+        const dist = Math.hypot(dx, dz);
+        const along = dx * fx + dz * fz;
+        if (first ? along < 0 && dist <= bestDist : along > 0 && dist <= bestDist) {
+          best = racer.body;
+          bestDist = dist;
+        }
+      }
+      return best;
+    }
+    return rivals.find((racer) => Math.hypot(racer.body.x - caster.x, racer.body.z - caster.z) <= (spec.radius ?? spec.range))?.body ?? null;
+  }
+
+  private tryCastUniqueSkill(caster: KartBody): boolean {
+    if (!this.skillClockOpen()) return false;
+    if (caster.isPlayer && this.goTimer < UNIQUE_SKILL_START_DELAY_SEC) return false;
+    if ((this.skillCd.get(caster.id) ?? UNIQUE_SKILL_START_DELAY_SEC) > 0) return false;
+    if (caster.finished || caster.asleep) return false;
+    const spec = getUniqueSkill(caster.characterId);
+    const target = this.findSkillTarget(caster);
+    this.skillCd.set(caster.id, spec.cooldown);
+    if (caster.isPlayer) this.skillBurstSeq += 1;
+    this.resolveSkillCast({
+      id: caster.id,
+      character: caster.characterId,
+      x: caster.x,
+      y: caster.y,
+      z: caster.z,
+      yaw: caster.yaw,
+      targetId: target?.id ?? "",
+    }, caster.isPlayer);
+    if (caster.isPlayer && this.roomCode) {
+      const netTarget = target?.id.startsWith("p") ? target.id : target?.isPlayer ? this.netSelfId : target?.id ?? "";
+      this.net?.sendSkillCast({
+        character: caster.characterId,
+        x: caster.x,
+        y: caster.y,
+        z: caster.z,
+        yaw: caster.yaw,
+        targetId: netTarget,
+      });
+    }
+    return true;
+  }
+
+  private applyRemoteSkill(cast: NetSkillCast): void {
+    if (cast.id === this.player().body.id) return;
+    this.resolveSkillCast(cast, false);
+  }
+
+  private resolveSkillCast(cast: NetSkillCast, localPlayer: boolean): void {
+    this.skillVfx.playCast({
+      id: cast.id,
+      characterId: cast.character,
+      x: cast.x,
+      y: cast.y,
+      z: cast.z,
+      yaw: cast.yaw,
+    });
+    if (localPlayer) this.skillSkyLeft = SKILL_VFX.skyHold + SKILL_VFX.skyRestore;
+    const spec = getUniqueSkill(cast.character);
+    const target = this.resolveSkillTarget(cast.targetId);
+    if (cast.character === "bear") {
+      if (target && target.id !== cast.id && !target.id.startsWith("p")) applySkillSlow(target, spec.slowFactor, spec.slowSec);
+      return;
+    }
+    if (cast.character === "bull") {
+      for (const racer of this.racers) {
+        if (racer.body.id === cast.id || racer.body.id.startsWith("p") || racer.body.asleep || racer.body.finished) continue;
+        const dx = racer.body.x - cast.x;
+        const dz = racer.body.z - cast.z;
+        if (Math.hypot(dx, dz) > (spec.radius ?? 10)) continue;
+        applySkillShove(racer.body, dx, dz, spec.shoveMul ?? 1.2);
+        applySkillSlow(racer.body, spec.slowFactor, spec.slowSec);
+      }
+      return;
+    }
+    if (cast.character === "tanuki") {
+      if (target) this.pendingLeaves.push({ targetId: target.id, left: spec.flySec ?? 0.6 });
+      return;
+    }
+    if (cast.character === "hamster") {
+      const ranked = this.rankedRacers();
+      const back = ranked[0]?.body.id === cast.id || (cast.id.startsWith("p") && ranked[0]?.body.id === cast.id);
+      const owner = this.racers.find((racer) => racer.body.id === cast.id)?.body;
+      const first = owner ? ranked[0]?.body.id === owner.id : false;
+      const dir = first || back ? -1 : 1;
+      const dx = Math.sin(cast.yaw) * dir;
+      const dz = Math.cos(cast.yaw) * dir;
+      this.skillShots.push({ ownerId: cast.id, dx, dz, wait: 0, left: spec.shots ?? 3 });
+    }
+  }
+
+  private resolveSkillTarget(targetId: string): KartBody | null {
+    if (!targetId) return null;
+    if (targetId === this.netSelfId || targetId === this.player().body.id) return this.player().body;
+    return this.racers.find((racer) => racer.body.id === targetId)?.body ?? null;
+  }
+
+  private tickUniqueSkills(dt: number): void {
+    if (!this.skillClockOpen()) return;
+    for (const racer of this.racers) {
+      if (racer.body.id.startsWith("p")) continue;
+      const left = Math.max(0, (this.skillCd.get(racer.body.id) ?? UNIQUE_SKILL_START_DELAY_SEC) - dt);
+      this.skillCd.set(racer.body.id, left);
+      if (racer.body.isPlayer || left > 0 || this.goTimer < UNIQUE_SKILL_START_DELAY_SEC) continue;
+      const wait = (this.skillAiWait.get(racer.body.id) ?? UNIQUE_SKILL_AI_CHECK_MIN_SEC) - dt;
+      if (wait > 0) {
+        this.skillAiWait.set(racer.body.id, wait);
+        continue;
+      }
+      this.skillAiWait.set(
+        racer.body.id,
+        UNIQUE_SKILL_AI_CHECK_MIN_SEC + Math.random() * (UNIQUE_SKILL_AI_CHECK_MAX_SEC - UNIQUE_SKILL_AI_CHECK_MIN_SEC),
+      );
+      if (this.findSkillTarget(racer.body) && Math.random() < UNIQUE_SKILL_AI_CHANCE) this.tryCastUniqueSkill(racer.body);
+    }
+    for (const shot of this.skillShots) {
+      shot.wait -= dt;
+      while (shot.left > 0 && shot.wait <= 0) {
+        const owner = this.racers.find((racer) => racer.body.id === shot.ownerId)?.body;
+        if (owner) {
+          this.skillSeq += 1;
+          this.skillAcorns.push({
+            id: `acorn-${this.skillSeq}`,
+            ownerId: owner.id,
+            x: owner.x + shot.dx * 1.4,
+            y: owner.y,
+            z: owner.z + shot.dz * 1.4,
+            dx: shot.dx,
+            dz: shot.dz,
+            left: getUniqueSkill("hamster").range,
+            hit: new Set(),
+          });
+        }
+        shot.left -= 1;
+        shot.wait += getUniqueSkill("hamster").shotGap ?? 0.2;
+      }
+    }
+    this.skillShots = this.skillShots.filter((shot) => shot.left > 0);
+    for (const acorn of this.skillAcorns) {
+      const step = SKILL_VFX.acornSpeed * dt;
+      acorn.x += acorn.dx * step;
+      acorn.z += acorn.dz * step;
+      acorn.left -= step;
+      for (const racer of this.racers) {
+        if (racer.body.id === acorn.ownerId || racer.body.id.startsWith("p") || acorn.hit.has(racer.body.id) || racer.body.asleep || racer.body.finished) continue;
+        if (Math.hypot(racer.body.x - acorn.x, racer.body.z - acorn.z) > 2.3) continue;
+        acorn.hit.add(racer.body.id);
+        applyHamsterAcornHit(racer.body, acorn.dx, acorn.dz);
+        acorn.left = 0;
+      }
+    }
+    this.skillAcorns = this.skillAcorns.filter((acorn) => acorn.left > 0);
+    for (const leaf of this.pendingLeaves) {
+      leaf.left -= dt;
+      if (leaf.left > 0) continue;
+      const target = this.racers.find((racer) => racer.body.id === leaf.targetId)?.body;
+      if (!target || target.id.startsWith("p")) continue;
+      const spec = getUniqueSkill("tanuki");
+      if (applySkillSlow(target, spec.slowFactor, spec.slowSec) && target.isPlayer) {
+        this.leafUntil = this.time + (spec.leafSec ?? 2);
+      }
+    }
+    this.pendingLeaves = this.pendingLeaves.filter((leaf) => leaf.left > 0);
+  }
+
+  private tickSkillSky(dt: number): void {
+    if (this.skillSkyLeft <= 0 || !this.lastAtmo) return;
+    this.skillSkyLeft = Math.max(0, this.skillSkyLeft - dt);
+    const restore = this.skillSkyLeft < SKILL_VFX.skyRestore ? this.skillSkyLeft / SKILL_VFX.skyRestore : 0;
+    const dim = this.skillSkyLeft <= 0 ? 0 : 1 - restore;
+    const storm = 1 - dim * 0.42;
+    this.hemi.intensity = this.lastAtmo.hemiIntensity * storm;
+    this.ambient.intensity = this.lastAtmo.ambientIntensity * storm;
+    this.sun.intensity = this.lastAtmo.sunIntensity * (1 - dim * 0.28);
+    this.renderer.toneMappingExposure = this.lastAtmo.exposure * (1 - dim * 0.22);
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.setHex(this.lastAtmo.fog).multiplyScalar(1 - dim * 0.35);
+    }
+    if (this.skillSkyLeft <= 0) this.applyAtmosphere(this.lastAtmo);
   }
 
   private showTech(text: string, tone: "cyan" | "gold" | "magenta" | "lime"): void {
@@ -2480,6 +2812,7 @@ class Game {
   }
 
   private applyAtmosphere(atmo: TrackView["atmosphere"]): void {
+    this.lastAtmo = atmo;
     this.scene.background = new THREE.Color(atmo.fog);
     this.scene.fog = new THREE.FogExp2(atmo.fog, atmo.fogDensity);
     this.hemi.color.setHex(atmo.hemiSky);
@@ -2669,6 +3002,7 @@ class Game {
     this.quality = next;
     this.drivingVfx.setLite(next === "lite");
     this.itemVfx.setLite(next === "lite");
+    this.skillVfx.setLite(next === "lite");
     const size = next === "high" ? 2048 : 1024;
     this.sun.castShadow = next === "high";
     this.sun.shadow.mapSize.set(size, size);
@@ -2980,14 +3314,18 @@ class Game {
       const fade = remain <= 0.6 ? remain / 0.6 : 1;
       const pulse = 1 + Math.sin(this.time * 6) * 0.04;
       fx.shield.scale.set(pulse, 0.92 * pulse, 1.15 * pulse);
-      (fx.shield.material as THREE.MeshBasicMaterial).opacity = 0.26 * blink * fade;
+      (fx.shield.material as THREE.MeshBasicMaterial).opacity = 0.18 * blink * fade;
       fx.ringA.rotation.y += dt * 1.8;
       fx.ringB.rotation.x += dt * 1.4;
       (fx.ringA.material as THREE.MeshBasicMaterial).opacity = 0.7 * blink * fade;
       (fx.ringB.material as THREE.MeshBasicMaterial).opacity = 0.55 * blink * fade;
       fx.sparks.visible = !lite;
-      const left = racer.visual.leftShoulderOffset;
-      const right = racer.visual.rightShoulderOffset;
+      const left = racer.visual.leftShoulderOffset.clone();
+      const right = racer.visual.rightShoulderOffset.clone();
+      left.x -= 0.16;
+      right.x += 0.16;
+      left.y += 0.22;
+      right.y += 0.22;
       this.poseDove(fx.doveL, fx.wingL, left, elapsed, remain, -1, lite, fx.trail);
       this.poseDove(fx.doveR, fx.wingR, right, elapsed, remain, 1, lite, fx.trail);
     }
@@ -3017,7 +3355,7 @@ class Game {
       const a = start.clone().lerp(mid, ease);
       const b = mid.clone().lerp(shoulder, ease);
       dove.position.copy(a.lerp(b, ease));
-      dove.scale.setScalar(0.85);
+      dove.scale.setScalar(1.36);
       dove.visible = true;
       flap(22, 0.9);
       if (!lite) {
@@ -3033,16 +3371,16 @@ class Game {
     trail.visible = false;
     if (remain > 0.4) {
       dove.position.copy(shoulder);
-      dove.position.y += Math.sin(this.time * 5 + side) * 0.015;
+      dove.position.y += Math.sin(this.time * 5 + side) * 0.04;
       dove.rotation.y = side * 0.15;
-      dove.scale.setScalar(0.85);
+      dove.scale.setScalar(1.36);
       dove.visible = true;
-      flap(6, 0.18);
+      flap(8, 0.55);
       return;
     }
     const u = Math.min(1, (0.4 - remain) / 0.4);
     dove.position.set(shoulder.x + side * u * 1.8, shoulder.y + u * 1.6, shoulder.z - u * 0.4);
-    dove.scale.setScalar(0.85 * (1 - u * 0.7));
+    dove.scale.setScalar(1.36 * (1 - u * 0.7));
     dove.visible = u < 0.98;
     flap(20, 0.85);
   }
