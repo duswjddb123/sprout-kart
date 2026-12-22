@@ -714,10 +714,10 @@ button, input { font-family: inherit; }
 }
 .track-card.is-selected { background: linear-gradient(#fff7d4, #ffe7a4); }
 .thumb { width: 54px; height: 40px; flex: none; border-radius: 12px; }
-.thumb-village { background: linear-gradient(#8fd0ff, #f2d48a 45%, #7dbe4a); }
-.thumb-forest { background: linear-gradient(#b7e39a, #3d7a32 60%, #6b4a2a); }
-.thumb-ice { background: linear-gradient(#ffffff, #b7e4ff 50%, #7eb6e8); }
-.thumb-mine { background: linear-gradient(#f0b27a, #6a5348 55%, #2c241e); }
+.thumb-village { background: linear-gradient(135deg, #3b1d7a, #f9a8d4 45%, #68b838); }
+.thumb-forest { background: linear-gradient(135deg, #4c1d95, #f59e0b 48%, #fde68a); }
+.thumb-ice { background: linear-gradient(135deg, #0f172a, #ec4899 45%, #38bdf8); }
+.thumb-mine { background: linear-gradient(135deg, #0b0f1a, #7c3aed 48%, #00e5ff); }
 .online-bar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1043,9 +1043,9 @@ button, input { font-family: inherit; }
 }
 .brake-stack {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 10px;
   pointer-events: none;
 }
 .rear-btn {
@@ -1062,15 +1062,22 @@ button, input { font-family: inherit; }
 }
 .rear-btn small { display: block; font-size: 10px; margin-top: -2px; }
 .rear-btn.is-down { transform: translateY(2px); }
-.brake-btn, .accel-btn {
-  width: clamp(72px, 12vw, 98px);
-  height: clamp(72px, 12vw, 98px);
+.brake-btn, .drift-btn, .accel-btn {
+  width: clamp(66px, 12vw, 88px);
+  height: clamp(66px, 12vw, 88px);
   background: linear-gradient(#ffe4ec, #ff8fab);
   box-shadow: 0 7px 0 #e07a96, inset 0 2px 0 rgba(255, 255, 255, 0.85);
-  font-size: 22px;
+  font-size: 19px;
+}
+.drift-btn {
+  background: linear-gradient(#e0f7ff, #67e8f9);
+  box-shadow: 0 7px 0 #0891b2, inset 0 2px 0 rgba(255, 255, 255, 0.9);
 }
 .brake-btn.is-down {
   box-shadow: 0 2px 0 #e07a96, inset 0 4px 6px rgba(160, 40, 70, 0.28);
+}
+.drift-btn.is-down {
+  box-shadow: 0 2px 0 #0891b2, inset 0 4px 6px rgba(8, 100, 140, 0.28);
 }
 
 .modal {
@@ -1653,15 +1660,25 @@ button, input { font-family: inherit; }
   font-size: 22px;
   backdrop-filter: blur(6px);
 }
-.brake-btn, .accel-btn {
+.brake-btn, .drift-btn, .accel-btn {
   border-radius: 999px;
-  width: max(56px, clamp(64px, 14vw, 84px));
+  width: max(56px, clamp(62px, 13vw, 82px));
+  height: max(56px, clamp(62px, 13vw, 82px));
   background: rgba(255, 255, 255, 0.16);
 }
-.ctrl-btn.is-down, .brake-btn.is-down, .accel-btn.is-down, .rear-btn.is-down {
+.drift-btn {
+  border-color: rgba(103, 232, 249, 0.92);
+  background: rgba(14, 116, 144, 0.34);
+  box-shadow: 0 0 12px rgba(56, 217, 255, 0.28);
+}
+.ctrl-btn.is-down, .brake-btn.is-down, .drift-btn.is-down, .accel-btn.is-down, .rear-btn.is-down {
   transform: scale(0.94);
   box-shadow: 0 0 16px rgba(255, 224, 138, 0.85);
   background: rgba(255, 255, 255, 0.28);
+}
+.drift-btn.is-down {
+  box-shadow: 0 0 18px rgba(56, 217, 255, 0.95);
+  background: rgba(56, 217, 255, 0.38);
 }
 .rear-btn {
   position: absolute;
@@ -1838,7 +1855,10 @@ button, input { font-family: inherit; }
   .ult-gauge-wrap { bottom: calc(62px + env(safe-area-inset-bottom)); width: min(240px, 52vw); }
   .rear-btn { top: calc(96px + env(safe-area-inset-top)); width: 56px; height: 56px; }
   .minimap { width: 72px; height: 72px; max-width: 72px; }
-  .brake-btn, .accel-btn { width: 56px; height: 56px; }
+  .brake-btn, .drift-btn, .accel-btn { width: 54px; height: 54px; font-size: 15px; }
+  .brake-stack { gap: 8px; }
+  .skill-btn { width: 54px; height: 54px; right: 78px; bottom: 68px; }
+  .ult-btn { width: 50px; height: 50px; right: 12px; bottom: 72px; }
   .steer-pad .ctrl-btn { width: 74px; height: 74px; font-size: 30px; }
   .steer-pad { gap: 12px; }
   .hud-tools .hud-btn { width: 32px; height: 32px; }
@@ -1949,16 +1969,16 @@ button, input { font-family: inherit; }
   padding: 0;
 }
 .skill-btn {
-  right: 112px;
-  bottom: 56px;
+  right: 98px;
+  bottom: 94px;
   width: 60px;
   height: 60px;
   --skill-theme: #38D9FF;
   --skill-cd: 0;
 }
 .ult-btn {
-  right: 26px;
-  bottom: 116px;
+  right: 18px;
+  bottom: 102px;
   width: 54px;
   height: 54px;
   --ult-cd: 0;
@@ -2069,10 +2089,10 @@ button, input { font-family: inherit; }
   height: 24px;
   opacity: 0.92;
 }
-.leaf-0 { top: 8%; left: 4%; }
-.leaf-1 { top: 18%; right: 5%; animation-delay: 0.2s; }
-.leaf-2 { bottom: 16%; left: 6%; animation-delay: 0.35s; }
-.leaf-3 { bottom: 10%; right: 7%; animation-delay: 0.5s; }
+.leaf-0 { top: 6%; left: 4%; }
+.leaf-1 { top: 11%; right: 5%; animation-delay: 0.2s; }
+.leaf-2 { bottom: 11%; left: 5%; animation-delay: 0.35s; }
+.leaf-3 { bottom: 8%; right: 6%; animation-delay: 0.5s; }
 .leaf-4 { top: 46%; left: 3%; animation-delay: 0.15s; }
 .leaf-5 { top: 52%; right: 3%; animation-delay: 0.42s; }
 @keyframes leaf-flutter {
@@ -2081,11 +2101,11 @@ button, input { font-family: inherit; }
 }
 
 @media (max-width: 719px) {
-  .skill-btn { width: 60px; height: 60px; right: 112px; bottom: calc(56px + env(safe-area-inset-bottom)); }
-  .ult-btn { width: 54px; height: 54px; right: 26px; bottom: calc(116px + env(safe-area-inset-bottom)); }
+  .skill-btn { width: 58px; height: 58px; right: 90px; bottom: calc(84px + env(safe-area-inset-bottom)); }
+  .ult-btn { width: 52px; height: 52px; right: 16px; bottom: calc(90px + env(safe-area-inset-bottom)); }
   .brand-title { font-size: 24px; }
   .pit-buff-badge { font-size: 12px; top: calc(12% + env(safe-area-inset-top)); }
-  .brake-btn, .accel-btn { width: max(56px, clamp(56px, 14vw, 72px)); height: max(56px, clamp(56px, 14vw, 72px)); }
+  .brake-btn, .drift-btn, .accel-btn { width: max(56px, clamp(56px, 13vw, 68px)); height: max(56px, clamp(56px, 13vw, 68px)); font-size: 17px; }
   .steer-pad .ctrl-btn { width: clamp(74px, 19vw, 82px); height: clamp(74px, 19vw, 82px); }
   .countdown { font-size: 64px; }
   .pit-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -2253,6 +2273,7 @@ body.tutorial-open .lobby {
 }
 
 .tut-ctrl,
+.tut-drift,
 .tut-brake,
 .tut-skill,
 .tut-ult,
@@ -2274,6 +2295,15 @@ body.tutorial-open .lobby {
   font-size: 16px;
 }
 
+.tut-drift {
+  width: 58px;
+  height: 40px;
+  border-radius: 999px;
+  background: linear-gradient(#e0f7ff, #67e8f9);
+  box-shadow: 0 4px 0 #0891b2;
+  font-size: 11px;
+}
+
 .tut-brake {
   width: 58px;
   height: 40px;
@@ -2284,6 +2314,7 @@ body.tutorial-open .lobby {
 }
 
 .tut-ctrl small,
+.tut-drift small,
 .tut-brake small,
 .tut-skill small,
 .tut-ult small {

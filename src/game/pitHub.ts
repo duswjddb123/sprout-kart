@@ -23,12 +23,11 @@ import {
   PIT_DIVIDER_START_AHEAD,
   PIT_APPROACH_WIDTH,
   PIT_APPROACH_GAP,
-  PIT_ENTRY_FUNNEL_EXTRA,
   PIT_TRIGGER_DEPTH,
   PIT_TRIGGER_INSIDE,
   PIT_TRIGGER_WIDTH_PAD,
   PIT_WALL_MARGIN,
-  PIT_MOUTH_LENGTH,
+  PIT_PORTAL_OPEN_M,
   PIT_SEPARATOR_HEIGHT,
   SHOW_PIT_KO_LABEL,
   PIT_ARCH_INNER_HEIGHT,
@@ -159,10 +158,10 @@ const GATE_METERS = PIT_GATE_OPEN_WIDTH * 0.5;
 const EXIT_GAP_METERS = 20;
 const SAMPLE_STEP = 2.2;
 const BRANCH_WINDOWS: { id: PitId; t0: number; t1: number; exitLimit: number }[] = [
-  { id: 1, t0: 0.176, t1: 0.196, exitLimit: 0.214 },
-  { id: 2, t0: 0.356, t1: 0.372, exitLimit: 0.392 },
-  { id: 3, t0: 0.854, t1: 0.866, exitLimit: 0.874 },
-  { id: 4, t0: 0.972, t1: 0.984, exitLimit: 0.996 },
+  { id: 1, t0: 0.125, t1: 0.245, exitLimit: 0.265 },
+  { id: 2, t0: 0.305, t1: 0.475, exitLimit: 0.495 },
+  { id: 3, t0: 0.525, t1: 0.745, exitLimit: 0.765 },
+  { id: 4, t0: 0.785, t1: 0.942, exitLimit: 0.962 },
 ];
 
 function horizTangent(tx: number, tz: number): { tx: number; tz: number } {
@@ -208,9 +207,16 @@ function unsafeBranch(track: TrackRuntime, t: number): boolean {
   const s = t * track.length;
   const frame = frameAt(track, s);
   const slope = (Math.atan(Math.abs(frame.ty)) * 180) / Math.PI;
-  if (slope > 8) return true;
-  if (track.tunnel && t >= track.tunnel.t0 - 0.02 && t <= track.tunnel.t1 + 0.02) return true;
-  if (track.crossings.some((mark) => Math.abs(loopDelta(s, mark.s, track.length)) < 42)) return true;
+  if (slope > 9.2) return true;
+  const mouthS = s - (PIT_FORK_PREVIEW_M + PIT_FORK_LANE_M);
+  const mouthFrame = frameAt(track, mouthS);
+  const mouthSlope = (Math.atan(Math.abs(mouthFrame.ty)) * 180) / Math.PI;
+  if (mouthSlope > 9.5) return true;
+  if (Math.abs(frame.y - mouthFrame.y) > 3.2) return true;
+  if (track.tunnel && t >= track.tunnel.t0 - 0.03 && t <= track.tunnel.t1 + 0.03) return true;
+  const mouthT = positiveMod(mouthS, track.length) / track.length;
+  if (track.tunnel && mouthT >= track.tunnel.t0 - 0.02 && mouthT <= track.tunnel.t1 + 0.02) return true;
+  if (track.crossings.some((mark) => Math.abs(loopDelta(s, mark.s, track.length)) < 42 || Math.abs(loopDelta(mouthS, mark.s, track.length)) < 32)) return true;
   if (track.shortcut && s >= track.shortcut.s0 - 28 && s <= track.shortcut.s1 + 28) return true;
   return false;
 }
@@ -250,20 +256,113 @@ export function chooseHubCenter(track: TrackRuntime): { x: number; y: number; z:
   return pick(PIT_HUB_RADIUS + 16) ?? pick(PIT_HUB_RADIUS + 10) ?? pick(PIT_HUB_RADIUS + 4) ?? { x: cx, y: DECK_1F_Y, z: cz, clearance: roadClearance(track, cx, cz) };
 }
 
-function chooseBranchT(track: TrackRuntime, hubX: number, hubZ: number, window: { t0: number; t1: number; exitLimit: number }): number {
+function approachMaxTurnDeg(track: TrackRuntime, entryT: number): number {
+  const total = PIT_FORK_PREVIEW_M + PIT_FORK_LANE_M;
+  const entryS = entryT * track.length;
+  const mouthS = entryS - total;
+  const entryF = frameAt(track, entryS);
+  const mouthF = frameAt(track, mouthS);
+  const midF = frameAt(track, entryS - total * 0.5);
+  let worst = Math.max(
+    angleDeltaDeg(mouthF.tx, mouthF.tz, entryF.tx, entryF.tz) * 0.75,
+    angleDeltaDeg(mouthF.tx, mouthF.tz, midF.tx, midF.tz),
+    angleDeltaDeg(midF.tx, midF.tz, entryF.tx, entryF.tz),
+  );
+  if (Math.abs(entryF.y - mouthF.y) > 2.6) worst += Math.abs(entryF.y - mouthF.y) * 5;
+  for (const frac of [0, 0.2, 0.4, 0.6, 0.8, 1]) {
+    const sampleT = positiveMod(entryT - (total * (1 - frac)) / track.length, 1);
+    worst = Math.max(worst, turnDeg(track, sampleT));
+  }
+  return worst;
+}
+
+function approachStepRatios(track: TrackRuntime, entryT: number): { divMin: number; ctrMin: number } {
+  const side = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
+  const entryS = entryT * track.length;
+  const divLat = side * (track.def.roadHalfWidth + PIT_APPROACH_GAP * 0.5);
+  const ctrLat = side * (track.def.roadHalfWidth + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH * 0.5 + PIT_APPROACH_CLEAR_OFFSET);
+  const step = 4;
+  let divMin = Infinity;
+  let ctrMin = Infinity;
+  let prevDivX = 0;
+  let prevDivZ = 0;
+  let prevCtrX = 0;
+  let prevCtrZ = 0;
+  let hasPrev = false;
+  for (let d = -PIT_FORK_LANE_M; d <= 4; d += step) {
+    const f = frameAt(track, entryS + d);
+    const dx = f.x + f.nx * divLat;
+    const dz = f.z + f.nz * divLat;
+    const cx = f.x + f.nx * ctrLat;
+    const cz = f.z + f.nz * ctrLat;
+    if (hasPrev) {
+      divMin = Math.min(divMin, ((dx - prevDivX) * f.tx + (dz - prevDivZ) * f.tz) / step);
+      ctrMin = Math.min(ctrMin, ((cx - prevCtrX) * f.tx + (cz - prevCtrZ) * f.tz) / step);
+    }
+    prevDivX = dx;
+    prevDivZ = dz;
+    prevCtrX = cx;
+    prevCtrZ = cz;
+    hasPrev = true;
+  }
+  return { divMin, ctrMin };
+}
+
+function approachLocalTurnDeg(track: TrackRuntime, entryT: number): number {
+  const total = PIT_FORK_PREVIEW_M + PIT_FORK_LANE_M;
+  let worst = 0;
+  for (const frac of [0, 0.2, 0.4, 0.6, 0.8, 1]) {
+    const sampleT = positiveMod(entryT - (total * (1 - frac)) / track.length, 1);
+    worst = Math.max(worst, turnDeg(track, sampleT));
+  }
+  return worst;
+}
+
+function chooseBranchT(
+  track: TrackRuntime,
+  hubX: number,
+  hubZ: number,
+  window: { id: PitId; t0: number; t1: number; exitLimit: number },
+  chosen: number[] = [],
+  nativeOnly = false,
+): number | null {
+  const minSafeGap = Math.max(0.076, (PIT_FORK_PREVIEW_M + PIT_FORK_LANE_M + 18) / track.length);
+  const spaced = (t: number, minGap = minSafeGap): boolean =>
+    chosen.every((other) => Math.min(Math.abs(t - other), 1 - Math.abs(t - other)) >= minGap);
   let bestT = (window.t0 + window.t1) * 0.5;
   let bestScore = Infinity;
-  for (let t = window.t0; t <= window.t1; t += 0.002) {
-    const exitT = t + EXIT_GAP_METERS / track.length;
-    if (exitT > window.exitLimit) continue;
-    if (unsafeBranch(track, t) || unsafeBranch(track, exitT)) continue;
-    if (turnDeg(track, t) > 18 || turnDeg(track, exitT) > 18) continue;
-    const frame = frameAt(track, t * track.length);
-    const score = turnDeg(track, t) * 2.4 + turnDeg(track, exitT) * 1.2 + Math.hypot(frame.x - hubX, frame.z - hubZ) * 0.01;
-    if (score < bestScore) {
-      bestScore = score;
-      bestT = t;
+  const search = (t0: number, t1: number, exitMax: number, maxLocalTurn: number, minGap = minSafeGap, minCtr = 0.35): void => {
+    for (let t = t0; t <= t1; t += 0.002) {
+      if (t < 0.125 || t > 0.948 || !spaced(t, minGap)) continue;
+      const exitT = t + EXIT_GAP_METERS / track.length;
+      if (exitT > exitMax) continue;
+      if (unsafeBranch(track, t) || unsafeBranch(track, exitT)) continue;
+      const ratios = approachStepRatios(track, t);
+      if (ratios.divMin < Math.max(0.34, minCtr) || ratios.ctrMin < minCtr) continue;
+      const localTurn = approachLocalTurnDeg(track, t);
+      if (localTurn > maxLocalTurn || turnDeg(track, exitT) > maxLocalTurn) continue;
+      const spanTurn = approachMaxTurnDeg(track, t);
+      const frame = frameAt(track, t * track.length);
+      const pinchPenalty = Math.max(0, 0.9 - ratios.ctrMin) * 55;
+      const score = localTurn * 2.2 + spanTurn * 0.65 + turnDeg(track, exitT) * 1.0 + pinchPenalty + Math.hypot(frame.x - hubX, frame.z - hubZ) * 0.008;
+      if (score < bestScore) {
+        bestScore = score;
+        bestT = t;
+      }
     }
+  };
+  search(window.t0, window.t1, window.exitLimit, 24, minSafeGap + 0.015, 0.42);
+  if (!Number.isFinite(bestScore)) {
+    search(window.t0, window.t1, window.exitLimit, 64, minSafeGap, 0.2);
+  }
+  if (nativeOnly) {
+    return Number.isFinite(bestScore) ? bestT : null;
+  }
+  if (!Number.isFinite(bestScore)) {
+    search(0.125, 0.948, 0.968, 68, minSafeGap, 0.18);
+  }
+  if (!Number.isFinite(bestScore)) {
+    search(0.125, 0.948, 0.968, 120, 0.078, 0.12);
   }
   return bestT;
 }
@@ -566,17 +665,24 @@ function chooseApproachLength(_track: TrackRuntime, _lane: PitLaneRoad): number 
   return PIT_FORK_PREVIEW_M + PIT_FORK_LANE_M;
 }
 
-function pitLaneCenterLat(track: TrackRuntime, along: number, total: number): number {
+export function pitOuterWiden(along: number): number {
+  const full = PIT_APPROACH_GAP + PIT_APPROACH_WIDTH;
+  const ramp = Math.max(1, PIT_FORK_PREVIEW_M * 0.72);
+  if (along >= ramp) return full;
+  const u = Math.max(0, Math.min(1, along / ramp));
+  const ease = u * u * (3 - 2 * u);
+  return full * ease;
+}
+
+function pitLaneCenterLat(track: TrackRuntime, along: number, _total: number): number {
   const half = track.def.roadHalfWidth;
-  const preview = Math.min(PIT_FORK_PREVIEW_M, total * 0.4);
-  const funnel = along <= preview ? PIT_ENTRY_FUNNEL_EXTRA * (1 - along / Math.max(1, preview)) : 0;
-  const laneLat = half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH * 0.5 + PIT_APPROACH_CLEAR_OFFSET + funnel;
-  if (along <= preview) {
-    const t = preview <= 0 ? 1 : along / preview;
-    const eased = t * t * (3 - 2 * t);
-    return half * 0.28 + (laneLat - half * 0.28) * eased;
-  }
-  return half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH * 0.5 + PIT_APPROACH_CLEAR_OFFSET;
+  const target = half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH * 0.5 + PIT_APPROACH_CLEAR_OFFSET;
+  const start = half - PIT_APPROACH_WIDTH * 0.35;
+  const ramp = Math.max(1, PIT_FORK_PREVIEW_M * 0.72);
+  if (along >= ramp) return target;
+  const u = Math.max(0, Math.min(1, along / ramp));
+  const eased = u * u * (3 - 2 * u);
+  return start + (target - start) * eased;
 }
 
 function attachApproach(track: TrackRuntime, lane: PitLaneRoad): void {
@@ -634,11 +740,8 @@ export function driveCorridor(track: TrackRuntime, s: number): DriveCorridor {
     const ahead = loopDelta(s, mouthS, track.length);
     if (ahead < -0.4 || ahead > lane.approachLength + 0.6) continue;
     const side = lane.entrySide === "left" ? 1 : -1;
-    const preview = ahead <= PIT_FORK_PREVIEW_M;
-    const previewT = Math.max(0, Math.min(1, ahead / Math.max(1, PIT_FORK_PREVIEW_M)));
-    const widen = preview
-      ? (PIT_APPROACH_WIDTH + PIT_ENTRY_FUNNEL_EXTRA) * previewT
-      : PIT_APPROACH_GAP + PIT_APPROACH_WIDTH;
+    const preview = ahead < PIT_DIVIDER_START_AHEAD;
+    const widen = pitOuterWiden(ahead);
     const split = ahead >= PIT_DIVIDER_START_AHEAD;
     if (side < 0) {
       base.rightWall = half + widen;
@@ -714,7 +817,7 @@ export function pitApproachOpen(track: TrackRuntime, s: number, side: 1 | -1): b
     if (laneSide !== side) return false;
     const mouthS = lane.entryTrackT * track.length - lane.approachLength;
     const ahead = loopDelta(s, mouthS, track.length);
-    return ahead >= -1 && ahead <= lane.approachLength + 1.2;
+    return ahead >= -4.0 && ahead <= lane.approachLength + 4.5;
   });
 }
 
@@ -868,7 +971,18 @@ export function buildPitNetwork(track: TrackRuntime): PitNetwork {
     groundY: DECK_1F_Y,
     bays: [],
   };
-  const branchTs = BRANCH_WINDOWS.map((window) => chooseBranchT(track, hub.center.x, hub.center.z, window));
+  const branchTs: number[] = [];
+  const deferredWindows: typeof BRANCH_WINDOWS = [];
+  for (const window of BRANCH_WINDOWS) {
+    const picked = chooseBranchT(track, hub.center.x, hub.center.z, window, branchTs, true);
+    if (picked !== null) branchTs.push(picked);
+    else deferredWindows.push(window);
+  }
+  for (const window of deferredWindows) {
+    const picked = chooseBranchT(track, hub.center.x, hub.center.z, window, branchTs, false);
+    branchTs.push(picked ?? (window.t0 + window.t1) * 0.5);
+  }
+  branchTs.sort((a, b) => a - b);
   for (let i = 0; i < PIT_COUNT; i += 1) {
     const frame = frameAt(track, branchTs[i] * track.length);
     const dx = frame.x - hub.center.x;
@@ -947,7 +1061,7 @@ export function pitApproachVisible(track: TrackRuntime, t: number, side: 1 | -1)
     if (laneSide !== side) return false;
     const mouthS = lane.entryTrackT * track.length - lane.approachLength;
     const ahead = loopDelta(t * track.length, mouthS, track.length);
-    return ahead >= -1 && ahead <= lane.approachLength + 1.5;
+    return ahead >= -4.0 && ahead <= lane.approachLength + 4.5;
   });
 }
 
@@ -966,7 +1080,7 @@ export function pitGateOpen(track: TrackRuntime, t: number, side: 1 | -1): boole
     if (USE_BLACKHOLE_PIT_TUNNEL) {
       const mouthS = lane.entryTrackT * track.length - lane.approachLength;
       const ahead = loopDelta(t * track.length, mouthS, track.length);
-      if (ahead >= -1 && ahead <= lane.approachLength + 1.2) return true;
+      if (ahead >= -4.0 && ahead <= lane.approachLength + 4.5) return true;
       return false;
     }
     if (entryGap <= GATE_METERS) return true;
@@ -1065,7 +1179,8 @@ export function containPitNetwork(track: TrackRuntime, x: number, z: number, y: 
   const limit = roadHalf - radius * 0.92;
   let nextX = x;
   let nextZ = z;
-  if (Math.abs(best.lateral) > limit) {
+  const shouldClampLat = !USE_BLACKHOLE_PIT_TUNNEL || best.sample.s >= PIT_DIVIDER_START_AHEAD;
+  if (shouldClampLat && Math.abs(best.lateral) > limit) {
     const push = (best.lateral > 0 ? limit : -limit) - best.lateral;
     nextX += best.sample.nx * push;
     nextZ += best.sample.nz * push;
@@ -1328,7 +1443,6 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
     depthWrite: false,
   });
   const curbMat = new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.42, metalness: 0.12, emissive: 0x8a6420, emissiveIntensity: 0.18 });
-  const dividerMat = new THREE.MeshStandardMaterial({ color: 0xf4f1e8, roughness: 0.48, metalness: 0.06 });
   const innerW = PIT_APPROACH_WIDTH;
   const innerH = PIT_ARCH_INNER_HEIGHT;
   const frameT = 0.42;
@@ -1343,87 +1457,133 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
     if (mouth) {
       const side = lane.entrySide === "left" ? 1 : -1;
       const half = track.def.roadHalfWidth;
-      const apronInner = half + PIT_APPROACH_GAP;
-      const apronOuter = half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH;
-      const apronW = apronOuter - apronInner;
-      const apron = new THREE.Mesh(new THREE.PlaneGeometry(apronW, PIT_MOUTH_LENGTH), roadMat);
-      apron.rotation.order = "YXZ";
-      apron.rotation.y = Math.atan2(mouth.tx, mouth.tz);
-      apron.rotation.x = -Math.PI / 2;
-      const apronLat = side * (apronInner + apronW * 0.5);
-      const mouthFrame = frameAt(track, lane.entryTrackT * track.length - lane.approachLength + PIT_MOUTH_LENGTH * 0.5);
-      apron.position.set(mouthFrame.x + mouthFrame.nx * apronLat, mouthFrame.y + ROAD_SURFACE_LIFT + 0.01, mouthFrame.z + mouthFrame.nz * apronLat);
-      apron.userData.driveSurface = true;
-      root.add(apron);
-      const forkBack = PIT_FORK_LEAD;
-      const forkFrame = frameAt(track, lane.entryTrackT * track.length - lane.approachLength + forkBack * 0.5);
-      const forkW = PIT_APPROACH_WIDTH + PIT_APPROACH_GAP;
-      const fork = new THREE.Mesh(new THREE.PlaneGeometry(forkW, forkBack), roadMat);
-      fork.rotation.order = "YXZ";
-      fork.rotation.y = Math.atan2(forkFrame.tx, forkFrame.tz);
-      fork.rotation.x = -Math.PI / 2;
-      const forkLat = side * (half + forkW * 0.5);
-      fork.position.set(forkFrame.x + forkFrame.nx * forkLat, forkFrame.y + ROAD_SURFACE_LIFT + 0.012, forkFrame.z + forkFrame.nz * forkLat);
-      fork.userData.driveSurface = true;
-      root.add(fork);
+      const mouthS = lane.entryTrackT * track.length - lane.approachLength;
+      // Seamless V-funnel asphalt fill from main road edge to flared outer pit wall (no Z-fighting, unified gray asphalt).
+      const wedgePos: number[] = [];
+      const wedgeUv: number[] = [];
+      const wedgeIdx: number[] = [];
+      const wedgeSteps = 18;
+      for (let w = 0; w <= wedgeSteps; w += 1) {
+        const along = (w / wedgeSteps) * (PIT_DIVIDER_START_AHEAD + 4);
+        const f = frameAt(track, mouthS + along);
+        const innerLat = side * (half - 1.2);
+        const outerLat = side * (half + pitOuterWiden(along) + 0.16);
+        wedgePos.push(
+          f.x + f.nx * innerLat, f.y + ROAD_SURFACE_LIFT - 0.003, f.z + f.nz * innerLat,
+          f.x + f.nx * outerLat, f.y + ROAD_SURFACE_LIFT - 0.003, f.z + f.nz * outerLat,
+        );
+        wedgeUv.push(0, along / 12, 1, along / 12);
+      }
+      for (let w = 0; w < wedgeSteps; w += 1) {
+        const a = w * 2;
+        if (side < 0) wedgeIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+        else wedgeIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+      const wedgeGeo = new THREE.BufferGeometry();
+      wedgeGeo.setAttribute("position", new THREE.Float32BufferAttribute(wedgePos, 3));
+      wedgeGeo.setAttribute("uv", new THREE.Float32BufferAttribute(wedgeUv, 2));
+      wedgeGeo.setIndex(wedgeIdx);
+      wedgeGeo.computeVertexNormals();
+      const wedge = new THREE.Mesh(wedgeGeo, roadMat);
+      wedge.userData.driveSurface = true;
+      root.add(wedge);
+
+      // Slanted 3D sliding guide barrier shown ONLY when pit has already been used this lap (비스듬한 슬라이딩 유도벽).
+      const startF = frameAt(track, mouthS + 0.6);
+      const endF = frameAt(track, mouthS + PIT_DIVIDER_START_AHEAD);
+      const sx = startF.x + startF.nx * side * (half + 0.25);
+      const sz = startF.z + startF.nz * side * (half + 0.25);
+      const ex = endF.x + endF.nx * side * (half + PIT_APPROACH_GAP * 0.5);
+      const ez = endF.z + endF.nz * side * (half + PIT_APPROACH_GAP * 0.5);
+      const barrierLen = Math.hypot(ex - sx, ez - sz) || 1;
+      const barrierYaw = Math.atan2(ex - sx, ez - sz);
+      const midY = (startF.y + endF.y) * 0.5 + ROAD_SURFACE_LIFT;
+      const spentGroup = new THREE.Group();
+      spentGroup.userData.spentPitBarrier = true;
+      spentGroup.userData.pitForkKeep = true;
+      spentGroup.visible = false;
+      const spentStripeMap = canvasTexture((ctx, width, height) => {
+        ctx.fillStyle = "#2A1648";
+        ctx.fillRect(0, 0, width, height);
+        ctx.fillStyle = "#FFB830";
+        for (let x = -height; x < width + height; x += 44) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x + 22, 0);
+          ctx.lineTo(x + 22 - height, height);
+          ctx.lineTo(x - height, height);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }, 256, 64);
+      const spentWallMat = new THREE.MeshStandardMaterial({
+        map: spentStripeMap,
+        emissive: 0x7c3aed,
+        emissiveIntensity: 0.45,
+        roughness: 0.32,
+        metalness: 0.16,
+      });
+      const spentBeam = new THREE.Mesh(new THREE.BoxGeometry(0.36, SIDE_FENCE_HEIGHT * 0.92, barrierLen), spentWallMat);
+      spentBeam.position.set((sx + ex) * 0.5, midY + SIDE_FENCE_HEIGHT * 0.46, (sz + ez) * 0.5);
+      spentBeam.rotation.y = barrierYaw;
+      spentBeam.userData.pitForkKeep = true;
+      spentGroup.add(spentBeam);
+      const neonTop = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.14, barrierLen + 0.1),
+        new THREE.MeshBasicMaterial({ color: 0xffd166 }),
+      );
+      neonTop.position.set((sx + ex) * 0.5, midY + SIDE_FENCE_HEIGHT * 0.94, (sz + ez) * 0.5);
+      neonTop.rotation.y = barrierYaw;
+      neonTop.userData.pitForkKeep = true;
+      spentGroup.add(neonTop);
+      const spentLabelMap = canvasTexture((ctx, width, height) => {
+        ctx.fillStyle = "#1E1238";
+        ctx.fillRect(0, 0, width, height);
+        ctx.strokeStyle = "#FFD166";
+        ctx.lineWidth = 10;
+        ctx.strokeRect(8, 8, width - 16, height - 16);
+        ctx.fillStyle = "#FFE566";
+        ctx.font = "900 44px Malgun Gothic, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("◀ 이번 랩 피트 완료 · 트랙 유도", width * 0.5, height * 0.52);
+      }, 640, 96);
+      const spentSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(5.8, 0.92),
+        new THREE.MeshBasicMaterial({ map: spentLabelMap, side: THREE.DoubleSide }),
+      );
+      spentSign.position.set((sx + ex) * 0.5, midY + SIDE_FENCE_HEIGHT + 0.65, (sz + ez) * 0.5);
+      spentSign.rotation.y = Math.atan2(-startF.tx, -startF.tz);
+      spentSign.userData.pitForkKeep = true;
+      spentGroup.add(spentSign);
+      root.add(spentGroup);
     }
     addRoadRibbon(root, lane.approachSamples, PIT_APPROACH_WIDTH * 0.5, roadMat, ROAD_SURFACE_LIFT);
-    addRoadRibbon(root, lane.approachSamples, PIT_APPROACH_WIDTH * 0.42, pitStripeMat, ROAD_SURFACE_LIFT + 0.02);
+    addRoadRibbon(root, lane.approachSamples, PIT_APPROACH_WIDTH * 0.42, pitStripeMat, ROAD_SURFACE_LIFT + 0.015);
     for (let i = 1; i < lane.approachSamples.length; i += 1) {
       const a = lane.approachSamples[i - 1];
       const b = lane.approachSamples[i];
       const span = Math.hypot(b.x - a.x, b.z - a.z);
-      const outer = lane.entrySide === "right" ? -1 : 1;
       const inner = lane.entrySide === "right" ? 1 : -1;
-      const fenceHalf = PIT_APPROACH_WIDTH * 0.5 + 0.08;
-      const fence = new THREE.Mesh(new THREE.BoxGeometry(0.32, SIDE_FENCE_HEIGHT, span + 0.08), dividerMat);
-      fence.position.set(
-        (a.x + b.x) * 0.5 + a.nx * outer * fenceHalf,
-        (a.y + b.y) * 0.5 + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5,
-        (a.z + b.z) * 0.5 + a.nz * outer * fenceHalf,
-      );
-      fence.rotation.y = Math.atan2(b.tx, b.tz);
-      fence.userData.sideFence = true;
-      root.add(fence);
-      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, span + 0.08), curbMat);
-      curb.position.set(
-        (a.x + b.x) * 0.5 + a.nx * inner * (PIT_APPROACH_WIDTH * 0.5 + 0.04),
-        (a.y + b.y) * 0.5 + ROAD_SURFACE_LIFT + 0.14,
-        (a.z + b.z) * 0.5 + a.nz * inner * (PIT_APPROACH_WIDTH * 0.5 + 0.04),
-      );
-      curb.rotation.y = Math.atan2(b.tx, b.tz);
-      root.add(curb);
-      if (a.s >= PIT_FORK_PREVIEW_M && a.s < lane.approachLength - 5.5) {
-        const divider = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.05, span + 0.06), dividerMat);
-        divider.position.set(
-          (a.x + b.x) * 0.5 + a.nx * inner * (PIT_APPROACH_WIDTH * 0.5 + 0.28),
-          (a.y + b.y) * 0.5 + ROAD_SURFACE_LIFT + 0.52,
-          (a.z + b.z) * 0.5 + a.nz * inner * (PIT_APPROACH_WIDTH * 0.5 + 0.28),
+      if (a.s >= PIT_DIVIDER_START_AHEAD && a.s < lane.approachLength - PIT_PORTAL_OPEN_M) {
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, span + 0.08), curbMat);
+        curb.position.set(
+          (a.x + b.x) * 0.5 + a.nx * inner * (PIT_APPROACH_WIDTH * 0.5 - 0.12),
+          (a.y + b.y) * 0.5 + ROAD_SURFACE_LIFT + 0.12,
+          (a.z + b.z) * 0.5 + a.nz * inner * (PIT_APPROACH_WIDTH * 0.5 - 0.12),
         );
-        divider.rotation.y = Math.atan2(b.tx, b.tz);
-        divider.userData.sideFence = true;
-        root.add(divider);
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, span), gold);
-        rail.position.set(
-          (a.x + b.x) * 0.5 + a.nx * inner * (PIT_APPROACH_WIDTH * 0.5 + 0.28),
-          (a.y + b.y) * 0.5 + ROAD_SURFACE_LIFT + 1.08,
-          (a.z + b.z) * 0.5 + a.nz * inner * (PIT_APPROACH_WIDTH * 0.5 + 0.28),
-        );
-        rail.rotation.y = Math.atan2(b.tx, b.tz);
-        root.add(rail);
+        curb.rotation.y = Math.atan2(b.tx, b.tz);
+        curb.userData.pitDivider = true;
+        root.add(curb);
       }
-      if (a.s < lane.approachLength - 5.5 && i % 2 === 0) {
-        const star = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.045, 6, 10), new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffe066, emissiveIntensity: 0.9 }));
-        star.position.set((a.x + b.x) * 0.5 + a.nx * (PIT_APPROACH_WIDTH * 0.5 + 0.15), (a.y + b.y) * 0.5 + 0.55, (a.z + b.z) * 0.5 + a.nz * (PIT_APPROACH_WIDTH * 0.5 + 0.15));
-        root.add(star);
-        const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.7, 3), new THREE.MeshBasicMaterial({ color: 0xffe066 }));
+      if (a.s >= 6 && a.s < lane.approachLength - 5.5 && i % 2 === 0) {
+        const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.85, 3), new THREE.MeshBasicMaterial({ color: 0xffe066 }));
         arrow.rotation.x = Math.PI / 2;
         arrow.rotation.y = Math.atan2(b.tx, b.tz);
-        arrow.position.set((a.x + b.x) * 0.5, (a.y + b.y) * 0.5 + 0.06, (a.z + b.z) * 0.5);
+        arrow.position.set((a.x + b.x) * 0.5, (a.y + b.y) * 0.5 + ROAD_SURFACE_LIFT + 0.05, (a.z + b.z) * 0.5);
+        arrow.userData.driveSurface = true;
+        arrow.userData.visualOnly = true;
         root.add(arrow);
-      }
-      if (a.s >= lane.approachLength - 5.5) {
-        fence.visible = false;
       }
     }
     const postH = innerH;
@@ -1747,6 +1907,9 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
         material.emissiveIntensity = pitPortalSpent ? 0.12 : phase < 0.35 ? 1.8 : 0.25;
       }
       root.traverse((obj) => {
+        if (obj.userData.spentPitBarrier) {
+          obj.visible = pitPortalSpent;
+        }
         const mesh = obj as THREE.Mesh;
         if (mesh.userData.portalDisk) {
           const material = mesh.material as THREE.ShaderMaterial;

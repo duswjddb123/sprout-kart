@@ -555,7 +555,7 @@ function awning(): THREE.CanvasTexture {
 }
 
 export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, theme: VisualTheme, reach: number, lite = false): ScenicMotion {
-  const groundTex = theme === "desert" ? sandCanvas() : theme === "sea" ? sandCanvas() : theme === "space" ? plateCanvas() : mossCanvas();
+  const groundTex = theme === "desert" ? sandCanvas() : theme === "sea" ? snowIceCanvas() : theme === "space" ? plateCanvas() : mossCanvas();
   groundTex.repeat.set(theme === "space" ? 18 : 24, theme === "space" ? 18 : 24);
   store.textures.push(groundTex);
   const width = reach * 2.5;
@@ -603,10 +603,10 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
     groundGeo,
     keepMat(store, new THREE.MeshStandardMaterial({
       map: groundTex,
-      color: theme === "village" ? 0x68b838 : theme === "desert" ? 0xe8c170 : theme === "space" ? 0x3a404d : 0xffffff,
-      roughness: theme === "space" ? 0.45 : 0.92,
-      metalness: theme === "space" ? 0.55 : 0.02,
-      envMapIntensity: theme === "space" ? 0.8 : 0.25,
+      color: theme === "village" ? 0x4d9e3c : theme === "desert" ? 0xe8b96a : theme === "space" ? 0x353952 : 0xdff4ff,
+      roughness: theme === "space" ? 0.45 : theme === "sea" ? 0.35 : 0.9,
+      metalness: theme === "space" ? 0.55 : theme === "sea" ? 0.14 : 0.02,
+      envMapIntensity: theme === "space" ? 0.8 : theme === "sea" ? 0.75 : 0.25,
       transparent: false,
       opacity: 1,
       depthWrite: true,
@@ -672,6 +672,27 @@ function mossCanvas(): THREE.CanvasTexture {
   return texture;
 }
 
+function snowIceCanvas(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "#cdeeff";
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = "#eefaff";
+    for (let i = 0; i < 80; i += 1) ctx.fillRect(Math.random() * 128, Math.random() * 128, 9, 4);
+    ctx.fillStyle = "#8dd7ff";
+    for (let i = 0; i < 42; i += 1) ctx.fillRect(Math.random() * 128, Math.random() * 128, 6, 3);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 8;
+  return texture;
+}
+
 function plateCanvas(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 128;
@@ -705,30 +726,44 @@ function addWater(store: MeshStore, root: THREE.Object3D, width: number): (time:
     vertexShader: `
       uniform float uTime;
       varying float vSpark;
+      varying vec3 vWorldPos;
       #include <fog_pars_vertex>
       void main() {
         vec3 p = position;
-        float wave = sin(p.x * 0.06 + uTime) * cos(p.z * 0.05 - uTime * 0.8);
-        p.y += wave * 0.45;
+        float wave = sin(p.x * 0.045 + uTime * 0.85) * cos(p.z * 0.042 - uTime * 0.65);
+        p.y += wave * 0.22;
         vSpark = wave * 0.5 + 0.5;
-        vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
+        vec4 worldPos = modelMatrix * vec4(p, 1.0);
+        vWorldPos = worldPos.xyz;
+        vec4 mvPosition = viewMatrix * worldPos;
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }
     `,
     fragmentShader: `
+      uniform float uTime;
       varying float vSpark;
+      varying vec3 vWorldPos;
       #include <fog_pars_fragment>
       void main() {
-        vec3 deep = vec3(0.05, 0.42, 0.72);
-        vec3 foam = vec3(0.82, 0.95, 1.0);
-        float crest = smoothstep(0.68, 0.95, vSpark);
-        gl_FragColor = vec4(mix(deep, foam, crest), 0.92);
+        // Glassy mirror aurora reflection inspired by Image 2
+        vec3 deep = vec3(0.04, 0.11, 0.28);
+        vec3 cyanIce = vec3(0.20, 0.82, 0.98);
+        vec3 magentaAurora = vec3(0.96, 0.24, 0.60);
+        vec3 violetAurora = vec3(0.56, 0.28, 0.92);
+        float ribA = sin(vWorldPos.x * 0.016 + sin(vWorldPos.z * 0.014 + uTime * 0.22) * 2.1 + uTime * 0.14);
+        float ribB = cos(vWorldPos.z * 0.021 - sin(vWorldPos.x * 0.015 - uTime * 0.18) * 1.7 + uTime * 0.11);
+        float band = pow(max(0.0, 1.0 - abs(ribA * 0.6 + ribB * 0.4)), 4.2);
+        vec3 col = mix(deep, violetAurora, 0.22 + 0.25 * vSpark);
+        col = mix(col, mix(magentaAurora, cyanIce, ribB * 0.5 + 0.5), band * 0.78);
+        float glint = smoothstep(0.84, 0.99, vSpark);
+        col += vec3(0.88, 0.96, 1.0) * glint * 0.55;
+        gl_FragColor = vec4(col, 0.93);
         #include <fog_fragment>
       }
     `,
   }));
-  const mesh = new THREE.Mesh(keepGeo(store, new THREE.PlaneGeometry(width * 0.92, width * 0.92, 48, 48)), material);
+  const mesh = new THREE.Mesh(keepGeo(store, new THREE.PlaneGeometry(width * 0.94, width * 0.94, 56, 56)), material);
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.y = -0.35;
   root.add(mesh);
@@ -884,53 +919,110 @@ function addForestSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntim
   }
   bake(store, root, canopyGeometry(), new THREE.MeshStandardMaterial({ color: 0x34843a, roughness: 0.62 }), nearTrees);
   bake(store, root, bushGeometry(), new THREE.MeshStandardMaterial({ color: 0x79c24e, roughness: 0.68 }), nearBushes);
+
+  // Distant celestial fantasy spires silhouette inspired by Image 1
+  const spireMat = keepMat(store, new THREE.MeshStandardMaterial({
+    color: 0x2f365f,
+    emissive: 0x4b5fc2,
+    emissiveIntensity: 0.32,
+    roughness: 0.65,
+  }));
+  for (const angle of [0.35, 1.15, 2.2, 3.8, 5.1]) {
+    const far = seatDistant(track, Math.cos(angle) * 380, 0, Math.sin(angle) * 380);
+    const castle = new THREE.Group();
+    castle.position.set(far.x, far.y - 4, far.z);
+    for (let k = -1; k <= 1; k += 1) {
+      const h = k === 0 ? 52 : 34;
+      const r = k === 0 ? 7.5 : 4.6;
+      const spire = new THREE.Mesh(keepGeo(store, new THREE.ConeGeometry(r, h, 7)), spireMat);
+      spire.position.set(k * 12, h * 0.5, (k % 2) * 5);
+      castle.add(spire);
+    }
+    root.add(castle);
+  }
 }
 
 function addSeaSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, reach: number): void {
-  const umbrellas: THREE.Matrix4[] = [];
-  const buoys: THREE.Matrix4[] = [];
-  const stride = Math.floor(track.length / 36);
-  for (let i = 0; i < 36; i += 1) {
-    const frame = frameAt(track, i * stride + 30);
-    const seat = seatOutside(track, frame, i % 2 === 0 ? -1 : 1, 5 + (i % 3), 0);
-    if (i % 2 === 0) umbrellas.push(place(seat.x, seat.y + 1.3, seat.z, i));
-    else buoys.push(place(seat.x, seat.y + 0.5, seat.z, i));
+  const cyanSpires: THREE.Matrix4[] = [];
+  const pinkCrystals: THREE.Matrix4[] = [];
+  const stride = Math.floor(track.length / 44);
+  for (let i = 0; i < 44; i += 1) {
+    const frame = frameAt(track, i * stride + 24);
+    const seat = seatOutside(track, frame, i % 2 === 0 ? -1 : 1, 5 + (i % 4) * 2.2, 0);
+    if (nearPitWorks(track, seat.x, seat.z, 8)) continue;
+    if (i % 3 === 0) pinkCrystals.push(place(seat.x, seat.y + 2.2, seat.z, i * 0.6, 1.3, 3.6 + (i % 3), 1.3));
+    else cyanSpires.push(place(seat.x, seat.y + 3.0, seat.z, i * 0.5, 1.8, 5.4 + (i % 4) * 1.4, 1.8));
   }
-  bake(store, root, new THREE.ConeGeometry(1.1, 0.7, 8), new THREE.MeshStandardMaterial({ color: 0xff6b8a, roughness: 0.45 }), umbrellas);
-  bake(store, root, new THREE.SphereGeometry(0.45, 8, 6), new THREE.MeshStandardMaterial({ color: 0xff3b3b, roughness: 0.35 }), buoys);
+  bake(
+    store,
+    root,
+    new THREE.ConeGeometry(1.1, 1.6, 6),
+    new THREE.MeshStandardMaterial({ color: 0x8beeff, emissive: 0x2cd8ff, emissiveIntensity: 0.65, roughness: 0.18, metalness: 0.25 }),
+    cyanSpires,
+  );
+  bake(
+    store,
+    root,
+    new THREE.OctahedronGeometry(1.0, 0),
+    new THREE.MeshStandardMaterial({ color: 0xff8ad8, emissive: 0xff3b9a, emissiveIntensity: 0.85, roughness: 0.2, metalness: 0.2 }),
+    pinkCrystals,
+  );
   const frame = frameAt(track, track.length * 0.22);
-  const foot = seatOutside(track, frame, 1, 10, 0);
+  const foot = seatOutside(track, frame, 1, 11, 0);
   const tower = new THREE.Group();
-  const shaft = new THREE.Mesh(keepGeo(store, new THREE.CylinderGeometry(1.1, 1.5, 14, 8)), keepMat(store, new THREE.MeshStandardMaterial({ color: 0xf4f7fb, roughness: 0.4 })));
-  shaft.position.set(foot.x, foot.y + 7, foot.z);
-  const band = new THREE.Mesh(keepGeo(store, new THREE.CylinderGeometry(1.18, 1.18, 1.4, 8)), keepMat(store, new THREE.MeshStandardMaterial({ color: 0xe23b3b, roughness: 0.4 })));
-  band.position.set(foot.x, foot.y + 9, foot.z);
-  const lamp = new THREE.Mesh(keepGeo(store, new THREE.SphereGeometry(0.7, 10, 8)), keepMat(store, new THREE.MeshStandardMaterial({ color: 0xfff6c4, emissive: 0xffe08a, emissiveIntensity: 1.5, roughness: 0.25 })));
-  lamp.position.set(foot.x, foot.y + 14.4, foot.z);
+  const shaft = new THREE.Mesh(
+    keepGeo(store, new THREE.CylinderGeometry(1.15, 1.65, 16, 8)),
+    keepMat(store, new THREE.MeshStandardMaterial({ color: 0xeaf8ff, emissive: 0x2b6cb0, emissiveIntensity: 0.25, roughness: 0.25 })),
+  );
+  shaft.position.set(foot.x, foot.y + 8, foot.z);
+  const band = new THREE.Mesh(
+    keepGeo(store, new THREE.CylinderGeometry(1.26, 1.26, 1.6, 8)),
+    keepMat(store, new THREE.MeshStandardMaterial({ color: 0x5ce1e6, emissive: 0x00e5ff, emissiveIntensity: 1.1, roughness: 0.25 })),
+  );
+  band.position.set(foot.x, foot.y + 11, foot.z);
+  const lamp = new THREE.Mesh(
+    keepGeo(store, new THREE.OctahedronGeometry(1.1, 0)),
+    keepMat(store, new THREE.MeshStandardMaterial({ color: 0xffa8e8, emissive: 0xff4da6, emissiveIntensity: 1.8, roughness: 0.18 })),
+  );
+  lamp.position.set(foot.x, foot.y + 17.2, foot.z);
   tower.add(shaft, band, lamp);
   root.add(tower);
   highBeam(store, root, track, 0.48, keepMat(store, new THREE.MeshStandardMaterial({
-    color: 0xff8a7a,
-    roughness: 0.35,
-    emissive: 0xff6a7a,
-    emissiveIntensity: 0.2,
-  })), 12);
+    color: 0x7af0ff,
+    roughness: 0.22,
+    emissive: 0x38d9ff,
+    emissiveIntensity: 0.75,
+  })), 12.5);
   const glass = keepMat(store, new THREE.MeshPhysicalMaterial({
     color: 0xc6f4ff,
-    roughness: 0.05,
-    metalness: 0.05,
-    transmission: 0.72,
+    roughness: 0.06,
+    metalness: 0.08,
+    transmission: 0.74,
     thickness: 0.6,
     transparent: true,
-    opacity: 0.45,
-    envMapIntensity: 1,
+    opacity: 0.48,
+    envMapIntensity: 1.1,
   }));
   const span = frameAt(track, track.length * 0.58);
-  const panel = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(track.def.roadHalfWidth * 2.2, 0.18, 22)), glass);
+  const panel = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(track.def.roadHalfWidth * 2.2, 0.2, 22)), glass);
   panel.position.set(span.x, span.y + 11, span.z);
   panel.rotation.y = Math.atan2(span.tx, span.tz);
   root.add(panel);
-  void reach;
+  // Distant monumental aurora glacier peaks on horizon (Image 2 mountain silhouette)
+  const peakMat = keepMat(store, new THREE.MeshStandardMaterial({
+    color: 0x1c2d5a,
+    emissive: 0x3b266e,
+    emissiveIntensity: 0.35,
+    roughness: 0.6,
+  }));
+  for (let p = 0; p < 8; p += 1) {
+    const ang = (p / 8) * Math.PI * 2 + 0.2;
+    const far = seatDistant(track, Math.cos(ang) * reach * 0.85, 0, Math.sin(ang) * reach * 0.85);
+    const peak = new THREE.Mesh(keepGeo(store, new THREE.ConeGeometry(28 + (p % 3) * 8, 68 + (p % 4) * 16, 5)), peakMat);
+    peak.position.set(far.x, far.y + 22, far.z);
+    peak.rotation.y = ang;
+    root.add(peak);
+  }
 }
 
 function highBeam(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, t: number, material: THREE.Material, height: number): void {

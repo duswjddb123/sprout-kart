@@ -227,6 +227,10 @@ function disableShadows(root: THREE.Object3D): void {
   });
 }
 
+function hdrColor(hex: string, boost = 2.6): THREE.Color {
+  return new THREE.Color(hex).multiplyScalar(boost);
+}
+
 function additiveMat(color: THREE.Color, opacity: number): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     color,
@@ -236,6 +240,65 @@ function additiveMat(color: THREE.Color, opacity: number): THREE.MeshBasicMateri
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
   });
+}
+
+const ARC_SEGMENTS = 9;
+
+function makeArcLine(color: THREE.Color, opacity = 0.95): THREE.Line {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(ARC_SEGMENTS * 3), 3));
+  const line = new THREE.Line(
+    geometry,
+    new THREE.LineBasicMaterial({
+      color,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  line.frustumCulled = false;
+  line.castShadow = false;
+  line.receiveShadow = false;
+  return line;
+}
+
+function updateTailArc(line: THREE.Line, length: number, spread: number, seed: number): void {
+  const attr = line.geometry.getAttribute("position") as THREE.BufferAttribute;
+  for (let i = 0; i < ARC_SEGMENTS; i += 1) {
+    const u = i / (ARC_SEGMENTS - 1);
+    const amp = i === 0 ? 0 : spread * (0.35 + u * 0.85);
+    const jx = Math.sin(seed * 13.7 + i * 2.9) * amp;
+    const jy = Math.cos(seed * 11.3 + i * 3.4) * amp * 0.75;
+    attr.setXYZ(i, jx, jy, -u * length);
+  }
+  attr.needsUpdate = true;
+}
+
+function updateHelixArc(line: THREE.Line, radius0: number, radius1: number, height: number, turns: number, phase: number): void {
+  const attr = line.geometry.getAttribute("position") as THREE.BufferAttribute;
+  for (let i = 0; i < ARC_SEGMENTS; i += 1) {
+    const u = i / (ARC_SEGMENTS - 1);
+    const r = radius0 + (radius1 - radius0) * u;
+    const ang = phase + u * Math.PI * 2 * turns;
+    const jag = i === 0 || i === ARC_SEGMENTS - 1 ? 0 : Math.sin(phase * 3.7 + i * 4.1) * 0.16;
+    attr.setXYZ(i, Math.cos(ang) * (r + jag), u * height, Math.sin(ang) * (r + jag));
+  }
+  attr.needsUpdate = true;
+}
+
+function updateCageArc(line: THREE.Line, radius: number, axis: number, seed: number): void {
+  const attr = line.geometry.getAttribute("position") as THREE.BufferAttribute;
+  for (let i = 0; i < ARC_SEGMENTS; i += 1) {
+    const ang = (i / (ARC_SEGMENTS - 1)) * Math.PI * 2 + seed * 2.4;
+    const jag = 1 + Math.sin(seed * 17 + i * 3.3) * 0.22;
+    const c = Math.cos(ang) * radius * jag;
+    const s = Math.sin(ang) * radius * jag;
+    if (axis === 0) attr.setXYZ(i, c, s, Math.sin(ang * 2 + seed) * 0.18);
+    else if (axis === 1) attr.setXYZ(i, c, Math.cos(ang * 2 + seed) * 0.18, s);
+    else attr.setXYZ(i, Math.sin(ang * 2 + seed) * 0.18, c, s);
+  }
+  attr.needsUpdate = true;
 }
 
 function createCinematic(): CinematicSet {
@@ -394,14 +457,19 @@ interface AcornFx {
   ribbon: THREE.Mesh;
 }
 
-function makeClover(): THREE.Group {
+function makeClover(scale = 1): THREE.Group {
   const clover = new THREE.Group();
+  const leafMat = additiveMat(hdrColor("#28ff96", 2.5), 0.95);
+  const coreMat = additiveMat(hdrColor("#e8fff2", 3.0), 0.95);
   for (let i = 0; i < 4; i += 1) {
-    const lobe = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), additiveMat(new THREE.Color("#3dff9a"), 0.92));
-    const ang = (i / 4) * Math.PI * 2;
-    lobe.position.set(Math.cos(ang) * 0.16, 0, Math.sin(ang) * 0.16);
+    const lobe = new THREE.Mesh(new THREE.SphereGeometry(0.22 * scale, 8, 6), leafMat);
+    lobe.scale.set(1.1, 0.38, 1.1);
+    const ang = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+    lobe.position.set(Math.cos(ang) * 0.21 * scale, 0, Math.sin(ang) * 0.21 * scale);
     clover.add(lobe);
   }
+  const center = new THREE.Mesh(new THREE.OctahedronGeometry(0.11 * scale, 0), coreMat);
+  clover.add(center);
   return clover;
 }
 
@@ -409,64 +477,117 @@ function makeAttackShot(kind: CharacterId): AttackShot {
   const root = new THREE.Group();
   root.visible = false;
   if (kind === "bear") {
-    const spear = new THREE.Mesh(new THREE.ConeGeometry(0.4, 3.2, 6), additiveMat(new THREE.Color("#d8f7ff"), 0.95));
+    // 3.6m Giant HDR Blue Ice Spear + Blinding White Core + Frost Ground Wave + Spiral Cold Lightning
+    const spear = new THREE.Mesh(new THREE.ConeGeometry(0.58, 3.6, 6), additiveMat(hdrColor("#52e0ff", 2.5), 0.94));
     spear.rotation.x = Math.PI / 2;
-    spear.position.z = 0.2;
-    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), additiveMat(new THREE.Color("#38D9FF"), 0.9));
-    core.scale.set(1, 1, 2.4);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.06, 8, 20), additiveMat(new THREE.Color("#7ae7ff"), 0.88));
-    const trail = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 3.6), additiveMat(new THREE.Color("#38D9FF"), 0.55));
+    spear.position.z = 0.35;
+    const innerCore = new THREE.Mesh(new THREE.ConeGeometry(0.28, 3.2, 6), additiveMat(hdrColor("#ffffff", 3.4), 0.98));
+    innerCore.rotation.x = Math.PI / 2;
+    innerCore.position.z = 0.42;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.09, 8, 24), additiveMat(hdrColor("#baf4ff", 2.8), 0.92));
+    const ringB = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.06, 8, 24), additiveMat(hdrColor("#38d9ff", 2.5), 0.85));
+    ringB.rotation.x = Math.PI / 3;
+    const trail = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 5.2), additiveMat(hdrColor("#38d9ff", 2.3), 0.72));
     trail.rotation.x = -Math.PI / 2;
-    trail.position.set(0, -0.55, -1.9);
-    root.add(spear, core, ring, trail);
+    trail.position.set(0, -0.68, -2.1);
+    const arcs = new THREE.Group();
+    arcs.add(makeArcLine(hdrColor("#ffffff", 3.3), 0.95), makeArcLine(hdrColor("#4fe3ff", 2.8), 0.92));
+    const fins = new THREE.Group();
+    for (let i = 0; i < 4; i += 1) {
+      const fin = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), additiveMat(hdrColor("#dffaff", 2.8), 0.9));
+      const ang = (i / 4) * Math.PI * 2;
+      fin.scale.set(0.45, 0.45, 1.9);
+      fin.position.set(Math.cos(ang) * 0.55, Math.sin(ang) * 0.55, -0.6);
+      fins.add(fin);
+    }
+    root.add(spear, innerCore, ring, trail, ringB, arcs, fins);
   } else if (kind === "bull") {
+    // Expanding HDR Magma Hemisphere Dome (1m -> 12m) + Dual Flame Rings + Giant Twin Horns + Lava Lightning & Sparks
     const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2),
-      additiveMat(new THREE.Color("#9b1020"), 0.58),
+      new THREE.SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2),
+      additiveMat(hdrColor("#ff3318", 2.4), 0.68),
     );
-    const ringA = new THREE.Mesh(new THREE.RingGeometry(0.82, 1.05, 36), additiveMat(new THREE.Color("#ffb347"), 0.88));
-    const ringB = new THREE.Mesh(new THREE.RingGeometry(1.02, 1.28, 36), additiveMat(new THREE.Color("#ffe14a"), 0.8));
+    const ringA = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.08, 40), additiveMat(hdrColor("#ff9a22", 2.9), 0.94));
+    const ringB = new THREE.Mesh(new THREE.RingGeometry(1.04, 1.34, 40), additiveMat(hdrColor("#fff27a", 3.2), 0.9));
     ringA.rotation.x = -Math.PI / 2;
     ringB.rotation.x = -Math.PI / 2;
     const horns = new THREE.Group();
     for (const side of [-1, 1]) {
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.28, 2.2, 7), additiveMat(new THREE.Color("#ff6a4a"), 0.92));
-      horn.rotation.x = Math.PI / 2.4;
-      horn.rotation.z = side * 0.55;
-      horn.position.set(side * 0.7, 0.85, 1.35);
-      horns.add(horn);
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.44, 3.2, 8), additiveMat(hdrColor("#ff4d26", 2.8), 0.95));
+      horn.rotation.x = Math.PI / 2.35;
+      horn.rotation.z = side * 0.52;
+      horn.position.set(side * 1.05, 1.15, 1.65);
+      const hornCore = new THREE.Mesh(new THREE.ConeGeometry(0.2, 2.7, 6), additiveMat(hdrColor("#fff0b8", 3.3), 0.95));
+      hornCore.rotation.copy(horn.rotation);
+      hornCore.position.copy(horn.position);
+      horns.add(horn, hornCore);
     }
     const debris = new THREE.Group();
-    for (let i = 0; i < 12; i += 1) {
-      const bit = new THREE.Mesh(new THREE.TetrahedronGeometry(0.2, 0), additiveMat(new THREE.Color(i % 2 ? "#ffb347" : "#FF4D2E"), 0.92));
+    for (let i = 0; i < 16; i += 1) {
+      const bit = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.28, 0),
+        additiveMat(hdrColor(i % 2 ? "#ffd04d" : "#ff451f", 2.8), 0.95),
+      );
       debris.add(bit);
     }
-    root.add(dome, ringA, ringB, horns, debris);
+    const flashCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.55, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+      additiveMat(hdrColor("#fff6cc", 3.5), 0.9),
+    );
+    const arcs = new THREE.Group();
+    for (let i = 0; i < 6; i += 1) {
+      arcs.add(makeArcLine(hdrColor(i % 2 === 0 ? "#fff3a8" : "#ff6b2b", 3.1), 0.95));
+    }
+    root.add(dome, ringA, ringB, horns, debris, flashCore, arcs);
   } else if (kind === "tanuki") {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.4, 2.6, 12, 1, true), additiveMat(new THREE.Color("#22E58B"), 0.7));
-    cone.position.y = 1.3;
+    // Vivid 3.5m 3D Emerald Mini-Tornado + Bright White-Mint Inner Vortex + 6 Large 4-Leaf Clovers + Helical Wind Arcs
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.85, 3.5, 16, 1, true), additiveMat(hdrColor("#18f295", 2.4), 0.78));
+    cone.position.y = 1.75;
     const bands = new THREE.Group();
-    for (let i = 0; i < 3; i += 1) {
-      const band = new THREE.Mesh(new THREE.TorusGeometry(0.55 + i * 0.28, 0.07, 8, 22), additiveMat(new THREE.Color("#7dffb0"), 0.86));
+    for (let i = 0; i < 4; i += 1) {
+      const band = new THREE.Mesh(
+        new THREE.TorusGeometry(0.68 + i * 0.34, 0.09, 8, 26),
+        additiveMat(hdrColor(i % 2 === 0 ? "#b8ffe0" : "#34ff9e", 2.8), 0.92),
+      );
       band.rotation.x = Math.PI / 2;
-      band.position.y = 0.45 + i * 0.7;
+      band.position.y = 0.45 + i * 0.78;
       bands.add(band);
     }
     const leaves = new THREE.Group();
-    for (let i = 0; i < 6; i += 1) leaves.add(makeClover());
-    root.add(cone, bands, leaves);
+    for (let i = 0; i < 6; i += 1) leaves.add(makeClover(1.75));
+    const innerCone = new THREE.Mesh(new THREE.ConeGeometry(0.95, 3.3, 14, 1, true), additiveMat(hdrColor("#e2fff0", 3.1), 0.74));
+    innerCone.position.y = 1.72;
+    const arcs = new THREE.Group();
+    arcs.add(makeArcLine(hdrColor("#ffffff", 3.2), 0.95), makeArcLine(hdrColor("#5effb3", 2.9), 0.92));
+    root.add(cone, bands, leaves, innerCone, arcs);
   } else {
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 10), additiveMat(new THREE.Color("#FFAA00"), 0.98));
-    body.scale.set(1, 1.12, 1);
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.4, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), additiveMat(new THREE.Color("#8a4b16"), 0.95));
-    cap.position.y = 0.28;
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.28, 6), additiveMat(new THREE.Color("#5a3010"), 0.95));
-    stem.position.y = 0.62;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.05, 8, 18), additiveMat(new THREE.Color("#ffe14a"), 0.9));
-    const trail = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 3.5), additiveMat(new THREE.Color("#ffb347"), 0.72));
+    // Large 3D Golden Acorn (Brown Cap + HDR Gold Body + White Core + Crossed Plasma Rings + 3 Crackling Orange Lightning Tails)
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.68, 16, 12), additiveMat(hdrColor("#ffb800", 2.6), 0.96));
+    body.scale.set(1, 1.16, 1);
+    const cap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.62, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      new THREE.MeshStandardMaterial({ color: 0x7c3f12, emissive: 0x4a2206, emissiveIntensity: 0.75, roughness: 0.42, metalness: 0.2 }),
+    );
+    cap.position.y = 0.4;
+    const stem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.11, 0.38, 6),
+      new THREE.MeshStandardMaterial({ color: 0x5a2d0c, emissive: 0x3b1b05, emissiveIntensity: 0.6, roughness: 0.5 }),
+    );
+    stem.position.y = 0.92;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.08, 8, 22), additiveMat(hdrColor("#fff08a", 3.0), 0.94));
+    const trail = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 4.4), additiveMat(hdrColor("#ff8811", 2.6), 0.84));
     trail.rotation.x = Math.PI / 2;
-    trail.position.z = -1.85;
-    root.add(body, cap, stem, ring, trail);
+    trail.position.z = -2.25;
+    const whiteCore = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), additiveMat(hdrColor("#ffffff", 3.5), 0.98));
+    const ringCross = new THREE.Mesh(new THREE.TorusGeometry(1.08, 0.06, 8, 22), additiveMat(hdrColor("#ff9922", 2.8), 0.88));
+    ringCross.rotation.y = Math.PI / 2.6;
+    const arcs = new THREE.Group();
+    arcs.add(
+      makeArcLine(hdrColor("#fff6b8", 3.3), 0.98),
+      makeArcLine(hdrColor("#ff8c1a", 3.0), 0.95),
+      makeArcLine(hdrColor("#ffd24d", 2.9), 0.92),
+    );
+    root.add(body, cap, stem, ring, trail, whiteCore, ringCross, arcs);
   }
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
@@ -495,32 +616,51 @@ function makeAttackShot(kind: CharacterId): AttackShot {
 function makeHitBurst(kind: CharacterId | "block" | "spark"): HitBurst {
   const root = new THREE.Group();
   root.visible = false;
-  const color = kind === "bear" ? "#7ae7ff" : kind === "hamster" ? "#FFD84D" : kind === "bull" ? "#FF4D2E" : kind === "tanuki" ? "#22E58B" : kind === "block" ? "#ffe14a" : "#ffffff";
+  const color = kind === "bear" ? "#52e0ff" : kind === "hamster" ? "#FFD84D" : kind === "bull" ? "#FF4D2E" : kind === "tanuki" ? "#22E58B" : kind === "block" ? "#ffe14a" : "#ffffff";
   if (kind === "bear") {
+    // 6 Tall Sharp 3D Ice Pillars erupting from ground + HDR frost flash ring
     for (let i = 0; i < 6; i += 1) {
-      const pillar = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.7, 5), additiveMat(new THREE.Color("#7ae7ff"), 0.92));
+      const pillar = new THREE.Mesh(
+        new THREE.ConeGeometry(0.38, 2.9, 6),
+        additiveMat(hdrColor(i % 2 === 0 ? "#8ef0ff" : "#ffffff", 2.9), 0.95),
+      );
       root.add(pillar);
     }
+    const frostRing = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.14, 8, 28), additiveMat(hdrColor("#38d9ff", 2.8), 0.95));
+    frostRing.rotation.x = Math.PI / 2;
+    frostRing.userData.flashRing = true;
+    root.add(frostRing);
   } else if (kind === "hamster") {
-    for (let i = 0; i < 8; i += 1) {
-      root.add(new THREE.Mesh(new THREE.TetrahedronGeometry(0.16, 0), additiveMat(new THREE.Color("#FFD84D"), 0.95)));
-    }
-    for (let i = 0; i < 3; i += 1) {
-      root.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), additiveMat(new THREE.Color("#fff4b0"), 0.95)));
-    }
-  } else if (kind === "tanuki") {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.4, 2.6, 12, 1, true), additiveMat(new THREE.Color(color), 0.62));
-    cone.position.y = 1.3;
-    root.add(cone);
-    for (let i = 0; i < 6; i += 1) root.add(makeClover());
-  } else if (kind === "block") {
+    // Golden shards + bright 3D stars + flash ring explosion
     for (let i = 0; i < 10; i += 1) {
-      root.add(new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), additiveMat(new THREE.Color("#ffe14a"), 0.95)));
+      root.add(new THREE.Mesh(new THREE.TetrahedronGeometry(0.28, 0), additiveMat(hdrColor("#ffc400", 2.9), 0.96)));
+    }
+    for (let i = 0; i < 6; i += 1) {
+      root.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), additiveMat(hdrColor("#fff9c4", 3.4), 0.98)));
+    }
+    const goldRing = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.12, 8, 26), additiveMat(hdrColor("#ffe14a", 3.0), 0.95));
+    goldRing.rotation.x = Math.PI / 2;
+    goldRing.userData.flashRing = true;
+    root.add(goldRing);
+  } else if (kind === "tanuki") {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.9, 3.4, 14, 1, true), additiveMat(hdrColor(color, 2.5), 0.76));
+    cone.position.y = 1.7;
+    root.add(cone);
+    for (let i = 0; i < 6; i += 1) root.add(makeClover(1.65));
+  } else if (kind === "block") {
+    for (let i = 0; i < 12; i += 1) {
+      root.add(new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), additiveMat(hdrColor("#ffe14a", 2.8), 0.95)));
     }
   } else {
-    const count = kind === "spark" ? 8 : 12;
+    const count = kind === "spark" ? 10 : 16;
     for (let i = 0; i < count; i += 1) {
-      root.add(new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), additiveMat(new THREE.Color(color), 0.95)));
+      root.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), additiveMat(hdrColor(color, 3.0), 0.96)));
+    }
+    if (kind === "bull") {
+      const fireRing = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.15, 8, 26), additiveMat(hdrColor("#ff7b29", 3.1), 0.95));
+      fireRing.rotation.x = Math.PI / 2;
+      fireRing.userData.flashRing = true;
+      root.add(fireRing);
     }
   }
   root.traverse((obj) => {
@@ -528,25 +668,28 @@ function makeHitBurst(kind: CharacterId | "block" | "spark"): HitBurst {
     if (mesh.isMesh) mesh.frustumCulled = false;
   });
   disableShadows(root);
-  return { root, kind, age: 0, life: kind === "tanuki" ? 1.3 : 0.4, active: false, targetId: "" };
+  return { root, kind, age: 0, life: kind === "tanuki" ? 1.3 : kind === "bear" ? 0.75 : 0.52, active: false, targetId: "" };
 }
 
 function makeDebuff(kind: "ice" | "leaf"): DebuffFx {
   const root = new THREE.Group();
   root.visible = false;
   if (kind === "ice") {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.09, 8, 28), additiveMat(new THREE.Color("#7ae7ff"), 0.9));
+    // Crisp HDR wheel frost crystal ring
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.12, 8, 30), additiveMat(hdrColor("#62e8ff", 2.7), 0.94));
     ring.rotation.x = Math.PI / 2;
     root.add(ring);
-    for (let i = 0; i < 6; i += 1) {
-      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), additiveMat(new THREE.Color("#d8f7ff"), 0.92));
+    for (let i = 0; i < 8; i += 1) {
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), additiveMat(hdrColor("#e4fbff", 3.0), 0.95));
+      crystal.scale.set(0.75, 1.45, 0.75);
       root.add(crystal);
     }
   } else {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.4, 2.6, 12, 1, true), additiveMat(new THREE.Color("#22E58B"), 0.58));
-    cone.position.y = 1.3;
+    // 1.3s Emerald Cyclone wrapping rival kart
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.85, 3.3, 16, 1, true), additiveMat(hdrColor("#22e58b", 2.4), 0.72));
+    cone.position.y = 1.65;
     root.add(cone);
-    for (let i = 0; i < 6; i += 1) root.add(makeClover());
+    for (let i = 0; i < 6; i += 1) root.add(makeClover(1.6));
   }
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
@@ -565,18 +708,30 @@ function makeAcornFx(): AcornFx {
 
 function makeMeteorFx(): AcornFx {
   const root = new THREE.Group();
-  const core = new THREE.Mesh(new THREE.SphereGeometry(0.6, 14, 12), additiveMat(new THREE.Color("#FFAA00"), 0.98));
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.88, 16, 12), additiveMat(hdrColor("#ffb300", 2.7), 0.98));
   core.scale.set(1, 1.15, 1);
-  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.52, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), additiveMat(new THREE.Color("#8a4b16"), 0.95));
-  cap.position.y = 0.38;
-  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.5, 8, 1, true), additiveMat(new THREE.Color("#ff6a1a"), 0.78));
+  const cap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.78, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    new THREE.MeshStandardMaterial({ color: 0x7a3b10, emissive: 0x5c2604, emissiveIntensity: 0.85, roughness: 0.4 }),
+  );
+  cap.position.y = 0.52;
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.78, 2.6, 10, 1, true), additiveMat(hdrColor("#ff5912", 2.7), 0.86));
   flame.rotation.x = Math.PI / 2;
-  flame.position.z = -0.95;
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.06, 8, 18), additiveMat(new THREE.Color("#ffe14a"), 0.92));
-  const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 4.4), additiveMat(new THREE.Color("#ffb347"), 0.8));
+  flame.position.z = -1.45;
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.09, 8, 22), additiveMat(hdrColor("#fff27a", 3.1), 0.94));
+  const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 5.4), additiveMat(hdrColor("#ff991f", 2.6), 0.86));
   ribbon.rotation.x = Math.PI / 2;
-  ribbon.position.z = -2.3;
-  root.add(core, cap, flame, ring, ribbon);
+  ribbon.position.z = -2.8;
+  const whiteHot = new THREE.Mesh(new THREE.SphereGeometry(0.54, 12, 10), additiveMat(hdrColor("#ffffff", 3.5), 0.98));
+  // Orbiting Electric Lightning Sphere Cage
+  const cage = new THREE.Group();
+  cage.userData.electricCage = true;
+  cage.add(
+    makeArcLine(hdrColor("#ffffff", 3.4), 0.96),
+    makeArcLine(hdrColor("#ffe066", 3.1), 0.94),
+    makeArcLine(hdrColor("#ff7b1c", 2.9), 0.92),
+  );
+  root.add(core, cap, flame, ring, ribbon, whiteHot, cage);
   disableShadows(root);
   return { root, core, ribbon };
 }
@@ -623,6 +778,9 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.minFilter = THREE.LinearFilter;
     texture.magFilter = THREE.LinearFilter;
+    texture.generateMipmaps = false;
+    // Disable per-frame auto-upload so our 36ms (~28fps) manual upload throttle actually saves mobile bandwidth.
+    texture.update = () => {};
     const slot = { characterId, video, texture, busy: false };
     videos.set(characterId, slot);
     return slot;
@@ -677,6 +835,8 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       /* 시크가 실패해도 폴백 이펙트는 유지한다. */
     }
     const play = slot.video.play();
+    slot.texture.needsUpdate = true;
+    lastVideoUpload = performance.now();
     if (play) {
       void play.catch(() => {
         releaseVideo();
@@ -876,34 +1036,77 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           const radius = Math.max(1.2, shot.radius);
           fx.root.children[0].scale.setScalar(radius);
           fx.root.children[1].scale.setScalar(radius);
-          fx.root.children[2].scale.setScalar(radius * 0.96);
-          const fade = Math.max(0, 1 - shot.age / 0.5);
-          ((fx.root.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.62 * fade;
-          ((fx.root.children[1] as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.88 * fade;
-          ((fx.root.children[2] as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.8 * fade;
-          fx.root.children[3].visible = shot.age < 0.45;
+          fx.root.children[2].scale.setScalar(radius * 0.98);
+          const fade = Math.max(0, 1 - shot.age / 0.52);
+          ((fx.root.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.7 * fade;
+          ((fx.root.children[1] as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.95 * fade;
+          ((fx.root.children[2] as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.88 * fade;
+          fx.root.children[3].visible = shot.age < 0.46;
+          fx.root.children[3].scale.setScalar(1 + shot.age * 0.55);
           const debris = fx.root.children[4];
           debris.children.forEach((child, index) => {
-            const ang = (index / 12) * Math.PI * 2 + shot.age * 3;
-            const dist = 0.5 + (radius - 1.2) * 0.85;
-            child.position.set(Math.cos(ang) * dist, 0.35 + Math.sin(shot.age * 10 + index) * 1.1, Math.sin(ang) * dist);
+            const ang = (index / debris.children.length) * Math.PI * 2 + shot.age * 3.4;
+            const dist = 0.7 + (radius - 1.2) * 0.92;
+            child.position.set(Math.cos(ang) * dist, 0.45 + Math.sin(shot.age * 11 + index) * 1.25, Math.sin(ang) * dist);
+            child.rotation.x += 0.25;
+            child.rotation.y += 0.3;
+          });
+          const flashCore = fx.root.children[5] as THREE.Mesh | undefined;
+          if (flashCore) {
+            flashCore.scale.setScalar(Math.max(1, radius * 0.45));
+            (flashCore.material as THREE.MeshBasicMaterial).opacity = 0.9 * fade * fade;
+          }
+          const arcs = fx.root.children[6] as THREE.Group | undefined;
+          arcs?.children.forEach((arc, idx) => {
+            const line = arc as THREE.Line;
+            const attr = line.geometry.getAttribute("position") as THREE.BufferAttribute;
+            const baseAng = (idx / 6) * Math.PI * 2 + shot.age * 2.2;
+            for (let p = 0; p < ARC_SEGMENTS; p += 1) {
+              const u = p / (ARC_SEGMENTS - 1);
+              const r = 0.5 + u * radius * 0.98;
+              const jag = p === 0 ? 0 : Math.sin(shot.age * 24 + idx * 3.1 + p * 2.7) * 0.35;
+              attr.setXYZ(p, Math.cos(baseAng + jag * 0.25) * r, 0.35 + Math.sin(u * Math.PI) * radius * 0.42 + jag * 0.4, Math.sin(baseAng + jag * 0.25) * r);
+            }
+            attr.needsUpdate = true;
+            (line.material as THREE.LineBasicMaterial).opacity = 0.95 * fade;
           });
         } else if (shot.kind === "bear") {
-          fx.root.position.y = shot.y + 0.85;
-          fx.root.children[2].rotation.z += 0.35;
+          fx.root.position.y = shot.y + 0.88;
+          fx.root.children[2].rotation.z += 0.38;
+          if (fx.root.children[4]) fx.root.children[4].rotation.y += 0.32;
+          const arcs = fx.root.children[5] as THREE.Group | undefined;
+          if (arcs) {
+            arcs.rotation.x = Math.PI / 2;
+            arcs.position.z = -1.6;
+            arcs.children.forEach((arc, idx) => {
+              updateHelixArc(arc as THREE.Line, 0.55, 0.22, 3.5, 2.2, shot.age * 16 + idx * Math.PI);
+            });
+          }
+          if (fx.root.children[6]) fx.root.children[6].rotation.z -= 0.22;
         } else if (shot.kind === "tanuki") {
-          fx.root.rotation.y += shot.age * 8;
+          fx.root.rotation.y += shot.age * 9.5;
           const bands = fx.root.children[1];
-          bands.rotation.y += 0.28;
+          bands.rotation.y += 0.32;
           const leaves = fx.root.children[2];
           leaves.children.forEach((leaf, index) => {
-            const ang = shot.age * 7 + index * ((Math.PI * 2) / 6);
-            leaf.position.set(Math.cos(ang) * 1.35, 0.55 + (index % 3) * 0.55, Math.sin(ang) * 1.35);
-            leaf.rotation.y = ang;
+            const ang = shot.age * 8.5 + index * ((Math.PI * 2) / 6);
+            leaf.position.set(Math.cos(ang) * 1.65, 0.65 + (index % 3) * 0.72, Math.sin(ang) * 1.65);
+            leaf.rotation.y = ang * 1.5;
+            leaf.rotation.x = 0.35 * Math.sin(ang);
+          });
+          if (fx.root.children[3]) fx.root.children[3].rotation.y -= 0.45;
+          const arcs = fx.root.children[4] as THREE.Group | undefined;
+          arcs?.children.forEach((arc, idx) => {
+            updateHelixArc(arc as THREE.Line, 0.55, 1.85, 3.35, 2.4, shot.age * 14 + idx * Math.PI);
           });
         } else {
-          fx.root.position.y = shot.y;
-          fx.root.children[3].rotation.z += 0.4;
+          fx.root.position.y = shot.y + 0.12;
+          fx.root.children[3].rotation.z += 0.45;
+          if (fx.root.children[6]) fx.root.children[6].rotation.x += 0.42;
+          const arcs = fx.root.children[7] as THREE.Group | undefined;
+          arcs?.children.forEach((arc, idx) => {
+            updateTailArc(arc as THREE.Line, 3.8 + idx * 0.4, 0.42, shot.age * 18 + idx * 2.1);
+          });
         }
       }
     },
@@ -921,11 +1124,19 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           meteors.set(shot.id, fx);
         }
         fx.root.visible = true;
-        fx.root.position.set(shot.x, shot.y, shot.z);
+        fx.root.position.set(shot.x, shot.y + 0.18, shot.z);
         fx.root.rotation.y = Math.atan2(shot.dx ?? 0, shot.dz ?? 1);
-        fx.core.rotation.y += 0.25;
-        fx.ribbon.position.set(0, 0, -2.3);
+        fx.core.rotation.y += 0.28;
+        fx.root.children[3].rotation.z += 0.42;
+        fx.ribbon.position.set(0, 0, -2.8);
         fx.ribbon.rotation.x = Math.PI / 2;
+        const cage = fx.root.children[6] as THREE.Group | undefined;
+        if (cage?.userData.electricCage) {
+          const nowSeed = performance.now() * 0.008;
+          cage.children.forEach((arc, idx) => {
+            updateCageArc(arc as THREE.Line, 1.28, idx, nowSeed + idx * 1.9);
+          });
+        }
       }
     },
     syncUltFx(items) {
@@ -946,68 +1157,77 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           group.userData.characterId = item.characterId;
           const theme = getUltimate(item.characterId).theme;
           if (item.characterId === "bear") {
-            const trail = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 10.5), additiveMat(new THREE.Color(theme), 0.78));
+            const trail = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 12.2), additiveMat(hdrColor(theme, 2.3), 0.85));
             trail.rotation.x = -Math.PI / 2;
-            trail.position.z = -4.4;
+            trail.position.set(0, 0.08, -5.2);
             group.add(trail);
-            for (let i = 0; i < 6; i += 1) {
-              const shard = new THREE.Mesh(new THREE.ConeGeometry(0.18, 1.3, 5), additiveMat(new THREE.Color("#d8f7ff"), 0.88));
-              const ang = (i / 6) * Math.PI * 2;
-              shard.position.set(Math.cos(ang) * 1.5, 0.7, Math.sin(ang) * 1.5);
+            for (let i = 0; i < 8; i += 1) {
+              const shard = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.85, 6), additiveMat(hdrColor("#dffaff", 2.8), 0.92));
+              const ang = (i / 8) * Math.PI * 2;
+              shard.position.set(Math.cos(ang) * 1.85, 0.85, Math.sin(ang) * 1.85);
               group.add(shard);
             }
             const snowGeo = new THREE.BufferGeometry();
-            const snowPos = new Float32Array(36 * 3);
-            for (let i = 0; i < 36; i += 1) snowPos.set([(i % 6) * 0.35 - 0.9, 0.3 + (i % 5) * 0.22, -1.2 - (i % 7) * 0.45], i * 3);
+            const snowPos = new Float32Array(54 * 3);
+            for (let i = 0; i < 54; i += 1) {
+              const ang = (i / 54) * Math.PI * 6;
+              const rad = 1.2 + (i % 5) * 0.45;
+              snowPos.set([Math.cos(ang) * rad, 0.35 + (i % 7) * 0.34, Math.sin(ang) * rad - 0.8], i * 3);
+            }
             snowGeo.setAttribute("position", new THREE.BufferAttribute(snowPos, 3));
-            group.add(new THREE.Points(snowGeo, new THREE.PointsMaterial({ color: theme, size: 0.2, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending })));
+            group.add(new THREE.Points(snowGeo, new THREE.PointsMaterial({ color: hdrColor("#a8f5ff", 2.2), size: 0.26, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending })));
           } else if (item.characterId === "hamster") {
-            const wheel = new THREE.Mesh(new THREE.TorusGeometry(1.85, 0.16, 10, 32), additiveMat(new THREE.Color("#FFD84D"), 0.95));
+            const wheel = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.2, 10, 36), additiveMat(hdrColor("#ffd84d", 2.8), 0.96));
             wheel.rotation.x = Math.PI / 2;
             wheel.position.y = 0.55;
             group.add(wheel);
             for (let i = 0; i < 8; i += 1) {
-              const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 1.7), additiveMat(new THREE.Color("#fff4b0"), 0.9));
+              const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 2.0), additiveMat(hdrColor("#ffffff", 3.1), 0.92));
               const ang = (i / 8) * Math.PI * 2;
-              spoke.position.set(Math.cos(ang) * 0.85, 0.55, Math.sin(ang) * 0.85);
+              spoke.position.set(Math.cos(ang) * 1.0, 0.55, Math.sin(ang) * 1.0);
               spoke.rotation.y = ang;
               group.add(spoke);
             }
             const sparkGeo = new THREE.BufferGeometry();
-            const sparkPos = new Float32Array(24 * 3);
-            for (let i = 0; i < 24; i += 1) {
-              const ang = (i / 24) * Math.PI * 2;
-              sparkPos.set([Math.cos(ang) * 1.9, 0.7 + (i % 3) * 0.25, Math.sin(ang) * 1.9], i * 3);
+            const sparkPos = new Float32Array(32 * 3);
+            for (let i = 0; i < 32; i += 1) {
+              const ang = (i / 32) * Math.PI * 2;
+              sparkPos.set([Math.cos(ang) * 2.2, 0.65 + (i % 4) * 0.3, Math.sin(ang) * 2.2], i * 3);
             }
             sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
-            group.add(new THREE.Points(sparkGeo, new THREE.PointsMaterial({ color: "#fff4b0", size: 0.18, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending })));
+            group.add(new THREE.Points(sparkGeo, new THREE.PointsMaterial({ color: hdrColor("#fff4b0", 2.6), size: 0.24, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending })));
           } else if (item.characterId === "bull") {
-            const lava = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 8.6), additiveMat(new THREE.Color("#FF4D2E"), 0.82));
+            const lava = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 10.4), additiveMat(hdrColor("#ff451f", 2.5), 0.88));
             lava.rotation.x = -Math.PI / 2;
-            lava.position.z = -3.6;
+            lava.position.set(0, 0.08, -4.4);
             group.add(lava);
+            const lavaCore = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 9.6), additiveMat(hdrColor("#ffe066", 3.0), 0.82));
+            lavaCore.rotation.x = -Math.PI / 2;
+            lavaCore.position.set(0, 0.1, -4.2);
+            group.add(lavaCore);
             for (const side of [-1, 1]) {
-              const horn = new THREE.Mesh(new THREE.ConeGeometry(0.28, 2.1, 7), additiveMat(new THREE.Color("#ff8a3a"), 0.9));
-              horn.rotation.x = Math.PI / 2.3;
-              horn.position.set(side * 0.75, 0.9, 1.5);
+              const horn = new THREE.Mesh(new THREE.ConeGeometry(0.4, 2.9, 8), additiveMat(hdrColor("#ff6a2b", 2.9), 0.95));
+              horn.rotation.x = Math.PI / 2.25;
+              horn.rotation.z = side * 0.38;
+              horn.position.set(side * 0.95, 1.05, 1.75);
               group.add(horn);
             }
           } else {
-            const cone = new THREE.Mesh(new THREE.ConeGeometry(3.1, 5.4, 16, 1, true), additiveMat(new THREE.Color(theme), 0.7));
-            cone.position.y = 2.2;
+            const cone = new THREE.Mesh(new THREE.ConeGeometry(3.8, 6.4, 18, 1, true), additiveMat(hdrColor(theme, 2.3), 0.76));
+            cone.position.y = 2.6;
             group.add(cone);
             for (let i = 0; i < 6; i += 1) {
-              const clover = makeClover();
+              const clover = makeClover(1.85);
               const ang = (i / 6) * Math.PI * 2;
-              clover.position.set(Math.cos(ang) * 2.5, 1.2, Math.sin(ang) * 2.5);
-              clover.scale.setScalar(1.35);
+              clover.position.set(Math.cos(ang) * 3.1, 1.35 + (i % 2) * 0.75, Math.sin(ang) * 3.1);
               group.add(clover);
             }
-            for (let i = 0; i < 6; i += 1) {
-              const comet = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 3.1), additiveMat(new THREE.Color("#7dffb4"), 0.82));
-              const ang = (i / 6) * Math.PI * 2;
-              comet.position.set(Math.cos(ang) * 2.8, 1.2, Math.sin(ang) * 2.8);
+            for (let i = 0; i < 8; i += 1) {
+              const comet = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 4.4), additiveMat(hdrColor("#9effc8", 2.8), 0.88));
+              const ang = (i / 8) * Math.PI * 2;
+              comet.position.set(Math.cos(ang) * 3.6, 1.2, Math.sin(ang) * 3.6);
               comet.rotation.y = ang;
+              comet.rotation.z = 0.42;
               group.add(comet);
             }
           }
@@ -1102,18 +1322,33 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         if (pose) burst.root.position.set(pose.x, pose.y, pose.z);
         const u = Math.min(1, burst.age / burst.life);
         burst.root.children.forEach((child, index) => {
-          const ang = (index / Math.max(1, burst.root.children.length)) * Math.PI * 2 + burst.age * 6;
+          if (child.userData.flashRing) {
+            child.position.set(0, 0.22, 0);
+            child.scale.setScalar(0.6 + u * 2.6);
+            const ringMesh = child as THREE.Mesh;
+            if (ringMesh.material && "opacity" in ringMesh.material) {
+              (ringMesh.material as THREE.MeshBasicMaterial).opacity = 0.95 * (1 - u);
+            }
+            return;
+          }
+          const ang = (index / Math.max(1, burst.root.children.length)) * Math.PI * 2 + burst.age * 5.2;
           if (burst.kind === "bear") {
-            const dist = 0.55 + (index % 3) * 0.22;
-            child.position.set(Math.cos(ang) * dist, 0.2 + u * 1.7, Math.sin(ang) * dist);
+            // 6 sharp 3D ice pillars erupt straight out of the ground and fan outward slightly
+            const pop = Math.min(1, u * 3.2);
+            const dist = 1.05 + (index % 2) * 0.35;
+            child.position.set(Math.cos(ang) * dist, -0.4 + pop * 1.65, Math.sin(ang) * dist);
+            child.rotation.z = -Math.cos(ang) * 0.26;
+            child.rotation.x = Math.sin(ang) * 0.26;
           } else if (burst.kind === "tanuki" && index === 0) {
-            child.rotation.y += dt * 8;
+            child.rotation.y += dt * 11;
           } else {
-            const dist = 0.3 + u * (burst.kind === "tanuki" ? 1.6 : 1.8);
-            child.position.set(Math.cos(ang) * dist, 0.4 + u * 1.1, Math.sin(ang) * dist);
+            const dist = 0.35 + u * (burst.kind === "tanuki" ? 1.85 : 2.6);
+            child.position.set(Math.cos(ang) * dist, 0.5 + Math.sin(u * Math.PI) * 1.5, Math.sin(ang) * dist);
+            child.rotation.x += dt * 9;
+            child.rotation.y += dt * 11;
           }
           const mesh = child as THREE.Mesh;
-          if (mesh.material && "opacity" in mesh.material) (mesh.material as THREE.MeshBasicMaterial).opacity = 0.95 * (1 - u);
+          if (mesh.material && "opacity" in mesh.material) (mesh.material as THREE.MeshBasicMaterial).opacity = 0.96 * (1 - u * u);
         });
         if (burst.age >= burst.life) {
           burst.active = false;

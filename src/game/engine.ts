@@ -16,6 +16,7 @@ import {
   BOOST_FOV_LAMBDA,
   CAM_BASE_FOV,
   CAM_BOOST_FOV,
+  DRIFT,
   DRIFT_CHARGE,
   TECH_BADGE_SEC,
   ITEM_ROULETTE_SEC,
@@ -152,6 +153,7 @@ import {
   beginPitExpress,
   detectPitGate,
   kartCrossedGate,
+  mergePitExit,
   pitUsedThisLap,
   returnKartToMain,
   snapToBay,
@@ -203,6 +205,14 @@ import { buildTrackView, getTrackAtmosphere, type TrackView } from "./tracks/tra
 import { boundaryAt, createTrackRuntime, frameAt, inTunnel, pitApproach, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
 import { createAutopilot, snapshotKart, type AutopilotController } from "./autopilot";
 
+const DOVE_ARC_POINTS = 8;
+const _doveLeft = new THREE.Vector3();
+const _doveRight = new THREE.Vector3();
+const _doveStart = new THREE.Vector3();
+const _doveMid = new THREE.Vector3();
+const _doveLerpA = new THREE.Vector3();
+const _doveLerpB = new THREE.Vector3();
+
 interface PitBuffFx {
   root: THREE.Group;
   shield: THREE.Mesh;
@@ -213,69 +223,182 @@ interface PitBuffFx {
   doveR: THREE.Group;
   wingL: THREE.Mesh[];
   wingR: THREE.Mesh[];
+  arcsL: THREE.Line[];
+  arcsR: THREE.Line[];
+  auraL: THREE.Mesh;
+  auraR: THREE.Mesh;
   trail: THREE.Points;
 }
 
-function makeDove(): { root: THREE.Group; wings: THREE.Mesh[] } {
+function makeDoveLightningArc(hex: string, boost: number): THREE.Line {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(DOVE_ARC_POINTS * 3), 3));
+  const line = new THREE.Line(
+    geo,
+    new THREE.LineBasicMaterial({
+      color: new THREE.Color(hex).multiplyScalar(boost),
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  line.frustumCulled = false;
+  line.castShadow = false;
+  line.receiveShadow = false;
+  return line;
+}
+
+function makeDove(): { root: THREE.Group; wings: THREE.Mesh[]; arcs: THREE.Line[]; aura: THREE.Mesh } {
   const root = new THREE.Group();
-  const gold = new THREE.MeshStandardMaterial({ color: 0xffd700, emissive: 0xffaa00, emissiveIntensity: 0.65, roughness: 0.28, metalness: 0.35 });
-  const tip = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff4c2, emissiveIntensity: 0.45, roughness: 0.32, metalness: 0.12 });
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), gold);
-  body.scale.set(1.15, 0.85, 1.35);
+  const gold = new THREE.MeshStandardMaterial({
+    color: 0xf7b928,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.55,
+    roughness: 0.28,
+    metalness: 0.32,
+  });
+  const featherTip = new THREE.MeshStandardMaterial({
+    color: 0xd98218,
+    emissive: 0xb45309,
+    emissiveIntensity: 0.45,
+    roughness: 0.34,
+    metalness: 0.2,
+  });
+  const emeraldCollar = new THREE.MeshStandardMaterial({
+    color: 0x2dd4bf,
+    emissive: 0x10b981,
+    emissiveIntensity: 0.65,
+    roughness: 0.25,
+    metalness: 0.45,
+  });
+  // Sculpted golden body & puffed breast (Image 4 reference)
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.115, 10, 8), gold);
+  body.scale.set(1.12, 0.9, 1.38);
   root.add(body);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), gold);
-  head.position.set(0, 0.07, 0.1);
+  // Iridescent emerald-teal neck collar sheen (Image 4)
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.018, 6, 12), emeraldCollar);
+  collar.rotation.x = Math.PI / 2.3;
+  collar.position.set(0, 0.035, 0.088);
+  root.add(collar);
+  // Head + swept-back 3-feather Golden Crest + dark eyes
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.064, 10, 8), gold);
+  head.position.set(0, 0.078, 0.105);
   root.add(head);
-  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.06, 5), new THREE.MeshStandardMaterial({ color: 0xffb347, emissive: 0xffd27a, emissiveIntensity: 0.3 }));
+  for (let c = -1; c <= 1; c += 1) {
+    const crest = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.095, 5), gold);
+    crest.position.set(c * 0.016, 0.135 + (c === 0 ? 0.012 : 0), 0.078);
+    crest.rotation.x = -0.78;
+    crest.rotation.z = -c * 0.22;
+    root.add(crest);
+  }
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x1f140e });
+  for (const sgn of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.011, 6, 5), eyeMat);
+    eye.position.set(sgn * 0.044, 0.086, 0.142);
+    root.add(eye);
+  }
+  const beak = new THREE.Mesh(
+    new THREE.ConeGeometry(0.019, 0.062, 5),
+    new THREE.MeshStandardMaterial({ color: 0x475569, emissive: 0x1e293b, emissiveIntensity: 0.2, roughness: 0.35 }),
+  );
   beak.rotation.x = Math.PI / 2;
-  beak.position.set(0, 0.06, 0.16);
+  beak.position.set(0, 0.066, 0.172);
   root.add(beak);
-  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.12, 5), gold);
-  tail.rotation.x = -Math.PI / 2;
-  tail.position.set(0, 0.02, -0.14);
-  root.add(tail);
+  // Fanned golden tail feathers
+  for (let t = -1; t <= 1; t += 1) {
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.14, 5), featherTip);
+    tail.rotation.x = -Math.PI / 2;
+    tail.rotation.y = t * 0.22;
+    tail.position.set(t * 0.032, 0.02, -0.155);
+    root.add(tail);
+  }
+  // Layered primary & secondary golden wings
   const wings: THREE.Mesh[] = [];
   for (const side of [-1, 1]) {
     const pivot = new THREE.Group();
-    pivot.position.set(side * 0.06, 0.03, 0);
-    const wing = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 4), gold);
-    wing.scale.set(1.5, 0.18, 0.7);
-    wing.position.set(side * 0.1, 0, 0);
-    const wingTip = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 4), tip);
-    wingTip.position.set(side * 0.2, 0, 0);
-    pivot.add(wing, wingTip);
+    pivot.position.set(side * 0.065, 0.035, 0.01);
+    const wing = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), gold);
+    wing.scale.set(1.85, 0.18, 0.78);
+    wing.position.set(side * 0.13, 0, -0.01);
+    const primaries = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.22, 5), featherTip);
+    primaries.rotation.z = -side * (Math.PI / 2);
+    primaries.scale.set(1, 1, 0.45);
+    primaries.position.set(side * 0.28, 0, -0.02);
+    pivot.add(wing, primaries);
     root.add(pivot);
     wings.push(wing);
     wing.userData.pivot = pivot;
   }
-  return { root, wings };
+  // Soft purple plasma aura surrounding the golden dove (Image 4)
+  const aura = new THREE.Mesh(
+    new THREE.SphereGeometry(0.28, 12, 10),
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color("#c084fc").multiplyScalar(1.9),
+      transparent: true,
+      opacity: 0.26,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  aura.scale.set(1.35, 0.95, 1.15);
+  root.add(aura);
+  // 3 Vivid HDR Purple/Violet-White Electric Lightning Arcs crackling around each dove
+  const arcs = [
+    makeDoveLightningArc("#f5d0fe", 3.4),
+    makeDoveLightningArc("#d946ef", 3.0),
+    makeDoveLightningArc("#a855f7", 2.8),
+  ];
+  arcs.forEach((arc) => root.add(arc));
+  root.traverse((obj) => {
+    obj.castShadow = false;
+    obj.receiveShadow = false;
+  });
+  return { root, wings, arcs, aura };
 }
 
 function createPitBuffFx(): PitBuffFx {
   const root = new THREE.Group();
+  // Low-opacity golden protective shield so shoulder doves & purple lightning remain crisp
   const shield = new THREE.Mesh(
     new THREE.SphereGeometry(1.35, 16, 12),
-    new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.13, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   shield.scale.set(1, 0.92, 1.15);
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true, opacity: 0.7, depthWrite: false });
-  const ringA = new THREE.Mesh(new THREE.TorusGeometry(1.28, 0.025, 6, 24), ringMat);
-  const ringB = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.02, 6, 24), ringMat.clone());
+  const ringMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe89e).multiplyScalar(1.8), transparent: true, opacity: 0.65, depthWrite: false, blending: THREE.AdditiveBlending });
+  const violetRingMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xd946ef).multiplyScalar(2.2), transparent: true, opacity: 0.58, depthWrite: false, blending: THREE.AdditiveBlending });
+  const ringA = new THREE.Mesh(new THREE.TorusGeometry(1.28, 0.024, 6, 26), ringMat);
+  const ringB = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.02, 6, 26), violetRingMat);
   ringA.rotation.x = Math.PI / 2.4;
   ringB.rotation.z = Math.PI / 3;
   const sparkPos = new Float32Array(18 * 3);
   const sparkGeo = new THREE.BufferGeometry();
   sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
-  const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({ color: 0xfff3b0, size: 0.08, transparent: true, opacity: 0.85, depthWrite: false }));
+  const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({ color: 0xf5d0fe, size: 0.09, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
   const trailPos = new Float32Array(8 * 3);
   const trailGeo = new THREE.BufferGeometry();
   trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos, 3));
-  const trail = new THREE.Points(trailGeo, new THREE.PointsMaterial({ color: 0xffe57f, size: 0.07, transparent: true, opacity: 0.7, depthWrite: false }));
+  const trail = new THREE.Points(trailGeo, new THREE.PointsMaterial({ color: 0xe879f9, size: 0.08, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }));
   const left = makeDove();
   const right = makeDove();
   root.add(shield, ringA, ringB, sparks, trail, left.root, right.root);
   root.visible = false;
-  return { root, shield, ringA, ringB, sparks, doveL: left.root, doveR: right.root, wingL: left.wings, wingR: right.wings, trail };
+  return {
+    root,
+    shield,
+    ringA,
+    ringB,
+    sparks,
+    doveL: left.root,
+    doveR: right.root,
+    wingL: left.wings,
+    wingR: right.wings,
+    arcsL: left.arcs,
+    arcsR: right.arcs,
+    auraL: left.aura,
+    auraR: right.aura,
+    trail,
+  };
 }
 
 function isMobileGpu(): boolean {
@@ -1084,13 +1207,7 @@ class Game {
     const pitId = player.activePitId || this.activePit;
     const lane = this.runtime.pitLanes.find((item) => item.id === pitId);
     if (lane) {
-      const exit = frameAt(this.runtime, lane.exitTrackT * this.runtime.length);
-      player.x = exit.x;
-      player.y = exit.y;
-      player.z = exit.z;
-      player.s = exit.s;
-      player.yaw = Math.atan2(exit.tx, exit.tz);
-      player.pitch = Math.atan2(exit.ty, 1);
+      mergePitExit(player, this.runtime, lane);
     } else {
       returnKartToMain(player, this.runtime);
     }
@@ -1235,6 +1352,7 @@ class Game {
       player.tireWearMultiplier = 1;
       if (oldTire < 0.995) player.speedNotes.push({ kind: "fast", percent: Math.round((1 / oldTire - 1) * 100), note: "▲ 속도 회복" });
       this.tireSwapUsed[player.characterId] = true;
+      this.skillCd.set(player.id, 0);
     } else {
       resetPitSpeedDecay(player);
     }
@@ -1288,7 +1406,10 @@ class Game {
       const targetY = pose.y + raised + hop + surfaceLift - racer.landDip;
       const rollDeg = racer.body.mode === "DRIFTING" ? VISUAL_ROLL_DRIFT_DEG : VISUAL_ROLL_STEER_DEG;
       const targetPitch = pose.pitch - racer.willy;
-      const targetRoll = racer.body.steerVisual * ((rollDeg * Math.PI) / 180);
+      const targetRoll =
+        racer.body.steerVisual * ((rollDeg * Math.PI) / 180) +
+        (racer.body.impactRoll * Math.PI) / 180 +
+        racer.body.iceSlideYaw * 0.25;
       racer.willy += (0 - racer.willy) * (1 - Math.exp(-7 * dt));
       racer.landDip += (0 - racer.landDip) * (1 - Math.exp(-9 * dt));
       if (racer.body.flying || racer.body.airTime > 0) racer.trickSpin += dt * Math.PI * 2 * 0.85;
@@ -1303,7 +1424,7 @@ class Game {
         racer.visPitch += (targetPitch - racer.visPitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
         racer.visRoll += (targetRoll - racer.visRoll) * (1 - Math.exp(-SUSPENSION_ROLL_LAMBDA * dt));
       }
-      if (!parked) racer.visual.root.position.set(pose.x, racer.visY + hitHop + cheer, pose.z);
+      if (!parked) racer.visual.root.position.set(pose.x, racer.visY + hitHop + racer.body.impactHop * 0.85 + cheer, pose.z);
       const ultScale = ultimateActive(racer.body) && racer.body.characterId === "bull" ? ULTIMATE_VFX.bullScale : 1;
       racer.visual.root.scale.setScalar(ultScale);
       this.syncBlob(racer);
@@ -1331,7 +1452,7 @@ class Game {
           z: racer.body.z,
           yaw: racer.body.yaw,
           speed: racer.body.speed,
-          drifting: racer.body.mode === "DRIFTING",
+          drifting: racer.body.mode === "DRIFTING" || Math.abs(racer.body.iceSlideYaw) > 0.16,
           boosting: boostingNow,
           chargeTier: racer.body.driftChargeTier,
           local: racer.body.isPlayer,
@@ -1363,8 +1484,8 @@ class Game {
         rose: racer.body.roseTimer > 0,
         driftLeft: racer.body.driftTimer,
         driftChargeTier: racer.body.driftChargeTier,
-        impactHop: 0,
-        impactRoll: 0,
+        impactHop: racer.body.impactHop,
+        impactRoll: racer.body.impactRoll,
         impactWobble: racer.hitSpin > 0 ? 0.14 : racer.body.scrape * 0.08,
         flying: racer.body.flying,
         overtake: this.time < racer.overtakeUntil,
@@ -1614,7 +1735,7 @@ class Game {
       speedTag = "+30%";
       speedTone = "fast";
     } else if (boosting) {
-      speedTag = body.mode === "DRIFT_BOOST" ? "▲ +30%" : "▲ UP";
+      speedTag = body.mode === "DRIFT_BOOST" ? `▲ +${Math.round((DRIFT.boostMul - 1) * 100)}%` : "▲ UP";
       speedTone = "fast";
     } else if (atFloor) {
       speedTag = "▼ MIN 95";
@@ -1694,7 +1815,7 @@ class Game {
       hot: body.speed / Math.max(1, DRIVE_SPEED * getCharacter(body.characterId).speed) >= 1.02 || boosting,
       cloverText: `클로버 ${this.clovers}/${PICKUP.goal}`,
       clovers: this.clovers,
-      driftGauge: Math.max(0, Math.min(1, body.driftChargeTime / DRIFT_CHARGE.maxHold)),
+      driftGauge: Math.max(0, Math.min(1, body.driftChargeTime / DRIFT.duration)),
       boostGauge: Math.max(body.mode === "DRIFT_BOOST" ? 0.7 : 0, body.itemBoostTimer > 0 ? 1 : 0, boosting ? 0.85 : 0),
       tireText: `${tire.tireConditionPercent}%`,
       tireRatio: tire.tireConditionPercent,
@@ -2673,11 +2794,6 @@ class Game {
           const dx = rival.body.x - body.x;
           const dz = rival.body.z - body.z;
           if (Math.hypot(dx, dz) > 3.2) continue;
-          if (rival.body.roseTimer > 0) {
-            rival.body.roseTimer = 0;
-            extendBullUltimate(body);
-            this.skillVfx.playHit({ kind: "bull", targetId: rival.body.id, x: rival.body.x, y: rival.body.y, z: rival.body.z });
-          }
           if (this.skillBlocked(rival.body) || rival.body.hitCooldown > 0) continue;
           if (applySkillShove(rival.body, dx, dz, 2) && applySkillSlow(rival.body, 0.8, 1.6)) {
             rival.body.hitCooldown = 0.7;
@@ -3923,8 +4039,16 @@ class Game {
     let maxLat = corridor.leftWall - margin;
     let minLat = -(corridor.rightWall - margin);
     if (corridor.split && corridor.dividerLat !== null) {
-      if (corridor.dividerLat < 0) minLat = Math.max(minLat, corridor.dividerLat + margin);
-      else maxLat = Math.min(maxLat, corridor.dividerLat - margin);
+      const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
+      const bodyProj = projectNear(this.runtime, body.x, body.z, body.s, body.y);
+      const onPitSide = body.inPitLane || bodyProj.lateral * pitSide > Math.abs(corridor.dividerLat);
+      if (onPitSide) {
+        if (corridor.dividerLat < 0) maxLat = Math.min(maxLat, corridor.dividerLat - margin);
+        else minLat = Math.max(minLat, corridor.dividerLat + margin);
+      } else {
+        if (corridor.dividerLat < 0) minLat = Math.max(minLat, corridor.dividerLat + margin);
+        else maxLat = Math.min(maxLat, corridor.dividerLat - margin);
+      }
     }
     if (lateral > maxLat) lateral = maxLat;
     if (lateral < minLat) lateral = minLat;
@@ -4142,31 +4266,41 @@ class Game {
       const fade = remain <= 0.6 ? remain / 0.6 : 1;
       const pulse = 1 + Math.sin(this.time * 6) * 0.04;
       fx.shield.scale.set(pulse, 0.92 * pulse, 1.15 * pulse);
-      (fx.shield.material as THREE.MeshBasicMaterial).opacity = 0.18 * blink * fade;
+      (fx.shield.material as THREE.MeshBasicMaterial).opacity = 0.13 * blink * fade;
       fx.ringA.rotation.y += dt * 1.8;
-      fx.ringB.rotation.x += dt * 1.4;
-      (fx.ringA.material as THREE.MeshBasicMaterial).opacity = 0.7 * blink * fade;
-      (fx.ringB.material as THREE.MeshBasicMaterial).opacity = 0.55 * blink * fade;
+      fx.ringB.rotation.x += dt * 2.1;
+      (fx.ringA.material as THREE.MeshBasicMaterial).opacity = 0.65 * blink * fade;
+      (fx.ringB.material as THREE.MeshBasicMaterial).opacity = 0.58 * blink * fade;
       fx.sparks.visible = true;
-      const left = racer.visual.leftShoulderOffset.clone();
-      const right = racer.visual.rightShoulderOffset.clone();
-      left.x -= 0.16;
-      right.x += 0.16;
-      left.y += 0.22;
-      right.y += 0.22;
-      this.poseDove(fx.doveL, fx.wingL, left, elapsed, remain, -1, fx.trail);
-      this.poseDove(fx.doveR, fx.wingR, right, elapsed, remain, 1, fx.trail);
+      const sparkAttr = fx.sparks.geometry.getAttribute("position") as THREE.BufferAttribute;
+      for (let s = 0; s < sparkAttr.count; s += 1) {
+        const ang = this.time * 3.8 + s * ((Math.PI * 2) / sparkAttr.count);
+        const rad = 1.05 + (s % 3) * 0.16;
+        sparkAttr.setXYZ(s, Math.cos(ang) * rad, 0.45 + Math.sin(this.time * 6 + s) * 0.45, Math.sin(ang) * rad);
+      }
+      sparkAttr.needsUpdate = true;
+      _doveLeft.copy(racer.visual.leftShoulderOffset);
+      _doveRight.copy(racer.visual.rightShoulderOffset);
+      _doveLeft.x -= 0.18;
+      _doveRight.x += 0.18;
+      _doveLeft.y += 0.24;
+      _doveRight.y += 0.24;
+      this.poseDove(fx.doveL, fx.wingL, fx.arcsL, fx.auraL, _doveLeft, elapsed, remain, -1, fx.trail, blink * fade);
+      this.poseDove(fx.doveR, fx.wingR, fx.arcsR, fx.auraR, _doveRight, elapsed, remain, 1, fx.trail, blink * fade);
     }
   }
 
   private poseDove(
     dove: THREE.Group,
     wings: THREE.Mesh[],
+    arcs: THREE.Line[],
+    aura: THREE.Mesh,
     shoulder: THREE.Vector3,
     elapsed: number,
     remain: number,
     side: number,
     trail: THREE.Points,
+    alpha: number,
   ): void {
     const flap = (speed: number, amp: number): void => {
       wings.forEach((wing, index) => {
@@ -4174,15 +4308,34 @@ class Game {
         pivot.rotation.z = (index === 0 ? -1 : 1) * Math.sin(this.time * speed) * amp;
       });
     };
+    // Dynamic Zero-GC purple lightning crackling across each golden dove's wingspan & crest (Image 4)
+    const auraPulse = 0.22 + 0.1 * Math.sin(this.time * 16 + side);
+    (aura.material as THREE.MeshBasicMaterial).opacity = auraPulse * alpha;
+    const seedBase = Math.floor(this.time * 24) * 0.73 + side * 3.1;
+    arcs.forEach((arc, arcIdx) => {
+      const attr = arc.geometry.getAttribute("position") as THREE.BufferAttribute;
+      for (let i = 0; i < DOVE_ARC_POINTS; i += 1) {
+        const u = i / (DOVE_ARC_POINTS - 1);
+        const spanX = (u - 0.5) * 0.76;
+        const archY = Math.sin(u * Math.PI) * (0.14 + arcIdx * 0.05);
+        const jagX = i === 0 || i === DOVE_ARC_POINTS - 1 ? 0 : Math.sin(seedBase * 9.3 + arcIdx * 4.1 + i * 2.8) * 0.065;
+        const jagY = i === 0 || i === DOVE_ARC_POINTS - 1 ? 0 : Math.cos(seedBase * 11.7 + arcIdx * 2.9 + i * 3.5) * 0.075;
+        const jagZ = Math.sin(seedBase * 7.9 + arcIdx * 5.3 + i * 2.3) * 0.08 + (arcIdx - 1) * 0.06;
+        attr.setXYZ(i, spanX + jagX, 0.04 + archY + jagY, jagZ);
+      }
+      attr.needsUpdate = true;
+      (arc.material as THREE.LineBasicMaterial).opacity = (0.78 + 0.22 * Math.sin(this.time * 32 + arcIdx * 2)) * alpha;
+    });
+
     if (elapsed < 0.45) {
       const u = elapsed / 0.45;
       const ease = u * u * (3 - 2 * u);
-      const start = new THREE.Vector3(side * 2.4, 2.3, -2.2);
-      const mid = new THREE.Vector3(side * 1.3, 1.9, -0.6);
-      const a = start.clone().lerp(mid, ease);
-      const b = mid.clone().lerp(shoulder, ease);
-      dove.position.copy(a.lerp(b, ease));
-      dove.scale.setScalar(1.36);
+      _doveStart.set(side * 2.4, 2.3, -2.2);
+      _doveMid.set(side * 1.3, 1.9, -0.6);
+      _doveLerpA.copy(_doveStart).lerp(_doveMid, ease);
+      _doveLerpB.copy(_doveMid).lerp(shoulder, ease);
+      dove.position.copy(_doveLerpA.lerp(_doveLerpB, ease));
+      dove.scale.setScalar(1.48);
       dove.visible = true;
       flap(22, 0.9);
       const attr = trail.geometry.getAttribute("position") as THREE.BufferAttribute;
@@ -4196,16 +4349,16 @@ class Game {
     trail.visible = false;
     if (remain > 0.4) {
       dove.position.copy(shoulder);
-      dove.position.y += Math.sin(this.time * 5 + side) * 0.04;
-      dove.rotation.y = side * 0.15;
-      dove.scale.setScalar(1.36);
+      dove.position.y += Math.sin(this.time * 5 + side) * 0.045;
+      dove.rotation.y = side * 0.16;
+      dove.scale.setScalar(1.48);
       dove.visible = true;
-      flap(8, 0.55);
+      flap(8.5, 0.52);
       return;
     }
     const u = Math.min(1, (0.4 - remain) / 0.4);
     dove.position.set(shoulder.x + side * u * 1.8, shoulder.y + u * 1.6, shoulder.z - u * 0.4);
-    dove.scale.setScalar(1.36 * (1 - u * 0.7));
+    dove.scale.setScalar(1.48 * (1 - u * 0.7));
     dove.visible = u < 0.98;
     flap(20, 0.85);
   }

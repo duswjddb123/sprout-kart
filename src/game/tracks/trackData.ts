@@ -195,7 +195,160 @@ function layeredCourse(): THREE.Vector3[] {
 }
 
 
-function controlPoints(_id: TrackDef["id"]): THREE.Vector3[] {
+/**
+ * 빌리지 힐 (STARLIGHT VILLAGE):
+ * 공통 1F 출발 직선 -> 동쪽 평지 직선 -> 풍차 언덕 크레스트 점프 -> 발광 꽃밭 밸런스 S자 연속 커브 -> 서쪽 메도우 직선 -> 완만한 복귀 시케인.
+ */
+function villageCourse(): THREE.Vector3[] {
+  const s: THREE.Vector3[] = [];
+  const add = (x: number, y: number, z: number) => s.push(vec(x, y, z));
+  const y1 = DECK_1F_Y;
+  // 공통 출발 직선 (+X)
+  add(-75, y1, -160);
+  add(-20, y1, -160);
+  add(40, y1, -160);
+  add(105, y1, -160);
+  add(170, y1, -160);
+  // 동쪽 완만한 코너 및 평지 직선 (Pit 1 구간)
+  add(225, y1, -135);
+  add(252, y1, -85);
+  add(252, y1, -25);
+  add(252, y1, 35);
+  // 풍차 언덕 능선 상승 & 점프 크레스트
+  add(242, 3.0, 92);
+  add(206, 6.4, 140);
+  add(156, 7.8, 166);
+  add(104, 4.0, 166);
+  add(54, 0.4, 150);
+  // 별빛 꽃밭 밸런스 S자 연속 커브 (넓은 유격 보장)
+  add(10, y1, 112);
+  add(-30, y1, 64);
+  add(-76, y1, 60);
+  add(-118, y1, 106);
+  add(-162, y1, 146);
+  add(-212, y1, 144);
+  // 서쪽 꽃초원 직선 및 북서쪽 복귀 언덕
+  add(-248, y1, 100);
+  add(-252, y1, 40);
+  add(-252, y1, -22);
+  add(-244, 2.2, -78);
+  add(-214, 3.6, -122);
+  add(-170, 1.8, -148);
+  add(-125, y1, -160);
+  return s;
+}
+
+/**
+ * 사막 오아시스 (MIRAGE DESERT):
+ * 공통 1F 출발 직선 -> 사암 메사 고원 상승 & 점프 -> 초고속 300m 신기루 백스트레치 직선 -> 협곡 더블 헤어핀 & 오아시스 호수 커브 -> 복귀.
+ */
+function desertCourse(): THREE.Vector3[] {
+  const s: THREE.Vector3[] = [];
+  const add = (x: number, y: number, z: number) => s.push(vec(x, y, z));
+  const y1 = DECK_1F_Y;
+  // 공통 출발 직선 (+X)
+  add(-75, y1, -155);
+  add(-20, y1, -155);
+  add(40, y1, -155);
+  add(105, y1, -155);
+  add(175, y1, -155);
+  // 사구 스위퍼 & 메사 고원 점프대
+  add(235, y1, -135);
+  add(275, 1.8, -85);
+  add(286, 5.2, -20);
+  add(286, 8.4, 45);
+  add(264, 8.6, 104);
+  add(218, 4.0, 142);
+  // 초고속 긴 신기루 직선 (-X)
+  add(165, y1, 156);
+  add(95, y1, 156);
+  add(20, y1, 156);
+  add(-55, y1, 156);
+  add(-130, y1, 156);
+  // 협곡 더블 헤어핀 1 (넓은 반경 스위치백)
+  add(-192, y1, 150);
+  add(-234, 0.8, 122);
+  add(-234, 1.6, 92);
+  add(-192, 2.0, 74);
+  add(-126, 1.4, 74);
+  add(-64, y1, 74);
+  // 협곡 더블 헤어핀 2 (오아시스 분지 선회)
+  add(-14, y1, 60);
+  add(14, -1.4, 30);
+  add(-14, -1.4, -2);
+  add(-74, y1, -10);
+  add(-145, y1, -10);
+  add(-205, y1, -22);
+  // 골든 아치 피니시 코너
+  add(-245, y1, -58);
+  add(-245, y1, -108);
+  add(-204, y1, -146);
+  add(-140, y1, -155);
+  return s;
+}
+
+/**
+ * 광산 릿지 (CRYSTAL MINE):
+ * 공통 1F 출발 직선 -> 동쪽 채석장 테크니컬 헤어핀 -> 지하 발광 수정 동굴(B1) 하강 -> 남서쪽 평지 -> 서쪽 광차 레일 고가교(3F) 90도 입체 교차 -> 언더패스 복귀.
+ */
+function mineCourse(): THREE.Vector3[] {
+  const s: THREE.Vector3[] = [];
+  const add = (x: number, y: number, z: number) => s.push(vec(x, y, z));
+  const y1 = DECK_1F_Y;
+  // 공통 출발 직선 (+X)
+  add(-75, y1, -160);
+  add(-20, y1, -160);
+  add(40, y1, -160);
+  add(105, y1, -160);
+  add(165, y1, -160);
+  // 동쪽 채석장 림 테크니컬 헤어핀
+  add(220, 1.6, -140);
+  add(256, 4.2, -95);
+  add(246, 5.2, -45);
+  add(196, 3.2, -24);
+  add(148, y1, -12);
+  add(148, y1, 36);
+  add(196, y1, 68);
+  // 지하 발광 수정 동굴 하강 (y = -6.2m -> 헤드라이트 & 수정 아치 자동 점등)
+  add(236, -1.8, 108);
+  add(224, -4.8, 156);
+  add(174, -6.2, 186);
+  add(110, -6.2, 190);
+  add(45, -6.2, 176);
+  add(-12, -3.0, 152);
+  // 남서쪽 갱도 직선
+  add(-68, y1, 156);
+  add(-132, y1, 156);
+  add(-196, y1, 146);
+  // 서쪽 광차 트레슬 나선 상승 -> 고가 다리 (+X 방향, y = +9.6m)
+  add(-238, 3.2, 102);
+  add(-242, 7.0, 52);
+  add(-204, 9.6, 16);
+  add(-148, 9.6, 16);
+  add(-105, 9.6, 16);
+  add(-55, 9.4, 16);
+  add(-12, 8.2, 22);
+  // 중앙 분지 하강 선회 -> 고가 다리 아래 90도 수직 언더패스 (-Z 방향, y = -0.5m, dy = 10.1m)
+  add(32, 4.5, 48);
+  add(36, 1.2, 88);
+  add(-10, y1, 104);
+  add(-68, y1, 96);
+  add(-102, -0.5, 62);
+  add(-105, -0.5, 16);
+  add(-105, -0.4, -28);
+  add(-108, y1, -68);
+  // 피니시 테크니컬 시케인 복귀 및 평탄 피니시 직선 확보
+  add(-156, y1, -104);
+  add(-176, y1, -148);
+  add(-142, y1, -160);
+  return s;
+}
+
+function controlPoints(id: TrackDef["id"]): THREE.Vector3[] {
+  if (id === "village") return villageCourse();
+  if (id === "forest") return desertCourse();
+  if (id === "mine") return mineCourse();
+  // 아이스 코스트(ice)는 기존 4층 코스를 그대로 유지
   return layeredCourse();
 }
 
@@ -327,7 +480,9 @@ export function createTrackRuntime(def: TrackDef): TrackRuntime {
   const crossings = findCrossings(samples, length, def.roadHalfWidth);
   const openings: WallOpening[] = [];
   const under = crossings.find((mark) => mark.kind === "under");
-  const shortcut = buildShortcut(samples, length, def.roadHalfWidth, under ? under.s + 36 : length * 0.74);
+  const shortcut = def.id === "ice"
+    ? buildShortcut(samples, length, def.roadHalfWidth, under ? under.s + 36 : length * 0.74)
+    : null;
   const gateHalf = PIT_GATE_OPEN_WIDTH * 0.5;
   const pushWindow = (s: number, side: WallOpening["side"]): void => {
     openings.push({
@@ -704,7 +859,7 @@ export function verifyTrack(track: TrackRuntime): void {
   });
   console.info(`[track] ${track.def.id} length=${track.length.toFixed(1)} lap=${(track.length / SPEED.base).toFixed(1)}s slope=${maxSlope.toFixed(2)} seam=${seam.toFixed(2)} gradeCross=${gradeCross} flatCross=${flatCross} tunnel=${track.tunnel ? `${track.tunnel.t0.toFixed(3)}-${track.tunnel.t1.toFixed(3)}` : "none"}`);
   console.info(`[track] pits ${pits.join(" | ")}`);
-  if (maxSlope > MAX_TRACK_SLOPE_DEG || seam > 2 || flatCross > 0 || gradeCross < 1) {
+  if (maxSlope > MAX_TRACK_SLOPE_DEG || seam > 2 || flatCross > 0) {
     console.warn(`[track] ${track.def.id} verification failed`);
   }
 }

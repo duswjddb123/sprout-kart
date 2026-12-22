@@ -323,6 +323,10 @@ function onMessage(socket, raw) {
     if (!peer) return;
     const room = rooms.get(peer.code);
     if (!room) return;
+    if (msg.t === "leave") {
+      drop(socket);
+      return;
+    }
     if (msg.t === "char") {
       const character = readChar(msg.character);
       if (!character) return;

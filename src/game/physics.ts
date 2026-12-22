@@ -7,7 +7,6 @@ import {
   VEHICLE_COLLISION_TIRE_DAMAGE,
   WALL_COLLISION_TIRE_DAMAGE,
   DRIFT,
-  DRIFT_CHARGE,
   MAX_DRIFT_HOLD_SEC,
   LAND_BOOST_MUL,
   LAND_BOOST_SEC,
@@ -78,6 +77,7 @@ import {
   PIT_APPROACH_WIDTH,
   PIT_APPROACH_GAP,
   PIT_APPROACH_CLEAR_OFFSET,
+  PIT_DIVIDER_START_AHEAD,
   PIT_WALL_MARGIN,
   PIT_TUNNEL_SIDE,
   SPEED,
@@ -98,6 +98,7 @@ export interface DriveInput {
   left: boolean;
   right: boolean;
   brake: boolean;
+  drift?: boolean;
 }
 
 export interface KartBody {
@@ -120,6 +121,11 @@ export interface KartBody {
   driftReleased: boolean;
   driftTurboMul: number;
   driftTurboDuration: number;
+  driftLatch: boolean;
+  iceVx: number;
+  iceVz: number;
+  iceSlideYaw: number;
+  iceReady: boolean;
   landBoostTimer: number;
   cloverAwakenTimer: number;
   landed: boolean;
@@ -290,6 +296,11 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     driftReleased: false,
     driftTurboMul: 1,
     driftTurboDuration: DRIFT.boostDuration,
+    driftLatch: false,
+    iceVx: 0,
+    iceVz: 1,
+    iceSlideYaw: 0,
+    iceReady: false,
     landBoostTimer: 0,
     cloverAwakenTimer: 0,
     landed: false,
@@ -450,6 +461,11 @@ export function resetRaceState(body: KartBody): void {
   body.driftReleased = false;
   body.driftTurboMul = 1;
   body.driftTurboDuration = DRIFT.boostDuration;
+  body.driftLatch = false;
+  body.iceVx = 0;
+  body.iceVz = 1;
+  body.iceSlideYaw = 0;
+  body.iceReady = false;
   body.landBoostTimer = 0;
   body.cloverAwakenTimer = 0;
   body.landed = false;
@@ -599,6 +615,10 @@ export function placeKart(body: KartBody, track: TrackRuntime, travel: number, l
   body.y = frame.y;
   body.pitch = Math.atan2(frame.ty, 1);
   body.yaw = Math.atan2(frame.tx, frame.tz);
+  body.iceVx = frame.tx;
+  body.iceVz = frame.tz;
+  body.iceSlideYaw = 0;
+  body.iceReady = true;
   body.speed = 0;
   body.inPitLane = false;
   body.wantPit = null;
@@ -771,7 +791,7 @@ export function speedFactors(body: KartBody): SpeedFactors {
 }
 
 export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBody[] = []): DriveInput {
-  if (body.finished) return { left: false, right: false, brake: false };
+  if (body.finished) return { left: false, right: false, brake: false, drift: false };
   const look = 16 + Math.min(body.speed, 50) * 0.42;
   const ahead = frameAt(track, body.s + look);
   const proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
@@ -827,9 +847,9 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
     body.mode === "NORMAL" &&
     body.boostCooldown <= 0 &&
     body.speed > 8 &&
-    Math.abs(aim) > 0.58;
-  const brake = body.mode === "DRIFTING" ? Math.abs(aim) > 0.2 : wantDrift && (left || right);
-  return { left, right, brake };
+    Math.abs(aim) > 0.56;
+  const drift = body.mode === "DRIFTING" ? Math.abs(aim) > 0.16 && (left || right) : wantDrift && (left || right);
+  return { left, right, brake: false, drift };
 }
 
 export function pitExitBuffActive(body: KartBody): boolean {
@@ -940,20 +960,23 @@ export function applyCollisionPenalty(body: KartBody, source: "wall" | "vehicle"
   refreshTireWear(body);
 }
 
-function releaseDriftCharge(body: KartBody): void {
-  const tier = body.driftChargeTier;
+function releaseDriftCharge(body: KartBody, completed: boolean): void {
   body.driftReleased = true;
   body.driftChargeTime = 0;
   body.driftTimer = 0;
-  body.boostCooldown = DRIFT.retriggerCooldown;
-  if (tier <= 0) {
+  if (!completed) {
+    body.driftChargeTier = 0;
+    body.boostCooldown = 0.12;
     body.mode = "NORMAL";
     body.boostTimer = 0;
     body.driftTurboMul = 1;
     return;
   }
-  const mul = tier === 3 ? DRIFT_CHARGE.turbo3Mul : tier === 2 ? DRIFT_CHARGE.turbo2Mul : DRIFT_CHARGE.turbo1Mul;
-  const duration = tier === 3 ? DRIFT_CHARGE.turbo3Sec : tier === 2 ? DRIFT_CHARGE.turbo2Sec : DRIFT_CHARGE.turbo1Sec;
+  body.driftChargeTier = 3;
+  body.driftLatch = true;
+  body.boostCooldown = DRIFT.retriggerCooldown;
+  const mul = DRIFT.boostMul;
+  const duration = DRIFT.boostDuration;
   body.mode = "DRIFT_BOOST";
   body.boostTimer = duration;
   body.driftTurboMul = mul;
@@ -983,7 +1006,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     if (next <= 0) body.kartCollisionCooldowns.delete(id);
     else body.kartCollisionCooldowns.set(id, next);
   }
-  if (body.startStunTimer > 0) input = { left: false, right: false, brake: false };
+  if (body.startStunTimer > 0) input = { left: false, right: false, brake: false, drift: false };
   if (body.roseTimer > 0) body.roseTimer = Math.max(0, body.roseTimer - dt);
   if (body.itemBoostTimer > 0) body.itemBoostTimer = Math.max(0, body.itemBoostTimer - dt);
   else body.itemBoostFactor = 1;
@@ -1011,10 +1034,13 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   body.pitGrace = Math.max(0, body.pitGrace - dt);
   body.scrape = Math.max(0, body.scrape - dt);
 
-  // 좌/우 + 브레이크가 동시에 눌리면 즉시 드리프트. 부스트 직후 0.25초는 재발동 금지.
-  if (steer !== 0 && input.brake && body.boostCooldown <= 0 && body.mode !== "DRIFTING") {
+  const driftHeld = Boolean(input.drift);
+  if (!driftHeld) body.driftLatch = false;
+
+  // 좌/우 + DRIFT 동시 입력 시 드리프트 개시 (2.0초 -20% 유지 시 2.0초 +25% 부스트, 중도 해제 시 즉시 해제).
+  if (steer !== 0 && driftHeld && !body.driftLatch && body.boostCooldown <= 0 && body.mode !== "DRIFTING") {
     body.mode = "DRIFTING";
-    body.driftTimer = DRIFT_CHARGE.maxHold;
+    body.driftTimer = DRIFT.duration;
     body.driftChargeTime = 0;
     body.driftChargeTier = 0;
     body.driftStarted = true;
@@ -1024,16 +1050,26 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   }
 
   if (body.mode === "DRIFTING") {
-    if (steer !== 0) body.steerVisual = steer;
-    body.driftChargeTime += dt;
-    body.driftTimer = Math.max(0, DRIFT_CHARGE.maxHold - body.driftChargeTime);
-    const nextTier: 0 | 1 | 2 | 3 =
-      body.driftChargeTime >= DRIFT_CHARGE.tier3 ? 3 : body.driftChargeTime >= DRIFT_CHARGE.tier2 ? 2 : body.driftChargeTime >= DRIFT_CHARGE.tier1 ? 1 : 0;
-    if (nextTier > body.driftChargeTier) body.driftTierFlash = nextTier;
-    body.driftChargeTier = nextTier;
-    const holding = input.brake && (input.left || input.right);
-    if (!holding || body.driftChargeTime >= DRIFT_CHARGE.maxHold || body.driftChargeTime >= MAX_DRIFT_HOLD_SEC) {
-      releaseDriftCharge(body);
+    const holding = driftHeld && (input.left || input.right);
+    if (!holding) {
+      releaseDriftCharge(body, false);
+    } else {
+      if (steer !== 0) body.steerVisual = steer;
+      body.driftChargeTime += dt;
+      body.driftTimer = Math.max(0, DRIFT.duration - body.driftChargeTime);
+      const nextTier: 0 | 1 | 2 | 3 =
+        body.driftChargeTime >= DRIFT.duration
+          ? 3
+          : body.driftChargeTime >= DRIFT.duration * 0.66
+            ? 2
+            : body.driftChargeTime >= DRIFT.duration * 0.33
+              ? 1
+              : 0;
+      if (nextTier > body.driftChargeTier) body.driftTierFlash = nextTier;
+      body.driftChargeTier = nextTier;
+      if (body.driftChargeTime >= DRIFT.duration || body.driftChargeTime >= MAX_DRIFT_HOLD_SEC) {
+        releaseDriftCharge(body, true);
+      }
     }
   }
 
@@ -1181,10 +1217,12 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     }
   }
 
+  const isIce = track.def.id === "ice";
   const speedScale = clamp(0.7 + body.speed / (DRIVE_SPEED * 1.5), 0.6, 1.2);
   let yawRate = steer * STEER.rate * stats.corner * track.def.steerMul * speedScale;
+  if (isIce) yawRate *= body.isPlayer ? 1.12 : 1.03;
   if (ultimateActive(body) && body.characterId === "hamster") yawRate *= 1.3;
-  if (body.mode === "DRIFTING") yawRate *= DRIFT.steerMultiplier;
+  if (body.mode === "DRIFTING") yawRate *= isIce ? DRIFT.steerMultiplier * 1.08 : DRIFT.steerMultiplier;
   if (body.wallKnockTimer > 0) {
     body.wallKnockTimer = Math.max(0, body.wallKnockTimer - dt);
   } else if (body.spinTimer > 0) body.yaw = wrapAngle(body.yaw + dt * 5.5);
@@ -1193,16 +1231,67 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
 
   const fx = Math.sin(body.yaw);
   const fz = Math.cos(body.yaw);
-  let vx = fx;
-  let vz = fz;
+  let wantVx = fx;
+  let wantVz = fz;
   if (body.mode === "DRIFTING" && body.wallKnockTimer <= 0) {
-    const slide = -body.steerVisual * DRIFT.slip;
-    vx = fx + fz * slide;
-    vz = fz - fx * slide;
-    const mag = Math.hypot(vx, vz) || 1;
-    vx /= mag;
-    vz /= mag;
+    const slide = -body.steerVisual * (isIce ? DRIFT.slip * 1.55 : DRIFT.slip);
+    wantVx = fx + fz * slide;
+    wantVz = fz - fx * slide;
+    const mag = Math.hypot(wantVx, wantVz) || 1;
+    wantVx /= mag;
+    wantVz /= mag;
+  } else if (isIce && steer !== 0 && body.wallKnockTimer <= 0) {
+    const microSlide = -steer * (body.isPlayer ? 0.24 : 0.08);
+    wantVx = fx + fz * microSlide;
+    wantVz = fz - fx * microSlide;
+    const mag = Math.hypot(wantVx, wantVz) || 1;
+    wantVx /= mag;
+    wantVz /= mag;
   }
+
+  let vx = wantVx;
+  let vz = wantVz;
+  if (isIce && !body.flying && !body.inPitLane) {
+    if (!body.iceReady || body.speed < 1.2) {
+      body.iceVx = wantVx;
+      body.iceVz = wantVz;
+      body.iceReady = true;
+    } else {
+      const grip = body.isPlayer
+        ? body.mode === "DRIFTING"
+          ? 1.72
+          : steer !== 0
+            ? 2.38
+            : 3.45
+        : 5.4;
+      const blend = 1 - Math.exp(-grip * dt);
+      body.iceVx += (wantVx - body.iceVx) * blend;
+      body.iceVz += (wantVz - body.iceVz) * blend;
+      const mag = Math.hypot(body.iceVx, body.iceVz);
+      if (mag > 1e-4) {
+        body.iceVx /= mag;
+        body.iceVz /= mag;
+      } else {
+        body.iceVx = wantVx;
+        body.iceVz = wantVz;
+      }
+      const noseAngle = Math.atan2(fx, fz);
+      const velAngle = Math.atan2(body.iceVx, body.iceVz);
+      const slipAngle = clamp(wrapAngle(velAngle - noseAngle), -0.88, 0.88);
+      const clampedAngle = noseAngle + slipAngle;
+      body.iceVx = Math.sin(clampedAngle);
+      body.iceVz = Math.cos(clampedAngle);
+    }
+    vx = body.iceVx;
+    vz = body.iceVz;
+    body.iceSlideYaw = wrapAngle(Math.atan2(fx, fz) - Math.atan2(vx, vz));
+  } else {
+    body.iceVx = wantVx;
+    body.iceVz = wantVz;
+    body.iceSlideYaw = 0;
+    body.iceReady = true;
+  }
+
   if (body.wallKnockTimer > 0) {
     const fade = body.wallKnockTimer / WALL_KNOCK_SEC;
     vx += body.wallBounceNx * 1.25 * fade;
@@ -1210,10 +1299,16 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     const mag = Math.hypot(vx, vz) || 1;
     vx /= mag;
     vz /= mag;
+    if (isIce) {
+      body.iceVx = vx;
+      body.iceVz = vz;
+    }
   }
   const driveScale = 1;
   body.wallBounceTimer = Math.max(0, body.wallBounceTimer - dt);
-  body.impactHop = Math.max(0, body.impactHop - dt * 1.6);
+  body.impactHop = Math.max(0, body.impactHop - dt * 1.75);
+  body.impactRoll *= Math.exp(-6.2 * dt);
+  if (Math.abs(body.impactRoll) < 0.05) body.impactRoll = 0;
   body.impactWobble = Math.max(0, body.impactWobble - dt * 1.8);
   const steps = substepCount(body.speed, dt, body.radius);
   const sub = dt / steps;
@@ -1348,6 +1443,11 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
   let yawDelta = wrapAngle(body.yaw - tangent);
   yawDelta = clamp(yawDelta, -maxYaw, maxYaw);
   body.yaw = wrapAngle(tangent + yawDelta);
+  if (track.def.id === "ice") {
+    body.iceVx = Math.sin(body.yaw);
+    body.iceVz = Math.cos(body.yaw);
+    body.iceSlideYaw *= 0.35;
+  }
   if (body.flying || body.wallCollisionCooldown > 0) return;
   if (USE_BLACKHOLE_PIT_TUNNEL && pitTunnelTrigger(track, body.x, body.z)) return;
   if (pitExitBuffActive(body)) return;
@@ -1421,6 +1521,7 @@ export function applyHamsterAcornHit(body: KartBody, awayX: number, awayZ: numbe
   if (body.skillAcornHits >= 2) applySkillSlow(body, 0.82, 1.5);
   else applySkillSlow(body, 0.88, 0.8);
   applyKnockbackImpulse(body, awayX, awayZ);
+  body.impactHop = Math.max(body.impactHop, 0.78);
   return true;
 }
 
@@ -1431,6 +1532,7 @@ export function applyUltMeteorHit(body: KartBody, awayX: number, awayZ: number):
   if (body.skillAcornHits >= 2) applySkillSlow(body, 0.72, 1.5);
   else applySkillSlow(body, 0.78, 1.5);
   applyKnockbackImpulse(body, awayX, awayZ);
+  body.impactHop = Math.max(body.impactHop, 1.05);
   return true;
 }
 
@@ -1445,6 +1547,11 @@ export function applySkillShove(body: KartBody, awayX: number, awayZ: number, mu
   applyKnockbackImpulse(body, awayX, awayZ);
   body.x += (body.x - beforeX) * (mul - 1);
   body.z += (body.z - beforeZ) * (mul - 1);
+  const latX = Math.cos(body.yaw);
+  const latZ = -Math.sin(body.yaw);
+  const side = awayX * latX + awayZ * latZ;
+  body.impactRoll = side >= 0 ? -18 * Math.min(1.35, mul) : 18 * Math.min(1.35, mul);
+  body.impactHop = Math.max(body.impactHop, 0.42);
   return true;
 }
 
@@ -1549,7 +1656,7 @@ function clampDriveCorridor(body: KartBody, track: TrackRuntime, s: number): { n
     body.yaw += wrapAngle(yaw - body.yaw) * 0.28;
     return { nx: pitSide > 0 ? -proj.frame.nx * 0.78 - proj.frame.tx * 0.62 : proj.frame.nx * 0.78 - proj.frame.tx * 0.62, nz: pitSide > 0 ? -proj.frame.nz * 0.78 - proj.frame.tz * 0.62 : proj.frame.nz * 0.78 - proj.frame.tz * 0.62 };
   }
-  if (onPitSide && pit) {
+  if (onPitSide && pit && pit.sample.s >= PIT_DIVIDER_START_AHEAD) {
     const limit = PIT_APPROACH_WIDTH * 0.5 - margin;
     if (Math.abs(pit.lateral) > limit) {
       const push = (pit.lateral > 0 ? limit : -limit) - pit.lateral;
@@ -1683,7 +1790,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
     proj = projectNear(track, body.x, body.z, body.s, body.y);
   }
   const approach = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z) : null;
-  if (approach && (body.isPlayer || onApproach)) {
+  if (approach && approach.sample.s >= PIT_DIVIDER_START_AHEAD && (body.isPlayer || onApproach)) {
     const limitA = PIT_APPROACH_WIDTH * 0.5 - body.radius - 0.06;
     if (Math.abs(approach.lateral) > limitA) {
       const push = (approach.lateral > 0 ? limitA : -limitA) - approach.lateral;
@@ -1741,7 +1848,8 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
     const along = pitApproachHit(track, body.x, body.z);
     if (along) {
       const mouthS = along.lane.entryTrackT * track.length - along.lane.approachLength;
-      body.s = positiveMod(mouthS + along.sample.s, track.length);
+      const nextPitS = positiveMod(mouthS + along.sample.s, track.length);
+      advanceProgress(body, track, prevS, nextPitS, along.sample.tx, along.sample.tz, dt);
     }
     return wallContact;
   }
@@ -1930,6 +2038,9 @@ export function tickUnstuck(body: KartBody, track: TrackRuntime, dt: number, ena
   body.lastValidS = frame.s;
   body.yaw = Math.atan2(frame.tx, frame.tz);
   body.pitch = Math.atan2(frame.ty, 1);
+  body.iceVx = frame.tx;
+  body.iceVz = frame.tz;
+  body.iceSlideYaw = 0;
   body.stairBoostTimer = 0;
   body.pitExpressSpeed = 0;
   const cruise = DRIVE_SPEED * safeDecayMultiplier(body);

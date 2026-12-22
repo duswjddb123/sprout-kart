@@ -17,8 +17,6 @@ import { buildLandmarks } from "../../visuals/landmarks";
 import { chevronBanner, guideAsphalt, guideBarrier, guideCurb, themeFromTrack } from "../../visuals/trackTextures";
 import {
   PIT_APPROACH_GAP,
-  PIT_APPROACH_WIDTH,
-  PIT_ENTRY_FUNNEL_EXTRA,
   PIT_FORK_PREVIEW_M,
   PIT_DIVIDER_START_AHEAD,
   PIT_PORTAL_OPEN_M,
@@ -26,13 +24,14 @@ import {
   FORK_MAIN_CLEAR_WIDTH,
   PIT_SIGN_GANTRY_AHEAD,
   PIT_SIGN_PREVIEW_AHEAD,
+  PIT_TUNNEL_SIDE,
   DECAL_VISUAL_LIFT,
   ROAD_SURFACE_LIFT,
   SIDE_FENCE_HEIGHT,
   USE_BLACKHOLE_PIT_TUNNEL,
 } from "../../config/constants";
 import { rampHeightAt } from "../ramps";
-import { buildPitHubView, pitApproachVisible, pitGateOpen } from "../pitHub";
+import { buildPitHubView, pitApproachVisible, pitGateOpen, pitOuterWiden } from "../pitHub";
 import { frameAt, loopDelta, projectNear, safeFenceLateral, tInRange, type CrossingMark, type Frame, type PitLane, type TrackRuntime } from "./trackData";
 
 export interface Atmosphere {
@@ -745,10 +744,10 @@ function themeSurfaces(themeName: ReturnType<typeof visualTheme>): {
 }
 
 const TITLES: Record<TrackRuntime["def"]["id"], { arch: string; balloons: number[] }> = {
-  village: { arch: "VILLAGE HILL", balloons: [0xff8a3c, 0xffd56a, 0xff6b6b, 0xf2e2c4, 0x8fd08a] },
-  forest: { arch: "FOREST JUMP", balloons: [0x8fd08a, 0xffe56a, 0xff8fb8, 0xffffff, 0x6db84a] },
-  ice: { arch: "ICE COAST", balloons: [0xb7e8ff, 0xffffff, 0x8fd0ff, 0xfff1a8, 0xff8fb8] },
-  mine: { arch: "MINE RIDGE", balloons: [0xf0c14a, 0xff8a3c, 0xfff6ea, 0x8a6a4a, 0xff6b6b] },
+  village: { arch: "STARLIGHT VILLAGE", balloons: [0x5b8cff, 0xffd166, 0xff6b9d, 0xfff3d6, 0x62d99b] },
+  forest: { arch: "MIRAGE DESERT", balloons: [0xff9e3d, 0xffe066, 0xff6b6b, 0x3ec0d8, 0xfff1d0] },
+  ice: { arch: "AURORA ICE COAST", balloons: [0x5ce1e6, 0xff66c4, 0xffffff, 0x9d4edd, 0x8fd0ff] },
+  mine: { arch: "CRYSTAL MINE", balloons: [0x00e5ff, 0xffb300, 0xc084fc, 0xfff6ea, 0xff5d8f] },
 };
 
 export function getTrackAtmosphere(id: TrackRuntime["def"]["id"]): Atmosphere {
@@ -757,20 +756,20 @@ export function getTrackAtmosphere(id: TrackRuntime["def"]["id"]): Atmosphere {
 
 const ATMOSPHERE: Record<TrackRuntime["def"]["id"], Atmosphere> = {
   village: {
-    background: 0x8fd3f4, fog: 0x8fd3f4, fogNear: 180, fogFar: 1280, fogDensity: 0.00088, sky: "meadow",
-    hemiSky: 0x8fd3f4, hemiGround: 0x68b838, hemiIntensity: 1.08, ambient: 0xfff6e8, ambientIntensity: 0.22, sun: 0xfff4dc, sunIntensity: 2.32, exposure: 1.1,
+    background: 0x3b4d8b, fog: 0x56619e, fogNear: 190, fogFar: 1320, fogDensity: 0.00076, sky: "meadow",
+    hemiSky: 0xa2bfff, hemiGround: 0x4c9640, hemiIntensity: 1.06, ambient: 0xfff1dc, ambientIntensity: 0.26, sun: 0xffe6bd, sunIntensity: 2.24, exposure: 1.12,
   },
   forest: {
-    background: 0xfce3b6, fog: 0xfce3b6, fogNear: 160, fogFar: 1220, fogDensity: 0.00102, sky: "sun",
-    hemiSky: 0xfce3b6, hemiGround: 0xe8c170, hemiIntensity: 1.04, ambient: 0xfff4dc, ambientIntensity: 0.2, sun: 0xfff1d0, sunIntensity: 2.4, exposure: 1.12,
+    background: 0xd88c5e, fog: 0xe6a574, fogNear: 170, fogFar: 1260, fogDensity: 0.00086, sky: "sun",
+    hemiSky: 0xffd8aa, hemiGround: 0xc97b3e, hemiIntensity: 1.06, ambient: 0xfff0d6, ambientIntensity: 0.24, sun: 0xffe4ad, sunIntensity: 2.42, exposure: 1.12,
   },
   ice: {
-    background: 0xd7f2ff, fog: 0xc9ecff, fogNear: 190, fogFar: 1360, fogDensity: 0.00088, sky: "sea",
-    hemiSky: 0x9fd8ff, hemiGround: 0xf2c48a, hemiIntensity: 1.0, ambient: 0xf4fbff, ambientIntensity: 0.2, sun: 0xfff8ee, sunIntensity: 2.2, exposure: 1.08,
+    background: 0x1a3260, fog: 0x29467a, fogNear: 200, fogFar: 1400, fogDensity: 0.00074, sky: "sea",
+    hemiSky: 0x9ee8ff, hemiGround: 0x937ec4, hemiIntensity: 1.06, ambient: 0xeff8ff, ambientIntensity: 0.28, sun: 0xe8f6ff, sunIntensity: 2.16, exposure: 1.12,
   },
   mine: {
-    background: 0x1f2a3e, fog: 0x1f2a3e, fogNear: 130, fogFar: 1080, fogDensity: 0.00122, sky: "nebula",
-    hemiSky: 0x1f2a3e, hemiGround: 0x2b303a, hemiIntensity: 0.78, ambient: 0x9bb0d0, ambientIntensity: 0.18, sun: 0xb9c8ff, sunIntensity: 1.22, exposure: 1.02,
+    background: 0x16132e, fog: 0x1e193b, fogNear: 145, fogFar: 1140, fogDensity: 0.00105, sky: "nebula",
+    hemiSky: 0x6ce2ff, hemiGround: 0x2d2442, hemiIntensity: 0.9, ambient: 0xb6c4ea, ambientIntensity: 0.24, sun: 0xcad7ff, sunIntensity: 1.48, exposure: 1.08,
   },
 };
 
@@ -1069,11 +1068,8 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       const indices: number[] = [];
       for (let i = 0; i < outerFrames.length; i += 1) {
         const frame = outerFrames[i];
-        const along = Math.min(lane.approachLength, Math.max(0, frame.s >= mouthS ? frame.s - mouthS : track.length + frame.s - mouthS));
-        const previewT = Math.max(0, Math.min(1, along / Math.max(1, PIT_FORK_PREVIEW_M)));
-        const widen = along <= PIT_FORK_PREVIEW_M
-          ? (PIT_APPROACH_WIDTH + PIT_ENTRY_FUNNEL_EXTRA) * previewT
-          : PIT_APPROACH_GAP + PIT_APPROACH_WIDTH;
+        const along = Math.min(lane.approachLength, Math.max(0, loopDelta(frame.s, mouthS, track.length)));
+        const widen = pitOuterWiden(along);
         const lat = side * (half + widen + 0.18);
         positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT + 0.28, frame.z + frame.nz * lat);
         positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT, frame.z + frame.nz * lat);
@@ -1121,7 +1117,22 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       mat(store, new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.38, metalness: 0.1 })),
     );
     noseCap.position.set(nose.x + nose.nx * noseLat, nose.y + ROAD_SURFACE_LIFT + PIT_SEPARATOR_HEIGHT + 0.12, nose.z + nose.nz * noseLat);
+    noseCap.userData.pitDivider = true;
     root.add(noseCap);
+    // Rounded V-shaped buffer wings tapering smoothly from nose into divider rail
+    const noseYaw = Math.atan2(nose.tx, nose.tz);
+    for (const wingSign of [-1, 1]) {
+      const wing = new THREE.Mesh(
+        geo(store, new THREE.BoxGeometry(0.24, PIT_SEPARATOR_HEIGHT * 0.88, 2.2)),
+        mat(store, new THREE.MeshStandardMaterial({ map: stripeMap, roughness: 0.4, metalness: 0.1 })),
+      );
+      const wingX = nose.x + nose.nx * (noseLat + wingSign * 0.34) + nose.tx * 0.95;
+      const wingZ = nose.z + nose.nz * (noseLat + wingSign * 0.34) + nose.tz * 0.95;
+      wing.position.set(wingX, nose.y + ROAD_SURFACE_LIFT + PIT_SEPARATOR_HEIGHT * 0.44, wingZ);
+      wing.rotation.y = noseYaw + wingSign * 0.22;
+      wing.userData.pitDivider = true;
+      root.add(wing);
+    }
     const trackArrowMap = signTexture((ctx, width, height) => {
       ctx.fillStyle = "#16324F";
       ctx.fillRect(0, 0, width, height);
@@ -1145,19 +1156,22 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       new THREE.PlaneGeometry(2.4, 0.58),
       new THREE.MeshBasicMaterial({ map: trackArrowMap, side: THREE.DoubleSide }),
     );
-    trackArrow.position.set(nose.x + nose.nx * noseLat, nose.y + 2.18, nose.z + nose.nz * noseLat);
+    trackArrow.position.set(nose.x + nose.nx * (noseLat - side * 1.15), nose.y + 2.24, nose.z + nose.nz * (noseLat - side * 1.15));
     trackArrow.rotation.y = Math.atan2(-nose.tx, -nose.tz);
+    trackArrow.userData.pitDivider = true;
     root.add(trackArrow);
     const pitArrow = new THREE.Mesh(
       new THREE.PlaneGeometry(1.8, 0.58),
       new THREE.MeshBasicMaterial({ map: pitArrowMap, side: THREE.DoubleSide }),
     );
-    pitArrow.position.set(nose.x + nose.nx * (noseLat + side * 0.15), nose.y + 2.18, nose.z + nose.nz * (noseLat + side * 0.15));
+    pitArrow.position.set(nose.x + nose.nx * (noseLat + side * 1.05), nose.y + 2.24, nose.z + nose.nz * (noseLat + side * 1.05));
     pitArrow.rotation.y = Math.atan2(-nose.tx, -nose.tz);
+    pitArrow.userData.pitDivider = true;
     root.add(pitArrow);
 
     const gantryFrame = frameAt(track, forkS - PIT_SIGN_GANTRY_AHEAD);
     const gantry = new THREE.Group();
+    gantry.userData.pitForkKeep = true;
     gantry.position.set(gantryFrame.x, gantryFrame.y, gantryFrame.z);
     gantry.rotation.y = Math.atan2(gantryFrame.tx, gantryFrame.tz);
     const postMat = post;
@@ -1299,21 +1313,37 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
 
 function clearForkMainLaneVisuals(track: TrackRuntime, root: THREE.Object3D): void {
   const half = track.def.roadHalfWidth;
+  const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
   root.updateMatrixWorld(true);
   const pos = new THREE.Vector3();
+  const hasKeepAncestor = (node: THREE.Object3D | null): boolean => {
+    let cur = node;
+    while (cur) {
+      if (cur.userData?.pitForkKeep || cur.userData?.pitTunnel || cur.userData?.pitDivider) return true;
+      cur = cur.parent;
+    }
+    return false;
+  };
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh || mesh.userData.driveSurface || mesh.userData.pitDivider) return;
+    if (!mesh.isMesh || mesh.userData.driveSurface || hasKeepAncestor(mesh)) return;
     mesh.getWorldPosition(pos);
     const proj = projectNear(track, pos.x, pos.z, undefined, pos.y);
     if (Math.abs(pos.y - proj.frame.y) > 3.4) return;
-    const inFork = track.pitLanes.some((lane) => {
+    for (const lane of track.pitLanes) {
       const mouthS = lane.entryTrackT * track.length - lane.approachLength;
       const ahead = loopDelta(proj.s, mouthS, track.length);
-      return ahead >= -1 && ahead <= lane.approachLength + 0.6;
-    });
-    if (!inFork) return;
-    if (Math.abs(proj.lateral) < half - 0.55) mesh.visible = false;
+      if (ahead < -1 || ahead > lane.approachLength + 0.8) continue;
+      if (Math.abs(proj.lateral) < half - 0.55) {
+        mesh.visible = false;
+        break;
+      }
+      const outer = half + pitOuterWiden(Math.max(0, ahead)) - 0.55;
+      if (ahead < PIT_FORK_PREVIEW_M - 1.2 && proj.lateral * pitSide >= half - 0.7 && proj.lateral * pitSide <= outer) {
+        mesh.visible = false;
+        break;
+      }
+    }
   });
 }
 
@@ -1386,7 +1416,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const pitHub = buildPitHubView(track);
   root.add(pitHub.object);
   addPitForkGuides(store, root, track, panel, post);
-  clearForkMainLaneVisuals(track, pitHub.object);
+  clearForkMainLaneVisuals(track, root);
   occluders.push(...pitHub.occluders);
   pitHub.object.traverse((obj) => {
     const mesh = obj as THREE.Mesh;

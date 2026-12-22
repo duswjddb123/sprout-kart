@@ -6,6 +6,7 @@ interface HoldState {
   left: boolean;
   right: boolean;
   brake: boolean;
+  drift: boolean;
 }
 
 export interface ControlsController {
@@ -25,18 +26,23 @@ export function createControls(parent: HTMLElement): ControlsController {
   const steer = el("div", "steer-pad");
   const left = el("button", "ctrl-btn", "◀");
   const right = el("button", "ctrl-btn", "▶");
+  const drift = el("button", "ctrl-btn drift-btn", "DRIFT");
   const brake = el("button", "ctrl-btn brake-btn", "BRAKE");
   left.type = "button";
   right.type = "button";
+  drift.type = "button";
   brake.type = "button";
   left.dataset.testid = "btn-left";
   right.dataset.testid = "btn-right";
+  drift.dataset.testid = "btn-drift";
   brake.dataset.testid = "btn-brake";
   left.setAttribute("aria-label", "좌회전");
   right.setAttribute("aria-label", "우회전");
+  drift.setAttribute("aria-label", "드리프트");
   brake.setAttribute("aria-label", "브레이크");
   left.append(el("small", undefined, "A"));
   right.append(el("small", undefined, "D"));
+  drift.append(el("small", undefined, "Shift"));
   brake.append(el("small", undefined, "S"));
   const accel = el("button", "ctrl-btn accel-btn", "ACCEL");
   accel.type = "button";
@@ -52,13 +58,13 @@ export function createControls(parent: HTMLElement): ControlsController {
   rear.dataset.testid = "btn-rear";
   rear.setAttribute("aria-label", "후방 카메라");
   const brakeStack = el("div", "brake-stack");
-  brakeStack.append(brake, accel);
+  brakeStack.append(drift, brake, accel);
   steer.append(left, right);
   root.append(steer, brakeStack, gauge, rear);
   parent.append(root);
 
-  const key: HoldState = { left: false, right: false, brake: false };
-  const ptr: HoldState = { left: false, right: false, brake: false };
+  const key: HoldState = { left: false, right: false, brake: false, drift: false };
+  const ptr: HoldState = { left: false, right: false, brake: false, drift: false };
   let accelKey = false;
   let accelPtr = false;
   let rearKey = false;
@@ -105,6 +111,9 @@ export function createControls(parent: HTMLElement): ControlsController {
   bindHold(right, (down) => {
     ptr.right = down;
   });
+  bindHold(drift, (down) => {
+    ptr.drift = down;
+  });
   bindHold(brake, (down) => {
     ptr.brake = down;
   });
@@ -140,7 +149,11 @@ export function createControls(parent: HTMLElement): ControlsController {
       key.right = down;
       handled = true;
       right.classList.toggle("is-down", down || ptr.right);
-    } else if (event.code === "ArrowDown" || event.code === "KeyS" || event.code === "Space") {
+    } else if (event.code === "ShiftLeft" || event.code === "ShiftRight" || event.code === "Space") {
+      key.drift = down;
+      handled = true;
+      drift.classList.toggle("is-down", down || ptr.drift);
+    } else if (event.code === "ArrowDown" || event.code === "KeyS") {
       key.brake = down;
       handled = true;
       brake.classList.toggle("is-down", down || ptr.brake);
@@ -161,10 +174,12 @@ export function createControls(parent: HTMLElement): ControlsController {
     ptr.left = false;
     ptr.right = false;
     ptr.brake = false;
+    ptr.drift = false;
     accelPtr = false;
     rearPointers.clear();
     left.classList.toggle("is-down", key.left);
     right.classList.toggle("is-down", key.right);
+    drift.classList.toggle("is-down", key.drift);
     brake.classList.toggle("is-down", key.brake);
     accel.classList.toggle("is-down", accelKey);
     rear.classList.toggle("is-down", rearKey);
@@ -173,12 +188,14 @@ export function createControls(parent: HTMLElement): ControlsController {
     key.left = false;
     key.right = false;
     key.brake = false;
+    key.drift = false;
     accelKey = false;
     rearKey = false;
     releasePointers();
     rear.classList.remove("is-down");
     left.classList.remove("is-down");
     right.classList.remove("is-down");
+    drift.classList.remove("is-down");
     brake.classList.remove("is-down");
     accel.classList.remove("is-down");
   };
@@ -201,10 +218,12 @@ export function createControls(parent: HTMLElement): ControlsController {
       left: key.left || ptr.left,
       right: key.right || ptr.right,
       brake: key.brake || ptr.brake,
+      drift: key.drift || ptr.drift,
     }),
     accelHeld: () => accelKey || accelPtr,
     rearCamHeld: () => rearKey || rearPointers.size > 0,
     setCountdown(on, holdSec) {
+      drift.classList.toggle("hidden", on);
       brake.classList.toggle("hidden", on);
       rear.classList.toggle("hidden", on);
       accel.classList.toggle("hidden", !on);

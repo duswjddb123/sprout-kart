@@ -43,25 +43,26 @@ export const WRONG_WAY = {
 
 export const STEER = {
   rate: 2.2,
-  penaltyDelay: 1,
+  penaltyDelay: 2,
   penaltyRatio: 0.9,
   neutralReset: 0.12,
   penaltyLerp: 8,
 } as const;
 
-/** 드리프트 2초(0.80배) → 부스트 3초(1.30 → 1.00 선형 감쇠). */
+/** 드리프트 2초(0.80배) 유지 시 → 부스트 2초(1.25배). */
 export const DRIFT = {
   duration: 2,
   slowBase: 0.8,
-  boostDuration: 3,
+  boostDuration: 2,
+  boostMul: 1.25,
   boostEnd: 1,
   retriggerCooldown: 0.25,
-  steerMultiplier: 1.34,
+  steerMultiplier: 1.36,
   slip: 0.58,
 } as const;
 
-/** 드리프트 감속 강제 종료. 브레이크/조향이 풀리거나 이 시간을 넘기면 즉시 해제한다. */
-export const MAX_DRIFT_HOLD_SEC = 2.6;
+/** 드리프트 감속 강제 종료. 드리프트/조향이 풀리거나 이 시간을 넘기면 즉시 해제한다. */
+export const MAX_DRIFT_HOLD_SEC = 2.05;
 
 /** 드리프트 유지 시간 기반 3단계 차지. 해제 시 티어별 미니 터보. */
 export const DRIFT_CHARGE = {
@@ -97,7 +98,7 @@ export const ITEM_LOCKON_SEC = 0.7;
 export const ITEM_HITSTOP_SEC = 0.055;
 export const ITEM_HIT_SHAKE_SEC = 0.18;
 export const ITEM_HIT_SPIN_SEC = 0.65;
-export const ITEM_HIT_HOP_M = 0.9;
+export const ITEM_HIT_HOP_M = 1.35;
 export const ROSE_VIGNETTE_SEC = 0.35;
 export const ROSE_SPLASH_SEC = 2.5;
 export const CLOVER_AWAKEN_MUL = 1.25;
@@ -210,20 +211,20 @@ export const PIT_PORTAL_INNER_WIDTH = KART_BODY_WIDTH * 1.95;
 export const PIT_PORTAL_INNER_HEIGHT = KART_TOTAL_CHAR_HEIGHT * 2.45;
 export const PIT_PORTAL_FRAME = 0.16;
 export const PIT_APPROACH_CLEAR_OFFSET = 0;
-export const PIT_FORK_PREVIEW_M = 22;
-export const PIT_FORK_LANE_M = 55;
+export const PIT_FORK_PREVIEW_M = 28;
+export const PIT_FORK_LANE_M = 54;
 export const PIT_APPROACH_LENGTH = PIT_FORK_LANE_M;
 export const PIT_FORK_LEAD = PIT_FORK_PREVIEW_M;
-export const PIT_APPROACH_WIDTH = 10;
-export const PIT_APPROACH_GAP = 0.9;
-export const PIT_ENTRY_FUNNEL_EXTRA = 1.5;
+export const PIT_APPROACH_WIDTH = 10.5;
+export const PIT_APPROACH_GAP = 1.2;
+export const PIT_ENTRY_FUNNEL_EXTRA = 1.8;
 export const PIT_SEPARATOR_HEIGHT = 1.65;
 export const PIT_DIVIDER_HALF = 0.42;
 export const PIT_WALL_MARGIN = 0.35;
-export const PIT_TRIGGER_DEPTH = 3.5;
-export const PIT_TRIGGER_INSIDE = 5;
-export const PIT_TRIGGER_WIDTH_PAD = 1;
-export const PIT_PORTAL_OPEN_M = 5.5;
+export const PIT_TRIGGER_DEPTH = 6.5;
+export const PIT_TRIGGER_INSIDE = 6;
+export const PIT_TRIGGER_WIDTH_PAD = 1.4;
+export const PIT_PORTAL_OPEN_M = 6.5;
 export const PIT_VIDEO_PATH = "videos/pit-tunnel.mp4";
 export const PIT_TUNNEL_PLAYBACK_RATE = 2.0;
 export const PIT_TUNNEL_WHITEOUT_REAL_SEC = 0.35;
@@ -243,7 +244,7 @@ export const PIT_EXIT_SPEED_BONUS = 0.3;
 export const FORK_MAIN_CLEAR_WIDTH = 18;
 export const AI_WALL_CLEAR_M = 2.5;
 export const PIT_SIGN_GANTRY_AHEAD = 10;
-export const PIT_DIVIDER_START_AHEAD = PIT_FORK_PREVIEW_M - PIT_SIGN_GANTRY_AHEAD;
+export const PIT_DIVIDER_START_AHEAD = PIT_FORK_PREVIEW_M;
 export const PIT_SIGN_PREVIEW_AHEAD = 45;
 export const WALL_PENALTY_COOLDOWN_SEC = 0.7;
 export const WALL_SAFE_INSET = 0.35;
@@ -511,7 +512,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "tanuki",
     name: "클로버너구리",
     number: "04",
-    concept: "드리프트 감속이 적고 부스트가 세다",
+    concept: "코너 선회가 가장 날렵하고 회오리 추격에 강하다",
     scale: 1,
     speed: 1.02,
     accel: 1.06,
@@ -519,8 +520,8 @@ export const CHARACTERS: readonly CharacterDef[] = [
     mass: 0.9,
     collisionResist: 0.95,
     tireDecay: TIRE.baseDecay,
-    driftSlowRatio: 1.12,
-    boostMax: 1.48,
+    driftSlowRatio: 1,
+    boostMax: 1.25,
     accent: "#c4894f",
   },
 ];
@@ -541,7 +542,7 @@ export const TRACKS: readonly TrackDef[] = [
   {
     id: "village",
     name: "빌리지 힐",
-    blurb: "VILLAGE HILL",
+    blurb: "STARLIGHT VILLAGE",
     laps: 3,
     targetTime: 405,
     roadHalfWidth: 12,
@@ -550,8 +551,8 @@ export const TRACKS: readonly TrackDef[] = [
   },
   {
     id: "forest",
-    name: "포레스트 점프",
-    blurb: "FOREST JUMP",
+    name: "사막 오아시스",
+    blurb: "MIRAGE DESERT",
     laps: 3,
     targetTime: 405,
     roadHalfWidth: 12,
@@ -561,17 +562,17 @@ export const TRACKS: readonly TrackDef[] = [
   {
     id: "ice",
     name: "아이스 코스트",
-    blurb: "ICE COAST",
+    blurb: "AURORA ICE COAST",
     laps: 3,
     targetTime: 405,
     roadHalfWidth: 12,
-    speedMul: 1,
-    steerMul: 1,
+    speedMul: 1.02,
+    steerMul: 1.06,
   },
   {
     id: "mine",
     name: "광산 릿지",
-    blurb: "MINE RIDGE",
+    blurb: "CRYSTAL MINE",
     laps: 3,
     targetTime: 405,
     roadHalfWidth: 12,
@@ -663,7 +664,7 @@ export const UNIQUE_SKILLS: Record<CharacterId, UniqueSkillSpec> = {
     cooldown: 14,
     theme: "#38D9FF",
     video: "bear.mp4",
-    range: 32,
+    range: 28,
     slowFactor: 0.82,
     slowSec: 1.5,
   },
@@ -702,7 +703,7 @@ export const UNIQUE_SKILLS: Record<CharacterId, UniqueSkillSpec> = {
     range: 80,
     slowFactor: 0.85,
     slowSec: 1.3,
-    flySec: 0.85,
+    flySec: 0.8,
     leafSec: 2,
   },
 };
@@ -765,9 +766,9 @@ export function getUltimate(id: CharacterId): UltimateSpec {
 }
 
 export const ULTIMATE_VFX = {
-  guardianScale: 1.16,
-  guardianY: 4.5,
-  guardianWidth: 4.4,
+  guardianScale: 1.45,
+  guardianY: 4.7,
+  guardianWidth: 5.51,
   fovAdd: 9,
   fadeSec: 0.45,
   shakeSec: 0.2,

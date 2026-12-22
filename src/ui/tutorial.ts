@@ -153,7 +153,7 @@ export function createTutorial(): TutorialController {
   let swiping = false;
 
   const driftSlowPct = pctFromRatio(DRIFT.slowBase);
-  const driftBoostPct = 30;
+  const driftBoostPct = Math.round((DRIFT.boostMul - 1) * 100);
   const steerPenaltyPct = pctFromRatio(STEER.penaltyRatio);
   const pitBoostPct = Math.round(PIT_EXIT_SPEED_BONUS * 100);
   const skillCd = skillCooldownRange();
@@ -194,13 +194,13 @@ export function createTutorial(): TutorialController {
       const pads = el("div", "tutorial-pads");
       const leftPad = el("div", "tutorial-pad-row");
       leftPad.append(miniBtn("tut-ctrl", "◀", "A"), miniBtn("tut-ctrl", "▶", "D"));
-      pads.append(leftPad, miniBtn("tut-brake", "BRAKE", "S"));
+      pads.append(leftPad, miniBtn("tut-drift", "DRIFT", "Shift"), miniBtn("tut-brake", "BRAKE", "S"));
       visual.append(grid, pads);
       copy.append(
         bullet(`항상 ${TOTAL_RACERS}명이 달려요. AI보다 뒤에서 출발!`),
         bullet(`멀티 인원이 적으면 AI가 빈자리를 채워요.`),
-        bullet(`◀ A · ▶ D + BRAKE를 같이 누르면 ${DRIFT.duration}초 감속(-${driftSlowPct}%) 후 ${DRIFT.boostDuration}초 부스트(+${driftBoostPct}%).`),
-        bullet(`브레이크 없이 ${STEER.penaltyDelay}초 이상 꺾으면 -${steerPenaltyPct}% 감속 주의. PC는 A/D/S.`),
+        bullet(`◀ A · ▶ D + DRIFT를 같이 누르면 ${DRIFT.duration}초 감속(-${driftSlowPct}%) 후 ${DRIFT.boostDuration}초 부스트(+${driftBoostPct}%).`),
+        bullet(`드리프트 없이 ${STEER.penaltyDelay}초 이상 꺾으면 -${steerPenaltyPct}% 감속 주의. PC는 Shift(드리프트) · S(브레이크).`),
       );
       return;
     }

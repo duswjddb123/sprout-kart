@@ -59,9 +59,9 @@ export function guideAsphalt(): SurfaceSet {
 export function guideCurb(theme: GuideTheme): THREE.CanvasTexture {
   const pair =
     theme === "village" ? ["#D94A38", "#FFFFFF"] :
-    theme === "desert" ? ["#E57A44", "#F7E3A8"] :
-    theme === "mine" ? ["#2B303A", "#00E5FF"] :
-    ["#E8F4FF", "#7EB6D9"];
+    theme === "desert" ? ["#E57A44", "#FFE6A3"] :
+    theme === "mine" ? ["#242936", "#00E5FF"] :
+    ["#00D4FF", "#F5FBFF"];
   return asTexture(paint((ctx, size) => {
     for (let i = 0; i < 8; i += 1) {
       ctx.fillStyle = pair[i % 2];
@@ -70,28 +70,37 @@ export function guideCurb(theme: GuideTheme): THREE.CanvasTexture {
     if (theme === "mine") {
       ctx.fillStyle = "#FFB300";
       ctx.fillRect(0, size * 0.42, size, size * 0.12);
+    } else if (theme === "ice") {
+      ctx.fillStyle = "#FF6AD5";
+      ctx.fillRect(0, size * 0.44, size, size * 0.1);
     }
   }), true);
 }
 
 export function guideBarrier(theme: GuideTheme): THREE.CanvasTexture {
-  const fill = theme === "mine" ? "#2B303A" : theme === "desert" ? "#E57A44" : theme === "village" ? "#D94A38" : "#8FB8D4";
-  const stripe = theme === "mine" ? "#00E5FF" : theme === "desert" ? "#F7E3A8" : "#FFFFFF";
+  const fill = theme === "mine" ? "#242936" : theme === "desert" ? "#D96B38" : theme === "village" ? "#C84B52" : "#1F4E78";
+  const stripe = theme === "mine" ? "#00E5FF" : theme === "desert" ? "#FFE39F" : theme === "ice" ? "#7CF3FF" : "#FFF6E5";
   return asTexture(paint((ctx, size) => {
     ctx.fillStyle = fill;
     ctx.fillRect(0, 0, size, size);
     ctx.fillStyle = stripe;
-    ctx.fillRect(0, size * 0.38, size, size * 0.18);
+    ctx.fillRect(0, size * 0.36, size, size * 0.2);
     if (theme === "mine") {
       ctx.fillStyle = "#FFB300";
       ctx.fillRect(0, size * 0.62, size, size * 0.08);
+    } else if (theme === "ice") {
+      ctx.fillStyle = "#FF6AD5";
+      ctx.fillRect(0, size * 0.62, size, size * 0.09);
+    } else if (theme === "village") {
+      ctx.fillStyle = "#FFD166";
+      ctx.fillRect(0, size * 0.62, size, size * 0.07);
     }
   }), true);
 }
 
 export function chevronBanner(left: boolean, theme: GuideTheme): THREE.CanvasTexture {
-  const bg = theme === "mine" ? "#1A1D24" : "#1E222A";
-  const fg = theme === "mine" ? "#00E5FF" : "#F1C40F";
+  const bg = theme === "mine" ? "#161922" : theme === "ice" ? "#10203B" : theme === "desert" ? "#2A1710" : "#1B2133";
+  const fg = theme === "mine" ? "#00E5FF" : theme === "ice" ? "#64F4FF" : theme === "desert" ? "#FFD166" : "#FFE066";
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 64;

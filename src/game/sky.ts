@@ -25,26 +25,51 @@ const FRAG = `
   uniform float uTime;
   uniform float uStars;
   uniform float uClouds;
+  uniform float uAurora;
+  uniform float uNebula;
+  uniform vec3 uAuroraA;
+  uniform vec3 uAuroraB;
   uniform vec3 uCloudLit;
   uniform vec3 uCloudShade;
   void main() {
     vec3 dir = normalize(vDir);
-    float h = clamp(dir.y * 1.7, 0.0, 1.0);
-    vec3 col = mix(uHorizon, uZenith, smoothstep(0.0, 0.48, h));
+    float h = clamp(dir.y * 1.65, 0.0, 1.0);
+    vec3 col = mix(uHorizon, uZenith, smoothstep(0.0, 0.55, h));
     vec3 sun = normalize(uSun);
     float d = max(dot(dir, sun), 0.0);
-    col += vec3(1.0, 0.96, 0.82) * pow(d, 480.0) * 4.2;
-    col += vec3(1.0, 0.68, 0.32) * pow(d, 56.0) * 0.05;
+    col += vec3(1.0, 0.96, 0.84) * pow(d, 380.0) * 3.6;
+    col += vec3(1.0, 0.70, 0.38) * pow(d, 36.0) * 0.14;
+
+    // Ecstatic cosmic nebula swirls (Image 1 & 2)
+    if (uNebula > 0.01) {
+      float n1 = sin(dir.x * 4.2 + dir.y * 5.4 + uTime * 0.04) * cos(dir.z * 3.8 - dir.y * 3.1 - uTime * 0.03);
+      float n2 = sin(dir.x * 9.5 - dir.z * 8.2 + n1 * 2.2 + uTime * 0.05);
+      float veil = smoothstep(0.05, 0.88, n1 * 0.55 + n2 * 0.45 + 0.35) * smoothstep(-0.02, 0.42, dir.y);
+      vec3 nebCol = mix(uAuroraA, uAuroraB, smoothstep(-0.5, 0.7, n2));
+      col += nebCol * veil * uNebula * 0.62;
+    }
+
+    // Blazing aurora / cosmic lightning ribbons (Image 2)
+    if (uAurora > 0.01) {
+      float waveA = sin(dir.x * 7.5 + sin(dir.z * 5.2 + uTime * 0.18) * 1.8 + uTime * 0.12);
+      float waveB = cos(dir.z * 11.0 - sin(dir.x * 6.4 - uTime * 0.15) * 1.6 + uTime * 0.09);
+      float ribbon = pow(max(0.0, 1.0 - abs(waveA * 0.65 + waveB * 0.35)), 5.5);
+      float filament = pow(max(0.0, 1.0 - abs(sin(dir.x * 19.0 + waveB * 2.6 - uTime * 0.24))), 11.0);
+      float skyMask = smoothstep(0.02, 0.32, dir.y) * smoothstep(0.98, 0.28, dir.y);
+      vec3 aurCol = mix(uAuroraA, uAuroraB, clamp(waveB * 0.5 + 0.5, 0.0, 1.0));
+      col += aurCol * ribbon * skyMask * uAurora * 0.95;
+      col += mix(aurCol, vec3(1.0, 0.92, 0.98), 0.55) * filament * skyMask * uAurora * 0.85;
+    }
+
     float band = sin(dir.x * 6.4 + uTime * 0.035) * sin(dir.z * 4.8 - uTime * 0.028);
     float wisps = sin(dir.x * 13.0 - dir.z * 9.0 + uTime * 0.02) * 0.35;
     float puff = smoothstep(0.18, 0.82, band + wisps) * smoothstep(0.06, 0.38, dir.y) * uClouds;
-    vec3 cloudLit = uCloudLit;
-    vec3 cloudShade = uCloudShade;
-    col = mix(col, mix(cloudShade, cloudLit, smoothstep(0.12, 0.55, dir.y)), puff * 0.62);
-    col += vec3(1.0, 0.92, 0.78) * pow(d, 18.0) * 0.08;
-    float twinkle = fract(sin(dot(floor(dir * 180.0), vec3(12.9, 78.2, 37.7))) * 43758.5);
-    float star = step(0.992, twinkle) * uStars * smoothstep(0.05, 0.4, dir.y);
-    col += vec3(0.85, 0.9, 1.0) * star;
+    col = mix(col, mix(uCloudShade, uCloudLit, smoothstep(0.12, 0.55, dir.y)), puff * 0.55);
+    col += vec3(1.0, 0.90, 0.76) * pow(d, 14.0) * 0.11;
+    float twinkle = fract(sin(dot(floor(dir * 210.0), vec3(12.9, 78.2, 37.7))) * 43758.5);
+    float pulse = 0.7 + 0.3 * sin(uTime * 2.4 + twinkle * 40.0);
+    float star = step(0.989, twinkle) * uStars * pulse * smoothstep(0.03, 0.36, dir.y);
+    col += vec3(0.92, 0.95, 1.0) * star * 1.35;
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -55,21 +80,85 @@ function palette(style: SkyStyle): {
   sun: THREE.Vector3;
   stars: number;
   clouds: number;
+  aurora: number;
+  nebula: number;
+  auroraA: number;
+  auroraB: number;
   cloudLit: number;
   cloudShade: number;
   puff: number;
   puffShade: number;
 } {
   if (style === "sea") {
-    return { zenith: 0x1f78c8, horizon: 0xbfe8ff, sun: new THREE.Vector3(0.35, 0.52, 0.2), stars: 0, clouds: 1, cloudLit: 0xffffff, cloudShade: 0xc9e2f5, puff: 0xffffff, puffShade: 0xc9e2f5 };
+    // Aurora Ice Coast (Image 2: Deep sapphire night-twilight + magenta-crimson & cyan cosmic aurora ribbons)
+    return {
+      zenith: 0x0b1636,
+      horizon: 0x7cc6ec,
+      sun: new THREE.Vector3(0.35, 0.34, 0.42),
+      stars: 0.95,
+      clouds: 0.45,
+      aurora: 1.0,
+      nebula: 0.75,
+      auroraA: 0xff3b8d,
+      auroraB: 0x38e8ff,
+      cloudLit: 0xffd6f0,
+      cloudShade: 0x4b5c96,
+      puff: 0xf4e8ff,
+      puffShade: 0x6f82b8,
+    };
   }
   if (style === "meadow") {
-    return { zenith: 0x1a75d1, horizon: 0x8fd3f4, sun: new THREE.Vector3(0.38, 0.7, 0.18), stars: 0, clouds: 1, cloudLit: 0xffffff, cloudShade: 0xc9e2f5, puff: 0xffffff, puffShade: 0xc9e2f5 };
+    // Starlight Village Hill (Image 1: Dreamy cobalt-violet sky + golden-rose horizon + giant glowing celestial moon & nebula)
+    return {
+      zenith: 0x182b68,
+      horizon: 0xf5c396,
+      sun: new THREE.Vector3(0.32, 0.52, -0.45),
+      stars: 0.72,
+      clouds: 0.78,
+      aurora: 0.32,
+      nebula: 0.85,
+      auroraA: 0x5b8cff,
+      auroraB: 0xffb86b,
+      cloudLit: 0xfff3de,
+      cloudShade: 0x6e68a8,
+      puff: 0xfff5e4,
+      puffShade: 0x8e86bf,
+    };
   }
   if (style === "nebula") {
-    return { zenith: 0x0b0f1a, horizon: 0x1f2a3e, sun: new THREE.Vector3(-0.2, 0.22, 0.4), stars: 1, clouds: 0.18, cloudLit: 0x2c3e55, cloudShade: 0x3d4e66, puff: 0x2c3e55, puffShade: 0x3d4e66 };
+    // Crystal Mine (Deep cosmic indigo-amethyst nebula + cyan/violet crystal aurora)
+    return {
+      zenith: 0x080b1c,
+      horizon: 0x2a1f4d,
+      sun: new THREE.Vector3(-0.2, 0.28, 0.4),
+      stars: 1.0,
+      clouds: 0.22,
+      aurora: 0.65,
+      nebula: 0.9,
+      auroraA: 0x9d4edd,
+      auroraB: 0x00e5ff,
+      cloudLit: 0x4f3d7a,
+      cloudShade: 0x1e2545,
+      puff: 0x4c3f78,
+      puffShade: 0x23294a,
+    };
   }
-  return { zenith: 0x2ea1d4, horizon: 0xfce3b6, sun: new THREE.Vector3(0.42, 0.68, 0.16), stars: 0, clouds: 0.92, cloudLit: 0xfff8e7, cloudShade: 0xe8c9a1, puff: 0xfff8e7, puffShade: 0xe8c9a1 };
+  // Mirage Desert ("sun": Golden-hour sunset amber + royal twilight violet nebula)
+  return {
+    zenith: 0x233878,
+    horizon: 0xffbe78,
+    sun: new THREE.Vector3(0.42, 0.46, 0.22),
+    stars: 0.45,
+    clouds: 0.72,
+    aurora: 0.28,
+    nebula: 0.7,
+    auroraA: 0xff6b4a,
+    auroraB: 0xffd166,
+    cloudLit: 0xfff0d2,
+    cloudShade: 0xc97b63,
+    puff: 0xfff2d6,
+    puffShade: 0xd48b6a,
+  };
 }
 
 export function createArcadeSky(style: SkyStyle, radius: number): ArcadeSky {
@@ -82,6 +171,10 @@ export function createArcadeSky(style: SkyStyle, radius: number): ArcadeSky {
     uTime: { value: 0 },
     uStars: { value: look.stars },
     uClouds: { value: look.clouds },
+    uAurora: { value: look.aurora },
+    uNebula: { value: look.nebula },
+    uAuroraA: { value: new THREE.Color(look.auroraA) },
+    uAuroraB: { value: new THREE.Color(look.auroraB) },
     uCloudLit: { value: new THREE.Color(look.cloudLit) },
     uCloudShade: { value: new THREE.Color(look.cloudShade) },
   };
@@ -169,18 +262,77 @@ export function createArcadeSky(style: SkyStyle, radius: number): ArcadeSky {
       group.add(new THREE.Points(geometry, material));
     }
     const planet = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.SphereGeometry(26, 20, 16),
-      new THREE.MeshStandardMaterial({ color: 0xc9b6ff, emissive: 0x6a4ad4, emissiveIntensity: 0.45, roughness: 0.4 }),
-    );
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(38, 3.2, 8, 28),
-      new THREE.MeshStandardMaterial({ color: 0xffe1a8, emissive: 0xffc56a, emissiveIntensity: 0.35, roughness: 0.45 }),
-    );
-    ring.rotation.x = Math.PI / 2.4;
-    planet.add(body, ring);
-    planet.position.set(radius * 0.42, radius * 0.28, -radius * 0.2);
-    group.add(planet);
+    if (style === "meadow") {
+      // Giant glowing celestial moon wrapped in sapphire-violet nebula rings (Image 1)
+      const moonCore = new THREE.Mesh(
+        new THREE.SphereGeometry(54, 28, 22),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff4d4).multiplyScalar(1.45), fog: false }),
+      );
+      const moonHalo = new THREE.Mesh(
+        new THREE.SphereGeometry(68, 24, 18),
+        new THREE.MeshBasicMaterial({
+          color: 0xffd27d,
+          transparent: true,
+          opacity: 0.24,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      const swirlA = new THREE.Mesh(
+        new THREE.TorusGeometry(76, 8.5, 10, 40, Math.PI * 1.35),
+        new THREE.MeshBasicMaterial({
+          color: 0x4f86ff,
+          transparent: true,
+          opacity: 0.42,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      swirlA.rotation.set(0.45, 0.3, -0.5);
+      const swirlB = new THREE.Mesh(
+        new THREE.TorusGeometry(88, 6.0, 10, 40, Math.PI * 1.15),
+        new THREE.MeshBasicMaterial({
+          color: 0xb56cff,
+          transparent: true,
+          opacity: 0.32,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      swirlB.rotation.set(-0.35, -0.4, 0.65);
+      planet.add(moonCore, moonHalo, swirlA, swirlB);
+      planet.position.set(radius * 0.26, radius * 0.38, -radius * 0.48);
+      group.add(planet);
+    } else if (style === "nebula" || style === "sun") {
+      const isSun = style === "sun";
+      const body = new THREE.Mesh(
+        new THREE.SphereGeometry(isSun ? 34 : 28, 22, 16),
+        new THREE.MeshStandardMaterial({
+          color: isSun ? 0xffe4a0 : 0xc9b6ff,
+          emissive: isSun ? 0xff9e3d : 0x7c4dff,
+          emissiveIntensity: isSun ? 1.15 : 0.65,
+          roughness: 0.35,
+        }),
+      );
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(isSun ? 48 : 42, 3.4, 8, 32),
+        new THREE.MeshBasicMaterial({
+          color: isSun ? 0xffd166 : 0x38e8ff,
+          transparent: true,
+          opacity: 0.55,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      ring.rotation.x = Math.PI / 2.35;
+      planet.add(body, ring);
+      planet.position.set(radius * 0.4, radius * 0.32, isSun ? radius * 0.25 : -radius * 0.24);
+      group.add(planet);
+    }
   }
 
   return {
