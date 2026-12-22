@@ -1714,6 +1714,7 @@ class Game {
       this.ensureSelectedTrack();
       if (!fromNet && this.roomCode && this.roomHost) this.net?.sendStart(this.trackId);
       this.pitCutscene.unlock();
+      this.pitCutscene.lockPlayback();
       this.restartRace();
     } finally {
       this.isStartingRace = false;
@@ -1782,6 +1783,7 @@ class Game {
     this.autopilot.resetMonitor();
     this.audio.unlock();
     this.pitCutscene.unlock();
+    this.pitCutscene.lockPlayback();
     this.pitCutscene.reset();
     this.clearPitBuffFx();
     this.audio.startRace(this.trackId);

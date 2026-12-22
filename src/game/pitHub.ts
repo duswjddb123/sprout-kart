@@ -31,10 +31,13 @@ import {
   SHOW_PIT_KO_LABEL,
   PIT_ARCH_INNER_HEIGHT,
   PIT_VIDEO_PATH,
-  PIT_VIDEO_FALLBACK_SEC,
-  PIT_VIDEO_FALLBACK_PAD_SEC,
+  PIT_TUNNEL_PLAYBACK_RATE,
+  PIT_TUNNEL_WHITEOUT_REAL_SEC,
+  PIT_TUNNEL_DURATION_FALLBACK_SEC,
+  PIT_TUNNEL_FALLBACK_MIN_SEC,
+  PIT_TUNNEL_FALLBACK_PAD_SEC,
+  PIT_TUNNEL_WHITEOUT_MIN_RATIO,
   PIT_WHITEOUT_TAIL_SEC,
-  PIT_WHITEOUT_MIN_START_SEC,
   PIT_ENTER_WHITEOUT_FADE_SEC,
   PIT_EXIT_WHITEOUT_FADE_SEC,
   PIT_EXIT_FLASH_SEC,
@@ -1761,6 +1764,7 @@ export type PitCutsceneKind = "enter" | "exit";
 
 export interface PitCutsceneController {
   unlock: () => void;
+  lockPlayback: () => void;
   play: (kind: PitCutsceneKind, allowSound: boolean) => void;
   flashThenPlayExit: (allowSound: boolean) => void;
   update: (dt: number, paused: boolean) => void;
@@ -1774,8 +1778,22 @@ function pitVideoUrl(): string {
   return `${base}${PIT_VIDEO_PATH}`;
 }
 
-function videoDuration(video: HTMLVideoElement): number {
-  return Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 1.8;
+function pitTunnelDuration(video: HTMLVideoElement): number {
+  return Number.isFinite(video.duration) && video.duration > 0 ? video.duration : PIT_TUNNEL_DURATION_FALLBACK_SEC;
+}
+
+function lockPitTunnelVideo(video: HTMLVideoElement): void {
+  const rate = PIT_TUNNEL_PLAYBACK_RATE;
+  video.muted = true;
+  video.defaultMuted = true;
+  video.volume = 0;
+  video.defaultPlaybackRate = rate;
+  video.playbackRate = rate;
+  video.setAttribute("muted", "");
+}
+
+function onPitTunnelSoundStart(): void {
+  // TODO: 추후 피트 터널 커스텀 SFX 재생 연결 지점
 }
 
 export function createPitCutscene(): PitCutsceneController {
@@ -1786,13 +1804,15 @@ export function createPitCutscene(): PitCutsceneController {
     video.setAttribute("webkit-playsinline", "");
     video.playsInline = true;
     video.preload = "auto";
-    video.muted = true;
+    lockPitTunnelVideo(video);
     video.src = pitVideoUrl();
     video.load();
+    lockPitTunnelVideo(video);
   }
 
   let kind: PitCutsceneKind | null = null;
-  let elapsed = 0;
+  let wallElapsed = 0;
+  let wallMark = 0;
   let fadeLeft = 0;
   let fadeDur = PIT_ENTER_WHITEOUT_FADE_SEC;
   let flashLeft = 0;
@@ -1818,8 +1838,8 @@ export function createPitCutscene(): PitCutsceneController {
     finishing = true;
     hideVideo();
     fadeDur = kind === "enter" ? PIT_ENTER_WHITEOUT_FADE_SEC : PIT_EXIT_WHITEOUT_FADE_SEC;
-    fadeLeft = PIT_WHITEOUT_TAIL_SEC;
-    setWhite(0);
+    fadeLeft = fadeDur;
+    setWhite(1);
   };
 
   const finishFade = (): void => {
@@ -1842,10 +1862,17 @@ export function createPitCutscene(): PitCutsceneController {
     fadeLeft = fadeDur;
   });
   video?.addEventListener("error", () => beginFallback());
+  video?.addEventListener("loadedmetadata", () => {
+    if (video) lockPitTunnelVideo(video);
+  });
+  video?.addEventListener("playing", () => {
+    if (video) lockPitTunnelVideo(video);
+  });
 
-  const startPlayback = (next: PitCutsceneKind, allowSound: boolean): void => {
+  const startPlayback = (next: PitCutsceneKind, _allowSound: boolean): void => {
     kind = next;
-    elapsed = 0;
+    wallElapsed = 0;
+    wallMark = performance.now();
     fadeLeft = 0;
     finishing = false;
     playStarted = false;
@@ -1856,35 +1883,38 @@ export function createPitCutscene(): PitCutsceneController {
       return;
     }
     video.classList.add("is-on");
+    lockPitTunnelVideo(video);
     video.currentTime = 0;
-    video.muted = !allowSound;
+    video.playbackRate = PIT_TUNNEL_PLAYBACK_RATE;
+    onPitTunnelSoundStart();
     const attempt = video.play();
     if (attempt) {
       void attempt.then(() => {
         playStarted = true;
-      }).catch(() => {
-        video.muted = true;
-        void video.play().then(() => {
-          playStarted = true;
-        }).catch(() => beginFallback());
-      });
+        lockPitTunnelVideo(video);
+      }).catch(() => beginFallback());
     } else {
       playStarted = true;
+      lockPitTunnelVideo(video);
     }
   };
 
   return {
     unlock() {
       if (!video) return;
-      video.muted = true;
+      lockPitTunnelVideo(video);
       const attempt = video.play();
       const reset = (): void => {
         video.pause();
         video.currentTime = 0;
         video.classList.remove("is-on");
+        lockPitTunnelVideo(video);
       };
       if (attempt) void attempt.then(reset).catch(reset);
       else reset();
+    },
+    lockPlayback() {
+      if (video) lockPitTunnelVideo(video);
     },
     play(next, allowSound) {
       flashLeft = 0;
@@ -1898,10 +1928,15 @@ export function createPitCutscene(): PitCutsceneController {
     update(dt, paused) {
       if (paused) {
         video?.pause();
+        wallMark = performance.now();
         return;
       }
+      const now = performance.now();
+      if (kind && !finishing) wallElapsed += Math.max(0, (now - wallMark) / 1000);
+      wallMark = now;
       if (kind && video?.paused && playStarted && !finishing) {
-        void video.play().catch(() => beginFallback());
+        lockPitTunnelVideo(video);
+        void video.play().then(() => lockPitTunnelVideo(video)).catch(() => beginFallback());
       }
       if (flashLeft > 0) {
         flashLeft = Math.max(0, flashLeft - dt);
@@ -1913,7 +1948,6 @@ export function createPitCutscene(): PitCutsceneController {
         if (fadeLeft <= 0 && white > 0 && !finishing) setWhite(0);
         return;
       }
-      elapsed += dt;
       if (fadeLeft > 0 || finishing) {
         if (!finishing) return;
         if (fadeLeft === PIT_WHITEOUT_TAIL_SEC && white < 1) {
@@ -1926,16 +1960,20 @@ export function createPitCutscene(): PitCutsceneController {
         if (fadeLeft <= 0) finishFade();
         return;
       }
-      const dur = video ? videoDuration(video) : 1.8;
-      const timeout = Math.max(PIT_VIDEO_FALLBACK_SEC, dur + PIT_VIDEO_FALLBACK_PAD_SEC);
-      if (!video || video.error || elapsed >= timeout) {
+      const rate = PIT_TUNNEL_PLAYBACK_RATE;
+      const dur = video ? pitTunnelDuration(video) : PIT_TUNNEL_DURATION_FALLBACK_SEC;
+      const expectedRealSec = dur / rate;
+      const timeout = Math.max(PIT_TUNNEL_FALLBACK_MIN_SEC, expectedRealSec + PIT_TUNNEL_FALLBACK_PAD_SEC);
+      if (!video || video.error || wallElapsed >= timeout) {
         beginFallback();
         return;
       }
+      lockPitTunnelVideo(video);
       if (video.paused && playStarted && video.currentTime < dur - 0.05) {
-        void video.play().catch(() => beginFallback());
+        void video.play().then(() => lockPitTunnelVideo(video)).catch(() => beginFallback());
       }
-      const whiteoutStart = Math.max(PIT_WHITEOUT_MIN_START_SEC, dur - PIT_WHITEOUT_TAIL_SEC);
+      const whiteoutVideoWindow = PIT_TUNNEL_WHITEOUT_REAL_SEC * rate;
+      const whiteoutStart = Math.max(dur * PIT_TUNNEL_WHITEOUT_MIN_RATIO, dur - whiteoutVideoWindow);
       if (video.currentTime < whiteoutStart) setWhite(0);
       else {
         const span = Math.max(0.05, dur - whiteoutStart);
@@ -1944,7 +1982,8 @@ export function createPitCutscene(): PitCutsceneController {
     },
     reset() {
       kind = null;
-      elapsed = 0;
+      wallElapsed = 0;
+      wallMark = 0;
       fadeLeft = 0;
       flashLeft = 0;
       finishing = false;
@@ -1952,7 +1991,10 @@ export function createPitCutscene(): PitCutsceneController {
       done = null;
       setWhite(0);
       hideVideo();
-      if (video) video.currentTime = 0;
+      if (video) {
+        video.currentTime = 0;
+        lockPitTunnelVideo(video);
+      }
     },
     whiteout: () => white,
     consumeDone() {
