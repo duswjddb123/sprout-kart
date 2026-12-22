@@ -23,7 +23,7 @@ interface Gift {
 export interface PickupField {
   object: THREE.Group;
   update: (time: number, dt: number) => void;
-  gather: (kartId: string, x: number, y: number, z: number) => RoadGift[];
+  gather: (kartId: string, x: number, y: number, z: number, radius?: number) => RoadGift[];
   reset: () => void;
   dispose: () => void;
 }
@@ -157,11 +157,12 @@ export function buildPickups(track: TrackRuntime): PickupField {
         }
       }
     },
-    gather(_kartId, x, y, z) {
+    gather(_kartId, x, y, z, radius = 3.4) {
       const found: RoadGift[] = [];
       for (const gift of gifts) {
         const dist = Math.hypot(gift.x - x, gift.z - z);
-        if (dist > 3.4 || Math.abs(gift.baseY - y) >= 2.2) continue;
+        const reach = gift.kind === "clover" ? radius : 3.4;
+        if (dist > reach || Math.abs(gift.baseY - y) >= 2.2) continue;
         if (gift.kind === "clover") {
           if (!gift.active) continue;
           if (CLOVER_DISAPPEAR_ON_PICKUP) {

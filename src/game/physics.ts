@@ -67,6 +67,8 @@ import {
   DRIVE_SPEED,
   GLOBAL_SPEED_SCALE,
   HUD_KMH_PER_MPS,
+  MAX_TOTAL_SPEED_MULT,
+  getUltimate,
   PIT_APPROACH_WIDTH,
   PIT_APPROACH_GAP,
   PIT_APPROACH_CLEAR_OFFSET,
@@ -234,6 +236,15 @@ export interface KartBody {
   impactX: number;
   impactZ: number;
   impactStrength: number;
+  ultimateGauge: number;
+  ultimateTimer: number;
+  ultimateMaxTimer: number;
+  ultimateExtend: number;
+  ultimateSpeedMul: number;
+  ultimateMeteorWait: number;
+  ultimateMeteorsLeft: number;
+  ultimateStormWait: number;
+  ultimateFreezeCd: number;
 }
 
 export interface SpeedFactors {
@@ -393,6 +404,15 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     impactX: 0,
     impactZ: 0,
     impactStrength: 0,
+    ultimateGauge: 0,
+    ultimateTimer: 0,
+    ultimateMaxTimer: 0,
+    ultimateExtend: 0,
+    ultimateSpeedMul: 1,
+    ultimateMeteorWait: 0,
+    ultimateMeteorsLeft: 0,
+    ultimateStormWait: 0,
+    ultimateFreezeCd: 0,
   };
   syncBodyStats(body);
   return body;
@@ -492,6 +512,15 @@ export function resetRaceState(body: KartBody): void {
   body.impactRoll = 0;
   body.impactWobble = 0;
   body.impactStrength = 0;
+  body.ultimateGauge = 0;
+  body.ultimateTimer = 0;
+  body.ultimateMaxTimer = 0;
+  body.ultimateExtend = 0;
+  body.ultimateSpeedMul = 1;
+  body.ultimateMeteorWait = 0;
+  body.ultimateMeteorsLeft = 0;
+  body.ultimateStormWait = 0;
+  body.ultimateFreezeCd = 0;
   body.committedPit = 0;
   body.pitPhase = "none";
   body.pitStopsThisLap = 0;
@@ -784,6 +813,61 @@ export function pitExitBuffActive(body: KartBody): boolean {
   return body.pitExitBuffTimer > 0;
 }
 
+export function ultimateActive(body: KartBody): boolean {
+  return body.ultimateTimer > 0;
+}
+
+export function ultimateInvuln(body: KartBody): boolean {
+  return ultimateActive(body) && (body.characterId === "bear" || body.characterId === "bull");
+}
+
+export function addUltimateCharge(body: KartBody, amount: number): number {
+  if (body.ultimateTimer > 0 || body.finished || body.asleep) return 0;
+  const before = body.ultimateGauge;
+  body.ultimateGauge = Math.max(0, Math.min(100, body.ultimateGauge + amount));
+  return body.ultimateGauge - before;
+}
+
+export function healTirePercent(body: KartBody, ratio: number): void {
+  body.tireHealth = Math.min(100, body.tireHealth + ratio * 100);
+  refreshTireWear(body, false);
+}
+
+export function beginUltimate(body: KartBody): void {
+  const spec = getUltimate(body.characterId);
+  body.ultimateGauge = 0;
+  body.ultimateTimer = spec.duration;
+  body.ultimateMaxTimer = spec.maxDuration ?? spec.duration;
+  body.ultimateExtend = 0;
+  body.ultimateSpeedMul = spec.speedMul;
+  body.ultimateMeteorWait = body.characterId === "hamster" ? 0.3 : 0;
+  body.ultimateMeteorsLeft = body.characterId === "hamster" ? 6 : 0;
+  body.ultimateStormWait = body.characterId === "tanuki" ? 0.45 : 0;
+  if (body.characterId === "bear") healTirePercent(body, 0.35);
+}
+
+export function tickUltimateTimers(body: KartBody, dt: number): void {
+  body.ultimateFreezeCd = Math.max(0, body.ultimateFreezeCd - dt);
+  if (body.ultimateTimer <= 0) {
+    body.ultimateSpeedMul = 1;
+    return;
+  }
+  body.ultimateTimer = Math.max(0, body.ultimateTimer - dt);
+  if (body.ultimateTimer <= 0) {
+    body.ultimateSpeedMul = 1;
+    body.ultimateMeteorsLeft = 0;
+    body.ultimateStormWait = 0;
+  }
+}
+
+export function extendBullUltimate(body: KartBody): void {
+  if (body.characterId !== "bull" || body.ultimateTimer <= 0) return;
+  if (body.ultimateExtend >= 1.5) return;
+  const add = Math.min(0.5, 1.5 - body.ultimateExtend);
+  body.ultimateExtend += add;
+  body.ultimateTimer = Math.min(body.ultimateMaxTimer, body.ultimateTimer + add);
+}
+
 export function grantPitExitBuff(body: KartBody): void {
   body.pitExitBuffTimer = PIT_EXIT_BUFF_DURATION;
   body.roseTimer = 0;
@@ -799,7 +883,7 @@ export function grantPitExitBuff(body: KartBody): void {
 }
 
 function collisionSlowImmune(body: KartBody): boolean {
-  return pitExitBuffActive(body) || body.collisionSlowImmunityTimer > 0;
+  return pitExitBuffActive(body) || body.collisionSlowImmunityTimer > 0 || ultimateInvuln(body);
 }
 
 function armCollisionSlowImmunity(body: KartBody): void {
@@ -808,6 +892,8 @@ function armCollisionSlowImmunity(body: KartBody): void {
 
 export function applyCollisionPenalty(body: KartBody, source: "wall" | "vehicle" = "vehicle"): void {
   if (pitExitBuffActive(body) || body.roseShield > 0 || body.startStunTimer > 0 || body.collisionPenaltyLocked || body.unstuckImmune > 0) return;
+  if (ultimateActive(body) && body.characterId === "bull") return;
+  if (ultimateInvuln(body) && source !== "wall") return;
   const skipSlow = collisionSlowImmune(body);
   if (!skipSlow && body.tempCollisionSlowTimer <= 0) {
     if (STACK_TEMP_COLLISION_SLOW) body.tempCollisionSlowTimer += COLLISION_TEMP_SLOW_SEC;
@@ -882,6 +968,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.skillAcornWindow > 0) body.skillAcornWindow = Math.max(0, body.skillAcornWindow - dt);
   else body.skillAcornHits = 0;
   if (body.freezeTimer > 0) body.freezeTimer = Math.max(0, body.freezeTimer - dt);
+  tickUltimateTimers(body, dt);
   if (body.spinTimer > 0) body.spinTimer = Math.max(0, body.spinTimer - dt);
   if (body.slipTimer > 0) body.slipTimer = Math.max(0, body.slipTimer - dt);
   const steerAxis = (input.left ? 1 : 0) - (input.right ? 1 : 0);
@@ -934,7 +1021,8 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     }
   }
 
-  const penalized = body.steerGuard <= 0 && body.mode !== "DRIFTING" && body.steerHold >= STEER.penaltyDelay;
+  const hamsterUlt = ultimateActive(body) && body.characterId === "hamster";
+  const penalized = !hamsterUlt && body.steerGuard <= 0 && body.mode !== "DRIFTING" && body.steerHold >= STEER.penaltyDelay;
   if (penalized && body.steerMul > 0.96) body.speedNotes.push({ kind: "slow", percent: 10 });
   body.steerMul = damp(body.steerMul, penalized ? STEER.penaltyRatio : 1, STEER.penaltyLerp, dt);
 
@@ -1010,14 +1098,20 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   }
   if (body.pitStopping) target = 0;
   const buffed = pitExitBuffActive(body);
-  if (!buffed && body.roseTimer > 0 && body.roseShield <= 0) target *= PICKUP.roseSlow;
-  if (!buffed && body.slowTimer > 0 && body.roseShield <= 0) target *= body.slowFactor;
-  if (!buffed && body.skillSlowTimer > 0 && body.roseShield <= 0) target *= body.skillSlowFactor;
+  const ultSafe = ultimateInvuln(body);
+  if (!buffed && !ultSafe && body.roseTimer > 0 && body.roseShield <= 0) target *= PICKUP.roseSlow;
+  if (!buffed && !ultSafe && body.slowTimer > 0 && body.roseShield <= 0) target *= body.slowFactor;
+  if (!buffed && !ultSafe && body.skillSlowTimer > 0 && body.roseShield <= 0) target *= body.skillSlowFactor;
   if (body.bumpTimer > 0) {
     body.bumpTimer = Math.max(0, body.bumpTimer - dt);
-    if (!buffed && body.roseShield <= 0) target *= COLLISION.bumpSlow;
+    if (!buffed && !ultSafe && body.roseShield <= 0) target *= COLLISION.bumpSlow;
   }
-  if ((!buffed && body.freezeTimer > 0) || body.spinTimer > 0) target = 0;
+  if ((!buffed && !ultSafe && body.freezeTimer > 0) || body.spinTimer > 0) target = 0;
+  if (ultimateActive(body)) {
+    target *= body.ultimateSpeedMul;
+    const cap = DRIVE_SPEED * stats.speed * track.def.speedMul * skill * MAX_TOTAL_SPEED_MULT;
+    if (target > cap) target = cap;
+  }
   if (buffed) {
     const fade = body.pitExitBuffTimer < 0.25 ? body.pitExitBuffTimer / 0.25 : 1;
     target *= 1 + PIT_EXIT_SPEED_BONUS * fade;
@@ -1042,6 +1136,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
 
   const speedScale = clamp(0.7 + body.speed / (DRIVE_SPEED * 1.5), 0.6, 1.2);
   let yawRate = steer * STEER.rate * stats.corner * track.def.steerMul * speedScale;
+  if (ultimateActive(body) && body.characterId === "hamster") yawRate *= 1.3;
   if (body.mode === "DRIFTING") yawRate *= DRIFT.steerMultiplier;
   if (body.wallKnockTimer > 0) {
     body.wallKnockTimer = Math.max(0, body.wallKnockTimer - dt);
@@ -1205,6 +1300,7 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
   if (body.flying || body.wallCollisionCooldown > 0) return;
   if (USE_BLACKHOLE_PIT_TUNNEL && pitTunnelTrigger(track, body.x, body.z)) return;
   if (pitExitBuffActive(body)) return;
+  if (ultimateActive(body) && body.characterId === "bull") return;
   body.wallCollisionCooldown = WALL_COLLISION_COOLDOWN_SEC;
   const len = Math.hypot(nx, nz) || 1;
   const ix = nx / len;
@@ -1256,7 +1352,7 @@ export function shoveKart(body: KartBody, awayX: number, awayZ: number): boolean
 }
 
 function skillImmune(body: KartBody): boolean {
-  return body.asleep || body.finished || body.roseShield > 0 || pitExitBuffActive(body);
+  return body.asleep || body.finished || body.roseShield > 0 || pitExitBuffActive(body) || ultimateInvuln(body);
 }
 
 export function applySkillSlow(body: KartBody, factor: number, time: number): boolean {
@@ -1273,6 +1369,16 @@ export function applyHamsterAcornHit(body: KartBody, awayX: number, awayZ: numbe
   body.skillAcornWindow = 1.5;
   if (body.skillAcornHits >= 2) applySkillSlow(body, 0.82, 1.5);
   else applySkillSlow(body, 0.88, 0.8);
+  applyKnockbackImpulse(body, awayX, awayZ);
+  return true;
+}
+
+export function applyUltMeteorHit(body: KartBody, awayX: number, awayZ: number): boolean {
+  if (skillImmune(body)) return false;
+  body.skillAcornHits = Math.min(2, body.skillAcornHits + 1);
+  body.skillAcornWindow = 2.2;
+  if (body.skillAcornHits >= 2) applySkillSlow(body, 0.72, 2.2);
+  else applySkillSlow(body, 0.78, 1.5);
   applyKnockbackImpulse(body, awayX, awayZ);
   return true;
 }

@@ -13,7 +13,6 @@ const ROLE: Record<CharacterId, string> = {
 
 export interface LobbyController {
   root: HTMLElement;
-  qualitySlot: HTMLElement;
   setSelection: (characterId: CharacterId, trackId: TrackId) => void;
   setOnline: (text: string) => void;
   setGhost: (on: boolean) => void;
@@ -45,8 +44,7 @@ export function createLobby(handlers: {
   tutorialBtn.type = "button";
   tutorialBtn.dataset.testid = "tutorial";
   tutorialBtn.addEventListener("click", () => openTutorialModal());
-  const qualitySlot = el("div", "lobby-quality");
-  headActions.append(tutorialBtn, qualitySlot);
+  headActions.append(tutorialBtn);
   head.append(title, headActions);
   body.append(head);
   body.append(el("p", "lobby-help", "3바퀴의 굽잇길을 달리고, 클로버로 능력을 고르고, 피트에서 고쳐요."));
@@ -252,7 +250,6 @@ export function createLobby(handlers: {
 
   return {
     root,
-    qualitySlot,
     setSelection(characterId, trackId) {
       applyCharacter(characterId, false);
       applyTrack(trackId, false);

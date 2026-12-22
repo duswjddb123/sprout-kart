@@ -1090,7 +1090,8 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       root.add(mesh);
     }
 
-    const nose = frameAt(track, forkS);
+    const dividerStartS = forkS + 3.8;
+    const nose = frameAt(track, dividerStartS);
     const noseLat = side * (half + PIT_APPROACH_GAP * 0.5);
     const stripeMap = signTexture((ctx, width, height) => {
       ctx.fillStyle = "#F5C542";
@@ -1108,17 +1109,17 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     }, 128, 128);
     store.textures.push(stripeMap);
     const attenuator = new THREE.Mesh(
-      geo(store, new THREE.CylinderGeometry(0.42, 1.28, 1.2, 12)),
+      geo(store, new THREE.CylinderGeometry(0.62, 1.42, 1.28, 18)),
       mat(store, new THREE.MeshStandardMaterial({ map: stripeMap, roughness: 0.42, metalness: 0.08 })),
     );
-    attenuator.position.set(nose.x + nose.nx * noseLat, nose.y + 0.62, nose.z + nose.nz * noseLat);
+    attenuator.position.set(nose.x + nose.nx * noseLat, nose.y + 0.66, nose.z + nose.nz * noseLat);
     attenuator.userData.pitDivider = true;
     root.add(attenuator);
     const noseCap = new THREE.Mesh(
-      geo(store, new THREE.SphereGeometry(0.46, 10, 8)),
+      geo(store, new THREE.SphereGeometry(0.64, 14, 10)),
       mat(store, new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.38, metalness: 0.1 })),
     );
-    noseCap.position.set(nose.x + nose.nx * noseLat - nose.tx * 0.55, nose.y + 0.7, nose.z + nose.nz * noseLat - nose.tz * 0.55);
+    noseCap.position.set(nose.x + nose.nx * noseLat - nose.tx * 0.42, nose.y + 0.72, nose.z + nose.nz * noseLat - nose.tz * 0.42);
     root.add(noseCap);
     const trackArrowMap = signTexture((ctx, width, height) => {
       ctx.fillStyle = "#16324F";
@@ -1209,7 +1210,7 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     }
 
     const dividerFrames: Frame[] = [];
-    for (let s = forkS; s <= endS - PIT_PORTAL_OPEN_M + 0.01; s += 2.2) {
+    for (let s = dividerStartS + 0.7; s <= endS - PIT_PORTAL_OPEN_M + 0.01; s += 2.2) {
       dividerFrames.push(frameAt(track, s));
     }
     const jerseyMap = signTexture((ctx, width, height) => {

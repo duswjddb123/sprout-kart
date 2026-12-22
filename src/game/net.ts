@@ -29,6 +29,15 @@ export interface NetSkillCast {
   targetId: string;
 }
 
+export interface NetUltimateCast {
+  id: string;
+  character: CharacterId;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
 interface Handlers {
   onStatus: (text: string) => void;
   onRoom: (code: string, host: boolean, self: string) => void;
@@ -36,6 +45,7 @@ interface Handlers {
   onStart: (id: TrackId) => void;
   onPose: (pose: NetPose) => void;
   onSkillCast: (cast: NetSkillCast) => void;
+  onUltimateCast: (cast: NetUltimateCast) => void;
   onBye: (id: string) => void;
 }
 
@@ -46,6 +56,7 @@ export interface RaceNet {
   sendStart: (id: TrackId) => void;
   sendPose: (pose: Omit<NetPose, "id">) => void;
   sendSkillCast: (cast: Omit<NetSkillCast, "id">) => void;
+  sendUltimateCast: (cast: Omit<NetUltimateCast, "id">) => void;
   close: () => void;
 }
 
@@ -124,6 +135,16 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
         targetId: typeof msg.targetId === "string" ? msg.targetId : "",
       });
     }
+    if (msg.t === "ultimateCast" && msg.id && msg.character) {
+      handlers.onUltimateCast({
+        id: msg.id,
+        character: msg.character,
+        x: Number(msg.x) || 0,
+        y: Number(msg.y) || 0,
+        z: Number(msg.z) || 0,
+        yaw: Number(msg.yaw) || 0,
+      });
+    }
     if (msg.t === "bye" && msg.id) handlers.onBye(msg.id);
   });
 
@@ -139,6 +160,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     sendStart: (id) => send({ t: "start", track: id }),
     sendPose: (pose) => send({ t: "pose", ...pose }),
     sendSkillCast: (cast) => send({ t: "skillCast", ...cast }),
+    sendUltimateCast: (cast) => send({ t: "ultimateCast", ...cast }),
     close: () => socket?.close(),
   };
 }

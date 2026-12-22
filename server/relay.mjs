@@ -309,6 +309,24 @@ function onMessage(socket, raw) {
         yaw,
         targetId,
       }), socket);
+      return;
+    }
+    if (msg.t === "ultimateCast") {
+      if (typeof msg.character !== "string" || !CHARACTERS.has(msg.character)) return;
+      const x = clampFinite(msg.x, -20000, 20000);
+      const y = clampFinite(msg.y, -500, 500);
+      const z = clampFinite(msg.z, -20000, 20000);
+      const yaw = clampFinite(msg.yaw, -1000, 1000);
+      if (x === null || y === null || z === null || yaw === null) return;
+      broadcast(room, JSON.stringify({
+        t: "ultimateCast",
+        id: peer.id,
+        character: msg.character,
+        x,
+        y,
+        z,
+        yaw,
+      }), socket);
     }
   } catch {
     closePolitely(socket, "연결을 처리하지 못했어요");

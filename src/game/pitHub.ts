@@ -2032,6 +2032,6 @@ export function createPitCutscene(): PitCutsceneController {
 }
 
 /** 피트 바톤터치로 캐릭터가 바뀌면 고유 스킬 쿨타임을 즉시 사용 가능 상태로 되돌린다. */
-export function resetUniqueSkillOnBaton(): { cooldown: number } {
-  return { cooldown: 0 };
+export function resetUniqueSkillOnBaton(): { cooldown: number; keepUltimateGauge: true } {
+  return { cooldown: 0, keepUltimateGauge: true };
 }

@@ -674,7 +674,7 @@ export const UNIQUE_SKILLS: Record<CharacterId, UniqueSkillSpec> = {
     id: "bull",
     name: "화염 뿔 충격파",
     cooldown: 11,
-    theme: "#FF5238",
+    theme: "#FF4D2E",
     video: "bull.mp4",
     range: 10,
     radius: 10,
@@ -701,17 +701,63 @@ export function getUniqueSkill(id: CharacterId): UniqueSkillSpec {
 }
 
 export const SKILL_VFX = {
-  total: 2.2,
-  lightningEnd: 0.22,
-  lightningHeight: 18,
+  total: 2.4,
+  lightningEnd: 0.28,
+  lightningHeight: 22,
+  lightningRefresh: 0.05,
+  spikeEnd: 0.35,
   guardianStart: 0.18,
   guardianPopEnd: 0.45,
-  whirlStart: 0.35,
-  holdEnd: 1.8,
-  skyHold: 1.8,
+  whirlStart: 0.2,
+  holdEnd: 2.1,
+  skyDimIn: 0.15,
+  skyHold: 2.0,
   skyRestore: 0.4,
-  guardianY: 2.6,
-  guardianWidth: 4.4,
-  guardianMaxOpacity: 0.88,
+  guardianY: 3.6,
+  guardianWidth: 5.2,
+  guardianMaxOpacity: 0.9,
+  remoteFlash: 0.35,
   acornSpeed: 36,
+} as const;
+
+export const MAX_TOTAL_SPEED_MULT = 1.65;
+
+export const ULTIMATE_CHARGE = {
+  driftBoost: 14,
+  clover: 6,
+  skillHit: 10,
+  skillHitCap: 15,
+  cruisePerSec: 1.2,
+  catchupPerSec: 1.8,
+  aiMul: 0.75,
+  aiStaggerSec: 3,
+} as const;
+
+export interface UltimateSpec {
+  id: CharacterId;
+  name: string;
+  duration: number;
+  maxDuration?: number;
+  speedMul: number;
+  theme: string;
+}
+
+export const ULTIMATES: Record<CharacterId, UltimateSpec> = {
+  bear: { id: "bear", name: "절대영도 빙하 폭주", duration: 4.5, speedMul: 1.38, theme: "#38D9FF" },
+  hamster: { id: "hamster", name: "초광속 번개 쳇바퀴", duration: 4.0, speedMul: 1.5, theme: "#FFD84D" },
+  bull: { id: "bull", name: "용암 폭군 로드롤러", duration: 4.5, maxDuration: 6, speedMul: 1.35, theme: "#FF4D2E" },
+  tanuki: { id: "tanuki", name: "행운의 에메랄드 스톰", duration: 4.5, speedMul: 1.32, theme: "#22E58B" },
+};
+
+export function getUltimate(id: CharacterId): UltimateSpec {
+  return ULTIMATES[id];
+}
+
+export const ULTIMATE_VFX = {
+  guardianScale: 1.45,
+  guardianY: 3.8,
+  fovAdd: 9,
+  fadeSec: 0.45,
+  shakeSec: 0.2,
+  bullScale: 1.25,
 } as const;

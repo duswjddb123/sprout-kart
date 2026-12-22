@@ -24,6 +24,8 @@ export interface HudModel {
   speedDeltaText: string;
   speedDeltaKind: "fast" | "slow" | "";
   speedDeltaSeq: number;
+  skillHitText: string;
+  skillHitSeq: number;
   speedTag: string;
   speedTone: "fast" | "slow" | "min" | "";
   cloverText: string;
@@ -71,6 +73,13 @@ export interface HudModel {
   skillTheme: string;
   skillBurstSeq: number;
   leafOverlay: boolean;
+  ultGauge: number;
+  ultReady: boolean;
+  ultActive: boolean;
+  ultBanner: string;
+  ultChargeText: string;
+  ultChargeSeq: number;
+  ultSpeedlines: boolean;
 }
 
 export interface MapPin {
@@ -113,6 +122,19 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
   damage.dataset.testid = "hud-damage";
   left.append(roulette, ranks, damage);
 
+  const ultWrap = el("div", "ult-gauge-wrap");
+  ultWrap.dataset.testid = "ult-gauge";
+  const ultLabel = el("span", "ult-gauge-label", "⚡ 필살기 0%");
+  const ultBar = el("span", "ult-gauge-bar");
+  const ultFill = el("i");
+  ultBar.append(ultFill);
+  const ultPop = el("span", "ult-charge-pop hidden");
+  ultWrap.append(ultLabel, ultBar, ultPop);
+  let lastUltChargeSeq = 0;
+  const ultBanner = el("div", "ult-banner hidden");
+  ultBanner.dataset.testid = "ult-banner";
+  const ultSpeedlines = el("div", "ult-speedlines-overlay hidden");
+  ultSpeedlines.dataset.testid = "ult-speedlines";
   const dash = el("div", "race-dash");
   dash.dataset.testid = "race-dash";
   const speed = el("div", "speed-badge");
@@ -145,6 +167,9 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
   const speedDelta = el("div", "speed-delta hidden");
   speedDelta.dataset.testid = "hud-speed-delta";
   let lastSpeedDeltaSeq = 0;
+  const skillHit = el("div", "skill-hit hidden");
+  skillHit.dataset.testid = "hud-skill-hit";
+  let lastSkillHitSeq = 0;
   const tech = el("div", "tech-badge hidden");
   tech.dataset.testid = "hud-tech";
   const pitBanner = el("div", "pit-banner hidden", "PIT!");
@@ -229,12 +254,15 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
   const skillKey = el("strong", undefined, "A");
   const skillSub = el("small", undefined, "스킬");
   const skillRing = el("i", "skill-ring");
-  skillBtn.append(skillRing, skillKey, skillSub);
+  const skillBurst = el("i", "skill-burst");
+  skillBtn.append(skillRing, skillBurst, skillKey, skillSub);
   const ultBtn = el("button", "ult-btn");
   ultBtn.type = "button";
   ultBtn.dataset.testid = "btn-ultimate";
   ultBtn.setAttribute("aria-label", "필살기");
-  ultBtn.append(el("strong", undefined, "Z"), el("small", undefined, "필살기"));
+  const ultRing = el("i", "ult-ring");
+  const ultPct = el("small", undefined, "0%");
+  ultBtn.append(ultRing, el("strong", undefined, "Z"), ultPct);
   skillBtn.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -253,9 +281,11 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
 
   root.append(
     left,
+    ultWrap,
     dash,
     toast,
     speedDelta,
+    skillHit,
     pitBanner,
     pitBuff,
     right,
@@ -274,6 +304,8 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
     finishBanner,
     startFlame,
     skillPad,
+    ultBanner,
+    ultSpeedlines,
     leafOverlay,
   );
 
@@ -283,6 +315,7 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
       root.classList.toggle("hidden", !model.visible);
       root.classList.toggle("is-pit-service", model.hideDriveHud);
       dash.classList.toggle("hidden", model.hideDriveHud);
+      ultWrap.classList.toggle("hidden", model.hideDriveHud);
       skillPad.classList.toggle("hidden", !model.visible || model.hideDriveHud);
       speedNum.textContent = model.speedText;
       speed.classList.toggle("is-boost", model.boosting);
@@ -317,7 +350,7 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
       ghostToggle.textContent = model.ghostOn ? "고스트(내 최고기록) 표시 ON" : "고스트(내 최고기록) 표시 OFF";
       toast.textContent = model.toast;
       toast.classList.toggle("hidden", model.toast.length === 0);
-      if (model.speedDeltaSeq !== lastSpeedDeltaSeq && model.speedDeltaText.length > 0) {
+      if (model.speedDeltaText.length > 0 && (model.speedDeltaSeq !== lastSpeedDeltaSeq || speedDelta.textContent !== model.speedDeltaText)) {
         lastSpeedDeltaSeq = model.speedDeltaSeq;
         speedDelta.textContent = model.speedDeltaText;
         speedDelta.dataset.kind = model.speedDeltaKind;
@@ -327,6 +360,18 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
       } else if (model.speedDeltaText.length === 0) {
         speedDelta.classList.add("hidden");
         speedDelta.classList.remove("is-pop");
+        speedDelta.textContent = "";
+      }
+      if (model.skillHitText.length > 0 && (model.skillHitSeq !== lastSkillHitSeq || skillHit.textContent !== model.skillHitText)) {
+        lastSkillHitSeq = model.skillHitSeq;
+        skillHit.textContent = model.skillHitText;
+        skillHit.classList.remove("hidden", "is-pop");
+        void skillHit.offsetWidth;
+        skillHit.classList.add("is-pop");
+      } else if (model.skillHitText.length === 0) {
+        skillHit.classList.add("hidden");
+        skillHit.classList.remove("is-pop");
+        skillHit.textContent = "";
       }
       pitBanner.classList.toggle("hidden", !model.pitBanner);
       const buffOn = model.pitBuffText.length > 0;
@@ -389,10 +434,35 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
       if (model.skillBurstSeq !== lastSkillBurst) {
         lastSkillBurst = model.skillBurstSeq;
         skillBtn.classList.remove("is-burst");
+        skillBurst.classList.remove("is-on");
         void skillBtn.offsetWidth;
         skillBtn.classList.add("is-burst");
+        skillBurst.classList.add("is-on");
       }
       leafOverlay.classList.toggle("hidden", !model.leafOverlay);
+      root.classList.toggle("is-ult-leaf", model.ultActive && model.leafOverlay);
+      const ultPctValue = Math.max(0, Math.min(100, Math.round(model.ultGauge)));
+      ultFill.style.width = `${ultPctValue}%`;
+      ultLabel.textContent = model.ultReady ? "⚡ 필살기 READY! [Z]" : `⚡ 필살기 ${ultPctValue}%`;
+      ultWrap.classList.toggle("is-ready", model.ultReady);
+      ultWrap.classList.toggle("is-active", model.ultActive);
+      ultBtn.style.setProperty("--ult-cd", String(ultPctValue / 100));
+      ultPct.textContent = `${ultPctValue}%`;
+      ultBtn.classList.toggle("is-ready", model.ultReady);
+      ultBtn.disabled = !model.ultReady;
+      if (model.ultChargeSeq !== lastUltChargeSeq && model.ultChargeText.length > 0) {
+        lastUltChargeSeq = model.ultChargeSeq;
+        ultPop.textContent = model.ultChargeText;
+        ultPop.classList.remove("hidden", "is-pop");
+        void ultPop.offsetWidth;
+        ultPop.classList.add("is-pop");
+      } else if (model.ultChargeText.length === 0) {
+        ultPop.classList.add("hidden");
+        ultPop.classList.remove("is-pop");
+      }
+      ultBanner.textContent = model.ultBanner;
+      ultBanner.classList.toggle("hidden", model.ultBanner.length === 0);
+      ultSpeedlines.classList.toggle("hidden", !model.ultSpeedlines);
     },
     drawMap(samples, pins, extras) {
       const ctx = map.getContext("2d");
