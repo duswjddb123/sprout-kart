@@ -53,6 +53,9 @@ import {
   TIRE_WEAR_MIN_SPEED_KMH,
   TIRE_WEAR_MAX_STEPS,
   AI_WALL_CLEAR_M,
+  GRID_FRONT_GAP_M,
+  GRID_LANE_OFFSET_M,
+  GRID_ROW_SPACING_M,
   JUMP,
   PICKUP,
   PIT_BOOST_CAP,
@@ -196,6 +199,7 @@ export interface KartBody {
   checkpointsPassed: boolean[];
   lapReady: boolean;
   lapsCompleted: number;
+  hasStartedRace: boolean;
   stairBoostTimer: number;
   stairBoostCooldown: number;
   rampLatch: boolean;
@@ -365,6 +369,7 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     checkpointsPassed: CHECKPOINT_FRACTIONS.map(() => false),
     lapReady: false,
     lapsCompleted: 0,
+    hasStartedRace: false,
     stairBoostTimer: 0,
     stairBoostCooldown: 0,
     rampLatch: false,
@@ -562,6 +567,7 @@ export function resetRaceState(body: KartBody): void {
   body.checkpointsPassed = CHECKPOINT_FRACTIONS.map(() => false);
   body.lapReady = false;
   body.lapsCompleted = 0;
+  body.hasStartedRace = false;
   body.stairBoostTimer = 0;
   body.stairBoostCooldown = 0;
   body.rampLatch = false;
@@ -570,16 +576,26 @@ export function resetRaceState(body: KartBody): void {
   clearStepFlags(body);
 }
 
+export function startGridTravel(row: number): number {
+  return -(GRID_FRONT_GAP_M + Math.max(0, row) * GRID_ROW_SPACING_M);
+}
+
+export function startGridLateral(lane: number, halfWidth: number): number {
+  const limit = Math.max(1.2, halfWidth - 1.35);
+  return clamp(lane * GRID_LANE_OFFSET_M, -limit, limit);
+}
+
 export function placeKart(body: KartBody, track: TrackRuntime, travel: number, lateral: number): void {
   const s = positiveMod(travel, track.length);
   const frame = frameAt(track, s);
+  const lat = clamp(lateral, -(track.def.roadHalfWidth - 1.35), track.def.roadHalfWidth - 1.35);
   body.travel = travel;
   body.s = s;
   body.lastValidS = s;
   body.flying = false;
   body.flightTime = 0;
-  body.x = frame.x + frame.nx * lateral;
-  body.z = frame.z + frame.nz * lateral;
+  body.x = frame.x + frame.nx * lat;
+  body.z = frame.z + frame.nz * lat;
   body.y = frame.y;
   body.pitch = Math.atan2(frame.ty, 1);
   body.yaw = Math.atan2(frame.tx, frame.tz);
@@ -589,6 +605,7 @@ export function placeKart(body: KartBody, track: TrackRuntime, travel: number, l
   body.nextCheckpoint = checkpointCursor(track.length, s);
   body.checkpointsPassed = CHECKPOINT_FRACTIONS.map(() => false);
   body.lapReady = false;
+  body.hasStartedRace = travel >= 0 && s < track.length * 0.02;
   body.stairBoostTimer = 0;
   body.stairBoostCooldown = 0;
   body.rampLatch = false;
@@ -1442,7 +1459,10 @@ const GATES = CHECKPOINT_FRACTIONS;
 export function passNextCheckpoint(body: KartBody): void {
   const index = body.nextCheckpoint;
   if (index === GATES.length - 1) body.lapReady = true;
-  if (index === 0 && body.lapReady) {
+  if (index === 0 && !body.hasStartedRace) {
+    body.hasStartedRace = true;
+    body.lapReady = false;
+  } else if (index === 0 && body.lapReady) {
     body.lapsCompleted += 1;
     body.lapReady = false;
     body.pitStopsThisLap = 0;

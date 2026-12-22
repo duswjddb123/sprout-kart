@@ -38,25 +38,42 @@ export interface NetUltimateCast {
   yaw: number;
 }
 
+export interface NetRosterSlot {
+  id: string;
+  character: CharacterId;
+  ai: boolean;
+  travel: number;
+  lat: number;
+}
+
+export interface NetPeerInfo {
+  id: string;
+  character: CharacterId;
+  host: boolean;
+}
+
 interface Handlers {
   onStatus: (text: string) => void;
   onRoom: (code: string, host: boolean, self: string) => void;
   onTrack: (id: TrackId) => void;
-  onStart: (id: TrackId) => void;
+  onStart: (id: TrackId, roster: NetRosterSlot[]) => void;
   onPose: (pose: NetPose) => void;
   onSkillCast: (cast: NetSkillCast) => void;
   onUltimateCast: (cast: NetUltimateCast) => void;
   onBye: (id: string) => void;
+  onPeer: (peer: NetPeerInfo) => void;
+  onPeers: (peers: NetPeerInfo[]) => void;
 }
 
 export interface RaceNet {
   createRoom: () => void;
   joinRoom: (code: string) => void;
   sendTrack: (id: TrackId) => void;
-  sendStart: (id: TrackId) => void;
-  sendPose: (pose: Omit<NetPose, "id">) => void;
-  sendSkillCast: (cast: Omit<NetSkillCast, "id">) => void;
-  sendUltimateCast: (cast: Omit<NetUltimateCast, "id">) => void;
+  sendStart: (id: TrackId, roster: NetRosterSlot[]) => void;
+  sendChar: (character: CharacterId) => void;
+  sendPose: (pose: Omit<NetPose, "id"> & { id?: string }) => void;
+  sendSkillCast: (cast: Omit<NetSkillCast, "id"> & { id?: string }) => void;
+  sendUltimateCast: (cast: Omit<NetUltimateCast, "id"> & { id?: string }) => void;
   leaveRoom: () => void;
   close: () => void;
 }
@@ -104,7 +121,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
   socket?.addEventListener("close", fail);
   socket?.addEventListener("error", fail);
   socket?.addEventListener("message", (event) => {
-    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; targetId?: string };
+    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; targetId?: string; roster?: NetRosterSlot[]; peers?: NetPeerInfo[] };
     try {
       msg = JSON.parse(String(event.data)) as typeof msg;
     } catch {
@@ -120,10 +137,25 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     }
     if (msg.t === "peer") {
       handlers.onStatus("친구가 들어왔어요");
+      if (typeof msg.id === "string") {
+        handlers.onPeer({
+          id: msg.id,
+          character: msg.character === "hamster" || msg.character === "bull" || msg.character === "tanuki" ? msg.character : "bear",
+          host: Boolean(msg.host),
+        });
+      }
+      return;
+    }
+    if (msg.t === "peers" && Array.isArray(msg.peers)) {
+      handlers.onPeers(msg.peers.filter((peer) => peer && typeof peer.id === "string"));
+      return;
+    }
+    if (msg.t === "char" && typeof msg.id === "string" && msg.character) {
+      handlers.onPeer({ id: msg.id, character: msg.character, host: Boolean(msg.host) });
       return;
     }
     if (msg.t === "track" && msg.track) handlers.onTrack(msg.track);
-    if (msg.t === "start" && msg.track) handlers.onStart(msg.track);
+    if (msg.t === "start" && msg.track) handlers.onStart(msg.track, Array.isArray(msg.roster) ? msg.roster : []);
     if (msg.t === "pose" && msg.id) handlers.onPose(msg as unknown as NetPose);
     if (msg.t === "skillCast" && msg.id && msg.character) {
       handlers.onSkillCast({
@@ -158,7 +190,8 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     createRoom: () => queue({ t: "create" }),
     joinRoom: (code) => queue({ t: "join", code: code.trim().toUpperCase() }),
     sendTrack: (id) => send({ t: "track", track: id }),
-    sendStart: (id) => send({ t: "start", track: id }),
+    sendStart: (id, roster) => send({ t: "start", track: id, roster }),
+    sendChar: (character) => send({ t: "char", character }),
     sendPose: (pose) => send({ t: "pose", ...pose }),
     sendSkillCast: (cast) => send({ t: "skillCast", ...cast }),
     sendUltimateCast: (cast) => send({ t: "ultimateCast", ...cast }),

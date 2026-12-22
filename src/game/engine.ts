@@ -84,6 +84,8 @@ import {
   UNIQUE_SKILL_START_DELAY_SEC,
   getUniqueSkill,
   USE_BLACKHOLE_PIT_TUNNEL,
+  TOTAL_RACERS,
+  RACE_ROSTER,
   CAM_LOOK_FORWARD,
   CAM_LOOK_LIFT,
   CAM_MIN_BACK_DIST,
@@ -141,7 +143,7 @@ import {
 import { createPitAnimalShow, type PitAnimalShow } from "./pitCrewAnimals";
 import { createPitSwapShow, type PitSwapShow } from "./pitSwapShow";
 import { clamp, lerpAngle, wrapAngle } from "./math";
-import { connectRaceNet, type NetPose, type NetSkillCast, type NetUltimateCast, type RaceNet } from "./net";
+import { connectRaceNet, type NetPeerInfo, type NetPose, type NetRosterSlot, type NetSkillCast, type NetUltimateCast, type RaceNet } from "./net";
 import { createSkillVfx, type SkillVfx } from "./skillVfx";
 import { buildPickups, type PickupField } from "./pickups";
 import { buildPitCrews, disposePitCrews, updatePitCrews, type CrewService, type PitCrew } from "./pit";
@@ -179,6 +181,8 @@ import {
   pitExitBuffActive,
   judgeStartPedal,
   placeKart,
+  startGridLateral,
+  startGridTravel,
   tickUnstuck,
   replaceTires,
   scaleTire,
@@ -314,11 +318,16 @@ interface Racer {
   blob: THREE.Mesh;
 }
 
-const AI_SLOTS = [
-  { travel: 6, lat: 2.4 },
-  { travel: 2.2, lat: -2.2 },
-  { travel: 10, lat: 0.2 },
-];
+type GridSlot = { row: number; lane: number };
+
+function gridPlan(humanCount: number): { ai: GridSlot[]; human: GridSlot[] } {
+  const humans = Math.max(1, Math.min(TOTAL_RACERS, humanCount));
+  const aiCount = TOTAL_RACERS - humans;
+  if (aiCount === 3) return { ai: [{ row: 0, lane: -1 }, { row: 0, lane: 1 }, { row: 1, lane: 0 }], human: [{ row: 2, lane: 0 }] };
+  if (aiCount === 2) return { ai: [{ row: 0, lane: -1 }, { row: 0, lane: 1 }], human: [{ row: 1, lane: -1 }, { row: 1, lane: 1 }] };
+  if (aiCount === 1) return { ai: [{ row: 0, lane: 0 }], human: [{ row: 1, lane: -1 }, { row: 1, lane: 1 }, { row: 2, lane: 0 }] };
+  return { ai: [], human: [{ row: 0, lane: -1 }, { row: 0, lane: 1 }, { row: 1, lane: -1 }, { row: 1, lane: 1 }] };
+}
 
 class Game {
   private readonly stage: HTMLDivElement;
@@ -357,6 +366,9 @@ class Game {
   private net: RaceNet | null = null;
   private roomCode: string | null = null;
   private roomHost = false;
+  private roomHostId = "";
+  private readonly remoteHumans = new Map<string, CharacterId>();
+  private pendingRoster: NetRosterSlot[] = [];
   private poseAcc = 0;
   private poseBadgeSeq = 0;
   private poseBadge: { percent: number; kind: "fast" | "slow"; seq: number } | null = null;
@@ -843,7 +855,7 @@ class Game {
     for (const racer of this.racers) {
       racer.body.collisionPenaltyLocked = penaltyLocked || (racer.body.isPlayer && expressing);
       clearStepFlags(racer.body);
-      if (racer.body.asleep || racer.body.id.startsWith("p")) continue;
+      if (racer.body.asleep || this.isNetDriven(racer.body)) continue;
       if (racer.body.isPlayer && (pitting || expressing)) continue;
       const input = racer.body.isPlayer
         ? this.playerDriveInput()
@@ -878,7 +890,7 @@ class Game {
     else if (expressing) this.tickPitExpress(dt);
     else if (this.state === "RACING") this.tryPitEntry();
     const pack = this.racers.map((racer) => racer.body);
-    const locked = (body: KartBody) => ((pitting || expressing) && body.isPlayer) || body.asleep || body.id.startsWith("p") || Boolean(this.netTargets.get(body.id)?.inPit);
+    const locked = (body: KartBody) => ((pitting || expressing) && body.isPlayer) || body.asleep || this.isNetDriven(body) || Boolean(this.netTargets.get(body.id)?.inPit);
     for (let pass = 0; pass < 3; pass += 1) {
       resolveKartCollisions(pack, locked);
       resolveKartWalls(pack, this.runtime, locked);
@@ -1823,6 +1835,7 @@ class Game {
   private setCharacter(id: CharacterId): void {
     if (this.state !== "MENU" || id === this.playerId) return;
     this.playerId = id;
+    if (this.roomCode) this.net?.sendChar(id);
     this.layoutGrid();
     this.snapCam = true;
   }
@@ -1858,7 +1871,10 @@ class Game {
     this.isStartingRace = true;
     try {
       this.ensureSelectedTrack();
-      if (!fromNet && this.roomCode && this.roomHost) this.net?.sendStart(this.trackId);
+      if (!fromNet && this.roomCode && this.roomHost) {
+        this.pendingRoster = this.buildRoster();
+        this.net?.sendStart(this.trackId, this.pendingRoster);
+      }
       this.pitCutscene.unlock();
       this.pitCutscene.lockPlayback();
       this.skillVfx.unlockVideos();
@@ -1975,6 +1991,7 @@ class Game {
     this.drivingVfx.reset();
     this.itemVfx.reset();
     this.leaveOnlineRoom();
+    this.pendingRoster = [];
     this.layoutGrid();
     this.lobby.show(true);
     this.lobby.setSelection(this.playerId, this.trackId);
@@ -1992,14 +2009,22 @@ class Game {
         this.joinRoom(code, host);
       },
       onTrack: (id) => this.setTrack(id, false),
-      onStart: (id) => {
+      onStart: (id, roster) => {
+        this.pendingRoster = roster;
         if (this.trackId !== id && this.state === "MENU") this.setTrack(id, false);
         this.startRace(true);
       },
       onPose: (pose) => this.applyPose(pose),
       onSkillCast: (cast) => this.applyRemoteSkill(cast),
       onUltimateCast: (cast) => this.applyRemoteUltimate(cast),
-      onBye: (id) => this.removeRemote(id),
+      onBye: (id) => {
+        this.remoteHumans.delete(id);
+        this.removeRemote(id);
+      },
+      onPeer: (peer) => this.notePeer(peer),
+      onPeers: (list) => {
+        for (const peer of list) this.notePeer(peer);
+      },
     });
   }
 
@@ -2012,7 +2037,11 @@ class Game {
     this.netTargets.clear();
     this.roomCode = null;
     this.roomHost = false;
+    this.roomHostId = "";
+    this.remoteHumans.clear();
+    this.pendingRoster = [];
     this.netSelfId = "";
+    this.clearOnlineAi();
     const url = new URL(location.href);
     if (url.searchParams.has("room")) {
       url.searchParams.delete("room");
@@ -2092,7 +2121,7 @@ class Game {
     const other = switchCharacter(
       player.body,
       id,
-      this.racers.filter((racer) => !racer.body.id.startsWith("p")).map((racer) => racer.body),
+      this.racers.filter((racer) => !this.isRemoteBody(racer.body)).map((racer) => racer.body),
       true,
     );
     this.rebuildVisual(player);
@@ -2300,9 +2329,10 @@ class Game {
       yaw: caster.yaw,
       targetId: target?.id ?? "",
     }, caster.isPlayer);
-    if (caster.isPlayer && this.roomCode) {
-      const netTarget = target?.id.startsWith("p") ? target.id : target?.isPlayer ? this.netSelfId : target?.id ?? "";
+    if (this.roomCode && (caster.isPlayer || (this.roomHost && caster.id.startsWith("ai-")))) {
+      const netTarget = target ? (target.isPlayer ? this.netSelfId : target.id) : "";
       this.net?.sendSkillCast({
+        id: caster.isPlayer ? undefined : caster.id,
         character: caster.characterId,
         x: caster.x,
         y: caster.y,
@@ -2532,8 +2562,9 @@ class Game {
       z: caster.z,
       yaw: caster.yaw,
     }, localPlayer);
-    if (localPlayer && this.roomCode) {
+    if (this.roomCode && (localPlayer || (this.roomHost && caster.id.startsWith("ai-")))) {
       this.net?.sendUltimateCast({
+        id: localPlayer ? undefined : caster.id,
         character: caster.characterId,
         x: caster.x,
         y: caster.y,
@@ -2578,7 +2609,7 @@ class Game {
     for (const racer of this.racers) {
       const body = racer.body;
       if (body.asleep || body.finished) continue;
-      if (body.id.startsWith("p")) tickUltimateTimers(body, dt);
+      if (this.isNetDriven(body)) tickUltimateTimers(body, dt);
       else {
         if (body.boostStarted) this.chargeUltimate(body, ULTIMATE_CHARGE.driftBoost);
         if (body.ultimateTimer <= 0) {
@@ -2593,7 +2624,7 @@ class Game {
       if (!ultimateActive(body)) continue;
       if (body.characterId === "bear") {
         for (const rival of this.racers) {
-          if (rival.body.id === body.id || rival.body.asleep || rival.body.finished || rival.body.id.startsWith("p")) continue;
+          if (rival.body.id === body.id || rival.body.asleep || rival.body.finished || this.isNetDriven(rival.body)) continue;
           if (Math.hypot(rival.body.x - body.x, rival.body.z - body.z) > 9) continue;
           if (this.skillBlocked(rival.body) || rival.body.ultimateFreezeCd > 0) continue;
           if (applySkillSlow(rival.body, 0.7, 2)) {
@@ -2626,7 +2657,7 @@ class Game {
       }
       if (body.characterId === "bull") {
         for (const rival of this.racers) {
-          if (rival.body.id === body.id || rival.body.asleep || rival.body.finished || rival.body.id.startsWith("p")) continue;
+          if (rival.body.id === body.id || rival.body.asleep || rival.body.finished || this.isNetDriven(rival.body)) continue;
           const dx = rival.body.x - body.x;
           const dz = rival.body.z - body.z;
           if (Math.hypot(dx, dz) > 3.2) continue;
@@ -2647,7 +2678,7 @@ class Game {
         body.ultimateStormWait -= dt;
         if (body.ultimateStormWait <= 0) {
           for (const rival of this.racers) {
-            if (rival.body.id === body.id || rival.body.asleep || rival.body.finished || rival.body.id.startsWith("p")) continue;
+            if (rival.body.id === body.id || rival.body.asleep || rival.body.finished || this.isNetDriven(rival.body)) continue;
             if (rival.body.pitPhase !== "none" || this.skillBlocked(rival.body)) continue;
             if (applySkillSlow(rival.body, 0.75, 2.2)) {
               this.skillVfx.playHit({ kind: "tanuki", targetId: rival.body.id, x: rival.body.x, y: rival.body.y, z: rival.body.z });
@@ -2678,7 +2709,7 @@ class Game {
       shot.z += shot.dz * step;
       shot.left -= step;
       for (const racer of this.racers) {
-        if (racer.body.id === shot.ownerId || racer.body.id.startsWith("p") || shot.hit.has(racer.body.id) || racer.body.asleep || racer.body.finished) continue;
+        if (racer.body.id === shot.ownerId || this.isNetDriven(racer.body) || shot.hit.has(racer.body.id) || racer.body.asleep || racer.body.finished) continue;
         if (Math.hypot(racer.body.x - shot.x, racer.body.z - shot.z) > 2.4) continue;
         shot.hit.add(racer.body.id);
         if (this.skillBlocked(racer.body)) this.skillVfx.playHit({ kind: "block", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
@@ -2692,7 +2723,7 @@ class Game {
   private tickUniqueSkills(dt: number): void {
     if (!this.skillClockOpen()) return;
     for (const racer of this.racers) {
-      if (racer.body.id.startsWith("p")) continue;
+      if (this.isNetDriven(racer.body)) continue;
       const left = Math.max(0, (this.skillCd.get(racer.body.id) ?? UNIQUE_SKILL_START_DELAY_SEC) - dt);
       this.skillCd.set(racer.body.id, left);
       if (racer.body.isPlayer || left > 0 || this.goTimer < UNIQUE_SKILL_START_DELAY_SEC) continue;
@@ -2795,7 +2826,7 @@ class Game {
       const reach = bolt.kind === "bull" ? bolt.radius : bolt.kind === "hamster" ? 2.4 : 2.2;
       if (Math.hypot(racer.body.x - bolt.x, racer.body.z - bolt.z) > reach) continue;
       bolt.hit.add(racer.body.id);
-      const remoteGhost = racer.body.id.startsWith("p");
+      const remoteGhost = this.isNetDriven(racer.body);
       if (this.skillBlocked(racer.body) || ultimateInvuln(racer.body)) {
         this.skillVfx.playHit({ kind: "block", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
         if (ownerLocal) this.showSkillHitBadge([], 1, Math.round((1 - spec.slowFactor) * 100));
@@ -3461,47 +3492,195 @@ class Game {
     this.rim.intensity = atmo.sky === "nebula" ? 0.72 : 0.58;
   }
 
-  private layoutGrid(): void {
-    const ai = (["bull", "tanuki", "hamster", "bear"] as const).filter((id) => id !== this.playerId);
+  private isRemoteBody(body: KartBody): boolean {
+    return body.id.startsWith("p") || body.id.startsWith("ai-");
+  }
+
+  private isNetDriven(body: KartBody): boolean {
+    if (!this.roomCode || body.isPlayer) return false;
+    if (body.id.startsWith("p")) return true;
+    return body.id.startsWith("ai-") && !this.roomHost;
+  }
+
+  private notePeer(peer: NetPeerInfo): void {
+    if (!peer.id || peer.id === this.netSelfId) return;
+    this.remoteHumans.set(peer.id, peer.character);
+    if (peer.host) this.roomHostId = peer.id;
+  }
+
+  private clearOnlineAi(): void {
+    for (let i = this.racers.length - 1; i >= 0; i -= 1) {
+      const racer = this.racers[i];
+      if (!racer.body.id.startsWith("ai-")) continue;
+      this.netTargets.delete(racer.body.id);
+      racer.blob.removeFromParent();
+      disposeKartVisual(racer.visual);
+      this.racers.splice(i, 1);
+    }
+  }
+
+  private ensureAiRacer(id: string, character: CharacterId): Racer {
+    let racer = this.racers.find((item) => item.body.id === id);
+    if (racer) {
+      if (racer.body.characterId !== character) {
+        racer.body.characterId = character;
+        this.rebuildVisual(racer);
+      }
+      return racer;
+    }
+    const body = createKartBody(id, character, false);
+    const visual = createCharacterKart(character);
+    this.scene.add(visual.root);
+    this.paint(visual);
+    racer = { body, visual, visY: 0, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() };
+    this.racers.push(racer);
+    return racer;
+  }
+
+  private onlineHumans(): { id: string; character: CharacterId }[] {
+    const humans = [{ id: this.netSelfId || this.playerId, character: this.playerId }];
+    for (const [id, character] of this.remoteHumans) {
+      if (id === this.netSelfId) continue;
+      humans.push({ id, character });
+    }
+    humans.sort((a, b) => {
+      if (a.id === this.roomHostId) return -1;
+      if (b.id === this.roomHostId) return 1;
+      return a.id.localeCompare(b.id);
+    });
+    return humans.slice(0, TOTAL_RACERS);
+  }
+
+  private buildRoster(): NetRosterSlot[] {
+    const half = this.runtime.def.roadHalfWidth;
+    const humans = this.roomCode ? this.onlineHumans() : [{ id: this.playerId, character: this.playerId }];
+    const used = new Set<CharacterId>();
+    const resolved = humans.map((human) => {
+      let character = human.character;
+      if (used.has(character)) character = RACE_ROSTER.find((id) => !used.has(id)) ?? character;
+      used.add(character);
+      return { ...human, character };
+    });
+    const aiChars = RACE_ROSTER.filter((id) => !used.has(id));
+    const plan = gridPlan(resolved.length);
+    const slots: NetRosterSlot[] = [];
+    aiChars.forEach((character, index) => {
+      const slot = plan.ai[index] ?? { row: 0, lane: 0 };
+      slots.push({
+        id: this.roomCode ? `ai-${character}` : character,
+        character,
+        ai: true,
+        travel: startGridTravel(slot.row),
+        lat: startGridLateral(slot.lane, half),
+      });
+    });
+    resolved.forEach((human, index) => {
+      const slot = plan.human[index] ?? { row: 1, lane: 0 };
+      slots.push({
+        id: human.id,
+        character: human.character,
+        ai: false,
+        travel: startGridTravel(slot.row),
+        lat: startGridLateral(slot.lane, half),
+      });
+    });
+    return slots;
+  }
+
+  private applyRoster(roster: NetRosterSlot[]): void {
+    const localSlot = roster.find((slot) => !slot.ai && (slot.id === this.netSelfId || slot.id === this.playerId || (!this.roomCode && slot.character === this.playerId)));
+    if (localSlot && localSlot.character !== this.playerId) {
+      this.playerId = localSlot.character;
+      this.lobby.setSelection(this.playerId, this.trackId);
+    }
     for (const racer of this.racers) {
-      if (racer.body.id.startsWith("p")) {
+      racer.hitSpin = 0;
+      resetRaceState(racer.body);
+      if (this.isRemoteBody(racer.body)) {
         racer.body.isPlayer = false;
         continue;
       }
-      racer.body.isPlayer = racer.body.characterId === this.playerId;
-      racer.hitSpin = 0;
-      resetRaceState(racer.body);
-    }
-    const playerBody = this.player().body;
-    placeKart(playerBody, this.runtime, 64, 0);
-    playerBody.pitGrace = 4;
-    playerBody.pitGraceId = 1;
-    ai.forEach((id, index) => {
-      const slot = AI_SLOTS[index];
-      const racer = this.racers.find((item) => item.body.characterId === id && !item.body.id.startsWith("p"));
-      if (!racer || !slot) return;
-      if (this.roomCode) {
+      const mine = racer.body.characterId === this.playerId;
+      racer.body.isPlayer = mine;
+      if (!mine) {
         racer.body.asleep = true;
-        racer.body.x = 8000 + index * 4;
+        racer.body.x = 8000;
         racer.body.z = 8000;
         racer.visual.root.visible = false;
-        return;
+        racer.blob.visible = false;
       }
-      racer.body.asleep = false;
-      racer.visual.root.visible = true;
-      placeKart(racer.body, this.runtime, slot.travel, slot.lat);
-    });
+    }
+    if (!this.roomCode) {
+      for (const slot of roster.filter((item) => item.ai)) {
+        const racer = this.racers.find((item) => item.body.id === slot.character && !this.isRemoteBody(item.body));
+        if (!racer) continue;
+        racer.body.asleep = false;
+        racer.body.isPlayer = false;
+        racer.visual.root.visible = true;
+        racer.blob.visible = true;
+        placeKart(racer.body, this.runtime, slot.travel, slot.lat);
+      }
+    } else {
+      this.clearOnlineAi();
+      for (const slot of roster.filter((item) => item.ai)) {
+        const racer = this.ensureAiRacer(slot.id, slot.character);
+        racer.body.asleep = false;
+        racer.visual.root.visible = true;
+        racer.blob.visible = true;
+        placeKart(racer.body, this.runtime, slot.travel, slot.lat);
+        if (!this.roomHost) {
+          this.netTargets.set(slot.id, {
+            id: slot.id,
+            character: slot.character,
+            x: racer.body.x,
+            y: racer.body.y,
+            z: racer.body.z,
+            yaw: racer.body.yaw,
+            speed: 0,
+            lap: 0,
+            finished: false,
+            finishTime: 0,
+          });
+        }
+      }
+    }
+    const player = this.player();
+    const slot = localSlot ?? roster.find((item) => !item.ai);
+    if (slot) placeKart(player.body, this.runtime, slot.travel, slot.lat);
+    player.body.pitGrace = 4;
+    player.body.pitGraceId = 1;
+    player.visual.root.visible = true;
+    player.blob.visible = true;
+    for (const remote of roster.filter((item) => !item.ai && item.id !== this.netSelfId && item.id !== this.playerId)) {
+      const racer = this.racers.find((item) => item.body.id === remote.id);
+      if (!racer) continue;
+      placeKart(racer.body, this.runtime, remote.travel, remote.lat);
+    }
+  }
+
+  private layoutGrid(): void {
+    const roster = this.pendingRoster.length === TOTAL_RACERS ? this.pendingRoster : this.buildRoster();
+    this.applyRoster(roster);
   }
 
   private joinRoom(code: string, host: boolean): void {
+    const becameHost = host && this.roomCode === code && !this.roomHost;
     this.roomCode = code;
     this.roomHost = host;
+    if (host) this.roomHostId = this.netSelfId;
     this.ghostOn = false;
     this.syncGhostToggle();
     this.hideGhostKart();
+    this.net?.sendChar(this.playerId);
     const link = `${location.origin}${location.pathname}?room=${code}`;
     if (host) void navigator.clipboard?.writeText(link).catch(() => undefined);
     this.lobby.setOnline(host ? `방 ${code} · 초대 링크를 복사했어요` : `방 ${code} · 호스트를 기다려요`);
+    if (becameHost && this.state !== "MENU") {
+      for (const racer of this.racers) {
+        if (racer.body.id.startsWith("ai-")) this.netTargets.delete(racer.body.id);
+      }
+      this.lobby.setOnline(`방 ${code} · 방장 권한을 이어받았어요`);
+    }
     if (this.state === "MENU") this.layoutGrid();
   }
 
@@ -3539,9 +3718,30 @@ class Game {
       badgeKind: this.poseBadge?.kind,
       badgeSeq: this.poseBadge?.seq,
     });
+    if (!this.roomHost) return;
+    for (const racer of this.racers) {
+      if (!racer.body.id.startsWith("ai-") || racer.body.asleep) continue;
+      this.net?.sendPose({
+        id: racer.body.id,
+        character: racer.body.characterId,
+        x: Math.max(-20000, Math.min(20000, racer.body.x)),
+        y: Math.max(-500, Math.min(500, racer.body.y)),
+        z: Math.max(-20000, Math.min(20000, racer.body.z)),
+        yaw: Math.max(-1000, Math.min(1000, racer.body.yaw)),
+        speed: Math.max(-50, Math.min(400, racer.body.speed)),
+        lap: racer.body.lapsCompleted,
+        finished: racer.body.finished,
+        finishTime: racer.body.finishTime,
+        inPit: false,
+        pitExitBuff: pitExitBuffActive(racer.body),
+      });
+    }
   }
 
   private applyPose(pose: NetPose): void {
+    if (pose.id === this.netSelfId) return;
+    if (pose.id.startsWith("ai-") && this.roomHost) return;
+    if (!pose.id.startsWith("ai-")) this.remoteHumans.set(pose.id, pose.character);
     this.netTargets.set(pose.id, pose);
     let racer = this.racers.find((item) => item.body.id === pose.id);
     if (!racer) {
@@ -3555,6 +3755,8 @@ class Game {
       body.yaw = pose.yaw;
       racer = { body, visual, visY: pose.y, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() };
       this.racers.push(racer);
+      const slot = this.pendingRoster.find((item) => item.id === pose.id);
+      if (slot) placeKart(body, this.runtime, slot.travel, slot.lat);
       return;
     }
     if (racer.body.characterId !== pose.character) {
@@ -3790,7 +3992,8 @@ class Game {
       .slice(0, 4)
       .map((racer, index) => {
         const stats = getCharacter(racer.body.characterId);
-        return { place: index + 1, name: stats.name, accent: stats.accent, me: racer.body.isPlayer };
+        const ai = !racer.body.isPlayer && (!this.roomCode || racer.body.id.startsWith("ai-") || !racer.body.id.startsWith("p"));
+        return { place: index + 1, name: ai ? `${stats.name} (AI)` : stats.name, accent: stats.accent, me: racer.body.isPlayer };
       });
   }
 
