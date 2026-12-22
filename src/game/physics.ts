@@ -846,7 +846,7 @@ export function beginUltimate(body: KartBody): void {
   body.ultimateMaxTimer = spec.maxDuration ?? spec.duration;
   body.ultimateExtend = 0;
   body.ultimateSpeedMul = spec.speedMul;
-  body.ultimateMeteorWait = body.characterId === "hamster" ? 0.3 : 0;
+  body.ultimateMeteorWait = body.characterId === "hamster" ? 0.25 : 0;
   body.ultimateMeteorsLeft = body.characterId === "hamster" ? 6 : 0;
   body.ultimateStormWait = body.characterId === "tanuki" ? 0.45 : 0;
   if (body.characterId === "bear") healTirePercent(body, 0.35);
@@ -1411,7 +1411,7 @@ export function applyUltMeteorHit(body: KartBody, awayX: number, awayZ: number):
   if (skillImmune(body)) return false;
   body.skillAcornHits = Math.min(2, body.skillAcornHits + 1);
   body.skillAcornWindow = 2.2;
-  if (body.skillAcornHits >= 2) applySkillSlow(body, 0.72, 2.2);
+  if (body.skillAcornHits >= 2) applySkillSlow(body, 0.72, 1.5);
   else applySkillSlow(body, 0.78, 1.5);
   applyKnockbackImpulse(body, awayX, awayZ);
   return true;

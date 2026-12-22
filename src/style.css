@@ -1414,28 +1414,35 @@ button, input { font-family: inherit; }
 .ult-gauge-wrap {
   position: absolute;
   left: 50%;
-  bottom: calc(78px + env(safe-area-inset-bottom));
+  bottom: calc(86px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  z-index: 63;
-  width: min(240px, 52vw);
-  display: grid;
-  grid-template-columns: auto 1fr auto;
+  z-index: 25;
+  width: min(248px, 56vw);
+  height: 22px;
+  display: flex;
+  visibility: visible;
   align-items: center;
   gap: 6px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(8, 12, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.35);
   pointer-events: none;
   color: #fffaf4;
 }
+.ult-gauge-wrap.hidden { display: none; }
 .ult-gauge-label {
   font-size: 11px;
   font-weight: 800;
   white-space: nowrap;
 }
 .ult-gauge-bar {
-  height: 8px;
+  flex: 1;
+  height: 20px;
   border-radius: 999px;
-  background: rgba(8, 12, 18, 0.45);
+  background: rgba(8, 12, 18, 0.55);
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.38);
 }
 .ult-gauge-bar i {
   display: block;
@@ -1443,11 +1450,20 @@ button, input { font-family: inherit; }
   width: 0;
   background: linear-gradient(90deg, #38d9ff, #ffe14a);
 }
+.ult-gauge-pct {
+  min-width: 34px;
+  font-size: 11px;
+  font-weight: 800;
+  text-align: right;
+}
 .ult-gauge-wrap.is-ready .ult-gauge-label,
 .ult-gauge-wrap.is-ready .ult-gauge-bar {
   animation: ult-ready 0.7s ease-in-out infinite;
 }
 .ult-charge-pop {
+  position: absolute;
+  right: 4px;
+  top: -16px;
   font-size: 11px;
   font-weight: 800;
   color: #ffe14a;
@@ -1761,7 +1777,7 @@ button, input { font-family: inherit; }
 
 @media (orientation: portrait) {
   .race-dash { bottom: calc(104px + env(safe-area-inset-bottom)); max-width: min(240px, 70vw); }
-  .ult-gauge-wrap { bottom: calc(168px + env(safe-area-inset-bottom)); }
+  .ult-gauge-wrap { bottom: calc(176px + env(safe-area-inset-bottom)); width: min(248px, 70vw); }
   .rear-btn { top: calc(132px + env(safe-area-inset-top)); }
   .steer-pad .ctrl-btn { width: clamp(74px, 19vw, 82px); height: clamp(74px, 19vw, 82px); }
 }
@@ -1770,7 +1786,7 @@ button, input { font-family: inherit; }
   .rank-board { min-width: 104px; padding: 4px; }
   .rank-row { font-size: 10px; }
   .race-dash { bottom: calc(6px + env(safe-area-inset-bottom)); padding: 4px 8px; }
-  .ult-gauge-wrap { bottom: calc(58px + env(safe-area-inset-bottom)); width: min(200px, 48vw); }
+  .ult-gauge-wrap { bottom: calc(62px + env(safe-area-inset-bottom)); width: min(240px, 52vw); }
   .rear-btn { top: calc(96px + env(safe-area-inset-top)); width: 56px; height: 56px; }
   .minimap { width: 72px; height: 72px; max-width: 72px; }
   .brake-btn, .accel-btn { width: 56px; height: 56px; }

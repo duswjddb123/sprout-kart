@@ -563,6 +563,24 @@ function makeAcornFx(): AcornFx {
   return { root: shot.root, core, ribbon };
 }
 
+function makeMeteorFx(): AcornFx {
+  const root = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.6, 14, 12), additiveMat(new THREE.Color("#FFAA00"), 0.98));
+  core.scale.set(1, 1.15, 1);
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.52, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), additiveMat(new THREE.Color("#8a4b16"), 0.95));
+  cap.position.y = 0.38;
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.5, 8, 1, true), additiveMat(new THREE.Color("#ff6a1a"), 0.78));
+  flame.rotation.x = Math.PI / 2;
+  flame.position.z = -0.95;
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.06, 8, 18), additiveMat(new THREE.Color("#ffe14a"), 0.92));
+  const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 4.4), additiveMat(new THREE.Color("#ffb347"), 0.8));
+  ribbon.rotation.x = Math.PI / 2;
+  ribbon.position.z = -2.3;
+  root.add(core, cap, flame, ring, ribbon);
+  disableShadows(root);
+  return { root, core, ribbon };
+}
+
 export interface SkillVfx {
   unlockVideos: () => void;
   playCast: (pose: SkillCastPose, isLocalCaster: boolean) => void;
@@ -898,14 +916,15 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       for (const shot of nextShots) {
         let fx = meteors.get(shot.id);
         if (!fx) {
-          fx = makeAcornFx();
+          fx = makeMeteorFx();
           scene.add(fx.root);
           meteors.set(shot.id, fx);
         }
         fx.root.visible = true;
-        fx.root.position.set(shot.x, shot.y + 0.8, shot.z);
+        fx.root.position.set(shot.x, shot.y, shot.z);
         fx.root.rotation.y = Math.atan2(shot.dx ?? 0, shot.dz ?? 1);
-        fx.ribbon.position.set(0, 0, -1.6);
+        fx.core.rotation.y += 0.25;
+        fx.ribbon.position.set(0, 0, -2.3);
         fx.ribbon.rotation.x = Math.PI / 2;
       }
     },
@@ -927,42 +946,67 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           group.userData.characterId = item.characterId;
           const theme = getUltimate(item.characterId).theme;
           if (item.characterId === "bear") {
-            const trail = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 7.5), additiveMat(new THREE.Color(theme), 0.62));
+            const trail = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 10.5), additiveMat(new THREE.Color(theme), 0.78));
             trail.rotation.x = -Math.PI / 2;
-            trail.position.z = -3.4;
+            trail.position.z = -4.4;
             group.add(trail);
+            for (let i = 0; i < 6; i += 1) {
+              const shard = new THREE.Mesh(new THREE.ConeGeometry(0.18, 1.3, 5), additiveMat(new THREE.Color("#d8f7ff"), 0.88));
+              const ang = (i / 6) * Math.PI * 2;
+              shard.position.set(Math.cos(ang) * 1.5, 0.7, Math.sin(ang) * 1.5);
+              group.add(shard);
+            }
             const snowGeo = new THREE.BufferGeometry();
             const snowPos = new Float32Array(36 * 3);
             for (let i = 0; i < 36; i += 1) snowPos.set([(i % 6) * 0.35 - 0.9, 0.3 + (i % 5) * 0.22, -1.2 - (i % 7) * 0.45], i * 3);
             snowGeo.setAttribute("position", new THREE.BufferAttribute(snowPos, 3));
-            group.add(new THREE.Points(snowGeo, new THREE.PointsMaterial({ color: theme, size: 0.16, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending })));
+            group.add(new THREE.Points(snowGeo, new THREE.PointsMaterial({ color: theme, size: 0.2, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending })));
           } else if (item.characterId === "hamster") {
-            for (let i = 0; i < 3; i += 1) {
-              const ring = new THREE.Mesh(new THREE.TorusGeometry(1.35 + i * 0.22, 0.08, 8, 28), additiveMat(new THREE.Color(theme), 0.88));
-              ring.rotation.x = Math.PI / 2 + i * 0.4;
-              group.add(ring);
+            const wheel = new THREE.Mesh(new THREE.TorusGeometry(1.85, 0.16, 10, 32), additiveMat(new THREE.Color("#FFD84D"), 0.95));
+            wheel.rotation.x = Math.PI / 2;
+            wheel.position.y = 0.55;
+            group.add(wheel);
+            for (let i = 0; i < 8; i += 1) {
+              const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 1.7), additiveMat(new THREE.Color("#fff4b0"), 0.9));
+              const ang = (i / 8) * Math.PI * 2;
+              spoke.position.set(Math.cos(ang) * 0.85, 0.55, Math.sin(ang) * 0.85);
+              spoke.rotation.y = ang;
+              group.add(spoke);
             }
             const sparkGeo = new THREE.BufferGeometry();
             const sparkPos = new Float32Array(24 * 3);
             for (let i = 0; i < 24; i += 1) {
               const ang = (i / 24) * Math.PI * 2;
-              sparkPos.set([Math.cos(ang) * 1.7, 0.7 + (i % 3) * 0.25, Math.sin(ang) * 1.7], i * 3);
+              sparkPos.set([Math.cos(ang) * 1.9, 0.7 + (i % 3) * 0.25, Math.sin(ang) * 1.9], i * 3);
             }
             sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
-            group.add(new THREE.Points(sparkGeo, new THREE.PointsMaterial({ color: "#fff4b0", size: 0.14, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending })));
+            group.add(new THREE.Points(sparkGeo, new THREE.PointsMaterial({ color: "#fff4b0", size: 0.18, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending })));
           } else if (item.characterId === "bull") {
-            const lava = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 6.4), additiveMat(new THREE.Color("#FF4D2E"), 0.7));
+            const lava = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 8.6), additiveMat(new THREE.Color("#FF4D2E"), 0.82));
             lava.rotation.x = -Math.PI / 2;
-            lava.position.z = -2.8;
+            lava.position.z = -3.6;
             group.add(lava);
+            for (const side of [-1, 1]) {
+              const horn = new THREE.Mesh(new THREE.ConeGeometry(0.28, 2.1, 7), additiveMat(new THREE.Color("#ff8a3a"), 0.9));
+              horn.rotation.x = Math.PI / 2.3;
+              horn.position.set(side * 0.75, 0.9, 1.5);
+              group.add(horn);
+            }
           } else {
-            const cone = new THREE.Mesh(new THREE.ConeGeometry(2.4, 4.6, 14, 1, true), additiveMat(new THREE.Color(theme), 0.58));
-            cone.position.y = 1.8;
+            const cone = new THREE.Mesh(new THREE.ConeGeometry(3.1, 5.4, 16, 1, true), additiveMat(new THREE.Color(theme), 0.7));
+            cone.position.y = 2.2;
             group.add(cone);
-            for (let i = 0; i < 5; i += 1) {
-              const comet = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 2.4), additiveMat(new THREE.Color("#7dffb4"), 0.7));
-              const ang = (i / 5) * Math.PI * 2;
-              comet.position.set(Math.cos(ang) * 2.6, 1.1, Math.sin(ang) * 2.6);
+            for (let i = 0; i < 6; i += 1) {
+              const clover = makeClover();
+              const ang = (i / 6) * Math.PI * 2;
+              clover.position.set(Math.cos(ang) * 2.5, 1.2, Math.sin(ang) * 2.5);
+              clover.scale.setScalar(1.35);
+              group.add(clover);
+            }
+            for (let i = 0; i < 6; i += 1) {
+              const comet = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 3.1), additiveMat(new THREE.Color("#7dffb4"), 0.82));
+              const ang = (i / 6) * Math.PI * 2;
+              comet.position.set(Math.cos(ang) * 2.8, 1.2, Math.sin(ang) * 2.8);
               comet.rotation.y = ang;
               group.add(comet);
             }
@@ -1176,8 +1220,8 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           scale = u < 0.7 ? 0.2 + (1.12 - 0.2) * (u / 0.7) : 1.12 - 0.12 * ((u - 0.7) / 0.3);
         }
         const rise = t > SKILL_VFX.holdEnd ? (t - SKILL_VFX.holdEnd) * 1.6 : 0;
-        const ultScale = cinematic.ult ? ULTIMATE_VFX.guardianScale : 1;
-        cinematic.billboard.scale.setScalar(Math.max(0.01, scale * ultScale));
+        const widthScale = cinematic.ult ? ULTIMATE_VFX.guardianWidth / SKILL_VFX.guardianWidth : 1;
+        cinematic.billboard.scale.setScalar(Math.max(0.01, scale * widthScale));
         cinematic.billboard.position.set(0, (cinematic.ult ? ULTIMATE_VFX.guardianY : SKILL_VFX.guardianY) + rise, 0);
         cinematic.billboard.lookAt(camera.position);
         const opacity = t < SKILL_VFX.holdEnd ? SKILL_VFX.guardianMaxOpacity : SKILL_VFX.guardianMaxOpacity * fade;

@@ -126,14 +126,18 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
   damage.dataset.testid = "hud-damage";
   left.append(roulette, ranks, damage);
 
-  const ultWrap = el("div", "ult-gauge-wrap");
+  const existingUlt = document.getElementById("ult-gauge-wrap");
+  const ultWrap = existingUlt ?? el("div", "ult-gauge-wrap");
+  ultWrap.id = "ult-gauge-wrap";
   ultWrap.dataset.testid = "ult-gauge";
-  const ultLabel = el("span", "ult-gauge-label", "⚡ 필살기 0%");
+  ultWrap.replaceChildren();
+  const ultLabel = el("span", "ult-gauge-label", "⚡ 필살기");
   const ultBar = el("span", "ult-gauge-bar");
   const ultFill = el("i");
   ultBar.append(ultFill);
+  const ultGaugePct = el("span", "ult-gauge-pct", "0%");
   const ultPop = el("span", "ult-charge-pop hidden");
-  ultWrap.append(ultLabel, ultBar, ultPop);
+  ultWrap.append(ultLabel, ultBar, ultGaugePct, ultPop);
   let lastUltChargeSeq = 0;
   const ultBanner = el("div", "ult-banner hidden");
   ultBanner.dataset.testid = "ult-banner";
@@ -466,9 +470,11 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
       root.classList.toggle("is-ult-leaf", model.ultActive && model.leafOverlay);
       const ultPctValue = Math.max(0, Math.min(100, Math.round(model.ultGauge)));
       ultFill.style.width = `${ultPctValue}%`;
-      ultLabel.textContent = model.ultReady ? "⚡ 필살기 READY! [Z]" : `⚡ 필살기 ${ultPctValue}%`;
+      ultLabel.textContent = model.ultReady ? "⚡ 필살기 READY! [Z]" : "⚡ 필살기";
+      ultGaugePct.textContent = model.ultReady ? "READY" : `${ultPctValue}%`;
       ultWrap.classList.toggle("is-ready", model.ultReady);
       ultWrap.classList.toggle("is-active", model.ultActive);
+      ultWrap.classList.toggle("hidden", model.hideDriveHud);
       ultBtn.style.setProperty("--ult-cd", String(ultPctValue / 100));
       ultPct.textContent = `${ultPctValue}%`;
       ultBtn.classList.toggle("is-ready", model.ultReady);

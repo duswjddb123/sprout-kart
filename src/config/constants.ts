@@ -624,7 +624,7 @@ export const MAP_PALETTE = {
 } as const;
 
 /** 캐릭터 고유 공격 스킬. 클로버 아이템과 완전히 독립된 시간 쿨타임. */
-export const UNIQUE_SKILL_START_DELAY_SEC = 4;
+export const UNIQUE_SKILL_START_DELAY_SEC = 5;
 export const UNIQUE_SKILL_AI_CHECK_MIN_SEC = 2;
 export const UNIQUE_SKILL_AI_CHECK_MAX_SEC = 4;
 export const UNIQUE_SKILL_AI_CHANCE = 0.5;
@@ -654,7 +654,7 @@ export const UNIQUE_SKILLS: Record<CharacterId, UniqueSkillSpec> = {
   bear: {
     id: "bear",
     name: "서리 곰 포효",
-    cooldown: 10,
+    cooldown: 14,
     theme: "#38D9FF",
     video: "bear.mp4",
     range: 32,
@@ -664,7 +664,7 @@ export const UNIQUE_SKILLS: Record<CharacterId, UniqueSkillSpec> = {
   hamster: {
     id: "hamster",
     name: "황금 도토리 3연탄",
-    cooldown: 9,
+    cooldown: 13,
     theme: "#FFD84D",
     video: "hamster.mp4",
     range: 38,
@@ -678,7 +678,7 @@ export const UNIQUE_SKILLS: Record<CharacterId, UniqueSkillSpec> = {
   bull: {
     id: "bull",
     name: "화염 뿔 충격파",
-    cooldown: 11,
+    cooldown: 15,
     theme: "#FF4D2E",
     video: "bull.mp4",
     range: 12,
@@ -690,7 +690,7 @@ export const UNIQUE_SKILLS: Record<CharacterId, UniqueSkillSpec> = {
   tanuki: {
     id: "tanuki",
     name: "에메랄드 잎사귀 회오리",
-    cooldown: 12,
+    cooldown: 17,
     theme: "#22E58B",
     video: "raccoon.mp4",
     range: 80,
@@ -728,12 +728,12 @@ export const SKILL_VFX = {
 export const MAX_TOTAL_SPEED_MULT = 1.65;
 
 export const ULTIMATE_CHARGE = {
-  driftBoost: 14,
-  clover: 6,
-  skillHit: 10,
-  skillHitCap: 15,
-  cruisePerSec: 1.2,
-  catchupPerSec: 1.8,
+  driftBoost: 6,
+  clover: 2.5,
+  skillHit: 5,
+  skillHitCap: 8,
+  cruisePerSec: 0.55,
+  catchupPerSec: 0.85,
   aiMul: 0.75,
   aiStaggerSec: 3,
 } as const;
@@ -759,8 +759,9 @@ export function getUltimate(id: CharacterId): UltimateSpec {
 }
 
 export const ULTIMATE_VFX = {
-  guardianScale: 1.45,
-  guardianY: 3.8,
+  guardianScale: 1.16,
+  guardianY: 4.5,
+  guardianWidth: 4.4,
   fovAdd: 9,
   fadeSec: 0.45,
   shakeSec: 0.2,

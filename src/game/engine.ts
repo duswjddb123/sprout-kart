@@ -1690,7 +1690,7 @@ class Game {
     if (this.time > this.techUntil) this.techText = "";
     this.hud.update({
       visible: this.state !== "MENU",
-      hideDriveHud: isPitLocked(this.state),
+      hideDriveHud: isPitLocked(this.state) || isPitCutscene(this.state) || isPitExpress(this.state),
       speedText: `${kmh}`,
       boosting,
       hot: body.speed / Math.max(1, DRIVE_SPEED * getCharacter(body.characterId).speed) >= 1.02 || boosting,
@@ -2461,7 +2461,7 @@ class Game {
     if (body.pitPhase !== "none" || body.inPitLane || body.pitExpressing) return;
     const gained = addUltimateCharge(body, body.isPlayer ? amount : amount * ULTIMATE_CHARGE.aiMul);
     if (popup && gained > 0 && body.isPlayer) {
-      this.ultChargeText = `+${Math.round(gained)}%`;
+      this.ultChargeText = Number.isInteger(gained) ? `+${gained}%` : `+${gained.toFixed(1)}%`;
       this.ultChargeUntil = this.time + 0.7;
       this.ultChargeSeq += 1;
     }
@@ -2589,7 +2589,7 @@ class Game {
             id: `meteor-${this.skillSeq}`,
             ownerId: body.id,
             x: body.x + Math.sin(body.yaw) * dir * 1.6,
-            y: body.y,
+            y: body.y + 0.9,
             z: body.z + Math.cos(body.yaw) * dir * 1.6,
             dx: Math.sin(body.yaw) * dir,
             dz: Math.cos(body.yaw) * dir,
@@ -2597,7 +2597,7 @@ class Game {
             hit: new Set(),
           });
           body.ultimateMeteorsLeft -= 1;
-          body.ultimateMeteorWait += 0.55;
+          body.ultimateMeteorWait += 0.5;
         }
       }
       if (body.characterId === "bull") {
