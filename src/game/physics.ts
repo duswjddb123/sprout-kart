@@ -1417,6 +1417,10 @@ export function applyUltMeteorHit(body: KartBody, awayX: number, awayZ: number):
   return true;
 }
 
+export function skillProjectileHitsWall(track: TrackRuntime, x: number, y: number, z: number): boolean {
+  return wallPenetration(track, x, z, y, 0.45) > 0.02;
+}
+
 export function applySkillShove(body: KartBody, awayX: number, awayZ: number, mul = 1.2): boolean {
   if (skillImmune(body)) return false;
   const beforeX = body.x;
