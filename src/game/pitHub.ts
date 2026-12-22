@@ -43,6 +43,7 @@ import {
   PIT_EXIT_FLASH_SEC,
 } from "../config/constants";
 import { pitSlate, surfaceMaterial } from "./textures";
+import { guideAsphalt } from "../visuals/trackTextures";
 import { positiveMod } from "./math";
 import { gridFor } from "./sampleGrid";
 import { frameAt, loopDelta, projectNear, type Frame, type PitId, type TrackRuntime } from "./tracks/trackData";
@@ -1294,26 +1295,36 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
   const bulbs: THREE.Mesh[] = [];
   const steel = new THREE.MeshStandardMaterial({ color: 0x2e3440, roughness: 0.55, metalness: 0.42 });
   const gold = new THREE.MeshStandardMaterial({ color: 0xc89b3c, roughness: 0.32, metalness: 0.72, emissive: 0x8a6420, emissiveIntensity: 0.28 });
-  const pitRoadMap = canvasTexture((ctx, width, height) => {
-    ctx.fillStyle = "#1B2A44";
+  const roadMat = surfaceMaterial(guideAsphalt(), { bumpScale: 0.04, metalness: 0.03, roughness: 1, envMapIntensity: 0.3 });
+  roadMat.polygonOffset = true;
+  roadMat.polygonOffsetFactor = -1;
+  roadMat.polygonOffsetUnits = -1;
+  const pitStripeMap = canvasTexture((ctx, width, height) => {
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = "rgba(91, 42, 134, 0.55)";
     ctx.fillRect(0, 0, width, height);
-    ctx.fillStyle = "#243656";
-    for (let y = 0; y < height; y += 18) ctx.fillRect(0, y, width, 8);
     ctx.fillStyle = "#F5C542";
-    ctx.fillRect(0, 0, 16, height);
-    ctx.fillStyle = "#5EEAD4";
-    ctx.fillRect(width - 16, 0, 16, height);
+    ctx.fillRect(0, 0, 18, height);
     ctx.fillStyle = "#FDE68A";
     ctx.font = "800 42px Malgun Gothic, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(">>>", width * 0.5, height * 0.32);
-    ctx.fillText("PIT", width * 0.5, height * 0.68);
+    ctx.fillText("PIT ▶", width * 0.55, height * 0.5);
   }, 256, 256);
-  pitRoadMap.wrapS = THREE.RepeatWrapping;
-  pitRoadMap.wrapT = THREE.RepeatWrapping;
-  pitRoadMap.repeat.set(1, 3);
-  const roadMat = new THREE.MeshStandardMaterial({ map: pitRoadMap, roughness: 0.78, metalness: 0.04, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  pitStripeMap.wrapS = THREE.RepeatWrapping;
+  pitStripeMap.wrapT = THREE.RepeatWrapping;
+  pitStripeMap.repeat.set(1, 3);
+  const pitStripeMat = new THREE.MeshStandardMaterial({
+    map: pitStripeMap,
+    transparent: true,
+    opacity: 0.92,
+    roughness: 0.7,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+    depthWrite: false,
+  });
   const curbMat = new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.42, metalness: 0.12, emissive: 0x8a6420, emissiveIntensity: 0.18 });
   const dividerMat = new THREE.MeshStandardMaterial({ color: 0xf4f1e8, roughness: 0.48, metalness: 0.06 });
   const innerW = PIT_APPROACH_WIDTH;
@@ -1355,6 +1366,7 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
       root.add(fork);
     }
     addRoadRibbon(root, lane.approachSamples, PIT_APPROACH_WIDTH * 0.5, roadMat, ROAD_SURFACE_LIFT);
+    addRoadRibbon(root, lane.approachSamples, PIT_APPROACH_WIDTH * 0.42, pitStripeMat, ROAD_SURFACE_LIFT + 0.02);
     for (let i = 1; i < lane.approachSamples.length; i += 1) {
       const a = lane.approachSamples[i - 1];
       const b = lane.approachSamples[i];

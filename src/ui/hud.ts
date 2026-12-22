@@ -58,6 +58,10 @@ export interface HudModel {
   awakenGlow: boolean;
   ranks: RankRow[];
   finalLap: boolean;
+  lapBannerText: string;
+  lapBannerKind: "second" | "last" | "mid" | "";
+  lapBannerSeq: number;
+  lapBadgePulse: boolean;
   finishText: string;
   recordFlash: boolean;
   startFlame: boolean;
@@ -243,6 +247,9 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
   const awakenGlow = el("div", "awaken-glow hidden");
   const finalLap = el("div", "final-lap-banner hidden", "FINAL LAP! 마지막 바퀴!");
   finalLap.dataset.testid = "final-lap";
+  const lapBanner = el("div", "lap-switch-banner hidden");
+  lapBanner.dataset.testid = "lap-switch-banner";
+  let lastLapBannerSeq = 0;
   const finishBanner = el("div", "finish-banner hidden");
   finishBanner.dataset.testid = "finish-banner";
   const startFlame = el("div", "start-flame hidden");
@@ -301,6 +308,7 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
     splash,
     awakenGlow,
     finalLap,
+    lapBanner,
     finishBanner,
     startFlame,
     skillPad,
@@ -419,6 +427,19 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
         ranks.append(item);
       }
       finalLap.classList.toggle("hidden", !model.finalLap);
+      lapBadge.classList.toggle("is-last-lap", model.lapBadgePulse);
+      if (model.lapBannerSeq !== lastLapBannerSeq && model.lapBannerText.length > 0) {
+        lastLapBannerSeq = model.lapBannerSeq;
+        lapBanner.textContent = model.lapBannerText;
+        lapBanner.dataset.kind = model.lapBannerKind;
+        lapBanner.classList.remove("hidden", "is-second", "is-last", "is-mid", "is-play");
+        lapBanner.classList.add(model.lapBannerKind === "last" ? "is-last" : model.lapBannerKind === "second" ? "is-second" : "is-mid");
+        void lapBanner.offsetWidth;
+        lapBanner.classList.add("is-play");
+      } else if (model.lapBannerText.length === 0) {
+        lapBanner.classList.add("hidden");
+        lapBanner.classList.remove("is-play");
+      }
       finishBanner.textContent = model.finishText;
       finishBanner.classList.toggle("hidden", model.finishText.length === 0);
       finishBanner.classList.toggle("is-record", model.recordFlash);

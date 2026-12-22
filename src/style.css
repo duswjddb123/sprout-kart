@@ -1631,6 +1631,48 @@ button, input { font-family: inherit; }
   0% { transform: translateX(-50%) scale(0.6); opacity: 0; }
   100% { transform: translateX(-50%) scale(1); opacity: 1; }
 }
+.lap-switch-banner {
+  position: absolute;
+  left: 50%;
+  top: calc(58px + env(safe-area-inset-top));
+  transform: translateX(-50%);
+  z-index: 66;
+  pointer-events: none;
+  font-size: clamp(22px, 4.4vw, 34px);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  text-shadow: 0 2px 0 rgba(8, 12, 18, 0.55);
+}
+.lap-switch-banner.is-second {
+  background: linear-gradient(90deg, #7dd3fc, #ffffff, #fde68a);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.lap-switch-banner.is-last,
+.lap-switch-banner.is-mid {
+  background: linear-gradient(90deg, #fde68a, #fb7185, #f97316);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.lap-switch-banner.is-play { animation: lap-switch-in 2.1s ease-out both; }
+.lap-switch-banner.is-last.is-play { animation-duration: 2.3s; }
+@keyframes lap-switch-in {
+  0% { transform: translateX(-50%) scale(0.65); opacity: 0; }
+  12% { transform: translateX(-50%) scale(1.08); opacity: 1; }
+  18% { transform: translateX(-50%) scale(1); opacity: 1; }
+  82% { transform: translateX(-50%) scale(1); opacity: 1; }
+  100% { transform: translateX(-50%) translateY(-10px) scale(1); opacity: 0; }
+}
+.lap-badge.is-last-lap {
+  animation: lap-badge-pulse 0.5s ease-in-out 3;
+}
+@keyframes lap-badge-pulse {
+  0%, 100% { transform: scale(1); filter: brightness(1); }
+  50% { transform: scale(1.08); filter: brightness(1.35); }
+}
 .final-lap-banner, .finish-banner {
   position: absolute;
   left: -10%;

@@ -28,6 +28,8 @@ import {
   UNSTUCK_HOLD_SEC,
   UNSTUCK_IMMUNE_SEC,
   UNSTUCK_MOVE_EPS,
+  UNSTUCK_OVERLAP_SEC,
+  UNSTUCK_RESCUE_KMH,
   SHORTCUT_HALF_WIDTH,
   STACK_TEMP_COLLISION_SLOW,
   START_BOOST_DECAY_SEC,
@@ -135,6 +137,7 @@ export interface KartBody {
   collisionPenaltyLocked: boolean;
   unstuckImmune: number;
   unstuckHold: number;
+  unstuckOverlap: number;
   unstuckMarkT: number;
   unstuckMarkX: number;
   unstuckMarkZ: number;
@@ -303,6 +306,7 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     collisionPenaltyLocked: false,
     unstuckImmune: 0,
     unstuckHold: 0,
+    unstuckOverlap: 0,
     unstuckMarkT: 0,
     unstuckMarkX: 0,
     unstuckMarkZ: 0,
@@ -491,6 +495,7 @@ export function resetRaceState(body: KartBody): void {
   body.collisionTireCooldown = 0;
   body.unstuckImmune = 0;
   body.unstuckHold = 0;
+  body.unstuckOverlap = 0;
   body.unstuckMarkT = 0;
   body.unstuckMarkX = body.x;
   body.unstuckMarkZ = body.z;
@@ -642,7 +647,7 @@ export function refreshTireWear(body: KartBody, announce = true): void {
   if (cruiseKmh <= TIRE_WEAR_MIN_SPEED_KMH + 0.05) {
     body.speedNotes.push({ kind: "slow", percent: cumulative, note: "▼ 최저속도 95km/h 도달 · 피트 교체 추천!" });
   } else {
-    body.speedNotes.push({ kind: "slow", percent: 10, note: `▼ 타이어 마모! 속도 -10% (누적 -${cumulative}%)` });
+    body.speedNotes.push({ kind: "slow", percent: 10, note: "▼ 타이어 마모! 속도 -10%" });
   }
   body.prevTireWearSteps = steps;
 }
@@ -1177,9 +1182,13 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     body.z += vz * body.speed * driveScale * sub;
     const solidHit = resolveSolidWalls(body, prevX, prevZ, track, sub);
     const trackHit = collideTrack(body, track, sub);
-    const again = resolveSolidWalls(body, body.x, body.z, track, sub);
-    const wall = solidHit ?? again ?? trackHit;
+    const again = resolveSolidWalls(body, prevX, prevZ, track, sub);
+    const swept = resolveSolidWalls(body, prevX, prevZ, track, sub);
+    const wall = solidHit ?? again ?? swept ?? trackHit;
     if (wall && !body.flying) handleWallContact(body, wall.nx, wall.nz, track);
+    if (wallPenetration(track, body.x, body.z, body.y, body.radius) > 0.02) {
+      resolveSolidWalls(body, prevX, prevZ, track, sub);
+    }
   }
   const wasAir = body.flying || body.airTime > 0;
   if (body.flying) tickFlight(body, track, dt);
@@ -1482,6 +1491,15 @@ function clampDriveCorridor(body: KartBody, track: TrackRuntime, s: number): { n
   const pit = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z) : null;
   const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
   const onPitSide = pit !== null || (corridor.lane !== null && proj.lateral * pitSide > track.def.roadHalfWidth - 0.8);
+  if (body.pitUsedThisLap && corridor.lane && onPitSide) {
+    const slide = pitSide > 0 ? Math.min(proj.lateral, track.def.roadHalfWidth - margin) : Math.max(proj.lateral, -(track.def.roadHalfWidth - margin));
+    const delta = slide - proj.lateral;
+    body.x += proj.frame.nx * delta;
+    body.z += proj.frame.nz * delta;
+    const yaw = Math.atan2(proj.frame.tx, proj.frame.tz);
+    body.yaw += wrapAngle(yaw - body.yaw) * 0.28;
+    return { nx: pitSide > 0 ? -proj.frame.nx * 0.78 - proj.frame.tx * 0.62 : proj.frame.nx * 0.78 - proj.frame.tx * 0.62, nz: pitSide > 0 ? -proj.frame.nz * 0.78 - proj.frame.tz * 0.62 : proj.frame.nz * 0.78 - proj.frame.tz * 0.62 };
+  }
   if (onPitSide && pit) {
     const limit = PIT_APPROACH_WIDTH * 0.5 - margin;
     if (Math.abs(pit.lateral) > limit) {
@@ -1682,7 +1700,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
 
   proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
   const jump = Math.abs(loopDelta(proj.s, prevS, track.length));
-  if (jump > 28) {
+  if (jump > 18) {
     const hold = frameAt(track, body.lastValidS);
     body.x += (hold.x - body.x) * Math.min(1, dt * 8);
     body.z += (hold.z - body.z) * Math.min(1, dt * 8);
@@ -1830,31 +1848,34 @@ function findSafeRespawn(track: TrackRuntime, lastValidS: number, radius: number
 
 export function tickUnstuck(body: KartBody, track: TrackRuntime, dt: number, enabled: boolean): boolean {
   if (body.unstuckImmune > 0) body.unstuckImmune = Math.max(0, body.unstuckImmune - dt);
-  if (!enabled || body.startStunTimer > 0 || body.pitExpressing || body.finished) {
+  if (!enabled || body.startStunTimer > 0 || body.pitExpressing || body.finished || body.inPitLane) {
     body.unstuckHold = 0;
+    body.unstuckOverlap = 0;
     body.unstuckMarkT = body.s / track.length;
     body.unstuckMarkX = body.x;
     body.unstuckMarkZ = body.z;
     return false;
   }
   const moved = Math.hypot(body.x - body.unstuckMarkX, body.z - body.unstuckMarkZ);
+  const progress = Math.abs(loopDelta(body.s, body.unstuckMarkT * track.length, track.length));
   const inside = insideDriveBounds(track, body.x, body.z, body.y, body.radius);
-  const stalled = moved < UNSTUCK_MOVE_EPS && body.speed < 3.2;
-  if (!inside) {
-    body.unstuckHold = UNSTUCK_HOLD_SEC;
-  } else if (stalled) {
-    body.unstuckHold += dt;
-  } else {
+  const overlapped = !inside || wallPenetration(track, body.x, body.z, body.y, body.radius) > 0.18;
+  const stalled = (moved < UNSTUCK_MOVE_EPS && body.speed < 3.2) || progress < 0.85;
+  if (overlapped) body.unstuckOverlap += dt;
+  else body.unstuckOverlap = 0;
+  if (stalled) body.unstuckHold += dt;
+  else {
     body.unstuckHold = 0;
     body.unstuckMarkT = body.s / track.length;
     body.unstuckMarkX = body.x;
     body.unstuckMarkZ = body.z;
   }
-  if (body.unstuckHold < UNSTUCK_HOLD_SEC) return false;
+  if (body.unstuckHold < UNSTUCK_HOLD_SEC && body.unstuckOverlap < UNSTUCK_OVERLAP_SEC) return false;
   if (body.flying) return false;
   const frame = findSafeRespawn(track, body.lastValidS, body.radius);
-  body.x = frame.x;
-  body.z = frame.z;
+  const inset = Math.min(1.4, track.def.roadHalfWidth * 0.18);
+  body.x = frame.x + frame.nx * inset * 0.15;
+  body.z = frame.z + frame.nz * inset * 0.15;
   body.y = frame.y;
   body.s = frame.s;
   body.lastValidS = frame.s;
@@ -1863,10 +1884,11 @@ export function tickUnstuck(body: KartBody, track: TrackRuntime, dt: number, ena
   body.stairBoostTimer = 0;
   body.pitExpressSpeed = 0;
   const cruise = DRIVE_SPEED * safeDecayMultiplier(body);
-  const floor = 10 * GLOBAL_SPEED_SCALE;
+  const floor = UNSTUCK_RESCUE_KMH / HUD_KMH_PER_MPS;
   body.speed = Math.min(Math.max(body.speed, floor), Math.max(cruise, floor));
   body.unstuckImmune = UNSTUCK_IMMUNE_SEC;
   body.unstuckHold = 0;
+  body.unstuckOverlap = 0;
   body.unstuckMarkT = body.s / track.length;
   body.unstuckMarkX = body.x;
   body.unstuckMarkZ = body.z;

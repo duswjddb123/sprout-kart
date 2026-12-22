@@ -1109,17 +1109,17 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     }, 128, 128);
     store.textures.push(stripeMap);
     const attenuator = new THREE.Mesh(
-      geo(store, new THREE.CylinderGeometry(0.62, 1.42, 1.28, 18)),
+      geo(store, new THREE.CylinderGeometry(0.92, 0.98, PIT_SEPARATOR_HEIGHT + 0.18, 20)),
       mat(store, new THREE.MeshStandardMaterial({ map: stripeMap, roughness: 0.42, metalness: 0.08 })),
     );
-    attenuator.position.set(nose.x + nose.nx * noseLat, nose.y + 0.66, nose.z + nose.nz * noseLat);
+    attenuator.position.set(nose.x + nose.nx * noseLat, nose.y + ROAD_SURFACE_LIFT + (PIT_SEPARATOR_HEIGHT + 0.18) * 0.5, nose.z + nose.nz * noseLat);
     attenuator.userData.pitDivider = true;
     root.add(attenuator);
     const noseCap = new THREE.Mesh(
-      geo(store, new THREE.SphereGeometry(0.64, 14, 10)),
+      geo(store, new THREE.SphereGeometry(0.96, 16, 12)),
       mat(store, new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.38, metalness: 0.1 })),
     );
-    noseCap.position.set(nose.x + nose.nx * noseLat - nose.tx * 0.42, nose.y + 0.72, nose.z + nose.nz * noseLat - nose.tz * 0.42);
+    noseCap.position.set(nose.x + nose.nx * noseLat, nose.y + ROAD_SURFACE_LIFT + PIT_SEPARATOR_HEIGHT + 0.12, nose.z + nose.nz * noseLat);
     root.add(noseCap);
     const trackArrowMap = signTexture((ctx, width, height) => {
       ctx.fillStyle = "#16324F";
@@ -1144,14 +1144,14 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       new THREE.PlaneGeometry(2.4, 0.58),
       new THREE.MeshBasicMaterial({ map: trackArrowMap, side: THREE.DoubleSide }),
     );
-    trackArrow.position.set(nose.x + nose.nx * (noseLat - side * 1.7), nose.y + 1.72, nose.z + nose.nz * (noseLat - side * 1.7));
+    trackArrow.position.set(nose.x + nose.nx * noseLat, nose.y + 2.18, nose.z + nose.nz * noseLat);
     trackArrow.rotation.y = Math.atan2(-nose.tx, -nose.tz);
     root.add(trackArrow);
     const pitArrow = new THREE.Mesh(
       new THREE.PlaneGeometry(1.8, 0.58),
       new THREE.MeshBasicMaterial({ map: pitArrowMap, side: THREE.DoubleSide }),
     );
-    pitArrow.position.set(nose.x + nose.nx * (noseLat + side * 1.7), nose.y + 1.72, nose.z + nose.nz * (noseLat + side * 1.7));
+    pitArrow.position.set(nose.x + nose.nx * (noseLat + side * 0.15), nose.y + 2.18, nose.z + nose.nz * (noseLat + side * 0.15));
     pitArrow.rotation.y = Math.atan2(-nose.tx, -nose.tz);
     root.add(pitArrow);
 
@@ -1213,15 +1213,24 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     for (let s = dividerStartS + 0.7; s <= endS - PIT_PORTAL_OPEN_M + 0.01; s += 2.2) {
       dividerFrames.push(frameAt(track, s));
     }
-    const jerseyMap = signTexture((ctx, width, height) => {
-      ctx.fillStyle = "#F4F1E8";
+    const railMap = signTexture((ctx, width, height) => {
+      ctx.fillStyle = "#5B2A86";
       ctx.fillRect(0, 0, width, height);
-      ctx.fillStyle = "#D7261E";
-      for (let y = 0; y < height; y += 28) ctx.fillRect(0, y, width, 14);
-    }, 64, 128);
-    store.textures.push(jerseyMap);
-    const jerseyMat = mat(store, new THREE.MeshStandardMaterial({ map: jerseyMap, roughness: 0.55, metalness: 0.04 }));
-    const postMatStripe = mat(store, new THREE.MeshStandardMaterial({ color: 0xffe14a, emissive: 0xaa8800, emissiveIntensity: 0.35, roughness: 0.4 }));
+      ctx.fillStyle = "#F8FAFC";
+      for (let x = -height; x < width + height; x += 26) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x + 12, 0);
+        ctx.lineTo(x + 12 - height, height);
+        ctx.lineTo(x - height, height);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }, 128, 64);
+    store.textures.push(railMap);
+    const railMat = mat(store, new THREE.MeshStandardMaterial({ map: railMap, roughness: 0.42, metalness: 0.08, emissive: 0x3b1764, emissiveIntensity: 0.22 }));
+    const postMatStripe = mat(store, new THREE.MeshStandardMaterial({ color: 0xffe14a, emissive: 0xaa8800, emissiveIntensity: 0.42, roughness: 0.38 }));
+    const lampMat = mat(store, new THREE.MeshBasicMaterial({ color: 0xffe14a }));
     const divLat = side * (half + PIT_APPROACH_GAP * 0.5);
     for (let i = 0; i < dividerFrames.length - 1; i += 1) {
       const a = dividerFrames[i];
@@ -1231,25 +1240,25 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       const bx = b.x + b.nx * divLat;
       const bz = b.z + b.nz * divLat;
       const len = Math.hypot(bx - ax, bz - az) || 0.2;
-      const barrier = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.46, PIT_SEPARATOR_HEIGHT, len + 0.04)), jerseyMat);
-      barrier.position.set((ax + bx) * 0.5, (a.y + b.y) * 0.5 + ROAD_SURFACE_LIFT + PIT_SEPARATOR_HEIGHT * 0.5, (az + bz) * 0.5);
-      barrier.rotation.y = Math.atan2(bx - ax, bz - az);
-      barrier.userData.sideFence = true;
-      barrier.userData.pitDivider = true;
-      root.add(barrier);
-      if (i % 2 === 0) {
-        const post = new THREE.Mesh(geo(store, new THREE.CylinderGeometry(0.05, 0.05, 0.42, 6)), postMatStripe);
-        post.position.set(barrier.position.x, barrier.position.y + PIT_SEPARATOR_HEIGHT * 0.5 + 0.2, barrier.position.z);
-        root.add(post);
-        const chevron = new THREE.Mesh(
-          geo(store, new THREE.ConeGeometry(0.16, 0.34, 3)),
-          mat(store, new THREE.MeshBasicMaterial({ color: 0xffe14a })),
-        );
-        chevron.rotation.x = Math.PI / 2;
-        chevron.rotation.y = barrier.rotation.y;
-        chevron.position.set(barrier.position.x, barrier.position.y + 0.12, barrier.position.z);
-        root.add(chevron);
+      const yaw = Math.atan2(bx - ax, bz - az);
+      const midY = (a.y + b.y) * 0.5 + ROAD_SURFACE_LIFT;
+      for (const railY of [0.52, 1.18]) {
+        const rail = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.16, 0.14, len + 0.04)), railMat);
+        rail.position.set((ax + bx) * 0.5, midY + railY, (az + bz) * 0.5);
+        rail.rotation.y = yaw;
+        rail.userData.sideFence = true;
+        rail.userData.pitDivider = true;
+        root.add(rail);
       }
+      const post = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.22, PIT_SEPARATOR_HEIGHT, 0.22)), postMatStripe);
+      post.position.set(ax, a.y + ROAD_SURFACE_LIFT + PIT_SEPARATOR_HEIGHT * 0.5, az);
+      post.userData.pitDivider = true;
+      root.add(post);
+      const lamp = new THREE.Mesh(geo(store, new THREE.ConeGeometry(0.14, 0.32, 3)), lampMat);
+      lamp.rotation.x = Math.PI / 2;
+      lamp.rotation.y = yaw;
+      lamp.position.set((ax + bx) * 0.5, midY + PIT_SEPARATOR_HEIGHT + 0.08, (az + bz) * 0.5);
+      root.add(lamp);
     }
   }
 }
@@ -1260,7 +1269,7 @@ function clearForkMainLaneVisuals(track: TrackRuntime, root: THREE.Object3D): vo
   const pos = new THREE.Vector3();
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh || mesh.userData.driveSurface) return;
+    if (!mesh.isMesh || mesh.userData.driveSurface || mesh.userData.pitDivider) return;
     mesh.getWorldPosition(pos);
     const proj = projectNear(track, pos.x, pos.z, undefined, pos.y);
     if (Math.abs(pos.y - proj.frame.y) > 3.4) return;

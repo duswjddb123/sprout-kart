@@ -29,7 +29,6 @@ import {
   CLOVER_AWAKEN_SEC,
   REAR_WARN_SEC,
   INTRO_CAM_SEC,
-  FINAL_LAP_BANNER_SEC,
   CEREMONY_SEC,
   VISUAL_ROLL_DRIFT_DEG,
   VISUAL_ROLL_STEER_DEG,
@@ -400,6 +399,12 @@ class Game {
   private lapTimes: number[] = [];
   private lastLapMark = 0;
   private lastLaps = 0;
+  private lastAnnouncedLap = 1;
+  private lapBannerText = "";
+  private lapBannerKind: "second" | "last" | "mid" | "" = "";
+  private lapBannerUntil = 0;
+  private lapBannerSeq = 0;
+  private lapBadgePulseUntil = 0;
   private introLeft = 0;
   private ceremonyLeft = 0;
   private resultsShown = false;
@@ -894,9 +899,26 @@ class Game {
       this.lapTimes.push(this.raceTime - this.lastLapMark);
       this.lastLapMark = this.raceTime;
       this.lastLaps = player.body.lapsCompleted;
-      if (player.body.lapsCompleted === finishAt - 1) {
-        this.audio.finalLap();
-        this.finalLapUntil = this.time + FINAL_LAP_BANNER_SEC;
+      const currentLap = player.body.lapsCompleted + 1;
+      if (currentLap > this.lastAnnouncedLap) {
+        this.lastAnnouncedLap = currentLap;
+        if (currentLap === finishAt) {
+          this.lapBannerText = "LAST LAP!";
+          this.lapBannerKind = "last";
+          this.lapBannerUntil = this.time + 2.3;
+          this.lapBadgePulseUntil = this.time + 1.5;
+          this.audio.finalLap();
+          this.finalLapUntil = 0;
+        } else if (currentLap === 2 && finishAt >= 3) {
+          this.lapBannerText = "SECOND LAP!";
+          this.lapBannerKind = "second";
+          this.lapBannerUntil = this.time + 2.1;
+        } else if (finishAt >= 4) {
+          this.lapBannerText = `LAP ${currentLap}!`;
+          this.lapBannerKind = "mid";
+          this.lapBannerUntil = this.time + 2.1;
+        }
+        this.lapBannerSeq += 1;
       }
     }
     if (player.body.kartHit) this.pushToast("BUMP -10%");
@@ -968,17 +990,14 @@ class Game {
     const proj = projectNear(this.runtime, player.x, player.z, player.s, player.y, Math.sin(player.yaw), Math.cos(player.yaw));
     const onPit = pitSurfaceY(this.runtime, player.x, player.z) !== null && Math.abs(proj.lateral) > this.runtime.def.roadHalfWidth + 0.15;
     if (pitUsedThisLap(player)) {
-      if (pitTunnelTrigger(this.runtime, player.x, player.z) || pitApproachHit(this.runtime, player.x, player.z) || (onPit && Math.abs(proj.lateral) > this.runtime.def.roadHalfWidth + 2)) {
+      if (pitTunnelTrigger(this.runtime, player.x, player.z)) {
         this.pushToast("이번 랩 피트 완료!");
         returnKartToMain(player, this.runtime);
         return;
       }
-      if (crossed || onPit) {
-        returnKartToMain(player, this.runtime);
-        if (player.pitGateBlockTimer <= 0) {
-          this.pushToast("이번 랩 피트 완료!");
-          player.pitGateBlockTimer = 1.2;
-        }
+      if ((crossed || onPit || pitApproachHit(this.runtime, player.x, player.z)) && player.pitGateBlockTimer <= 0) {
+        this.pushToast("이번 랩 피트 완료!");
+        player.pitGateBlockTimer = 1.2;
       }
       return;
     }
@@ -1683,6 +1702,10 @@ class Game {
       awakenGlow: this.time < this.awakenUntil,
       ranks: this.rankRows(),
       finalLap: this.time < this.finalLapUntil,
+      lapBannerText: this.time < this.lapBannerUntil ? this.lapBannerText : "",
+      lapBannerKind: this.time < this.lapBannerUntil ? this.lapBannerKind : "",
+      lapBannerSeq: this.lapBannerSeq,
+      lapBadgePulse: this.time < this.lapBadgePulseUntil,
       finishText: this.finishText,
       recordFlash: this.recordFlash,
       startFlame: this.time < this.startFlameUntil,
@@ -1864,6 +1887,11 @@ class Game {
     this.lapTimes = [];
     this.lastLapMark = 0;
     this.lastLaps = 0;
+    this.lastAnnouncedLap = 1;
+    this.lapBannerText = "";
+    this.lapBannerKind = "";
+    this.lapBannerUntil = 0;
+    this.lapBadgePulseUntil = 0;
     this.toast = "";
     this.toastUntil = 0;
     this.sawSteer = false;
@@ -3534,10 +3562,14 @@ class Game {
   private clampCameraInsideWalls(body: KartBody): void {
     const proj = projectNear(this.runtime, this.camera.position.x, this.camera.position.z, body.s, body.y);
     const corridor = driveCorridor(this.runtime, proj.s);
-    const margin = CAMERA_WALL_CLEAR;
+    const margin = CAMERA_WALL_CLEAR + 0.18;
     let lateral = proj.lateral;
-    const maxLat = corridor.leftWall - margin;
-    const minLat = -(corridor.rightWall - margin);
+    let maxLat = corridor.leftWall - margin;
+    let minLat = -(corridor.rightWall - margin);
+    if (corridor.split && corridor.dividerLat !== null) {
+      if (corridor.dividerLat < 0) minLat = Math.max(minLat, corridor.dividerLat + margin);
+      else maxLat = Math.min(maxLat, corridor.dividerLat - margin);
+    }
     if (lateral > maxLat) lateral = maxLat;
     if (lateral < minLat) lateral = minLat;
     if (lateral !== proj.lateral) {

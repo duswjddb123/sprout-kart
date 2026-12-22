@@ -358,44 +358,51 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
       );
       if (a.s < PIT_FORK_PREVIEW_M + 4.4 || ca.dividerLat === null || cb.dividerLat === null) continue;
       const before = segments.length;
-      pushSegment(
-        segments,
-        fa.x + fa.nx * ca.dividerLat,
-        fa.z + fa.nz * ca.dividerLat,
-        fb.x + fb.nx * cb.dividerLat,
-        fb.z + fb.nz * cb.dividerLat,
-        Math.min(fa.y, fb.y) - 0.4,
-        Math.max(fa.y, fb.y) + PIT_SEPARATOR_HEIGHT + 1.4,
-        fa.x,
-        fa.z,
-        "divider",
-        i,
-        -side,
-      );
-      const added = segments[segments.length - 1];
-      if (added && segments.length > before) added.twoSided = true;
+      for (const thick of [-0.16, 0.16]) {
+        pushSegment(
+          segments,
+          fa.x + fa.nx * (ca.dividerLat + thick),
+          fa.z + fa.nz * (ca.dividerLat + thick),
+          fb.x + fb.nx * (cb.dividerLat + thick),
+          fb.z + fb.nz * (cb.dividerLat + thick),
+          Math.min(fa.y, fb.y) - 0.4,
+          Math.max(fa.y, fb.y) + PIT_SEPARATOR_HEIGHT + 1.4,
+          fa.x,
+          fa.z,
+          "divider",
+          i,
+          -side,
+        );
+        const added = segments[segments.length - 1];
+        if (added && segments.length > before) added.twoSided = true;
+      }
     }
     const noseS = mouthS + PIT_FORK_PREVIEW_M + 3.8;
     const nose = frameAt(track, noseS);
     const noseLat = side * (half + PIT_APPROACH_GAP * 0.5);
     const nx = nose.x + nose.nx * noseLat;
     const nz = nose.z + nose.nz * noseLat;
-    pushSegment(
-      segments,
-      nx - nose.tx * 0.38,
-      nz - nose.tz * 0.38,
-      nx + nose.tx * 0.22,
-      nz + nose.tz * 0.22,
-      nose.y - 0.3,
-      nose.y + PIT_SEPARATOR_HEIGHT + 0.4,
-      nose.x,
-      nose.z,
-      "divider",
-      0,
-      -side,
-    );
-    const noseSeg = segments[segments.length - 1];
-    if (noseSeg) noseSeg.twoSided = true;
+    const noseR = 0.92;
+    for (let k = 0; k < 8; k += 1) {
+      const a0 = (k / 8) * Math.PI * 2;
+      const a1 = ((k + 1) / 8) * Math.PI * 2;
+      pushSegment(
+        segments,
+        nx + Math.sin(a0) * noseR,
+        nz + Math.cos(a0) * noseR,
+        nx + Math.sin(a1) * noseR,
+        nz + Math.cos(a1) * noseR,
+        nose.y - 0.3,
+        nose.y + PIT_SEPARATOR_HEIGHT + 0.4,
+        nose.x,
+        nose.z,
+        "divider",
+        k,
+        -side,
+      );
+      const noseSeg = segments[segments.length - 1];
+      if (noseSeg) noseSeg.twoSided = true;
+    }
   }
 }
 
@@ -403,7 +410,7 @@ function dropForkMainLaneIntruders(track: TrackRuntime, segments: SolidWallSegme
   const half = track.def.roadHalfWidth;
   for (let i = segments.length - 1; i >= 0; i -= 1) {
     const seg = segments[i];
-    if (seg.source !== "pit-road" && seg.source !== "divider" && seg.source !== "mouth") continue;
+    if (seg.source !== "pit-road" && seg.source !== "mouth") continue;
     const mx = (seg.x1 + seg.x2) * 0.5;
     const mz = (seg.z1 + seg.z2) * 0.5;
     const y = wallRoadY(seg);
@@ -1532,7 +1539,8 @@ function projectOffWall(body: KartBody, seg: SolidWallSegment, probeX: number, p
     }
   }
   const side = (probeX - closest.x) * nx + (probeZ - closest.z) * nz;
-  const push = probeR + PUSH_PAD - side;
+  const pad = seg.source === "divider" ? PUSH_PAD + 0.12 : PUSH_PAD;
+  const push = probeR + pad - side;
   if (push <= 0) return;
   body.x += nx * push;
   body.z += nz * push;
@@ -1591,8 +1599,11 @@ export function resolveSolidWalls(body: KartBody, prevX: number, prevZ: number, 
 
 export function substepCount(speed: number, dt: number, radius = 0.92): number {
   const dist = Math.abs(speed) * dt;
-  const limit = Math.min(CCD_SUBSTEP_DIST, Math.max(0.28, radius * 0.4), PHYSICS_MAX_SUBSTEP_DIST);
-  if (dist <= limit) return 1;
+  const highSpeed = Math.abs(speed) >= 28;
+  const limit = highSpeed
+    ? Math.min(0.26, Math.max(0.18, radius * 0.28))
+    : Math.min(CCD_SUBSTEP_DIST, Math.max(0.28, radius * 0.4), PHYSICS_MAX_SUBSTEP_DIST);
+  if (dist <= limit) return highSpeed ? CCD_MIN_SUBSTEPS : 1;
   return Math.min(CCD_MAX_SUBSTEPS, Math.max(CCD_MIN_SUBSTEPS, Math.ceil(dist / limit)));
 }
 
