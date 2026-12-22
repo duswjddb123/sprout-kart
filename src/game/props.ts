@@ -94,7 +94,7 @@ function seatOutside(track: TrackRuntime, frame: Frame, side: number, extra: num
 
 function seatNearRoad(track: TrackRuntime, frame: Frame, side: number, extra: number): THREE.Vector3 | null {
   const sign = side >= 0 ? 1 : -1;
-  const lat = track.def.roadHalfWidth + 6.2 + extra;
+  const lat = track.def.roadHalfWidth + 8.4 + extra;
   const placed = nudgeDecorOutside(track, frame.x + frame.nx * sign * lat, frame.z + frame.nz * sign * lat, frame.y);
   if (!decorOutsideWalls(track, placed.x, placed.z, frame.y)) return null;
   if (nearPitWorks(track, placed.x, placed.z, 8)) return null;
@@ -221,7 +221,7 @@ export function dressCircuit(store: MeshStore, root: THREE.Object3D, track: Trac
     if (Math.abs(intoLeft) > 0.14 && i % 2 === 0) {
       const outside = intoLeft > 0 ? -1 : 1;
       if (!(outside === 1 && blocked(track, t))) {
-        const lat = outside * (half + 2.7);
+        const lat = outside * (half + 3.25);
         const placedSign = nudgeDecorOutside(track, frame.x + frame.nx * lat, frame.z + frame.nz * lat, frame.y);
         const sx = placedSign.x;
         const sz = placedSign.z;

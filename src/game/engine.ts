@@ -272,6 +272,16 @@ function createPitBuffFx(): PitBuffFx {
   return { root, shield, ringA, ringB, sparks, doveL: left.root, doveR: right.root, wingL: left.wings, wingR: right.wings, trail };
 }
 
+function isMobileGpu(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0;
+}
+
+function isRoadCenterWearNote(note: string | undefined): boolean {
+  if (!note) return false;
+  return note.includes("타이어 마모") || note.includes("최저속도");
+}
+
 function createIdleAutopilot(): AutopilotController {
   return {
     get enabled() {
@@ -514,7 +524,7 @@ class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = isMobileGpu() ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.stage.append(this.renderer.domElement);
     this.speedLines = createSpeedLines(this.stage);
     this.skids = createSkids(this.scene);
@@ -538,7 +548,8 @@ class Game {
     this.ambient = new THREE.AmbientLight(0xfff0dc, 0.2);
     this.sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    const shadowRes = isMobileGpu() ? 1024 : 2048;
+    this.sun.shadow.mapSize.set(shadowRes, shadowRes);
     this.sun.shadow.bias = -0.00025;
     this.sun.shadow.normalBias = 0.04;
     const shadow = 46;
@@ -2075,7 +2086,9 @@ class Game {
   private flushSpeedNotes(): void {
     for (const racer of this.racers) {
       for (const note of racer.body.speedNotes) {
-        this.overhead?.emit(racer.body.id, note.percent, note.kind, note.note);
+        if (!isRoadCenterWearNote(note.note)) {
+          this.overhead?.emit(racer.body.id, note.percent, note.kind, note.note);
+        }
         if (racer.body.isPlayer) {
           this.poseBadgeSeq += 1;
           this.poseBadge = { percent: note.percent, kind: note.kind, seq: this.poseBadgeSeq };
@@ -3485,9 +3498,10 @@ class Game {
     if (width < 2 || height < 2) return;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const pixelCap = isMobileGpu() ? 1.5 : 2;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelCap));
     this.renderer.setSize(width, height, false);
-    this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelCap));
     this.composer.setSize(width, height);
   };
 

@@ -170,6 +170,7 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
   toast.dataset.testid = "hud-toast";
   const speedDelta = el("div", "speed-delta hidden");
   speedDelta.dataset.testid = "hud-speed-delta";
+  speedDelta.dataset.role = "slim-speed-delta";
   let lastSpeedDeltaSeq = 0;
   const skillHit = el("div", "skill-hit hidden");
   skillHit.dataset.testid = "hud-skill-hit";
@@ -358,6 +359,7 @@ export function createHud(handlers: { onPause: () => void; onRestart: () => void
       ghostToggle.textContent = model.ghostOn ? "고스트(내 최고기록) 표시 ON" : "고스트(내 최고기록) 표시 OFF";
       toast.textContent = model.toast;
       toast.classList.toggle("hidden", model.toast.length === 0);
+      root.querySelectorAll(".road-wear-warn, .center-wear-warn, .kart-wear-warn").forEach((node) => node.remove());
       if (model.speedDeltaText.length > 0 && (model.speedDeltaSeq !== lastSpeedDeltaSeq || speedDelta.textContent !== model.speedDeltaText)) {
         lastSpeedDeltaSeq = model.speedDeltaSeq;
         speedDelta.textContent = model.speedDeltaText;

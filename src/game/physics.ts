@@ -8,6 +8,7 @@ import {
   WALL_COLLISION_TIRE_DAMAGE,
   DRIFT,
   DRIFT_CHARGE,
+  MAX_DRIFT_HOLD_SEC,
   LAND_BOOST_MUL,
   LAND_BOOST_SEC,
   CLOVER_AWAKEN_MUL,
@@ -849,6 +850,13 @@ export function beginUltimate(body: KartBody): void {
   body.ultimateMeteorsLeft = body.characterId === "hamster" ? 6 : 0;
   body.ultimateStormWait = body.characterId === "tanuki" ? 0.45 : 0;
   if (body.characterId === "bear") healTirePercent(body, 0.35);
+  if (body.mode === "DRIFTING") {
+    body.mode = "NORMAL";
+    body.driftChargeTime = 0;
+    body.driftTimer = 0;
+    body.driftChargeTier = 0;
+    body.driftTurboMul = 1;
+  }
 }
 
 export function tickUltimateTimers(body: KartBody, dt: number): void {
@@ -1006,8 +1014,8 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
       body.driftChargeTime >= DRIFT_CHARGE.tier3 ? 3 : body.driftChargeTime >= DRIFT_CHARGE.tier2 ? 2 : body.driftChargeTime >= DRIFT_CHARGE.tier1 ? 1 : 0;
     if (nextTier > body.driftChargeTier) body.driftTierFlash = nextTier;
     body.driftChargeTier = nextTier;
-    const holding = steer !== 0 && input.brake;
-    if (!holding || body.driftChargeTime >= DRIFT_CHARGE.maxHold) {
+    const holding = input.brake && (input.left || input.right);
+    if (!holding || body.driftChargeTime >= DRIFT_CHARGE.maxHold || body.driftChargeTime >= MAX_DRIFT_HOLD_SEC) {
       releaseDriftCharge(body);
     }
   }
@@ -1120,6 +1128,23 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (buffed) {
     const fade = body.pitExitBuffTimer < 0.25 ? body.pitExitBuffTimer / 0.25 : 1;
     target *= 1 + PIT_EXIT_SPEED_BONUS * fade;
+  }
+  const roseHit = !buffed && !ultSafe && body.roseTimer > 0 && body.roseShield <= 0;
+  const skillHit = !buffed && !ultSafe && body.roseShield <= 0 && (body.slowTimer > 0 || body.skillSlowTimer > 0);
+  const braking = input.brake && body.mode !== "DRIFTING";
+  if (
+    !braking &&
+    body.mode !== "DRIFTING" &&
+    !roseHit &&
+    !skillHit &&
+    body.tempCollisionSlowTimer <= 0 &&
+    body.bumpTimer <= 0 &&
+    body.freezeTimer <= 0 &&
+    body.spinTimer <= 0 &&
+    !body.pitStopping &&
+    body.startStunTimer <= 0
+  ) {
+    target = Math.max(target, cruiseFloorMps());
   }
   if (body.driftStarted && body.speed > target) body.speed = target;
   if (body.boostStarted && body.speed < target) body.speed = target;

@@ -66,22 +66,13 @@ interface VideoSlot {
   busy: boolean;
 }
 
-interface OrbFx {
-  root: THREE.Group;
-  core: THREE.Mesh;
-  shell: THREE.Mesh;
-  tail: THREE.Mesh;
-}
-
 interface CinematicSet {
   root: THREE.Group;
-  boltCore: THREE.Mesh;
-  boltGlow: THREE.Mesh;
+  boltCore: THREE.Line;
+  boltGlow: THREE.Line;
   spikes: THREE.Mesh[];
   skyBolts: THREE.Line[];
-  ringPlanes: THREE.Mesh[];
   toruses: THREE.Mesh[];
-  orbs: OrbFx[];
   exhaustL: THREE.Mesh;
   exhaustR: THREE.Mesh;
   rise: THREE.Points;
@@ -185,11 +176,15 @@ function skyBranchPoints(side: number, seed: number): THREE.Vector3[] {
   ];
 }
 
-function makeTube(radius: number, color: THREE.Color, opacity: number): THREE.Mesh {
-  const curve = new THREE.CatmullRomCurve3(zigzagPoints(SKILL_VFX.lightningHeight, 1));
-  const mesh = new THREE.Mesh(
-    new THREE.TubeGeometry(curve, 28, radius, 7, false),
-    new THREE.MeshBasicMaterial({
+const BOLT_POINT_COUNT = 12;
+const SKY_BOLT_POINT_COUNT = 4;
+
+function makeBoltLine(color: THREE.Color, opacity: number): THREE.Line {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(BOLT_POINT_COUNT * 3), 3));
+  const line = new THREE.Line(
+    geometry,
+    new THREE.LineBasicMaterial({
       color,
       transparent: true,
       opacity,
@@ -197,52 +192,27 @@ function makeTube(radius: number, color: THREE.Color, opacity: number): THREE.Me
       blending: THREE.AdditiveBlending,
     }),
   );
-  mesh.frustumCulled = false;
-  return mesh;
+  line.frustumCulled = false;
+  line.castShadow = false;
+  line.receiveShadow = false;
+  writeLinePoints(line, zigzagPoints(SKILL_VFX.lightningHeight, 1), BOLT_POINT_COUNT);
+  return line;
 }
 
-function rebuildTube(mesh: THREE.Mesh, points: THREE.Vector3[], radius: number): void {
-  const curve = new THREE.CatmullRomCurve3(points);
-  mesh.geometry.dispose();
-  mesh.geometry = new THREE.TubeGeometry(curve, 28, radius, 7, false);
-}
-
-function makeSpiralTexture(flip: boolean): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    ctx.clearRect(0, 0, 256, 256);
-    ctx.translate(128, 128);
-    if (flip) ctx.scale(-1, 1);
-    for (let arm = 0; arm < 5; arm += 1) {
-      ctx.beginPath();
-      for (let i = 0; i < 48; i += 1) {
-        const t = i / 47;
-        const ang = arm * ((Math.PI * 2) / 5) + t * 4.6;
-        const rad = 18 + t * 104;
-        const x = Math.cos(ang) * rad;
-        const y = Math.sin(ang) * rad;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = "rgba(255,255,255,0.92)";
-      ctx.lineWidth = 10 - arm;
-      ctx.stroke();
-    }
-    const glow = ctx.createRadialGradient(0, 0, 12, 0, 0, 124);
-    glow.addColorStop(0, "rgba(255,255,255,0.28)");
-    glow.addColorStop(0.55, "rgba(255,255,255,0.12)");
-    glow.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(0, 0, 124, 0, Math.PI * 2);
-    ctx.fill();
+function writeLinePoints(line: THREE.Line, points: THREE.Vector3[], count: number): void {
+  const attr = line.geometry.getAttribute("position") as THREE.BufferAttribute;
+  for (let i = 0; i < count; i += 1) {
+    const point = points[i] ?? points[points.length - 1];
+    attr.setXYZ(i, point?.x ?? 0, point?.y ?? 0, point?.z ?? 0);
   }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
+  attr.needsUpdate = true;
+}
+
+function disableShadows(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    obj.castShadow = false;
+    obj.receiveShadow = false;
+  });
 }
 
 function additiveMat(color: THREE.Color, opacity: number): THREE.MeshBasicMaterial {
@@ -256,62 +226,37 @@ function additiveMat(color: THREE.Color, opacity: number): THREE.MeshBasicMateri
   });
 }
 
-function createCinematic(spiralA: THREE.Texture, spiralB: THREE.Texture): CinematicSet {
+function createCinematic(): CinematicSet {
   const root = new THREE.Group();
   const color = new THREE.Color("#ffffff");
-  const boltCore = makeTube(0.225, new THREE.Color("#ffffff"), 0);
-  const boltGlow = makeTube(0.55, color, 0);
-  const spikes = Array.from({ length: 10 }, (_, index) => {
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.16, 2.4, 5), additiveMat(color, 0));
+  const boltCore = makeBoltLine(new THREE.Color("#ffffff"), 0);
+  const boltGlow = makeBoltLine(color, 0);
+  const spikes = Array.from({ length: 6 }, (_, index) => {
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.12, 1.8, 5), additiveMat(color, 0));
     spike.frustumCulled = false;
     spike.rotation.z = Math.PI / 2;
-    spike.rotation.y = (index / 10) * Math.PI * 2;
+    spike.rotation.y = (index / 6) * Math.PI * 2;
     return spike;
   });
-  const skyBolts = [0, 1, 2].map((index) => {
+  const skyBolts = [0, 1].map((index) => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(SKY_BOLT_POINT_COUNT * 3), 3));
     const line = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints(skyBranchPoints(index === 1 ? -1 : 1, index + 1)),
+      geometry,
       new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending }),
     );
     line.frustumCulled = false;
+    writeLinePoints(line, skyBranchPoints(index === 1 ? -1 : 1, index + 1), SKY_BOLT_POINT_COUNT);
     return line;
   });
-  const ringPlanes = [spiralA, spiralB].map((map, index) => {
-    const plane = new THREE.Mesh(
-      new THREE.PlaneGeometry(index === 0 ? 7.2 : 9.4, index === 0 ? 7.2 : 9.4),
-      new THREE.MeshBasicMaterial({
-        map,
-        color,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-      }),
-    );
-    plane.rotation.x = -Math.PI / 2;
-    plane.frustumCulled = false;
-    return plane;
-  });
-  const toruses = [2.35, 4.15].map((radius) => {
-    const torus = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.08, 8, 48), additiveMat(color, 0));
+  const toruses = [2.35, 3.55].map((radius) => {
+    const torus = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.07, 6, 32), additiveMat(color, 0));
     torus.rotation.x = Math.PI / 2;
     torus.frustumCulled = false;
     return torus;
   });
-  const orbs: OrbFx[] = [0, 1, 2, 3].map(() => {
-    const group = new THREE.Group();
-    const core = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), additiveMat(new THREE.Color("#ffffff"), 0));
-    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), additiveMat(color, 0));
-    const tail = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 1.15), additiveMat(color, 0));
-    core.frustumCulled = false;
-    shell.frustumCulled = false;
-    tail.frustumCulled = false;
-    group.add(core, shell, tail);
-    return { root: group, core, shell, tail };
-  });
-  const exhaustL = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 5.4), additiveMat(color, 0));
-  const exhaustR = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 5.4), additiveMat(color, 0));
+  const exhaustL = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 4.6), additiveMat(color, 0));
+  const exhaustR = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 4.6), additiveMat(color, 0));
   exhaustL.frustumCulled = false;
   exhaustR.frustumCulled = false;
   const riseGeo = new THREE.BufferGeometry();
@@ -356,9 +301,7 @@ function createCinematic(spiralA: THREE.Texture, spiralB: THREE.Texture): Cinema
     boltGlow,
     ...spikes,
     ...skyBolts,
-    ...ringPlanes,
     ...toruses,
-    ...orbs.map((orb) => orb.root),
     exhaustL,
     exhaustR,
     rise,
@@ -366,6 +309,7 @@ function createCinematic(spiralA: THREE.Texture, spiralB: THREE.Texture): Cinema
     goldRing,
     themeRing,
   );
+  disableShadows(root);
   root.visible = false;
   return {
     root,
@@ -373,9 +317,7 @@ function createCinematic(spiralA: THREE.Texture, spiralB: THREE.Texture): Cinema
     boltGlow,
     spikes,
     skyBolts,
-    ringPlanes,
     toruses,
-    orbs,
     exhaustL,
     exhaustR,
     rise,
@@ -488,6 +430,7 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     const mesh = obj as THREE.Mesh;
     if (mesh.isMesh) mesh.frustumCulled = false;
   });
+  disableShadows(root);
   return {
     root,
     kind,
@@ -541,6 +484,7 @@ function makeHitBurst(kind: CharacterId | "block" | "spark"): HitBurst {
     const mesh = obj as THREE.Mesh;
     if (mesh.isMesh) mesh.frustumCulled = false;
   });
+  disableShadows(root);
   return { root, kind, age: 0, life: kind === "tanuki" ? 1.3 : 0.4, active: false, targetId: "" };
 }
 
@@ -567,6 +511,7 @@ function makeDebuff(kind: "ice" | "leaf"): DebuffFx {
     const mesh = obj as THREE.Mesh;
     if (mesh.isMesh) mesh.frustumCulled = false;
   });
+  disableShadows(root);
   return { root, kind, id: "", active: false };
 }
 
@@ -581,6 +526,7 @@ function makeAcornFx(): AcornFx {
   cap.frustumCulled = false;
   ribbon.frustumCulled = false;
   root.add(core, cap, ribbon);
+  disableShadows(root);
   return { root, core, ribbon };
 }
 
@@ -608,13 +554,12 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
   const shots: AttackShot[] = [];
   const hits: HitBurst[] = [];
   const debuffs = new Map<string, DebuffFx>();
-  const spiralA = makeSpiralTexture(false);
-  const spiralB = makeSpiralTexture(true);
-  const cinematic = createCinematic(spiralA, spiralB);
+  const cinematic = createCinematic();
   scene.add(cinematic.root);
   const flashes: RemoteFlash[] = [];
   let unlocked = false;
   let decoding: VideoSlot | null = null;
+  let lastVideoUpload = 0;
 
   const ensureVideo = (characterId: CharacterId): VideoSlot => {
     const existing = videos.get(characterId);
@@ -695,6 +640,8 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
     );
     mesh.rotation.x = -Math.PI / 2;
     mesh.frustumCulled = false;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
     mesh.visible = false;
     scene.add(mesh);
     const flash: RemoteFlash = { mesh, kartId, age: 0, active: false, color: new THREE.Color("#ffffff") };
@@ -704,12 +651,11 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
 
   const refreshBolts = (seed: number): void => {
     const points = zigzagPoints(SKILL_VFX.lightningHeight, seed);
-    rebuildTube(cinematic.boltCore, points, 0.225);
-    rebuildTube(cinematic.boltGlow, points, 0.55);
+    writeLinePoints(cinematic.boltCore, points, BOLT_POINT_COUNT);
+    writeLinePoints(cinematic.boltGlow, points, BOLT_POINT_COUNT);
     cinematic.skyBolts.forEach((line, index) => {
       const side = index === 1 ? -1 : 1;
-      line.geometry.dispose();
-      line.geometry = new THREE.BufferGeometry().setFromPoints(skyBranchPoints(side, seed + index));
+      writeLinePoints(line, skyBranchPoints(side, seed + index), SKY_BOLT_POINT_COUNT);
     });
   };
 
@@ -824,12 +770,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       tintMesh(cinematic.boltGlow, cinematic.color);
       for (const spike of cinematic.spikes) tintMesh(spike, cinematic.color);
       for (const bolt of cinematic.skyBolts) tintMesh(bolt, cinematic.color);
-      for (const plane of cinematic.ringPlanes) tintMesh(plane, cinematic.color);
       for (const torus of cinematic.toruses) tintMesh(torus, cinematic.color);
-      for (const orb of cinematic.orbs) {
-        tintMesh(orb.shell, cinematic.color);
-        tintMesh(orb.tail, cinematic.color);
-      }
       tintMesh(cinematic.exhaustL, cinematic.color);
       tintMesh(cinematic.exhaustR, cinematic.color);
       tintMesh(cinematic.rise, cinematic.color);
@@ -940,6 +881,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
             const mesh = obj as THREE.Mesh;
             if (mesh.isMesh) mesh.frustumCulled = false;
           });
+          disableShadows(group);
           scene.add(group);
           ultFx.set(item.id, group);
         }
@@ -1090,8 +1032,8 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         }
       }
       const boltFade = boltOn ? 1 - t / SKILL_VFX.lightningEnd : 0;
-      (cinematic.boltCore.material as THREE.MeshBasicMaterial).opacity = boltOn ? 0.98 * boltFade : 0;
-      (cinematic.boltGlow.material as THREE.MeshBasicMaterial).opacity = boltOn ? 0.82 * boltFade : 0;
+      (cinematic.boltCore.material as THREE.LineBasicMaterial).opacity = boltOn ? 0.98 * boltFade : 0;
+      (cinematic.boltGlow.material as THREE.LineBasicMaterial).opacity = boltOn ? 0.82 * boltFade : 0;
 
       const spikeOn = t <= SKILL_VFX.spikeEnd;
       const spikeU = Math.min(1, t / SKILL_VFX.spikeEnd);
@@ -1105,34 +1047,16 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
 
       const skyFlash = (t >= 0.15 && t <= 0.28) || (t >= 0.55 && t <= 0.68);
       cinematic.skyBolts.forEach((line, index) => {
-        (line.material as THREE.LineBasicMaterial).opacity = skyFlash ? (index === 2 ? 0.55 : 0.82) : 0;
+        (line.material as THREE.LineBasicMaterial).opacity = skyFlash ? (index === 1 ? 0.55 : 0.82) : 0;
       });
 
       const whirl = t >= SKILL_VFX.whirlStart && t <= SKILL_VFX.total;
-      const whirlOpacity = whirl ? 0.72 * fade : 0;
-      cinematic.ringPlanes[0].rotation.z += dt * 8.6;
-      cinematic.ringPlanes[1].rotation.z -= dt * 6.4;
-      cinematic.ringPlanes[0].position.y = 0.12;
-      cinematic.ringPlanes[1].position.y = 0.2;
-      (cinematic.ringPlanes[0].material as THREE.MeshBasicMaterial).opacity = whirlOpacity;
-      (cinematic.ringPlanes[1].material as THREE.MeshBasicMaterial).opacity = whirlOpacity * 0.78;
       cinematic.toruses[0].rotation.z += dt * 5.8;
       cinematic.toruses[1].rotation.z -= dt * 4.4;
       cinematic.toruses[0].position.y = 0.16;
       cinematic.toruses[1].position.y = 0.26;
       (cinematic.toruses[0].material as THREE.MeshBasicMaterial).opacity = whirl ? 0.8 * fade : 0;
       (cinematic.toruses[1].material as THREE.MeshBasicMaterial).opacity = whirl ? 0.62 * fade : 0;
-
-      cinematic.orbs.forEach((orb, index) => {
-        const ang = t * (2.6 + index * 0.28) + index * 1.57;
-        const radius = 2.05 + (index % 2) * 0.35;
-        orb.root.position.set(Math.cos(ang) * radius, 2.15 + Math.sin(t * 3.2 + index) * 0.32, Math.sin(ang) * radius);
-        orb.tail.position.set(-Math.sin(ang) * 0.62, 0, Math.cos(ang) * 0.62);
-        orb.tail.rotation.y = ang;
-        (orb.core.material as THREE.MeshBasicMaterial).opacity = whirl ? 0.95 * fade : 0;
-        (orb.shell.material as THREE.MeshBasicMaterial).opacity = whirl ? 0.55 * fade : 0;
-        (orb.tail.material as THREE.MeshBasicMaterial).opacity = whirl ? 0.48 * fade : 0;
-      });
 
       cinematic.exhaustL.position.set(-0.62, 0.28, -2.85);
       cinematic.exhaustR.position.set(0.62, 0.28, -2.85);
@@ -1165,7 +1089,19 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         cinematic.billboard.lookAt(camera.position);
         const opacity = t < SKILL_VFX.holdEnd ? SKILL_VFX.guardianMaxOpacity : SKILL_VFX.guardianMaxOpacity * fade;
         cinematic.material.uniforms.opacity.value = opacity;
-        if (cinematic.video) cinematic.video.texture.needsUpdate = true;
+        if (cinematic.video) {
+          if (cinematic.video.video.paused) {
+            const play = cinematic.video.video.play();
+            if (play) void play.catch(() => undefined);
+          }
+          const now = performance.now();
+          if (now - lastVideoUpload >= 36) {
+            cinematic.video.texture.needsUpdate = true;
+            lastVideoUpload = now;
+          }
+        }
+      } else if (t >= total && cinematic.video && !cinematic.video.video.paused) {
+        cinematic.video.video.pause();
       }
       if (t >= total) stopCinematic();
     },
@@ -1195,8 +1131,6 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       this.reset();
       cinematic.root.removeFromParent();
       cinematic.material.dispose();
-      spiralA.dispose();
-      spiralB.dispose();
       for (const flash of flashes) {
         flash.mesh.removeFromParent();
         flash.mesh.geometry.dispose();

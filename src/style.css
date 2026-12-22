@@ -1163,6 +1163,15 @@ button, input { font-family: inherit; }
   white-space: nowrap;
   animation: badge-pop 0.28s ease-out;
 }
+.speed-note.is-wear,
+.speed-stack .speed-note[data-wear="1"] {
+  display: none;
+}
+.road-wear-warn,
+.center-wear-warn,
+.kart-wear-warn {
+  display: none !important;
+}
 .speed-delta {
   position: absolute;
   left: 50%;

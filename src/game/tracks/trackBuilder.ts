@@ -820,9 +820,9 @@ function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime):
       mat(store, new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide })),
     );
     sign.position.set(
-      frame.x + frame.nx * outside * (track.def.roadHalfWidth + 1.15),
+      frame.x + frame.nx * outside * (track.def.roadHalfWidth + 3.2),
       frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT + 1.15,
-      frame.z + frame.nz * outside * (track.def.roadHalfWidth + 1.15),
+      frame.z + frame.nz * outside * (track.def.roadHalfWidth + 3.2),
     );
     sign.rotation.y = Math.atan2(-frame.tx, -frame.tz);
     sign.userData.signKind = kind;
@@ -875,7 +875,7 @@ function chevronStrip(frames: Frame[], side: number, half: number): THREE.Buffer
   for (let i = 0; i < frames.length; i += 1) {
     const frame = frames[i];
     if (i > 0) dist += Math.hypot(frame.x - frames[i - 1].x, frame.z - frames[i - 1].z);
-    const lat = side * (half + 0.78);
+    const lat = side * (half + 3.15);
     positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT + 0.42, frame.z + frame.nz * lat);
     positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT - 0.08, frame.z + frame.nz * lat);
     uvs.push(dist / 3.2, 0, dist / 3.2, 1);

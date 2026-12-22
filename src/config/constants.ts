@@ -60,6 +60,9 @@ export const DRIFT = {
   slip: 0.58,
 } as const;
 
+/** 드리프트 감속 강제 종료. 브레이크/조향이 풀리거나 이 시간을 넘기면 즉시 해제한다. */
+export const MAX_DRIFT_HOLD_SEC = 2.6;
+
 /** 드리프트 유지 시간 기반 3단계 차지. 해제 시 티어별 미니 터보. */
 export const DRIFT_CHARGE = {
   tier1: 0.55,
@@ -703,7 +706,7 @@ export function getUniqueSkill(id: CharacterId): UniqueSkillSpec {
 }
 
 export const SKILL_VFX = {
-  total: 2.4,
+  total: 2.15,
   lightningEnd: 0.28,
   lightningHeight: 22,
   lightningRefresh: 0.05,
@@ -711,12 +714,12 @@ export const SKILL_VFX = {
   guardianStart: 0.18,
   guardianPopEnd: 0.45,
   whirlStart: 0.2,
-  holdEnd: 2.1,
+  holdEnd: 1.85,
   skyDimIn: 0.15,
-  skyHold: 2.0,
+  skyHold: 1.75,
   skyRestore: 0.4,
-  guardianY: 3.6,
-  guardianWidth: 5.2,
+  guardianY: 3.35,
+  guardianWidth: 4.35,
   guardianMaxOpacity: 0.9,
   remoteFlash: 0.35,
   acornSpeed: 36,

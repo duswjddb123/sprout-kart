@@ -63,6 +63,7 @@ export function createControls(parent: HTMLElement): ControlsController {
   let rearKey = false;
   const rearPointers = new Set<number>();
   const bindHold = (button: HTMLButtonElement, setDown: (down: boolean) => void): void => {
+    const held = new Set<number>();
     const down = (event: PointerEvent): void => {
       event.preventDefault();
       try {
@@ -70,17 +71,31 @@ export function createControls(parent: HTMLElement): ControlsController {
       } catch {
         /* 합성 포인터나 이미 해제된 포인터는 캡처 없이 누름 상태만 유지한다. */
       }
+      held.add(event.pointerId);
       setDown(true);
       button.classList.add("is-down");
     };
-    const up = (): void => {
+    const up = (event?: Event): void => {
+      if (event && "pointerId" in event) {
+        const pointerId = (event as PointerEvent).pointerId;
+        if (event.type === "lostpointercapture" && !held.has(pointerId)) return;
+        held.delete(pointerId);
+      } else held.clear();
+      if (held.size > 0) return;
+      setDown(false);
+      button.classList.remove("is-down");
+    };
+    const onTouchEnd = (): void => {
+      held.clear();
       setDown(false);
       button.classList.remove("is-down");
     };
     button.addEventListener("pointerdown", down);
     button.addEventListener("pointerup", up);
     button.addEventListener("pointercancel", up);
-    button.addEventListener("pointerleave", up);
+    button.addEventListener("lostpointercapture", up);
+    button.addEventListener("touchend", onTouchEnd);
+    button.addEventListener("touchcancel", onTouchEnd);
   };
 
   bindHold(left, (down) => {
@@ -141,18 +156,30 @@ export function createControls(parent: HTMLElement): ControlsController {
   };
   const onDown = (event: KeyboardEvent): void => onKey(event, true);
   const onUp = (event: KeyboardEvent): void => onKey(event, false);
+  const releasePointers = (): void => {
+    ptr.left = false;
+    ptr.right = false;
+    ptr.brake = false;
+    accelPtr = false;
+    rearPointers.clear();
+    left.classList.toggle("is-down", key.left);
+    right.classList.toggle("is-down", key.right);
+    brake.classList.toggle("is-down", key.brake);
+    accel.classList.toggle("is-down", accelKey);
+    rear.classList.toggle("is-down", rearKey);
+  };
   const onBlur = (): void => {
     key.left = false;
     key.right = false;
     key.brake = false;
     accelKey = false;
-    accelPtr = false;
     rearKey = false;
-    rearPointers.clear();
+    releasePointers();
     rear.classList.remove("is-down");
     left.classList.remove("is-down");
     right.classList.remove("is-down");
     brake.classList.remove("is-down");
+    accel.classList.remove("is-down");
   };
   window.addEventListener("keydown", onDown);
   window.addEventListener("keyup", onUp);
@@ -161,6 +188,11 @@ export function createControls(parent: HTMLElement): ControlsController {
     if (document.visibilityState !== "visible") onBlur();
   };
   document.addEventListener("visibilitychange", onHide);
+  const onGlobalTouchEnd = (event: TouchEvent): void => {
+    if (event.touches.length === 0) releasePointers();
+  };
+  window.addEventListener("touchend", onGlobalTouchEnd);
+  window.addEventListener("touchcancel", releasePointers);
 
   return {
     root,
@@ -191,6 +223,8 @@ export function createControls(parent: HTMLElement): ControlsController {
       window.removeEventListener("keyup", onUp);
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("touchend", onGlobalTouchEnd);
+      window.removeEventListener("touchcancel", releasePointers);
       root.remove();
     },
   };
