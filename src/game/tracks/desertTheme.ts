@@ -399,7 +399,13 @@ function addColosseumArc(
   root.add(mesh);
 }
 
-async function dressSprites(store: MeshStore, root: THREE.Group, track: TrackRuntime, alive: { current: boolean }): Promise<void> {
+async function dressSprites(
+  store: MeshStore,
+  root: THREE.Group,
+  track: TrackRuntime,
+  alive: { current: boolean },
+  groundHeightAt: (x: number, z: number) => number,
+): Promise<void> {
   const [colosseum, classic, bear] = await Promise.all([
     loadFirstTexture(desertSpritePaths("colosseum")),
     loadFirstTexture(desertSpritePaths("statue-classic")),
@@ -432,8 +438,9 @@ async function dressSprites(store: MeshStore, root: THREE.Group, track: TrackRun
       if (placed >= 8) break;
       const slot = placeOutside(track, s + (side > 0 ? 0 : 28), side, 4.2);
       if (!slot) continue;
+      const groundY = groundHeightAt(slot.x, slot.z);
       const pad = new THREE.Mesh(padGeo, padMat);
-      pad.position.set(slot.x, slot.y + 0.19, slot.z);
+      pad.position.set(slot.x, groundY + 0.19, slot.z);
       pad.castShadow = false;
       pad.receiveShadow = false;
       pad.userData.visualOnly = true;
@@ -446,14 +453,20 @@ async function dressSprites(store: MeshStore, root: THREE.Group, track: TrackRun
         alphaTest: 0.4,
         yBillboard: true,
       });
-      sprite.position.set(slot.x, slot.y + 0.38 + (placed % 2 === 0 ? 7.2 : 6.8) * 0.5, slot.z);
+      sprite.position.set(slot.x, groundY + 0.38 + (placed % 2 === 0 ? 7.2 : 6.8) * 0.5, slot.z);
       root.add(sprite);
       placed += 1;
     }
   }
 }
 
-export function buildDesertTheme(store: MeshStore, root: THREE.Group, track: TrackRuntime, lite = false): DesertThemeView {
+export function buildDesertTheme(
+  store: MeshStore,
+  root: THREE.Group,
+  track: TrackRuntime,
+  groundHeightAt: (x: number, z: number) => number,
+  lite = false,
+): DesertThemeView {
   const group = new THREE.Group();
   group.name = "desert-italy-theme";
   root.add(group);
@@ -461,7 +474,7 @@ export function buildDesertTheme(store: MeshStore, root: THREE.Group, track: Tra
   addGrandstands(store, group, track, lite);
   addRuins(store, group, track, lite);
   const alive = { current: true };
-  void dressSprites(store, group, track, alive);
+  void dressSprites(store, group, track, alive, groundHeightAt);
   return {
     object: group,
     update: (_time, camera) => {

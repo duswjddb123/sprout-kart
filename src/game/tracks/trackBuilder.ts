@@ -1463,7 +1463,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const gantry = buildMegaArch(store, root, track, theme.arch, theme.balloons);
   const world = buildWorld(store, root, track, look, reach, lite);
   const villageTheme: VillageThemeView | null = id === "village" ? buildVillageTheme(store, root, track, world.groundHeightAt, lite) : null;
-  const desertTheme: DesertThemeView | null = id === "forest" ? buildDesertTheme(store, root, track, lite) : null;
+  const desertTheme: DesertThemeView | null = id === "forest" ? buildDesertTheme(store, root, track, world.groundHeightAt, lite) : null;
   const mineTheme: MineThemeView | null = id === "mine" ? buildMineTheme(store, root, track, lite) : null;
   addJumpLips(store, root, track);
   const ramps = addBoostRamps(store, root, track);
