@@ -86,6 +86,7 @@ export interface HudModel {
   ultAura: number;
   rearView: boolean;
   rearCamEnabled: boolean;
+  bgmMuted: boolean;
 }
 
 export interface MapPin {
@@ -119,7 +120,7 @@ export interface HudController {
   ultAura: HTMLElement;
 }
 
-export function createHud(handlers: { onLobby: () => void; onRestart: () => void; onSkill: () => void; onUltimate: () => void }): HudController {
+export function createHud(handlers: { onLobby: () => void; onRestart: () => void; onSkill: () => void; onUltimate: () => void; onBgmToggle: () => void }): HudController {
   const root = el("div", "hud");
   const left = el("div", "hud-left");
   const roulette = el("div", "item-roulette hidden");
@@ -267,7 +268,16 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     closeLobbyConfirm();
     handlers.onRestart();
   });
-  tools.append(lobbyBtn, restart);
+  const bgmBtn = el("button", "hud-btn hud-bgm-btn", "🔊");
+  bgmBtn.type = "button";
+  bgmBtn.dataset.testid = "hud-bgm";
+  bgmBtn.setAttribute("aria-label", "BGM 끄기");
+  bgmBtn.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    handlers.onBgmToggle();
+  });
+  tools.append(bgmBtn, lobbyBtn, restart);
   right.append(map, lapBadge, time, delta, tools);
 
   const lights = el("div", "start-lights hidden");
@@ -587,6 +597,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       ultSpeedlines.classList.toggle("hidden", !model.ultSpeedlines);
       const aura = model.visible ? Math.max(0, Math.min(1, model.ultAura)) : 0;
       ultAura.classList.toggle("hidden", aura <= 0.01);
+      bgmBtn.textContent = model.bgmMuted ? "🔇" : "🔊";
+      bgmBtn.setAttribute("aria-label", model.bgmMuted ? "BGM 켜기" : "BGM 끄기");
       ultAura.style.opacity = String(aura);
     },
     drawMap(samples, pins, extras) {

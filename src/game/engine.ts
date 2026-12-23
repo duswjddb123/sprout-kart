@@ -131,7 +131,7 @@ import { createOverheadLayer, type OverheadLayer } from "../ui/overhead";
 import { createHud, type MapPin } from "../ui/hud";
 import { createItemPick } from "../ui/itemPick";
 import { createLobby } from "../ui/lobby";
-import { createTutorial } from "../ui/tutorial";
+import { createTutorial, setOnTutorialUiEvent } from "../ui/tutorial";
 import { createPitUi } from "../ui/pitUi";
 import { createResults, type RaceReport, type ResultRow } from "../ui/results";
 import { createAudio, type RaceAudio } from "./audio";
@@ -816,6 +816,20 @@ class Game {
       audio: this.audio,
     });
     this.tutorial.maybeOpenFirstVisit();
+    this.audio.playBgm(this.tutorial.isOpen() ? "tutorial" : "lobby");
+    setOnTutorialUiEvent((event) => {
+      if (event === "open") {
+        this.audio.playBgm("tutorial");
+        this.audio.playSfx("tutorial_open");
+        return;
+      }
+      if (event === "slide") {
+        this.audio.playSfx("tutorial_slide");
+        return;
+      }
+      this.audio.playSfx(event === "complete" ? "tutorial_complete" : "tutorial_close");
+      if (this.state === "MENU") this.audio.playBgm("lobby");
+    });
     this.bindNet();
     const pendingRoom = new URLSearchParams(location.search).get("room");
     if (pendingRoom) this.net?.joinRoom(pendingRoom);
@@ -824,6 +838,10 @@ class Game {
       onRestart: () => this.restartRace(),
       onSkill: () => this.tryCastUniqueSkill(this.player().body),
       onUltimate: () => this.triggerUltimateSkill(),
+      onBgmToggle: () => {
+        this.audio.unlock();
+        this.audio.setBgmMuted(!this.audio.getSettings().muted);
+      },
     });
     window.addEventListener("keydown", this.onSkillKey);
     this.controls = createControls(this.stage);
@@ -868,6 +886,7 @@ class Game {
     this.resizeObserver.disconnect();
     this.autopilot.dispose();
     this.controls.dispose();
+    setOnTutorialUiEvent(null);
     this.audio.dispose();
     this.net?.close();
     this.releaseBuiltTrack();
@@ -977,6 +996,7 @@ class Game {
     this.sendPose(dt);
     this.updateCamera(dt);
     this.audio.update();
+    if (!isPitCutscene(this.state) && !ultimateActive(this.player().body)) this.audio.setBgmDuck(false);
     this.updateHud();
     if (this.state === "FINISH" && this.ceremonyLeft <= 0 && !this.resultsShown) this.showResults();
     this.bloom.strength = isPitLocked(this.state) ? 0 : 0.28;
@@ -1354,6 +1374,8 @@ class Game {
     this.clearUltimateStage();
     this.skillVfx.reset();
     this.pitCutscene.play("enter", this.pitVideoSoundOn());
+    this.audio.setBgmDuck(true);
+    this.audio.playSfx("pit_tunnel");
     this.audio.warp();
   }
 
@@ -1363,10 +1385,12 @@ class Game {
     if (done === "enter") {
       this.enterPit();
       this.pitCutscene.releaseWhiteout();
+      this.audio.setBgmDuck(false);
       return;
     }
     this.finishExitVideo();
     this.pitCutscene.releaseWhiteout();
+    this.audio.setBgmDuck(false);
   }
 
   private startExitVideo(): void {
@@ -1399,6 +1423,8 @@ class Game {
     this.restoreSkillSky();
     this.skillVfx.reset();
     this.pitCutscene.flashThenPlayExit(this.pitVideoSoundOn());
+    this.audio.setBgmDuck(true);
+    this.audio.playSfx("pit_tunnel");
     this.audio.exitBoost();
   }
 
@@ -2089,6 +2115,7 @@ class Game {
       ultAura: this.state === "RACING" ? this.ultAura : 0,
       rearView: this.rearViewActive(),
       rearCamEnabled: this.rearViewAllowed(),
+      bgmMuted: this.audio.getSettings().muted,
     });
     this.scanRearDanger();
     const counting = this.state === "RACING" && this.countdown > 0;
@@ -3071,6 +3098,8 @@ class Game {
       this.ultAuraOwner = cast.id;
       this.ultAura = 0;
       this.ultCastAge = 0;
+      this.audio.setBgmDuck(true);
+      this.audio.playSfx("ult_cast");
       // SFX_HOOK: ult_aura_start
     }
     void spec;
@@ -4043,6 +4072,8 @@ class Game {
     for (const racer of this.racers) clearKartCharge(racer.body);
     const place = 1 + this.racers.filter((racer) => !racer.body.asleep && !racer.body.isPlayer && (racer.body.finished ? racer.body.finishTime < player.finishTime : racer.body.travel > player.travel)).length;
     this.audio.finish(place);
+    this.audio.setBgmDuck(false);
+    this.audio.playBgm("results");
     this.ceremonyLeft = CEREMONY_SEC;
     this.resultsShown = false;
     const key = `sprout-kart-best-${this.trackId}`;

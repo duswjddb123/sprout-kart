@@ -1,3 +1,4 @@
+import { createAudioManager, type AudioManager, type BgmScene } from "../audio/audioManager";
 import { createSoundEngine, type SoundEngine, type SoundSettings } from "../audio/soundEngine";
 import type { TrackId } from "../config/constants";
 
@@ -38,26 +39,42 @@ export interface RaceAudio {
   setBgmVolume(volume: number): void;
   setSfxVolume(volume: number): void;
   getSettings(): SoundSettings;
+  playBgm(scene: BgmScene): void;
+  setBgmMuted(muted: boolean): void;
+  setBgmDuck(on: boolean): void;
+  playSfx(key: string): void;
+  onBgmChange(handler: ((settings: { muted: boolean; volume: number }) => void) | null): void;
   dispose(): void;
 }
 
 export function createAudio(): RaceAudio {
   let engine: SoundEngine | null = null;
+  let bgm: AudioManager | null = null;
   try {
     engine = createSoundEngine();
   } catch {
     engine = null;
   }
+  try {
+    bgm = createAudioManager();
+  } catch {
+    bgm = null;
+  }
   const safe = engine;
+  const music = bgm;
   return {
     unlock() {
       safe?.unlock();
+      music?.unlock();
     },
     startRace(trackId = "village") {
       safe?.startRace(trackId);
+      music?.playBgm(trackId);
     },
     stopRace() {
       safe?.stopRace();
+      music?.setDuck(false);
+      music?.playBgm("lobby");
     },
     update() {
       safe?.update();
@@ -139,18 +156,42 @@ export function createAudio(): RaceAudio {
     },
     setMuted(muted) {
       safe?.setMuted(muted);
+      music?.setMuted(muted);
     },
     setBgmVolume(volume) {
       safe?.setBgmVolume(volume);
+      music?.setVolume(volume);
     },
     setSfxVolume(volume) {
       safe?.setSfxVolume(volume);
     },
     getSettings() {
-      return safe?.getSettings() ?? { muted: false, bgmVolume: 0.42, sfxVolume: 0.7 };
+      const base = safe?.getSettings() ?? { muted: false, bgmVolume: 0.4, sfxVolume: 0.7 };
+      const musicSettings = music?.getSettings();
+      return {
+        muted: musicSettings?.muted ?? base.muted,
+        bgmVolume: musicSettings?.volume ?? base.bgmVolume,
+        sfxVolume: base.sfxVolume,
+      };
+    },
+    playBgm(scene) {
+      music?.playBgm(scene);
+    },
+    setBgmMuted(muted) {
+      music?.setMuted(muted);
+    },
+    setBgmDuck(on) {
+      music?.setDuck(on);
+    },
+    playSfx(key) {
+      music?.playSfx(key);
+    },
+    onBgmChange(handler) {
+      music?.onChange(handler);
     },
     dispose() {
       safe?.dispose();
+      music?.dispose();
     },
   };
 }

@@ -107,20 +107,6 @@ function midi(note: number): number {
   return 440 * 2 ** ((note - 69) / 12);
 }
 
-interface Theme {
-  bpm: number;
-  wave: OscillatorType;
-  bass: number[];
-  lead: number[];
-}
-
-const THEMES: Record<TrackId, Theme> = {
-  village: { bpm: 118, wave: "triangle", bass: [48, 48, 55, 53], lead: [72, 74, 76, 79, 76, 74, 72, 67] },
-  forest: { bpm: 126, wave: "square", bass: [45, 45, 48, 43], lead: [69, 72, 76, 72, 69, 67, 64, 67] },
-  ice: { bpm: 112, wave: "sine", bass: [50, 53, 57, 53], lead: [77, 76, 74, 72, 74, 76, 77, 81] },
-  mine: { bpm: 132, wave: "sawtooth", bass: [40, 40, 43, 38], lead: [64, 67, 70, 67, 64, 62, 59, 62] },
-};
-
 const CLOVER_NOTES = [72, 74, 76, 77, 79, 81, 84];
 
 export function createSoundEngine(): SoundEngine {
@@ -141,10 +127,6 @@ export function createSoundEngine(): SoundEngine {
   let paused = false;
   let racing = false;
   let hidden = false;
-  let trackId: TrackId = "village";
-  let tempoMul = 1;
-  let nextBeat = 0;
-  let beatIndex = 0;
   let voices = 0;
   let lastWall = 0;
   let lastKart = 0;
@@ -311,20 +293,7 @@ export function createSoundEngine(): SoundEngine {
   };
 
   const scheduleBgm = (): void => {
-    const audio = ctx;
-    if (!audio || !bgmGain || !racing || paused || hidden || settings.muted) return;
-    const theme = THEMES[trackId];
-    const step = 60 / (theme.bpm * tempoMul) / 2;
-    if (nextBeat < audio.currentTime) nextBeat = audio.currentTime + 0.02;
-    while (nextBeat < audio.currentTime + 0.18) {
-      const bass = theme.bass[beatIndex % theme.bass.length] ?? 48;
-      const lead = theme.lead[beatIndex % theme.lead.length] ?? 72;
-      tone(midi(bass), step * 0.9, "triangle", 0.045, bgmGain, undefined, nextBeat - audio.currentTime);
-      if (beatIndex % 2 === 0) tone(midi(lead), step * 0.7, theme.wave, 0.03, bgmGain, undefined, nextBeat - audio.currentTime);
-      if (trackId === "mine" && beatIndex % 2 === 1) tone(1800, 0.03, "square", 0.018, bgmGain, undefined, nextBeat - audio.currentTime);
-      nextBeat += step;
-      beatIndex += 1;
-    }
+    /* MP3 BGM is owned by audioManager. */
   };
 
   return {
@@ -371,17 +340,13 @@ export function createSoundEngine(): SoundEngine {
     },
     startRace(nextTrack) {
       unlock();
-      trackId = nextTrack;
+      void nextTrack;
       racing = true;
-      tempoMul = 1;
-      beatIndex = 0;
-      nextBeat = (ctx?.currentTime ?? 0) + 0.05;
       paused = false;
       applyGains();
     },
     stopRace() {
       racing = false;
-      tempoMul = 1;
       speedRatio = 0;
       drifting = false;
       boosting = false;
@@ -508,14 +473,12 @@ export function createSoundEngine(): SoundEngine {
     },
     finalLap() {
       playCue("finalLap", () => {
-        tempoMul = 1.14;
         [72, 76, 79, 84].forEach((note, i) => tone(midi(note), 0.14, "square", 0.055, sfxGain, undefined, i * 0.08));
       });
     },
     finish(place) {
       playCue(place <= 1 ? "finishWin" : "finish", () => {
         racing = false;
-        tempoMul = 1;
         if (place <= 1) {
           [72, 76, 79, 84, 88].forEach((note, i) => tone(midi(note), 0.22, "triangle", 0.07, sfxGain, undefined, i * 0.09));
         } else {

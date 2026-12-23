@@ -1673,6 +1673,10 @@ button, input { font-family: inherit; }
   padding: 0 9px;
   border-radius: 999px;
 }
+.hud-tools .hud-bgm-btn {
+  font-size: 16px;
+  line-height: 1;
+}
 .minimap {
   background: rgba(10, 16, 24, 0.36);
   border: 1px solid rgba(255, 255, 255, 0.28);
