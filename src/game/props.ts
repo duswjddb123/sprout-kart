@@ -19,6 +19,10 @@ export interface ScenicMotion {
   update: (time: number) => void;
 }
 
+export interface WorldView extends ScenicMotion {
+  groundHeightAt: (x: number, z: number) => number;
+}
+
 const dummy = new THREE.Object3D();
 
 export function visualTheme(id: TrackId): VisualTheme {
@@ -554,28 +558,97 @@ function awning(): THREE.CanvasTexture {
   return texture;
 }
 
-export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, theme: VisualTheme, reach: number, lite = false): ScenicMotion {
+export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, theme: VisualTheme, reach: number, lite = false): WorldView {
   const groundTex = theme === "desert" ? sandCanvas() : theme === "sea" ? snowIceCanvas() : theme === "space" ? plateCanvas() : mossCanvas();
-  groundTex.repeat.set(theme === "space" ? 18 : 24, theme === "space" ? 18 : 24);
+  groundTex.repeat.set(theme === "space" ? 18 : theme === "village" ? 32 : 24, theme === "space" ? 18 : theme === "village" ? 32 : 24);
   store.textures.push(groundTex);
   const width = reach * 2.5;
+  const segs = lite ? 64 : 128;
   let minRoadY = 0;
   for (const sample of track.samples) {
     if (sample.y < minRoadY) minRoadY = sample.y;
   }
   const waterY = Math.min(-1.2, minRoadY - TERRAIN_CARVE_DEPTH - 0.85);
-  const groundGeo = keepGeo(store, new THREE.PlaneGeometry(width, width, lite ? 64 : 128, lite ? 64 : 128));
+  const groundGeo = keepGeo(store, new THREE.PlaneGeometry(width, width, segs, segs));
   groundGeo.rotateX(-Math.PI / 2);
   const positions = groundGeo.attributes.position;
+  const sampleGrid = gridFor(track.samples);
   for (let i = 0; i < positions.count; i += 1) {
     const x = positions.getX(i);
     const z = positions.getZ(i);
-    const amp = theme === "desert" ? 1.8 : theme === "forest" || theme === "village" ? 1.2 : 0.45;
+    if (theme === "village") {
+      // Smooth emerald meadow hills that follow elevated village hill roads while staying safely carved under road/pit surfaces.
+      const half = track.def.roadHalfWidth;
+      let nearest = Infinity;
+      let roadY = 0;
+      let wSum = 0;
+      let ySum = 0;
+      for (const frame of sampleGrid.nearby(x, z, 120)) {
+        const dist = Math.hypot(frame.x - x, frame.z - z);
+        if (dist < nearest) {
+          nearest = dist;
+          roadY = frame.y;
+        }
+        const w = 1 / Math.pow(Math.max(1.5, dist), 2.8);
+        wSum += w;
+        ySum += frame.y * w;
+      }
+      if (!Number.isFinite(nearest)) {
+        for (const frame of track.samples) {
+          const dist = Math.hypot(frame.x - x, frame.z - z);
+          if (dist < nearest) {
+            nearest = dist;
+            roadY = frame.y;
+          }
+          const w = 1 / Math.pow(Math.max(1.5, dist), 2.6);
+          wSum += w;
+          ySum += frame.y * w;
+        }
+      }
+      const smoothRoadY = wSum > 0 ? ySum / wSum : roadY;
+      const hillWave =
+        Math.sin(x * 0.018) * Math.cos(z * 0.016) * 2.1 +
+        Math.sin((x - z) * 0.011) * 1.15;
+      let y: number;
+      if (nearest < half + 2.4) {
+        y = roadY - TERRAIN_CARVE_DEPTH;
+      } else if (nearest < half + 4.2) {
+        const u = (nearest - (half + 2.4)) / 1.8;
+        const s = u * u * (3 - 2 * u);
+        y = (roadY - TERRAIN_CARVE_DEPTH) * (1 - s) + (smoothRoadY - 0.14) * s;
+      } else if (nearest < half + 11.5) {
+        const u = (nearest - (half + 4.2)) / 7.3;
+        const s = u * u * (3 - 2 * u);
+        y = (smoothRoadY - 0.14) * (1 - s) + (smoothRoadY + 0.12 + hillWave * 0.28) * s;
+      } else {
+        const u = Math.min(1, (nearest - (half + 11.5)) / 36);
+        const swell = u * u * (3 - 2 * u) * 3.4;
+        y = smoothRoadY * Math.max(0.2, 1 - u * 0.65) + swell + hillWave;
+      }
+      const hub = track.pitNetwork?.hub ?? track.pitHub;
+      if (hub && Math.hypot(x - hub.center.x, z - hub.center.z) < hub.radius + 18) {
+        y = Math.min(y, hub.groundY - TERRAIN_CARVE_DEPTH);
+      }
+      const pitY = pitSurfaceY(track, x, z);
+      if (pitY !== null) y = Math.min(y, pitY - TERRAIN_CARVE_DEPTH);
+      for (const lane of track.pitLanes) {
+        for (const list of [lane.approachSamples, lane.entrySamples, lane.exitSamples]) {
+          for (const sample of list) {
+            if (Math.hypot(x - sample.x, z - sample.z) < half + 3.2) {
+              y = Math.min(y, sample.y - TERRAIN_CARVE_DEPTH);
+            }
+          }
+        }
+      }
+      positions.setY(i, y);
+      continue;
+    }
+    const amp = theme === "desert" ? 1.8 : theme === "forest" ? 1.2 : 0.45;
     let y = (theme === "sea" ? waterY - 2.4 : -2.5) + Math.sin(x * 0.018) * Math.cos(z * 0.016) * amp;
     let nearest = Infinity;
     let roadY = 0;
     const cut = track.def.roadHalfWidth + 10;
-    for (const frame of gridFor(track.samples).nearby(x, z, cut + 26)) {
+    for (const frame of sampleGrid.nearby(x, z, cut + 26)) {
       const dist = Math.hypot(frame.x - x, frame.z - z);
       if (dist < nearest) {
         nearest = dist;
@@ -604,14 +677,37 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
   }
   positions.needsUpdate = true;
   groundGeo.computeVertexNormals();
+  const cols = segs + 1;
+  const halfW = width * 0.5;
+  const cell = width / segs;
+  const groundHeightAt = (x: number, z: number): number => {
+    const gx = Math.max(0, Math.min(segs - 0.0001, (x + halfW) / cell));
+    const gz = Math.max(0, Math.min(segs - 0.0001, (z + halfW) / cell));
+    const ix = Math.floor(gx);
+    const iz = Math.floor(gz);
+    const fx = gx - ix;
+    const fz = gz - iz;
+    const iA = iz * cols + ix;
+    const iB = iA + 1;
+    const iC = iA + cols;
+    const iD = iC + 1;
+    const yA = positions.getY(iA);
+    const yB = positions.getY(iB);
+    const yC = positions.getY(iC);
+    const yD = positions.getY(iD);
+    if (fx + fz <= 1) {
+      return yA + fx * (yB - yA) + fz * (yC - yA);
+    }
+    return yD + (1 - fx) * (yC - yD) + (1 - fz) * (yB - yD);
+  };
   const ground = new THREE.Mesh(
     groundGeo,
     keepMat(store, new THREE.MeshStandardMaterial({
       map: groundTex,
-      color: theme === "village" ? 0x4d9e3c : theme === "desert" ? 0xe8b96a : theme === "space" ? 0x6a4032 : 0xdff4ff,
-      roughness: theme === "space" ? 0.9 : theme === "sea" ? 0.35 : 0.9,
+      color: theme === "village" ? 0x7be058 : theme === "desert" ? 0xe8b96a : theme === "space" ? 0x6a4032 : 0xdff4ff,
+      roughness: theme === "space" ? 0.9 : theme === "sea" ? 0.35 : 0.88,
       metalness: theme === "space" ? 0.04 : theme === "sea" ? 0.14 : 0.02,
-      envMapIntensity: theme === "space" ? 0.8 : theme === "sea" ? 0.75 : 0.25,
+      envMapIntensity: theme === "space" ? 0.8 : theme === "sea" ? 0.75 : 0.3,
       transparent: false,
       opacity: 1,
       depthWrite: true,
@@ -625,7 +721,10 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
   const motions: ((time: number) => void)[] = [];
   if (theme === "sea") motions.push(addWater(store, root, width, waterY));
   addLandmarks(store, root, track, theme, reach, motions);
-  return { update: (time) => motions.forEach((motion) => motion(time)) };
+  return {
+    groundHeightAt,
+    update: (time) => motions.forEach((motion) => motion(time)),
+  };
 }
 
 function sandCanvas(): THREE.CanvasTexture {
@@ -779,7 +878,7 @@ function addWater(store: MeshStore, root: THREE.Object3D, width: number, waterY 
 
 function addLandmarks(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, theme: VisualTheme, reach: number, motions: ((time: number) => void)[]): void {
   if (theme === "desert") addDesertSet(store, root, track, reach);
-  if (theme === "forest" || theme === "village") addForestSet(store, root, track);
+  if (theme === "forest") addForestSet(store, root, track);
   if (theme === "sea") addSeaSet(store, root, track, reach);
   if (theme === "space" && track.def.id !== "mine") addSpaceSet(store, root, track, reach, motions);
 }

@@ -67,118 +67,21 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
   const fireflies: { points: THREE.Points; baseY: Float32Array }[] = [];
 
   if (theme === "village") {
-    const hills: THREE.Matrix4[] = [];
-    const houses: THREE.Matrix4[] = [];
-    const roofs: THREE.Matrix4[] = [];
-    const stands: THREE.Matrix4[] = [];
-    const flags: THREE.Matrix4[] = [];
-    const blueBlossoms: THREE.Matrix4[] = [];
-    const goldBlossoms: THREE.Matrix4[] = [];
-    const roseBlossoms: THREE.Matrix4[] = [];
-    for (let s = 32; s < track.length - 32; s += step) {
-      for (const side of [1, -1] as const) {
-        const hill = seat(track, s, side, 22);
-        if (hill) hills.push(place(hill.x, hill.y + 1.4, hill.z, hill.yaw, 8.2, 2.6, 8.2));
-        const house = seat(track, s + 10, side, 16);
-        if (house && ((s / step) | 0) % 2 === 0) {
-          houses.push(place(house.x, house.y + 1.3, house.z, house.yaw, 3.2, 2.4, 2.6));
-          roofs.push(place(house.x, house.y + 2.8, house.z, house.yaw, 3.6, 1.2, 3.0));
-        }
-        // Bioluminescent glowing flower fields carpeting the roadside meadows (Image 1)
-        for (let f = 0; f < 3; f += 1) {
-          const fl = seat(track, s + f * 8.5, side, 9.5 + ((f * 3 + (s | 0)) % 9));
-          if (!fl) continue;
-          const matM = place(fl.x, fl.y + 0.32, fl.z, fl.yaw + f, 0.52, 0.38, 0.52);
-          if ((f + (s | 0)) % 3 === 0) blueBlossoms.push(matM);
-          else if ((f + (s | 0)) % 3 === 1) goldBlossoms.push(matM);
-          else roseBlossoms.push(matM);
-        }
-        if (s < 180) {
-          const stand = seat(track, s, side, 14);
-          if (stand) stands.push(place(stand.x, stand.y + 1.1, stand.z, stand.yaw, 5.2, 2.2, 2.4));
-          const flag = seat(track, s + 6, side, 12);
-          if (flag) flags.push(place(flag.x, flag.y + 3.4, flag.z, flag.yaw, 0.12, 1.6, 1.1));
-        }
-      }
-    }
-    counts.hills = bake(store, root, new THREE.SphereGeometry(1, 10, 8), new THREE.MeshStandardMaterial({ color: 0x4ca644, roughness: 0.9 }), hills);
-    counts.houses = bake(store, root, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xf4ead8, roughness: 0.74 }), houses);
-    counts.roofs = bake(store, root, new THREE.ConeGeometry(0.78, 1, 4), new THREE.MeshStandardMaterial({ color: 0xd94a4e, roughness: 0.65 }), roofs);
-    counts.stands = bake(store, root, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xc9bfb0, roughness: 0.8 }), stands);
-    counts.garlands = bake(store, root, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xf2f4f7, roughness: 0.55 }), flags);
-    counts.glowFlowers =
-      bake(store, root, new THREE.DodecahedronGeometry(0.65, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x38b6ff).multiplyScalar(1.9) }), blueBlossoms) +
-      bake(store, root, new THREE.DodecahedronGeometry(0.6, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffd95a).multiplyScalar(1.8) }), goldBlossoms) +
-      bake(store, root, new THREE.DodecahedronGeometry(0.58, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff5d8f).multiplyScalar(1.75) }), roseBlossoms);
-
-    // 3 Grand Rotating Windmills across the rolling hills
-    let mills = 0;
-    for (const [frac, sideSign] of [[0.24, 1], [0.52, -1], [0.78, 1]] as const) {
-      const millSeat = seat(track, track.length * frac, sideSign, 24);
-      if (!millSeat) continue;
-      const mill = new THREE.Group();
-      const tower = new THREE.Mesh(
-        keepGeo(store, new THREE.CylinderGeometry(1.25, 1.8, 9.2, 10)),
-        keepMat(store, new THREE.MeshStandardMaterial({ color: 0xf5ebd8, roughness: 0.72 })),
-      );
-      tower.position.y = 4.6;
-      const cap = new THREE.Mesh(
-        keepGeo(store, new THREE.ConeGeometry(1.45, 1.8, 10)),
-        keepMat(store, new THREE.MeshStandardMaterial({ color: 0xc84b52, roughness: 0.6 })),
-      );
-      cap.position.y = 9.9;
-      const blades = new THREE.Group();
-      const bladeMat = keepMat(store, new THREE.MeshStandardMaterial({ color: 0xfff8eb, emissive: 0xffd166, emissiveIntensity: 0.3, roughness: 0.5 }));
-      for (let i = 0; i < 4; i += 1) {
-        const blade = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(0.42, 5.4, 0.14)), bladeMat);
-        blade.position.y = 2.6;
-        const arm = new THREE.Group();
-        arm.rotation.z = (i * Math.PI) / 2;
-        arm.add(blade);
-        blades.add(arm);
-      }
-      blades.position.set(0, 8.2, 1.45);
-      mill.add(tower, cap, blades);
-      mill.position.set(millSeat.x, millSeat.y, millSeat.z);
-      mill.rotation.y = millSeat.yaw + (sideSign > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
-      root.add(mill);
-      movers.push(blades);
-      mills += 1;
-    }
-    counts.windmill = mills;
-
-    // Floating starlight fireflies along the meadow
-    const flyCount = lite ? 56 : 110;
-    const flyPos = new Float32Array(flyCount * 3);
-    const flyBaseY = new Float32Array(flyCount);
-    for (let i = 0; i < flyCount; i += 1) {
-      const f = frameAt(track, (i / flyCount) * track.length);
-      const side = i % 2 === 0 ? 1 : -1;
-      const seated = seat(track, f.s, side, 10 + (i % 7) * 1.6);
-      flyPos[i * 3] = seated?.x ?? f.x + f.nx * side * (track.def.roadHalfWidth + 13);
-      flyBaseY[i] = (seated?.y ?? f.y) + 1.4 + (i % 5) * 0.45;
-      flyPos[i * 3 + 1] = flyBaseY[i];
-      flyPos[i * 3 + 2] = seated?.z ?? f.z + f.nz * side * (track.def.roadHalfWidth + 13);
-    }
-    const flyGeo = keepGeo(store, new THREE.BufferGeometry());
-    flyGeo.setAttribute("position", new THREE.BufferAttribute(flyPos, 3));
-    const flyPts = new THREE.Points(
-      flyGeo,
-      keepMat(store, new THREE.PointsMaterial({ color: 0x99e6ff, size: 0.36, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false })),
-    );
-    root.add(flyPts);
-    fireflies.push({ points: flyPts, baseY: flyBaseY });
-
+    // Village buildings, towers, arch gates, windmills, pines, and fences are assembled from modular Kenney GLBs in villageTheme.ts.
     const archL = seat(track, 72, 1, 13);
     const archR = seat(track, 72, -1, 13);
     if (archL) {
       const post = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(0.7, 6.4, 0.7)), keepMat(store, new THREE.MeshStandardMaterial({ color: 0xd94a38, roughness: 0.55 })));
       post.position.set(archL.x, archL.y + 3.2, archL.z);
+      post.castShadow = false;
+      post.receiveShadow = false;
       root.add(post);
     }
     if (archR) {
       const post = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(0.7, 6.4, 0.7)), keepMat(store, new THREE.MeshStandardMaterial({ color: 0xd94a38, roughness: 0.55 })));
       post.position.set(archR.x, archR.y + 3.2, archR.z);
+      post.castShadow = false;
+      post.receiveShadow = false;
       root.add(post);
     }
     counts.startArchPosts = (archL ? 1 : 0) + (archR ? 1 : 0);

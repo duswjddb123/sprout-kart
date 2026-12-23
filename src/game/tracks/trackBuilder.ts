@@ -14,11 +14,12 @@ import {
   type SurfaceSet,
 } from "../textures";
 import { buildLandmarks } from "../../visuals/landmarks";
-import { chevronBanner, guideAsphalt, guideBarrier, guideCurb, guideDirt, guideStone, guideWood, themeFromTrack } from "../../visuals/trackTextures";
+import { chevronBanner, guideAsphalt, guideBarrier, guideCurb, guideDirt, guideStone, guideWood, themeFromTrack, villageCobble } from "../../visuals/trackTextures";
 import { decorOutsideSlot, loadHdrEnvironment } from "../assetLoader";
 import { surfaceAt } from "./trackLayouts";
 import { buildDesertTheme, type DesertThemeView } from "./desertTheme";
 import { buildMineTheme, type MineThemeView } from "./mineTheme";
+import { buildVillageTheme, type VillageThemeView } from "./villageTheme";
 import { updateYBillboards } from "../assetLoader";
 import { DECOR_WALL_CLEAR_M, START_LINE_S } from "../../config/constants";
 import {
@@ -751,7 +752,7 @@ function themeSurfaces(themeName: ReturnType<typeof visualTheme>): {
 }
 
 const TITLES: Record<TrackRuntime["def"]["id"], { arch: string; balloons: number[] }> = {
-  village: { arch: "STARLIGHT VILLAGE", balloons: [0x5b8cff, 0xffd166, 0xff6b9d, 0xfff3d6, 0x62d99b] },
+  village: { arch: "LUCKY VILLAGE", balloons: [0xd94a38, 0xffd166, 0x3b9eff, 0xfff8eb, 0x56c858] },
   forest: { arch: "MIRAGE DESERT", balloons: [0xff9e3d, 0xffe066, 0xff6b6b, 0x3ec0d8, 0xfff1d0] },
   ice: { arch: "AURORA ICE COAST", balloons: [0x5ce1e6, 0xff66c4, 0xffffff, 0x9d4edd, 0x8fd0ff] },
   mine: { arch: "CRYSTAL MINE", balloons: [0x00e5ff, 0xffb300, 0xc084fc, 0xfff6ea, 0xff5d8f] },
@@ -763,8 +764,8 @@ export function getTrackAtmosphere(id: TrackRuntime["def"]["id"]): Atmosphere {
 
 const ATMOSPHERE: Record<TrackRuntime["def"]["id"], Atmosphere> = {
   village: {
-    background: 0x3b4d8b, fog: 0x56619e, fogNear: 190, fogFar: 1320, fogDensity: 0.00076, sky: "meadow",
-    hemiSky: 0xa2bfff, hemiGround: 0x4c9640, hemiIntensity: 1.06, ambient: 0xfff1dc, ambientIntensity: 0.26, sun: 0xffe6bd, sunIntensity: 2.24, exposure: 1.12,
+    background: 0x62b8f0, fog: 0x9ad8f5, fogNear: 240, fogFar: 1480, fogDensity: 0.00056, sky: "meadow",
+    hemiSky: 0x9ed8ff, hemiGround: 0x5cae32, hemiIntensity: 1.12, ambient: 0xfff9ec, ambientIntensity: 0.34, sun: 0xfff2d2, sunIntensity: 2.34, exposure: 1.12,
   },
   forest: {
     background: 0x7eb4d8, fog: 0xf0c49a, fogNear: 180, fogFar: 1340, fogDensity: 0.00078, sky: "sun",
@@ -1374,8 +1375,8 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const barrierMap = guideBarrier(guide);
   store.textures.push(curbMap, barrierMap);
   const tunnelSet = cachedSurface("tunnelEpoxy", tunnelEpoxy);
-  const stoneSet = cachedSurface("guideStone", guideStone);
-  const dirtSet = cachedSurface("guideDirt", guideDirt);
+  const stoneSet = id === "village" ? cachedSurface("villageCobble", villageCobble) : cachedSurface("guideStone", guideStone);
+  const dirtSet = id === "village" ? cachedSurface("villageCobble", villageCobble) : cachedSurface("guideDirt", guideDirt);
   const woodSet = cachedSurface("guideWood", guideWood);
   const main = mat(store, surfaceMaterial(surfaces.main, surfaces.mainOpts));
   const alt = mat(store, surfaceMaterial(surfaces.alt, surfaces.altOpts));
@@ -1461,6 +1462,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const garages = { update: (_time: number) => undefined };
   const gantry = buildMegaArch(store, root, track, theme.arch, theme.balloons);
   const world = buildWorld(store, root, track, look, reach, lite);
+  const villageTheme: VillageThemeView | null = id === "village" ? buildVillageTheme(store, root, track, world.groundHeightAt, lite) : null;
   const desertTheme: DesertThemeView | null = id === "forest" ? buildDesertTheme(store, root, track, lite) : null;
   const mineTheme: MineThemeView | null = id === "mine" ? buildMineTheme(store, root, track, lite) : null;
   addJumpLips(store, root, track);
@@ -1484,6 +1486,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const update = (time: number, camera?: THREE.Camera): void => {
     sky.update(time);
     for (const motion of motions) motion.update(time);
+    villageTheme?.update(time);
     desertTheme?.update(time, camera);
     mineTheme?.update(time);
     if (camera) updateYBillboards(root, camera);
@@ -1493,6 +1496,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   };
 
   const dispose = (): void => {
+    villageTheme?.dispose();
     desertTheme?.dispose();
     mineTheme?.dispose();
     root.removeFromParent();

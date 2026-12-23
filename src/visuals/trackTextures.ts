@@ -96,6 +96,56 @@ export function guideDirt(): SurfaceSet {
   return grayRoad("#4C5156", "#5A5F64", "#34383C");
 }
 
+/** 빌리지 힐 전용: 아이템 가독성(#4A4F57 계열 고대비 회색)을 지키면서 아기자기한 중세 돌길 질감을 살린다. */
+export function villageCobble(): SurfaceSet {
+  const albedo = paint((ctx, size) => {
+    ctx.fillStyle = "#525862";
+    ctx.fillRect(0, 0, size, size);
+    const rows = 8;
+    const cols = 6;
+    const cellH = size / rows;
+    const cellW = size / cols;
+    for (let r = 0; r < rows; r += 1) {
+      const shift = (r % 2) * (cellW * 0.5);
+      for (let c = -1; c <= cols; c += 1) {
+        const x = c * cellW + shift;
+        const y = r * cellH;
+        const tone = (r * 3 + c * 5) % 3;
+        ctx.fillStyle = tone === 0 ? "#5A606B" : tone === 1 ? "#545A64" : "#606772";
+        ctx.fillRect(x + 2, y + 2, cellW - 4, cellH - 4);
+      }
+    }
+    ctx.fillStyle = "#3E434B";
+    for (let r = 0; r <= rows; r += 1) {
+      ctx.fillRect(0, r * cellH - 1, size, 2);
+    }
+    ctx.fillStyle = "#32363C";
+    ctx.fillRect(0, 0, size * 0.07, size);
+    ctx.fillRect(size * 0.93, 0, size * 0.07, size);
+    ctx.fillStyle = "#F2F4F7";
+    for (let y = 0; y < size; y += 48) {
+      ctx.fillRect(size * 0.47, y, size * 0.06, 26);
+    }
+  });
+  const rough = paint((ctx, size) => {
+    ctx.fillStyle = "#949aa3";
+    ctx.fillRect(0, 0, size, size);
+  });
+  const bump = paint((ctx, size) => {
+    ctx.fillStyle = "#828282";
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = "#686868";
+    const rows = 8;
+    const cellH = size / rows;
+    for (let r = 0; r <= rows; r += 1) ctx.fillRect(0, r * cellH - 1, size, 2);
+  });
+  return {
+    albedo: asTexture(albedo, true),
+    roughness: asTexture(rough, false),
+    bump: asTexture(bump, false),
+  };
+}
+
 export function guideWood(): SurfaceSet {
   const albedo = paint((ctx, size) => {
     ctx.fillStyle = "#4A4F57";

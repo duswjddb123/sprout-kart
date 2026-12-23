@@ -108,21 +108,21 @@ function palette(style: SkyStyle): {
     };
   }
   if (style === "meadow") {
-    // Starlight Village Hill (Image 1: Dreamy cobalt-violet sky + golden-rose horizon + giant glowing celestial moon & nebula)
+    // Sunny Village Hill (STYLE_GUIDE.md: crisp cobalt-blue daytime zenith + soft sky-blue horizon + fluffy white cumulus clouds)
     return {
-      zenith: 0x182b68,
-      horizon: 0xf5c396,
-      sun: new THREE.Vector3(0.32, 0.52, -0.45),
-      stars: 0.72,
-      clouds: 0.78,
-      aurora: 0.32,
-      nebula: 0.85,
-      auroraA: 0x5b8cff,
-      auroraB: 0xffb86b,
-      cloudLit: 0xfff3de,
-      cloudShade: 0x6e68a8,
-      puff: 0xfff5e4,
-      puffShade: 0x8e86bf,
+      zenith: 0x1a75d1,
+      horizon: 0x8fd3f4,
+      sun: new THREE.Vector3(0.42, 0.64, -0.34),
+      stars: 0,
+      clouds: 0.76,
+      aurora: 0,
+      nebula: 0,
+      auroraA: 0x8fd3f4,
+      auroraB: 0xffffff,
+      cloudLit: 0xffffff,
+      cloudShade: 0xc9e2f5,
+      puff: 0xffffff,
+      puffShade: 0xc9e2f5,
     };
   }
   if (style === "nebula") {
