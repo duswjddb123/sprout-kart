@@ -71,6 +71,34 @@ export interface UltFxView {
   yaw: number;
 }
 
+export interface SkillTelegraphView {
+  id: string;
+  characterId: CharacterId;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  progress: number;
+  hasTarget: boolean;
+  tx: number;
+  ty: number;
+  tz: number;
+}
+
+interface TelegraphFx {
+  characterId: CharacterId;
+  casterRoot: THREE.Group;
+  outerRing: THREE.Mesh;
+  innerRing: THREE.Mesh;
+  chargeCore: THREE.Mesh;
+  chargeShell: THREE.Mesh;
+  beam: THREE.Mesh;
+  arcs: THREE.Line[];
+  targetRoot: THREE.Group;
+  targetRing: THREE.Mesh;
+  targetCross: THREE.Group;
+}
+
 interface VideoSlot {
   characterId: CharacterId;
   video: HTMLVideoElement;
@@ -747,6 +775,7 @@ export interface SkillVfx {
   syncDebuffs: (items: SkillDebuffView[]) => void;
   syncUltFx: (items: UltFxView[]) => void;
   syncMeteors: (shots: SkillAcornView[]) => void;
+  syncTelegraphs: (items: SkillTelegraphView[]) => void;
   update: (dt: number, camera: THREE.Camera, poseOf: (id: string) => SkillCastPose | null) => void;
   reset: () => void;
   dispose: () => void;
@@ -759,6 +788,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
   const bolts = new Map<string, AttackShot>();
   const meteors = new Map<string, AcornFx>();
   const ultFx = new Map<string, THREE.Group>();
+  const telegraphs = new Map<string, TelegraphFx>();
   const shots: AttackShot[] = [];
   const hits: HitBurst[] = [];
   const debuffs = new Map<string, DebuffFx>();
@@ -1139,6 +1169,158 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         }
       }
     },
+    syncTelegraphs(items) {
+      const live = new Set(items.map((item) => item.id));
+      for (const [id, fx] of telegraphs) {
+        if (live.has(id)) continue;
+        fx.casterRoot.visible = false;
+        fx.targetRoot.visible = false;
+      }
+      for (const item of items) {
+        let fx = telegraphs.get(item.id);
+        if (fx && fx.characterId !== item.characterId) {
+          fx.casterRoot.removeFromParent();
+          fx.targetRoot.removeFromParent();
+          telegraphs.delete(item.id);
+          fx = undefined;
+        }
+        if (!fx) {
+          const spec = getUniqueSkill(item.characterId);
+          const theme = spec.theme;
+          const casterRoot = new THREE.Group();
+          const outerRing = new THREE.Mesh(
+            new THREE.RingGeometry(1.95, 2.35, 36),
+            additiveMat(hdrColor(theme, 2.9), 0.92),
+          );
+          outerRing.rotation.x = -Math.PI / 2;
+          outerRing.position.y = 0.12;
+          const innerRing = new THREE.Mesh(
+            new THREE.TorusGeometry(1.15, 0.11, 8, 28),
+            additiveMat(hdrColor("#ffffff", 3.2), 0.94),
+          );
+          innerRing.rotation.x = Math.PI / 2;
+          innerRing.position.y = 0.25;
+          const chargeCore = new THREE.Mesh(
+            new THREE.SphereGeometry(0.42, 14, 12),
+            additiveMat(hdrColor("#ffffff", 3.4), 0.98),
+          );
+          const chargeShell = new THREE.Mesh(
+            new THREE.SphereGeometry(0.76, 14, 12),
+            additiveMat(hdrColor(theme, 2.8), 0.62),
+          );
+          const beam = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.28, 0.85, 4.6, 14, 1, true),
+            additiveMat(hdrColor(theme, 2.4), 0.48),
+          );
+          beam.position.y = 2.3;
+          const arcs: THREE.Line[] = [];
+          for (let a = 0; a < 3; a += 1) {
+            const line = makeArcLine(hdrColor(a === 0 ? "#ffffff" : theme, 3.1), 0.95);
+            casterRoot.add(line);
+            arcs.push(line);
+          }
+          casterRoot.add(outerRing, innerRing, chargeCore, chargeShell, beam);
+          disableShadows(casterRoot);
+          scene.add(casterRoot);
+
+          const targetRoot = new THREE.Group();
+          const targetRing = new THREE.Mesh(
+            new THREE.RingGeometry(1.55, 1.92, 36),
+            additiveMat(hdrColor(item.characterId === "bull" ? "#ff4d2a" : theme, 2.8), 0.88),
+          );
+          targetRing.rotation.x = -Math.PI / 2;
+          targetRing.position.y = 0.11;
+          const targetCross = new THREE.Group();
+          for (let c = 0; c < 4; c += 1) {
+            const bar = new THREE.Mesh(
+              new THREE.BoxGeometry(0.18, 0.06, 0.72),
+              additiveMat(hdrColor("#ffffff", 3.0), 0.9),
+            );
+            const ang = (c / 4) * Math.PI * 2;
+            bar.position.set(Math.cos(ang) * 1.45, 0.14, Math.sin(ang) * 1.45);
+            bar.rotation.y = -ang;
+            targetCross.add(bar);
+          }
+          targetRoot.add(targetRing, targetCross);
+          disableShadows(targetRoot);
+          scene.add(targetRoot);
+
+          fx = {
+            characterId: item.characterId,
+            casterRoot,
+            outerRing,
+            innerRing,
+            chargeCore,
+            chargeShell,
+            beam,
+            arcs,
+            targetRoot,
+            targetRing,
+            targetCross,
+          };
+          telegraphs.set(item.id, fx);
+        }
+
+        const u = Math.max(0, Math.min(1, item.progress));
+        const pulse = 0.85 + 0.25 * Math.sin(u * Math.PI * 6);
+        fx.casterRoot.visible = true;
+        fx.casterRoot.position.set(item.x, item.y, item.z);
+        fx.casterRoot.rotation.y = item.yaw;
+        fx.outerRing.scale.setScalar(1.42 - u * 0.58);
+        fx.outerRing.rotation.z = u * Math.PI * 2.4;
+        fx.innerRing.scale.setScalar(0.65 + u * 0.85);
+        fx.innerRing.rotation.z = -u * Math.PI * 3.2;
+        const orbY = 1.15 + u * 0.55;
+        const orbZ = item.characterId === "bull" ? 0 : 1.05;
+        const orbScale = (0.38 + u * 0.98) * pulse;
+        fx.chargeCore.position.set(0, orbY, orbZ);
+        fx.chargeShell.position.set(0, orbY, orbZ);
+        fx.chargeCore.scale.setScalar(orbScale);
+        fx.chargeShell.scale.setScalar(orbScale * 1.24);
+        fx.beam.scale.set(0.55 + u * 0.75, 0.45 + u * 0.95, 0.55 + u * 0.75);
+        (fx.beam.material as THREE.MeshBasicMaterial).opacity = 0.22 + u * 0.52;
+
+        const seed = u * 22;
+        fx.arcs.forEach((line, idx) => {
+          const attr = line.geometry.getAttribute("position") as THREE.BufferAttribute;
+          const baseAng = (idx / 3) * Math.PI * 2 + u * 7.5;
+          const outerR = (1.42 - u * 0.58) * 2.05;
+          for (let p = 0; p < ARC_SEGMENTS; p += 1) {
+            const t = p / (ARC_SEGMENTS - 1);
+            const r = outerR * (1 - t);
+            const ang = baseAng + t * 2.4;
+            const jag = p === 0 || p === ARC_SEGMENTS - 1 ? 0 : Math.sin(seed + idx * 2.3 + p * 3.1) * 0.22;
+            attr.setXYZ(
+              p,
+              Math.cos(ang) * r + jag,
+              0.15 + t * (orbY - 0.15) + jag * 0.45,
+              Math.sin(ang) * r + orbZ * t,
+            );
+          }
+          attr.needsUpdate = true;
+        });
+
+        if (item.characterId === "bull") {
+          fx.targetRoot.visible = true;
+          fx.targetRoot.position.set(item.x, item.y, item.z);
+          const aoeScale = (1.8 + u * 10.2) / 1.92;
+          fx.targetRing.scale.setScalar(aoeScale);
+          fx.targetCross.visible = false;
+          (fx.targetRing.material as THREE.MeshBasicMaterial).opacity = 0.35 + u * 0.5;
+        } else if (item.hasTarget) {
+          fx.targetRoot.visible = true;
+          fx.targetRoot.position.set(item.tx, item.ty, item.tz);
+          fx.targetCross.visible = true;
+          const lockScale = 1.28 - u * 0.32;
+          fx.targetRing.scale.setScalar(lockScale);
+          fx.targetCross.scale.setScalar(lockScale);
+          fx.targetCross.rotation.y = u * Math.PI * 2.6;
+          (fx.targetRing.material as THREE.MeshBasicMaterial).opacity = 0.55 + 0.38 * Math.sin(u * Math.PI * 5);
+        } else {
+          fx.targetRoot.visible = false;
+        }
+      }
+    },
     syncUltFx(items) {
       const live = new Set(items.map((item) => item.id));
       for (const [id, group] of ultFx) {
@@ -1499,6 +1681,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       this.syncProjectiles([]);
       this.syncMeteors([]);
       this.syncUltFx([]);
+      this.syncTelegraphs([]);
     },
     dispose() {
       this.reset();
@@ -1522,6 +1705,11 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       meteors.clear();
       for (const group of ultFx.values()) group.removeFromParent();
       ultFx.clear();
+      for (const fx of telegraphs.values()) {
+        fx.casterRoot.removeFromParent();
+        fx.targetRoot.removeFromParent();
+      }
+      telegraphs.clear();
       for (const fx of debuffs.values()) fx.root.removeFromParent();
       debuffs.clear();
       for (const slot of videos.values()) {

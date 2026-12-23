@@ -817,7 +817,7 @@ export function pitApproachOpen(track: TrackRuntime, s: number, side: 1 | -1): b
     if (laneSide !== side) return false;
     const mouthS = lane.entryTrackT * track.length - lane.approachLength;
     const ahead = loopDelta(s, mouthS, track.length);
-    return ahead >= -4.0 && ahead <= lane.approachLength + 4.5;
+    return ahead >= -0.4 && ahead <= lane.approachLength + 0.6;
   });
 }
 
@@ -1061,7 +1061,7 @@ export function pitApproachVisible(track: TrackRuntime, t: number, side: 1 | -1)
     if (laneSide !== side) return false;
     const mouthS = lane.entryTrackT * track.length - lane.approachLength;
     const ahead = loopDelta(t * track.length, mouthS, track.length);
-    return ahead >= -4.0 && ahead <= lane.approachLength + 4.5;
+    return ahead >= -0.4 && ahead <= lane.approachLength + 0.6;
   });
 }
 
@@ -1080,7 +1080,7 @@ export function pitGateOpen(track: TrackRuntime, t: number, side: 1 | -1): boole
     if (USE_BLACKHOLE_PIT_TUNNEL) {
       const mouthS = lane.entryTrackT * track.length - lane.approachLength;
       const ahead = loopDelta(t * track.length, mouthS, track.length);
-      if (ahead >= -4.0 && ahead <= lane.approachLength + 4.5) return true;
+      if (ahead >= -0.4 && ahead <= lane.approachLength + 0.6) return true;
       return false;
     }
     if (entryGap <= GATE_METERS) return true;

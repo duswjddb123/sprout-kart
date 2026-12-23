@@ -559,6 +559,11 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
   groundTex.repeat.set(theme === "space" ? 18 : 24, theme === "space" ? 18 : 24);
   store.textures.push(groundTex);
   const width = reach * 2.5;
+  let minRoadY = 0;
+  for (const sample of track.samples) {
+    if (sample.y < minRoadY) minRoadY = sample.y;
+  }
+  const waterY = Math.min(-1.2, minRoadY - TERRAIN_CARVE_DEPTH - 0.85);
   const groundGeo = keepGeo(store, new THREE.PlaneGeometry(width, width, lite ? 64 : 128, lite ? 64 : 128));
   groundGeo.rotateX(-Math.PI / 2);
   const positions = groundGeo.attributes.position;
@@ -566,11 +571,11 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
     const x = positions.getX(i);
     const z = positions.getZ(i);
     const amp = theme === "desert" ? 1.8 : theme === "forest" || theme === "village" ? 1.2 : 0.45;
-    let y = -2.5 + Math.sin(x * 0.018) * Math.cos(z * 0.016) * amp;
+    let y = (theme === "sea" ? waterY - 2.4 : -2.5) + Math.sin(x * 0.018) * Math.cos(z * 0.016) * amp;
     let nearest = Infinity;
     let roadY = 0;
     const cut = track.def.roadHalfWidth + 10;
-    for (const frame of gridFor(track.samples).nearby(x, z, cut + 18)) {
+    for (const frame of gridFor(track.samples).nearby(x, z, cut + 26)) {
       const dist = Math.hypot(frame.x - x, frame.z - z);
       if (dist < nearest) {
         nearest = dist;
@@ -618,7 +623,7 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
   ground.receiveShadow = true;
   root.add(ground);
   const motions: ((time: number) => void)[] = [];
-  if (theme === "sea") motions.push(addWater(store, root, width));
+  if (theme === "sea") motions.push(addWater(store, root, width, waterY));
   addLandmarks(store, root, track, theme, reach, motions);
   return { update: (time) => motions.forEach((motion) => motion(time)) };
 }
@@ -718,7 +723,7 @@ function plateCanvas(): THREE.CanvasTexture {
   return texture;
 }
 
-function addWater(store: MeshStore, root: THREE.Object3D, width: number): (time: number) => void {
+function addWater(store: MeshStore, root: THREE.Object3D, width: number, waterY = -0.35): (time: number) => void {
   const uniforms = { uTime: { value: 0 } };
   const material = keepMat(store, new THREE.ShaderMaterial({
     uniforms,
@@ -765,7 +770,7 @@ function addWater(store: MeshStore, root: THREE.Object3D, width: number): (time:
   }));
   const mesh = new THREE.Mesh(keepGeo(store, new THREE.PlaneGeometry(width * 0.94, width * 0.94, 56, 56)), material);
   mesh.rotation.x = -Math.PI / 2;
-  mesh.position.y = -0.35;
+  mesh.position.y = waterY;
   root.add(mesh);
   return (time: number) => {
     uniforms.uTime.value = time;

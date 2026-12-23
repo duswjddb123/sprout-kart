@@ -12,7 +12,6 @@ import {
   PIT_APPROACH_GAP,
   PIT_APPROACH_WIDTH,
   PIT_DIVIDER_START_AHEAD,
-  PIT_PORTAL_OPEN_M,
   PIT_SEPARATOR_HEIGHT,
   PIT_TUNNEL_SIDE,
   WALL_BLOCK_Y_MAX,
@@ -330,10 +329,28 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
     if (samples.length < 2) continue;
     const side = lane.entrySide === "left" ? 1 : -1;
     const mouthS = lane.entryTrackT * track.length - lane.approachLength;
+    // Weld pre-mouth main fence directly to outer pit-road start so zero pre-mouth hole exists.
+    const preF = frameAt(track, mouthS - 2.2);
+    const startF = frameAt(track, mouthS);
+    const startC = driveCorridor(track, mouthS);
+    const startOuter = side < 0 ? -(startC.rightWall + 0.12) : startC.leftWall + 0.12;
+    pushSegment(
+      segments,
+      preF.x + preF.nx * side * (half + 0.55),
+      preF.z + preF.nz * side * (half + 0.55),
+      startF.x + startF.nx * startOuter,
+      startF.z + startF.nz * startOuter,
+      Math.min(preF.y, startF.y) - 0.6,
+      Math.max(preF.y, startF.y) + SIDE_FENCE_HEIGHT + 1.2,
+      startF.x,
+      startF.z,
+      "pit-road",
+      0,
+      side,
+    );
     for (let i = 1; i < samples.length; i += 1) {
       const a = samples[i - 1];
       const b = samples[i];
-      if (b.s >= lane.approachLength - PIT_PORTAL_OPEN_M) continue;
       const fa = frameAt(track, mouthS + a.s);
       const fb = frameAt(track, mouthS + b.s);
       const ca = driveCorridor(track, mouthS + a.s);
@@ -348,7 +365,7 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
         fa.z + fa.nz * outerA,
         fb.x + fb.nx * outerB,
         fb.z + fb.nz * outerB,
-        Math.min(fa.y, fb.y) - 0.4,
+        Math.min(fa.y, fb.y) - 0.6,
         Math.max(fa.y, fb.y) + SIDE_FENCE_HEIGHT + 1.2,
         fa.x + fa.nx * insideLat,
         fa.z + fa.nz * insideLat,
@@ -359,15 +376,15 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
       if (b.s < PIT_DIVIDER_START_AHEAD) continue;
       const divA = ca.dividerLat ?? side * (half + PIT_APPROACH_GAP * 0.5);
       const divB = cb.dividerLat ?? side * (half + PIT_APPROACH_GAP * 0.5);
-      const before = segments.length;
-      for (const thick of [-0.16, 0.16]) {
+      for (const thick of [-0.2, 0.2]) {
+        const before = segments.length;
         pushSegment(
           segments,
           fa.x + fa.nx * (divA + thick),
           fa.z + fa.nz * (divA + thick),
           fb.x + fb.nx * (divB + thick),
           fb.z + fb.nz * (divB + thick),
-          Math.min(fa.y, fb.y) - 0.4,
+          Math.min(fa.y, fb.y) - 0.6,
           Math.max(fa.y, fb.y) + PIT_SEPARATOR_HEIGHT + 1.4,
           fa.x,
           fa.z,
@@ -379,31 +396,65 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
         if (added && segments.length > before) added.twoSided = true;
       }
     }
+    // Close behind the portal box and weld divider back to post-fork main fence so karts never escape past the portal.
+    const endS = mouthS + lane.approachLength;
+    const endF = frameAt(track, endS);
+    const postF = frameAt(track, endS + 2.4);
+    const endDivLat = side * (half + PIT_APPROACH_GAP * 0.5);
+    const endOuterLat = side * (half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH + 0.12);
+    pushSegment(
+      segments,
+      endF.x + endF.nx * endDivLat + endF.tx * 2.2,
+      endF.z + endF.nz * endDivLat + endF.tz * 2.2,
+      endF.x + endF.nx * endOuterLat + endF.tx * 2.2,
+      endF.z + endF.nz * endOuterLat + endF.tz * 2.2,
+      endF.y - 0.6,
+      endF.y + SIDE_FENCE_HEIGHT + 1.4,
+      endF.x + endF.nx * ((endDivLat + endOuterLat) * 0.5) - endF.tx * 2.0,
+      endF.z + endF.nz * ((endDivLat + endOuterLat) * 0.5) - endF.tz * 2.0,
+      "pit-road",
+      900 + lane.id,
+      side,
+    );
+    pushSegment(
+      segments,
+      endF.x + endF.nx * endDivLat,
+      endF.z + endF.nz * endDivLat,
+      postF.x + postF.nx * side * (half + 0.55),
+      postF.z + postF.nz * side * (half + 0.55),
+      Math.min(endF.y, postF.y) - 0.6,
+      Math.max(endF.y, postF.y) + SIDE_FENCE_HEIGHT + 1.4,
+      postF.x,
+      postF.z,
+      "main",
+      920 + lane.id,
+      side,
+    );
+    // Sleek V-prow deflection wedge on divider nose so oncoming karts glide left or right instead of stalling.
     const noseS = mouthS + PIT_DIVIDER_START_AHEAD;
-    const nose = frameAt(track, noseS);
+    const tipF = frameAt(track, noseS - 3.2);
+    const noseF = frameAt(track, noseS + 0.4);
     const noseLat = side * (half + PIT_APPROACH_GAP * 0.5);
-    const nx = nose.x + nose.nx * noseLat;
-    const nz = nose.z + nose.nz * noseLat;
-    const noseR = 0.92;
-    for (let k = 0; k < 8; k += 1) {
-      const a0 = (k / 8) * Math.PI * 2;
-      const a1 = ((k + 1) / 8) * Math.PI * 2;
+    const tipX = tipF.x + tipF.nx * noseLat;
+    const tipZ = tipF.z + tipF.nz * noseLat;
+    for (const wing of [-0.68, 0.68]) {
+      const before = segments.length;
       pushSegment(
         segments,
-        nx + Math.sin(a0) * noseR,
-        nz + Math.cos(a0) * noseR,
-        nx + Math.sin(a1) * noseR,
-        nz + Math.cos(a1) * noseR,
-        nose.y - 0.3,
-        nose.y + PIT_SEPARATOR_HEIGHT + 0.4,
-        nose.x,
-        nose.z,
+        tipX,
+        tipZ,
+        noseF.x + noseF.nx * (noseLat + wing),
+        noseF.z + noseF.nz * (noseLat + wing),
+        Math.min(tipF.y, noseF.y) - 0.5,
+        Math.max(tipF.y, noseF.y) + PIT_SEPARATOR_HEIGHT + 0.6,
+        noseF.x,
+        noseF.z,
         "divider",
-        k,
+        wing < 0 ? 1 : 2,
         -side,
       );
       const noseSeg = segments[segments.length - 1];
-      if (noseSeg) noseSeg.twoSided = true;
+      if (noseSeg && segments.length > before) noseSeg.twoSided = true;
     }
   }
 }
@@ -424,9 +475,10 @@ function dropForkMainLaneIntruders(track: TrackRuntime, segments: SolidWallSegme
       const inFork = track.pitLanes.some((lane) => {
         const mouthS = lane.entryTrackT * track.length - lane.approachLength;
         const ahead = loopDelta(proj.s, mouthS, track.length);
-        return ahead >= -4.2 && ahead <= lane.approachLength + 4.8;
+        return ahead >= -0.4 && ahead <= lane.approachLength + 0.6;
       });
       if (!inFork) continue;
+      if (seg.segIdx >= 900) continue;
       if (Math.abs(proj.lateral) < half - 0.65) {
         drop = true;
         break;
@@ -804,7 +856,7 @@ function intendedOpening(track: TrackRuntime, t: number, side: 1 | -1): boolean 
     const mouthS = lane.entryTrackT * track.length - lane.approachLength;
     const ahead = ((t * track.length - mouthS) % track.length + track.length) % track.length;
     const wrapped = ahead > track.length * 0.5 ? ahead - track.length : ahead;
-    return wrapped >= -4.0 && wrapped <= lane.approachLength + 4.5;
+    return wrapped >= -0.4 && wrapped <= lane.approachLength + 0.6;
   });
 }
 
@@ -1326,25 +1378,30 @@ function wallRoadY(seg: SolidWallSegment): number {
 }
 
 function layerCeiling(roadY: number, airborne: boolean): number {
-  return roadY + (airborne ? SIDE_FENCE_HEIGHT + 8.2 : SIDE_FENCE_HEIGHT + 1.35);
+  return roadY + (airborne ? 3.1 : 2.2);
 }
 
 function sameLayer(body: KartBody, seg: SolidWallSegment): boolean {
   const roadY = wallRoadY(seg);
-  const airborne = body.flying || body.airTime > 0 || body.stairBoostTimer > 0;
-  return body.y >= roadY - 1.35 && body.y <= layerCeiling(roadY, airborne);
+  const airborne = body.flying || body.airTime > 0;
+  return body.y >= roadY - 1.1 && body.y <= layerCeiling(roadY, airborne);
 }
 
 function pointOnLayer(y: number, seg: SolidWallSegment): boolean {
   const roadY = wallRoadY(seg);
-  return y >= roadY - 1.35 && y <= layerCeiling(roadY, false);
+  return y >= roadY - 1.1 && y <= layerCeiling(roadY, false);
 }
 
 function wallBelongsToKart(track: TrackRuntime, body: KartBody, seg: SolidWallSegment): boolean {
   if (!sameLayer(body, seg)) return false;
   const roadY = wallRoadY(seg);
   const proj = projectNear(track, body.x, body.z, body.s, body.y);
-  if (Math.abs(proj.frame.y - roadY) > 2.4) return false;
+  if (Math.abs(proj.frame.y - roadY) > 1.85) return false;
+  const mx = (seg.x1 + seg.x2) * 0.5;
+  const mz = (seg.z1 + seg.z2) * 0.5;
+  const wallProj = projectNear(track, mx, mz, body.s, roadY);
+  const along = Math.abs(loopDelta(wallProj.s, proj.s, track.length));
+  if (seg.source === "main" && along > 34) return false;
   const closest = closestOnSegment(body.x, body.z, seg);
   const dist = Math.hypot(body.x - closest.x, body.z - closest.z);
   const side = (body.x - closest.x) * seg.nx + (body.z - closest.z) * seg.nz;
@@ -1352,12 +1409,8 @@ function wallBelongsToKart(track: TrackRuntime, body: KartBody, seg: SolidWallSe
   if (dist <= body.radius + body.halfLength + 0.35) return true;
   if (side < -0.04 && centerSide > 0.2) return true;
   if (side < -0.04 && centerSide < -0.04) return false;
-  const mx = (seg.x1 + seg.x2) * 0.5;
-  const mz = (seg.z1 + seg.z2) * 0.5;
-  const wallProj = projectNear(track, mx, mz, body.s, roadY);
-  const along = Math.abs(loopDelta(wallProj.s, proj.s, track.length));
-  if (along > 42 && Math.hypot(body.x - mx, body.z - mz) > body.radius + 1.4) return false;
-  if (along > 42 && Math.abs(proj.lateral) < track.def.roadHalfWidth - 0.35) return false;
+  if (along > 36 && Math.hypot(body.x - mx, body.z - mz) > body.radius + 1.4) return false;
+  if (along > 36 && Math.abs(proj.lateral) < track.def.roadHalfWidth - 0.35) return false;
   return true;
 }
 
@@ -1377,7 +1430,7 @@ function ignoresMainWallOnPit(track: TrackRuntime, x: number, z: number, y: numb
     if (laneSide !== pitSide) return false;
     const mouthS = lane.entryTrackT * track.length - lane.approachLength;
     const ahead = loopDelta(proj.s, mouthS, track.length);
-    return ahead >= -4.2 && ahead <= lane.approachLength + 4.8;
+    return ahead >= -0.4 && ahead <= lane.approachLength + 0.6;
   });
 }
 

@@ -83,6 +83,8 @@ import {
   UNIQUE_SKILL_AI_CHECK_MAX_SEC,
   UNIQUE_SKILL_AI_CHECK_MIN_SEC,
   UNIQUE_SKILL_START_DELAY_SEC,
+  SKILL_CAST_WINDUP_SEC,
+  WALL_COLLISION_TIRE_DAMAGE,
   getUniqueSkill,
   USE_BLACKHOLE_PIT_TUNNEL,
   TOTAL_RACERS,
@@ -531,6 +533,14 @@ class Game {
     hit: Set<string>;
   }[] = [];
   private skillLaunches: { ownerId: string; kind: CharacterId; targetId: string; wait: number; back: boolean }[] = [];
+  private skillTelegraphs: {
+    id: string;
+    ownerId: string;
+    characterId: CharacterId;
+    targetId: string;
+    age: number;
+    duration: number;
+  }[] = [];
   private skillBurstSeq = 0;
   private leafUntil = 0;
   private skillHitText = "";
@@ -873,6 +883,24 @@ class Game {
       yaw: racer.body.yaw,
     })));
     this.skillVfx.syncMeteors(this.ultMeteors.map((shot) => ({ id: shot.id, x: shot.x, y: shot.y, z: shot.z, dx: shot.dx, dz: shot.dz })));
+    this.skillVfx.syncTelegraphs(this.skillTelegraphs.flatMap((item) => {
+      const caster = this.racers.find((entry) => entry.body.id === item.ownerId)?.body;
+      if (!caster || caster.asleep) return [];
+      const target = this.resolveSkillTarget(item.targetId);
+      return [{
+        id: item.id,
+        characterId: item.characterId,
+        x: caster.x,
+        y: caster.y,
+        z: caster.z,
+        yaw: caster.yaw,
+        progress: Math.min(1, item.age / Math.max(0.05, item.duration)),
+        hasTarget: Boolean(target && !target.asleep && !target.finished),
+        tx: target?.x ?? caster.x,
+        ty: target?.y ?? caster.y,
+        tz: target?.z ?? caster.z,
+      }];
+    }));
     this.tickSkillSky(dt);
     this.updatePitBuffFx(dt);
     this.sendPose(dt);
@@ -1840,7 +1868,7 @@ class Game {
       lights: this.countdown > 2 ? 1 : this.countdown > 1 ? 2 : this.countdown > 0 ? 3 : countdown === "GO!" ? 3 : 0,
       wrongWay: this.state === "RACING" && this.countdown <= 0 && body.wrongWay,
       castText: this.castLabel,
-      damageText: this.time < this.wallHitBannerUntil ? "벽 충돌! 타이어 -10%" : "",
+      damageText: this.time < this.wallHitBannerUntil ? `벽 충돌! 타이어 -${WALL_COLLISION_TIRE_DAMAGE}%` : "",
       techText: this.techText,
       techTone: this.techTone,
       warpHide: USE_BLACKHOLE_PIT_TUNNEL && isPitExpress(this.state) && body.pitTransitTimer < 0.35,
@@ -2355,6 +2383,7 @@ class Game {
     this.skillAiWait.clear();
     this.skillBolts = [];
     this.skillLaunches = [];
+    this.skillTelegraphs = [];
     this.leafUntil = 0;
     this.skillHitText = "";
     this.skillHitUntil = 0;
@@ -2499,21 +2528,41 @@ class Game {
     this.ultHitCharge.set(cast.id, 0);
     const spec = getUniqueSkill(cast.character);
     const target = this.resolveSkillTarget(cast.targetId);
+    const casterRacer = this.racers.find((racer) => racer.body.id === cast.id);
+    if (casterRacer) {
+      casterRacer.willy = Math.max(casterRacer.willy, (WILLY_PITCH_DEG * 1.15 * Math.PI) / 180);
+    }
+    this.skillSeq += 1;
+    this.skillTelegraphs.push({
+      id: `tele-${this.skillSeq}`,
+      ownerId: cast.id,
+      characterId: cast.character,
+      targetId: target?.id ?? "",
+      age: 0,
+      duration: SKILL_CAST_WINDUP_SEC,
+    });
+    const playerBody = this.player().body;
+    const bullNearPlayer = cast.character === "bull" && Math.hypot(playerBody.x - cast.x, playerBody.z - cast.z) <= (spec.radius ?? 12) + 4;
+    if (!localPlayer && (target?.id === playerBody.id || bullNearPlayer)) {
+      this.rearWarnUntil = Math.max(this.rearWarnUntil, this.time + SKILL_CAST_WINDUP_SEC + 0.45);
+      this.rearWarnIcon = "⚡";
+      this.pushToast(`⚠ ${getCharacter(cast.character).name} · ${spec.name} 시전!`);
+    }
     if (cast.character === "bull") {
-      this.spawnSkillBolt(cast, "bull", target?.id ?? "", Math.sin(cast.yaw), Math.cos(cast.yaw), 0, 0.5, 1.2);
+      this.skillLaunches.push({ ownerId: cast.id, kind: "bull", targetId: target?.id ?? "", wait: SKILL_CAST_WINDUP_SEC, back: false });
       return;
     }
     if (cast.character === "bear") {
-      this.skillLaunches.push({ ownerId: cast.id, kind: "bear", targetId: target?.id ?? "", wait: 0.1, back: false });
+      this.skillLaunches.push({ ownerId: cast.id, kind: "bear", targetId: target?.id ?? "", wait: SKILL_CAST_WINDUP_SEC, back: false });
       return;
     }
     if (cast.character === "tanuki") {
-      this.skillLaunches.push({ ownerId: cast.id, kind: "tanuki", targetId: target?.id ?? "", wait: 0, back: false });
+      this.skillLaunches.push({ ownerId: cast.id, kind: "tanuki", targetId: target?.id ?? "", wait: SKILL_CAST_WINDUP_SEC, back: false });
       return;
     }
     if (cast.character === "hamster") {
       const ranked = this.rankedRacers();
-      const owner = this.racers.find((racer) => racer.body.id === cast.id)?.body;
+      const owner = casterRacer?.body;
       const first = owner ? ranked[0]?.body.id === owner.id : ranked[0]?.body.id === cast.id;
       const shots = spec.shots ?? 3;
       for (let i = 0; i < shots; i += 1) {
@@ -2521,7 +2570,7 @@ class Game {
           ownerId: cast.id,
           kind: "hamster",
           targetId: target?.id ?? "",
-          wait: 0.05 + i * (spec.shotGap ?? 0.18),
+          wait: SKILL_CAST_WINDUP_SEC + i * (spec.shotGap ?? 0.18),
           back: first,
         });
       }
@@ -2604,6 +2653,21 @@ class Game {
     const owner = this.racers.find((racer) => racer.body.id === launch.ownerId)?.body;
     if (!owner) return;
     const spec = getUniqueSkill(launch.kind);
+    this.drivingVfx.shockwave(owner.x, owner.y, owner.z, owner.yaw, new THREE.Color(spec.theme).getHex());
+    this.skillVfx.playHit({ kind: "spark", targetId: "", x: owner.x, y: owner.y + 0.65, z: owner.z });
+    if (launch.kind === "bull") {
+      this.spawnSkillBolt(
+        { id: owner.id, x: owner.x, y: owner.y, z: owner.z, yaw: owner.yaw },
+        "bull",
+        launch.targetId,
+        Math.sin(owner.yaw),
+        Math.cos(owner.yaw),
+        0,
+        0.5,
+        1.2,
+      );
+      return;
+    }
     const target = this.resolveSkillTarget(launch.targetId);
     let dx = Math.sin(owner.yaw) * (launch.back ? -1 : 1);
     let dz = Math.cos(owner.yaw) * (launch.back ? -1 : 1);
@@ -2866,6 +2930,8 @@ class Game {
       );
       if (this.findSkillTarget(racer.body) && Math.random() < UNIQUE_SKILL_AI_CHANCE) this.tryCastUniqueSkill(racer.body);
     }
+    for (const telegraph of this.skillTelegraphs) telegraph.age += dt;
+    this.skillTelegraphs = this.skillTelegraphs.filter((telegraph) => telegraph.age < telegraph.duration);
     for (const launch of this.skillLaunches) launch.wait -= dt;
     const ready = this.skillLaunches.filter((launch) => launch.wait <= 0);
     this.skillLaunches = this.skillLaunches.filter((launch) => launch.wait > 0);

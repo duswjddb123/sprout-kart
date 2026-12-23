@@ -19,7 +19,6 @@ import {
   PIT_APPROACH_GAP,
   PIT_FORK_PREVIEW_M,
   PIT_DIVIDER_START_AHEAD,
-  PIT_PORTAL_OPEN_M,
   PIT_SEPARATOR_HEIGHT,
   FORK_MAIN_CLEAR_WIDTH,
   PIT_SIGN_GANTRY_AHEAD,
@@ -1169,23 +1168,28 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     pitArrow.userData.pitDivider = true;
     root.add(pitArrow);
 
+    const gantryAhead = Math.max(0, PIT_DIVIDER_START_AHEAD - PIT_SIGN_GANTRY_AHEAD);
+    const gantryWiden = pitOuterWiden(gantryAhead);
     const gantryFrame = frameAt(track, forkS - PIT_SIGN_GANTRY_AHEAD);
     const gantry = new THREE.Group();
     gantry.userData.pitForkKeep = true;
     gantry.position.set(gantryFrame.x, gantryFrame.y, gantryFrame.z);
     gantry.rotation.y = Math.atan2(gantryFrame.tx, gantryFrame.tz);
     const postMat = post;
-    const span = half * 2 + 2.4;
-    for (const mark of [-1, 1]) {
+    const leftPillarX = side > 0 ? half + gantryWiden + 0.95 : half + 1.15;
+    const rightPillarX = side < 0 ? -(half + gantryWiden + 0.95) : -(half + 1.15);
+    const span = leftPillarX - rightPillarX;
+    const centerX = (leftPillarX + rightPillarX) * 0.5;
+    for (const px of [rightPillarX, leftPillarX]) {
       const pillar = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.38, 6.6, 0.38)), postMat);
-      pillar.position.set(mark * (half + 1.15), 3.3, 0);
+      pillar.position.set(px, 3.3, 0);
       gantry.add(pillar);
     }
     const board = new THREE.Mesh(
       new THREE.PlaneGeometry(span, 2.15),
       new THREE.MeshBasicMaterial({ map: gantryMap, side: THREE.DoubleSide }),
     );
-    board.position.set(0, 5.15, 0);
+    board.position.set(centerX, 5.15, 0);
     board.rotation.y = Math.PI;
     gantry.add(board);
     root.add(gantry);
@@ -1225,10 +1229,10 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     }
 
     const dividerFrames: Frame[] = [];
-    for (let s = dividerStartS; s <= endS - PIT_PORTAL_OPEN_M + 0.01; s += 1.8) {
+    for (let s = dividerStartS; s <= endS + 0.01; s += 1.8) {
       dividerFrames.push(frameAt(track, s));
     }
-    const endFrame = frameAt(track, endS - PIT_PORTAL_OPEN_M);
+    const endFrame = frameAt(track, endS);
     if (dividerFrames.length === 0 || Math.hypot(dividerFrames[dividerFrames.length - 1].x - endFrame.x, dividerFrames[dividerFrames.length - 1].z - endFrame.z) > 0.4) {
       dividerFrames.push(endFrame);
     }

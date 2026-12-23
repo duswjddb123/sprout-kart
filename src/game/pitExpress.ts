@@ -30,15 +30,24 @@ function sideSign(lane: PitLaneRoad): 1 | -1 {
 }
 
 export function returnKartToMain(body: KartBody, track: TrackRuntime): void {
-  const proj = projectNear(track, body.x, body.z, body.s, body.y);
+  const proj = projectNear(track, body.x, body.z, undefined, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
   const half = track.def.roadHalfWidth;
-  const lateral = Math.max(-(half - body.radius), Math.min(half - body.radius, proj.lateral));
+  const lateral = Math.max(-(half - body.radius - 0.35), Math.min(half - body.radius - 0.35, proj.lateral));
   body.x = proj.frame.x + proj.frame.nx * lateral;
   body.z = proj.frame.z + proj.frame.nz * lateral;
   body.y = proj.frame.y;
   body.yaw = Math.atan2(proj.frame.tx, proj.frame.tz);
   body.pitch = Math.atan2(proj.frame.ty, 1);
   body.s = proj.s;
+  body.lastValidS = proj.s;
+  body.iceVx = proj.frame.tx;
+  body.iceVz = proj.frame.tz;
+  body.iceSlideYaw = 0;
+  body.unstuckHold = 0;
+  body.unstuckOverlap = 0;
+  body.unstuckMarkT = proj.s / track.length;
+  body.unstuckMarkX = body.x;
+  body.unstuckMarkZ = body.z;
   body.inPitLane = false;
   body.pitExpressing = false;
   body.wrongWay = false;
@@ -264,6 +273,15 @@ export function mergePitExit(body: KartBody, track: TrackRuntime, lane: PitLaneR
   body.yaw = Math.atan2(frame.tx, frame.tz);
   body.pitch = Math.atan2(frame.ty, 1);
   body.s = exitS;
+  body.lastValidS = exitS;
+  body.iceVx = frame.tx;
+  body.iceVz = frame.tz;
+  body.iceSlideYaw = 0;
+  body.unstuckHold = 0;
+  body.unstuckOverlap = 0;
+  body.unstuckMarkT = exitS / track.length;
+  body.unstuckMarkX = body.x;
+  body.unstuckMarkZ = body.z;
   body.speed = Math.max(body.speed, body.pitExpressSpeed * 0.72);
   body.wrongWay = false;
   body.wrongWayTime = 0;
