@@ -17,6 +17,7 @@ export interface NetPose {
   badgeSeq?: number;
   inPit?: boolean;
   pitExitBuff?: boolean;
+  brakeGuard?: boolean;
 }
 
 export interface NetSkillCast {

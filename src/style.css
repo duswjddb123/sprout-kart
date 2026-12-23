@@ -1280,6 +1280,11 @@ button, input { font-family: inherit; }
   text-overflow: ellipsis;
 }
 .skill-hit.is-pop { animation: speed-delta-pop 0.18s ease-out; }
+.skill-hit.is-guard {
+  border-color: rgba(122, 240, 255, 0.95);
+  background: rgba(8, 28, 40, 0.82);
+  color: #e8fbff;
+}
 .speed-tag {
   margin-left: 4px;
   padding: 2px 7px;

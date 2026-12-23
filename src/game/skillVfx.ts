@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { SKILL_VFX, ULTIMATE_VFX, getUltimate, getUniqueSkill, type CharacterId } from "../config/constants";
+import { BRAKE_GUARD_SPARK_SEC, SKILL_VFX, ULTIMATE_VFX, getUltimate, getUniqueSkill, type CharacterId } from "../config/constants";
 
 export interface SkillCastPose {
   id: string;
@@ -47,7 +47,7 @@ export interface SkillAttackCast {
 }
 
 export interface SkillHitFx {
-  kind: CharacterId | "block" | "spark";
+  kind: CharacterId | "block" | "spark" | "guard";
   targetId: string;
   x: number;
   y: number;
@@ -465,7 +465,7 @@ interface AttackShot {
 
 interface HitBurst {
   root: THREE.Group;
-  kind: CharacterId | "block" | "spark";
+  kind: CharacterId | "block" | "spark" | "guard";
   age: number;
   life: number;
   active: boolean;
@@ -641,10 +641,10 @@ function makeAttackShot(kind: CharacterId): AttackShot {
   };
 }
 
-function makeHitBurst(kind: CharacterId | "block" | "spark"): HitBurst {
+function makeHitBurst(kind: CharacterId | "block" | "spark" | "guard"): HitBurst {
   const root = new THREE.Group();
   root.visible = false;
-  const color = kind === "bear" ? "#52e0ff" : kind === "hamster" ? "#FFD84D" : kind === "bull" ? "#FF4D2E" : kind === "tanuki" ? "#22E58B" : kind === "block" ? "#ffe14a" : "#ffffff";
+  const color = kind === "bear" ? "#52e0ff" : kind === "hamster" ? "#FFD84D" : kind === "bull" ? "#FF4D2E" : kind === "tanuki" ? "#22E58B" : kind === "block" ? "#ffe14a" : kind === "guard" ? "#7af0ff" : "#ffffff";
   if (kind === "bear") {
     // 6 Tall Sharp 3D Ice Pillars erupting from ground + HDR frost flash ring
     for (let i = 0; i < 6; i += 1) {
@@ -678,6 +678,10 @@ function makeHitBurst(kind: CharacterId | "block" | "spark"): HitBurst {
   } else if (kind === "block") {
     for (let i = 0; i < 12; i += 1) {
       root.add(new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), additiveMat(hdrColor("#ffe14a", 2.8), 0.95)));
+    }
+  } else if (kind === "guard") {
+    for (let i = 0; i < 14; i += 1) {
+      root.add(new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), additiveMat(hdrColor(i % 2 === 0 ? "#7af0ff" : "#ffffff", 3.1), 0.96)));
     }
   } else {
     const count = kind === "spark" ? 10 : 16;
@@ -774,6 +778,7 @@ export interface SkillVfx {
   syncProjectiles: (shots: SkillProjectileView[]) => void;
   syncDebuffs: (items: SkillDebuffView[]) => void;
   syncUltFx: (items: UltFxView[]) => void;
+  syncBrakeGuards: (items: { id: string; x: number; y: number; z: number; yaw: number }[]) => void;
   syncMeteors: (shots: SkillAcornView[]) => void;
   syncTelegraphs: (items: SkillTelegraphView[]) => void;
   update: (dt: number, camera: THREE.Camera, poseOf: (id: string) => SkillCastPose | null) => void;
@@ -788,6 +793,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
   const bolts = new Map<string, AttackShot>();
   const meteors = new Map<string, AcornFx>();
   const ultFx = new Map<string, THREE.Group>();
+  const brakeShields = new Map<string, THREE.Group>();
   const telegraphs = new Map<string, TelegraphFx>();
   const shots: AttackShot[] = [];
   const hits: HitBurst[] = [];
@@ -947,7 +953,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       shot.root.rotation.y = Math.atan2(cast.dx, cast.dz);
     },
     playHit(hit) {
-      const spawn = (kind: CharacterId | "block" | "spark", life: number): void => {
+      const spawn = (kind: CharacterId | "block" | "spark" | "guard", life: number): void => {
         let burst = hits.find((item) => !item.active && item.kind === kind);
         if (!burst) {
           burst = makeHitBurst(kind);
@@ -963,6 +969,10 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       };
       if (hit.kind === "block") {
         spawn("block", 0.4);
+        return;
+      }
+      if (hit.kind === "guard") {
+        spawn("guard", BRAKE_GUARD_SPARK_SEC);
         return;
       }
       spawn("spark", 0.35);
@@ -1319,6 +1329,47 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         } else {
           fx.targetRoot.visible = false;
         }
+      }
+    },
+    syncBrakeGuards(items) {
+      const live = new Set(items.map((item) => item.id));
+      for (const [id, group] of brakeShields) {
+        if (live.has(id)) continue;
+        group.visible = false;
+      }
+      for (const item of items) {
+        let group = brakeShields.get(item.id);
+        if (!group) {
+          group = new THREE.Group();
+          const hex = new THREE.Mesh(
+            new THREE.CylinderGeometry(1.42, 1.42, 1.55, 6, 1, true),
+            new THREE.MeshBasicMaterial({
+              color: 0x4fd2ff,
+              transparent: true,
+              opacity: 0.18,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            }),
+          );
+          hex.position.y = 0.78;
+          const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(1.38, 0.045, 8, 28),
+            new THREE.MeshBasicMaterial({
+              color: 0x9be7ff,
+              transparent: true,
+              opacity: 0.55,
+              depthWrite: false,
+            }),
+          );
+          ring.rotation.x = Math.PI / 2;
+          ring.position.y = 0.12;
+          group.add(hex, ring);
+          scene.add(group);
+          brakeShields.set(item.id, group);
+        }
+        group.visible = true;
+        group.position.set(item.x, item.y, item.z);
+        group.rotation.y = item.yaw;
       }
     },
     syncUltFx(items) {
@@ -1681,6 +1732,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       this.syncProjectiles([]);
       this.syncMeteors([]);
       this.syncUltFx([]);
+      this.syncBrakeGuards([]);
       this.syncTelegraphs([]);
     },
     dispose() {
@@ -1705,6 +1757,8 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       meteors.clear();
       for (const group of ultFx.values()) group.removeFromParent();
       ultFx.clear();
+      for (const group of brakeShields.values()) group.removeFromParent();
+      brakeShields.clear();
       for (const fx of telegraphs.values()) {
         fx.casterRoot.removeFromParent();
         fx.targetRoot.removeFromParent();

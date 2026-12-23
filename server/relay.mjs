@@ -255,6 +255,7 @@ function readPose(msg, id) {
   }
   if (typeof msg.inPit === "boolean") pose.inPit = msg.inPit;
   if (typeof msg.pitExitBuff === "boolean") pose.pitExitBuff = msg.pitExitBuff;
+  if (typeof msg.brakeGuard === "boolean") pose.brakeGuard = msg.brakeGuard;
   return pose;
 }
 

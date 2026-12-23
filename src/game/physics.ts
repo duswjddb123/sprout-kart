@@ -46,6 +46,8 @@ import {
   COLLISION_SLOW_IMMUNITY_SEC,
   WALL_BOUNCE_RETAIN,
   WALL_BOUNCE_MIN_KMH,
+  WALL_BOUNCE_SLOW_SEC,
+  WALL_BOUNCE_SLOW_MUL,
   WALL_YAW_MAX_DEG,
   TIRE_WEAR_STEP_PERCENT,
   TIRE_WEAR_DECAY_RATE,
@@ -242,6 +244,8 @@ export interface KartBody {
   startStunTimer: number;
   speedNotes: { kind: "fast" | "slow"; percent: number; note?: string }[];
   wallBounceTimer: number;
+  wallBounceSlowTimer: number;
+  isBrakeGuarding: boolean;
   wallBounceNx: number;
   wallBounceNz: number;
   wallReboundVx: number;
@@ -422,6 +426,8 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     startStunTimer: 0,
     speedNotes: [],
     wallBounceTimer: 0,
+    wallBounceSlowTimer: 0,
+    isBrakeGuarding: false,
     wallBounceNx: 0,
     wallBounceNz: 0,
     wallReboundVx: 0,
@@ -543,6 +549,8 @@ export function resetRaceState(body: KartBody): void {
   body.startStunTimer = 0;
   body.speedNotes = [];
   body.wallBounceTimer = 0;
+  body.wallBounceSlowTimer = 0;
+  body.isBrakeGuarding = false;
   body.wallBounceNx = 0;
   body.wallBounceNz = 0;
   body.wallReboundVx = 0;
@@ -955,6 +963,7 @@ export function grantPitExitBuff(body: KartBody): void {
   body.freezeTimer = 0;
   body.bumpTimer = 0;
   body.tempCollisionSlowTimer = 0;
+  body.wallBounceSlowTimer = 0;
 }
 
 function collisionSlowImmune(body: KartBody): boolean {
@@ -970,11 +979,11 @@ export function applyCollisionPenalty(body: KartBody, source: "wall" | "vehicle"
   if (ultimateActive(body) && body.characterId === "bull") return;
   if (ultimateInvuln(body) && source !== "wall") return;
   const skipSlow = collisionSlowImmune(body);
-  if (!skipSlow && body.tempCollisionSlowTimer <= 0) {
+  if (source !== "wall" && !skipSlow && body.tempCollisionSlowTimer <= 0) {
     if (STACK_TEMP_COLLISION_SLOW) body.tempCollisionSlowTimer += COLLISION_TEMP_SLOW_SEC;
     else body.tempCollisionSlowTimer = COLLISION_TEMP_SLOW_SEC;
     const slowPct = Math.round((1 - COLLISION_TEMP_SLOW_MULT) * 100);
-    body.speedNotes.push({ kind: "slow", percent: slowPct, note: source === "wall" ? `벽 충돌 -${slowPct}%` : undefined });
+    body.speedNotes.push({ kind: "slow", percent: slowPct });
   }
   if (source === "wall") {
     body.tireHealth = Math.max(0, body.tireHealth - WALL_COLLISION_TIRE_DAMAGE);
@@ -1037,6 +1046,8 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     else body.kartCollisionCooldowns.set(id, next);
   }
   if (body.startStunTimer > 0) input = { left: false, right: false, brake: false, drift: false };
+  body.isBrakeGuarding = Boolean(input.brake);
+  body.wallBounceSlowTimer = Math.max(0, body.wallBounceSlowTimer - dt);
   if (body.roseTimer > 0) body.roseTimer = Math.max(0, body.roseTimer - dt);
   if (body.itemBoostTimer > 0) body.itemBoostTimer = Math.max(0, body.itemBoostTimer - dt);
   else body.itemBoostFactor = 1;
@@ -1067,7 +1078,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   const driftHeld = Boolean(input.drift);
   if (!driftHeld) body.driftLatch = false;
 
-  // 좌/우 + DRIFT 동시 입력 시 드리프트 개시 (2.0초 -20% 유지 시 2.0초 +25% 부스트, 중도 해제 시 즉시 해제).
+  // 좌/우 + DRIFT 동시 입력 시 드리프트 개시 (1.4초 -20% 유지 시 2.0초 +25% 부스트, 중도 해제 시 즉시 해제).
   if (steer !== 0 && driftHeld && !body.driftLatch && body.boostCooldown <= 0 && body.mode !== "DRIFTING") {
     body.mode = "DRIFTING";
     body.driftTimer = DRIFT.duration;
@@ -1198,6 +1209,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (!buffed && !ultSafe && body.roseTimer > 0 && body.roseShield <= 0) target *= PICKUP.roseSlow;
   if (!buffed && !ultSafe && body.slowTimer > 0 && body.roseShield <= 0) target *= body.slowFactor;
   if (!buffed && !ultSafe && body.skillSlowTimer > 0 && body.roseShield <= 0) target *= body.skillSlowFactor;
+  if (!buffed && !ultSafe && body.wallBounceSlowTimer > 0) target *= WALL_BOUNCE_SLOW_MUL;
   if (body.bumpTimer > 0) {
     body.bumpTimer = Math.max(0, body.bumpTimer - dt);
     if (!buffed && !ultSafe && body.roseShield <= 0) target *= COLLISION.bumpSlow;
@@ -1214,12 +1226,14 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   }
   const roseHit = !buffed && !ultSafe && body.roseTimer > 0 && body.roseShield <= 0;
   const skillHit = !buffed && !ultSafe && body.roseShield <= 0 && (body.slowTimer > 0 || body.skillSlowTimer > 0);
+  const wallBounceSlow = !buffed && !ultSafe && body.wallBounceSlowTimer > 0;
   const braking = input.brake && body.mode !== "DRIFTING";
   if (
     !braking &&
     body.mode !== "DRIFTING" &&
     !roseHit &&
     !skillHit &&
+    !wallBounceSlow &&
     body.tempCollisionSlowTimer <= 0 &&
     body.bumpTimer <= 0 &&
     body.freezeTimer <= 0 &&
@@ -1238,6 +1252,10 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   const rate = body.speed < target ? SPEED.accel * stats.accel : SPEED.brakeDecel;
   const diff = target - body.speed;
   body.speed = clamp(body.speed + clamp(diff, -rate * dt, rate * dt), 0, DRIVE_SPEED * 2.3);
+  if (wallBounceSlow && !input.brake) {
+    const bounceFloor = WALL_BOUNCE_MIN_KMH / HUD_KMH_PER_MPS;
+    if (body.speed < bounceFloor) body.speed = bounceFloor;
+  }
 
   if (body.mode === "DRIFT_BOOST") {
     body.boostTimer -= dt;
@@ -1590,6 +1608,8 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
     const retained = prevSpeed * WALL_BOUNCE_RETAIN;
     body.speed = Math.min(prevSpeed, prevSpeed > minMps ? Math.max(minMps, retained) : retained);
     body.bumpTimer = Math.max(body.bumpTimer, COLLISION.bumpTime * 0.35);
+    body.wallBounceSlowTimer = WALL_BOUNCE_SLOW_SEC;
+    body.speedNotes.push({ kind: "slow", percent: 50, note: "벽 튕김 -50%" });
     armCollisionSlowImmunity(body);
   }
 }
@@ -1623,8 +1643,12 @@ export function shoveKart(body: KartBody, awayX: number, awayZ: number): boolean
   return true;
 }
 
+export function brakeGuarding(body: KartBody): boolean {
+  return body.isBrakeGuarding;
+}
+
 function skillImmune(body: KartBody): boolean {
-  return body.asleep || body.finished || body.roseShield > 0 || pitExitBuffActive(body) || ultimateInvuln(body);
+  return body.asleep || body.finished || body.roseShield > 0 || pitExitBuffActive(body) || ultimateInvuln(body) || body.isBrakeGuarding;
 }
 
 export function applySkillSlow(body: KartBody, factor: number, time: number): boolean {

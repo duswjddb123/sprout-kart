@@ -49,20 +49,24 @@ export const STEER = {
   penaltyLerp: 8,
 } as const;
 
-/** 드리프트 2초(0.80배) 유지 시 → 부스트 2초(1.25배). */
+export const DRIFT_CHARGE_SEC = 1.4;
+export const DRIFT_BOOST_SEC = 2.0;
+export const DRIFT_ANGLE_SCALE = 0.65;
+
+/** 드리프트 1.4초(0.80배) 유지 시 → 부스트 2.0초(1.25배). 각도 배율은 기존 수치의 65%. */
 export const DRIFT = {
-  duration: 2,
+  duration: DRIFT_CHARGE_SEC,
   slowBase: 0.8,
-  boostDuration: 2,
+  boostDuration: DRIFT_BOOST_SEC,
   boostMul: 1.25,
   boostEnd: 1,
   retriggerCooldown: 0.25,
-  steerMultiplier: 1.36,
-  slip: 0.58,
+  steerMultiplier: 1.36 * DRIFT_ANGLE_SCALE,
+  slip: 0.58 * DRIFT_ANGLE_SCALE,
 } as const;
 
 /** 드리프트 감속 강제 종료. 드리프트/조향이 풀리거나 이 시간을 넘기면 즉시 해제한다. */
-export const MAX_DRIFT_HOLD_SEC = 2.05;
+export const MAX_DRIFT_HOLD_SEC = 1.45;
 
 /** 드리프트 유지 시간 기반 3단계 차지. 해제 시 티어별 미니 터보. */
 export const DRIFT_CHARGE = {
@@ -87,7 +91,7 @@ export const BOOST_FOV_ADD_DEG = 12;
 export const BOOST_FOV_LAMBDA = 8;
 export const WILLY_PITCH_DEG = 5;
 export const VISUAL_ROLL_STEER_DEG = 8;
-export const VISUAL_ROLL_DRIFT_DEG = 12;
+export const VISUAL_ROLL_DRIFT_DEG = 12 * 0.65;
 export const VFX_LITE_SCALE = 0.4;
 export const SKID_SEGMENT_MAX = 240;
 export const SHOCKWAVE_SEC = 0.28;
@@ -252,6 +256,10 @@ export const KNOCKBACK_IMPULSE = 11.5;
 export const WALL_KNOCK_SEC = 0.3;
 export const WALL_BOUNCE_RETAIN = 0.8;
 export const WALL_BOUNCE_MIN_KMH = 35;
+export const WALL_BOUNCE_SLOW_SEC = 1;
+export const WALL_BOUNCE_SLOW_MUL = 0.5;
+export const BRAKE_GUARD_SPARK_SEC = 0.35;
+export const BRAKE_GUARD_BADGE_SEC = 1;
 export const WALL_BOUNCE_LATERAL_MAX = 4.2;
 export const WALL_YAW_MAX_DEG = 35;
 export const SPEED_DECAY_INTERVAL_SEC = 20;

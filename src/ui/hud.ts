@@ -418,11 +418,12 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         lastSkillHitSeq = model.skillHitSeq;
         skillHit.textContent = model.skillHitText;
         skillHit.classList.remove("hidden", "is-pop");
+        skillHit.classList.toggle("is-guard", model.skillHitText.includes("GUARD"));
         void skillHit.offsetWidth;
         skillHit.classList.add("is-pop");
       } else if (model.skillHitText.length === 0) {
         skillHit.classList.add("hidden");
-        skillHit.classList.remove("is-pop");
+        skillHit.classList.remove("is-pop", "is-guard");
         skillHit.textContent = "";
       }
       pitBanner.classList.toggle("hidden", !model.pitBanner);

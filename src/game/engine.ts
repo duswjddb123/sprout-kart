@@ -28,6 +28,7 @@ import {
   ROSE_VIGNETTE_SEC,
   ROSE_SPLASH_SEC,
   CLOVER_AWAKEN_SEC,
+  BRAKE_GUARD_BADGE_SEC,
   REAR_WARN_SEC,
   INTRO_CAM_SEC,
   CEREMONY_SEC,
@@ -184,6 +185,7 @@ import {
   grantCloverAwaken,
   grantPitExitBuff,
   pitExitBuffActive,
+  brakeGuarding,
   judgeStartPedal,
   placeKart,
   startGridLateral,
@@ -874,6 +876,13 @@ class Game {
       if (!racer) return [];
       return [{ id: item.id, kind: item.kind, x: racer.body.x, y: racer.body.y, z: racer.body.z }];
     }));
+    this.skillVfx.syncBrakeGuards(this.racers.filter((racer) => brakeGuarding(racer.body) && !racer.body.asleep && racer.visual.root.visible).map((racer) => ({
+      id: racer.body.id,
+      x: racer.body.x,
+      y: racer.body.y,
+      z: racer.body.z,
+      yaw: racer.body.yaw,
+    })));
     this.skillVfx.syncUltFx(this.racers.filter((racer) => ultimateActive(racer.body) && !racer.body.asleep).map((racer) => ({
       id: racer.body.id,
       characterId: racer.body.characterId,
@@ -1013,7 +1022,10 @@ class Game {
       racer.body.collisionPenaltyLocked = penaltyLocked || (racer.body.isPlayer && expressing);
       clearStepFlags(racer.body);
       if (racer.body.asleep || this.isNetDriven(racer.body)) continue;
-      if (racer.body.isPlayer && (pitting || expressing)) continue;
+      if (racer.body.isPlayer && (pitting || expressing)) {
+        racer.body.isBrakeGuarding = false;
+        continue;
+      }
       const input = racer.body.isPlayer
         ? this.playerDriveInput()
         : aiDriveInput(racer.body, this.runtime, this.racers.map((item) => item.body));
@@ -1414,6 +1426,7 @@ class Game {
         racer.body.finished = netPose.finished;
         racer.body.finishTime = netPose.finishTime;
         racer.body.pitExitBuffTimer = netPose.pitExitBuff ? Math.max(racer.body.pitExitBuffTimer, 0.2) : 0;
+        racer.body.isBrakeGuarding = Boolean(netPose.brakeGuard);
         racer.visual.root.visible = !netPose.inPit;
         racer.blob.visible = !netPose.inPit;
         if (typeof netPose.clover === "number") racer.body.cloverCount = netPose.clover;
@@ -2578,10 +2591,29 @@ class Game {
   }
 
   private skillBlocked(body: KartBody): boolean {
-    return body.roseShield > 0 || pitExitBuffActive(body);
+    return body.roseShield > 0 || pitExitBuffActive(body) || brakeGuarding(body);
+  }
+
+  private noteBrakeGuard(target: KartBody, ownerId: string): void {
+    this.skillVfx.playHit({ kind: "guard", targetId: target.id, x: target.x, y: target.y, z: target.z });
+    if (target.isPlayer) {
+      this.skillHitText = "🛡️ GUARD! 스킬 방어";
+      this.skillHitUntil = this.time + BRAKE_GUARD_BADGE_SEC;
+      this.skillHitSeq += 1;
+      return;
+    }
+    if (ownerId === this.player().body.id) {
+      this.skillHitText = "방어됨!";
+      this.skillHitUntil = this.time + BRAKE_GUARD_BADGE_SEC;
+      this.skillHitSeq += 1;
+    }
   }
 
   private applySkillHit(ownerId: string, localPlayer: boolean, target: KartBody, kind: CharacterId, factor: number, time: number): void {
+    if (brakeGuarding(target)) {
+      this.noteBrakeGuard(target, ownerId);
+      return;
+    }
     if (this.skillBlocked(target)) {
       this.skillVfx.playHit({ kind: "block", targetId: target.id, x: target.x, y: target.y, z: target.z });
       if (localPlayer) this.showSkillHitBadge([], 1, Math.round((1 - factor) * 100));
@@ -2823,7 +2855,10 @@ class Game {
         for (const rival of this.racers) {
           if (rival.body.id === body.id || rival.body.asleep || rival.body.finished || this.isNetDriven(rival.body)) continue;
           if (Math.hypot(rival.body.x - body.x, rival.body.z - body.z) > 9) continue;
-          if (this.skillBlocked(rival.body) || rival.body.ultimateFreezeCd > 0) continue;
+          if (this.skillBlocked(rival.body) || rival.body.ultimateFreezeCd > 0) {
+            if (brakeGuarding(rival.body)) this.noteBrakeGuard(rival.body, body.id);
+            continue;
+          }
           if (applySkillSlow(rival.body, 0.7, 2)) {
             rival.body.ultimateFreezeCd = 1.5;
             this.skillVfx.playHit({ kind: "bear", targetId: rival.body.id, x: rival.body.x, y: rival.body.y, z: rival.body.z });
@@ -2858,7 +2893,10 @@ class Game {
           const dx = rival.body.x - body.x;
           const dz = rival.body.z - body.z;
           if (Math.hypot(dx, dz) > 3.2) continue;
-          if (this.skillBlocked(rival.body) || rival.body.hitCooldown > 0) continue;
+          if (this.skillBlocked(rival.body) || rival.body.hitCooldown > 0) {
+            if (brakeGuarding(rival.body)) this.noteBrakeGuard(rival.body, body.id);
+            continue;
+          }
           if (applySkillShove(rival.body, dx, dz, 2) && applySkillSlow(rival.body, 0.8, 1.6)) {
             rival.body.hitCooldown = 0.7;
             extendBullUltimate(body);
@@ -2871,7 +2909,10 @@ class Game {
         if (body.ultimateStormWait <= 0) {
           for (const rival of this.racers) {
             if (rival.body.id === body.id || rival.body.asleep || rival.body.finished || this.isNetDriven(rival.body)) continue;
-            if (rival.body.pitPhase !== "none" || this.skillBlocked(rival.body)) continue;
+            if (rival.body.pitPhase !== "none" || this.skillBlocked(rival.body)) {
+              if (brakeGuarding(rival.body)) this.noteBrakeGuard(rival.body, body.id);
+              continue;
+            }
             if (applySkillSlow(rival.body, 0.75, 2.2)) {
               this.skillVfx.playHit({ kind: "tanuki", targetId: rival.body.id, x: rival.body.x, y: rival.body.y, z: rival.body.z });
               this.skillDebuffs.push({ id: rival.body.id, kind: "leaf", until: this.time + 2.2 });
@@ -2904,7 +2945,8 @@ class Game {
         if (racer.body.id === shot.ownerId || this.isNetDriven(racer.body) || shot.hit.has(racer.body.id) || racer.body.asleep || racer.body.finished) continue;
         if (Math.hypot(racer.body.x - shot.x, racer.body.z - shot.z) > 2.4) continue;
         shot.hit.add(racer.body.id);
-        if (this.skillBlocked(racer.body)) this.skillVfx.playHit({ kind: "block", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
+        if (brakeGuarding(racer.body)) this.noteBrakeGuard(racer.body, shot.ownerId);
+        else if (this.skillBlocked(racer.body)) this.skillVfx.playHit({ kind: "block", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
         else if (applyUltMeteorHit(racer.body, shot.dx, shot.dz)) this.skillVfx.playHit({ kind: "hamster", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
         shot.left = 0;
       }
@@ -3021,6 +3063,11 @@ class Game {
       if (Math.hypot(racer.body.x - bolt.x, racer.body.z - bolt.z) > reach) continue;
       bolt.hit.add(racer.body.id);
       const remoteGhost = this.isNetDriven(racer.body);
+      if (brakeGuarding(racer.body)) {
+        this.noteBrakeGuard(racer.body, bolt.ownerId);
+        if (bolt.kind !== "bull") bolt.maxDist = 0;
+        continue;
+      }
       if (this.skillBlocked(racer.body) || ultimateInvuln(racer.body)) {
         this.skillVfx.playHit({ kind: "block", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
         if (ownerLocal) this.showSkillHitBadge([], 1, Math.round((1 - spec.slowFactor) * 100));
@@ -3050,7 +3097,9 @@ class Game {
         applySkillShove(racer.body, rx, rz, spec.shoveMul ?? 1.2);
       }
       this.applySkillHit(bolt.ownerId, ownerLocal, racer.body, bolt.kind, spec.slowFactor, spec.slowSec);
-      if (bolt.kind === "tanuki" && racer.body.isPlayer) this.leafUntil = this.time + (spec.leafSec ?? 2);
+      if (bolt.kind === "tanuki" && racer.body.isPlayer && !brakeGuarding(racer.body) && !this.skillBlocked(racer.body)) {
+        this.leafUntil = this.time + (spec.leafSec ?? 2);
+      }
       if (bolt.kind !== "bull") {
         bolt.maxDist = 0;
         return;
@@ -3908,6 +3957,7 @@ class Game {
       clover: this.clovers,
       inPit: isPitLocked(this.state) || isPitCutscene(this.state),
       pitExitBuff: pitExitBuffActive(body),
+      brakeGuard: brakeGuarding(body),
       badge: this.poseBadge?.percent,
       badgeKind: this.poseBadge?.kind,
       badgeSeq: this.poseBadge?.seq,
@@ -3928,6 +3978,7 @@ class Game {
         finishTime: racer.body.finishTime,
         inPit: false,
         pitExitBuff: pitExitBuffActive(racer.body),
+        brakeGuard: brakeGuarding(racer.body),
       });
     }
   }
