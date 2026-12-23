@@ -181,7 +181,8 @@ function mineZones(): TrackZone[] {
     { id: "m-chicane", t0: 0.32, t1: 0.42, kind: "chicane", surface: "stone" },
     { id: "m-tunnel", t0: 0.42, t1: 0.56, kind: "tunnel", surface: "stone" },
     { id: "m-bridge", t0: 0.56, t1: 0.7, kind: "bridge", surface: "wood" },
-    { id: "m-exit", t0: 0.7, t1: 0.86, kind: "straight", surface: "asphalt" },
+    { id: "m-gallery", t0: 0.7, t1: 0.78, kind: "tunnel", surface: "stone" },
+    { id: "m-exit", t0: 0.78, t1: 0.86, kind: "straight", surface: "asphalt" },
     { id: "m-finish", t0: 0.86, t1: 1, kind: "finish", surface: "asphalt" },
   ];
 }

@@ -126,21 +126,21 @@ function palette(style: SkyStyle): {
     };
   }
   if (style === "nebula") {
-    // Crystal Mine (Deep cosmic indigo-amethyst nebula + cyan/violet crystal aurora)
+    // Crystal Mine cave sky: deep indigo zenith + teal cave horizon
     return {
-      zenith: 0x080b1c,
-      horizon: 0x2a1f4d,
-      sun: new THREE.Vector3(-0.2, 0.28, 0.4),
-      stars: 1.0,
-      clouds: 0.22,
-      aurora: 0.65,
-      nebula: 0.9,
-      auroraA: 0x9d4edd,
-      auroraB: 0x00e5ff,
-      cloudLit: 0x4f3d7a,
-      cloudShade: 0x1e2545,
-      puff: 0x4c3f78,
-      puffShade: 0x23294a,
+      zenith: 0x0b1224,
+      horizon: 0x1a3a42,
+      sun: new THREE.Vector3(-0.18, 0.32, 0.38),
+      stars: 0.55,
+      clouds: 0.16,
+      aurora: 0.28,
+      nebula: 0.34,
+      auroraA: 0x1f6f78,
+      auroraB: 0x38e8ff,
+      cloudLit: 0x2c4a52,
+      cloudShade: 0x14242c,
+      puff: 0x2a454c,
+      puffShade: 0x163038,
     };
   }
   // Italian desert golden hour: clear blue zenith + warm apricot horizon

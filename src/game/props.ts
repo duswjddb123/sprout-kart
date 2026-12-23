@@ -608,9 +608,9 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
     groundGeo,
     keepMat(store, new THREE.MeshStandardMaterial({
       map: groundTex,
-      color: theme === "village" ? 0x4d9e3c : theme === "desert" ? 0xe8b96a : theme === "space" ? 0x353952 : 0xdff4ff,
-      roughness: theme === "space" ? 0.45 : theme === "sea" ? 0.35 : 0.9,
-      metalness: theme === "space" ? 0.55 : theme === "sea" ? 0.14 : 0.02,
+      color: theme === "village" ? 0x4d9e3c : theme === "desert" ? 0xe8b96a : theme === "space" ? 0x6a4032 : 0xdff4ff,
+      roughness: theme === "space" ? 0.9 : theme === "sea" ? 0.35 : 0.9,
+      metalness: theme === "space" ? 0.04 : theme === "sea" ? 0.14 : 0.02,
       envMapIntensity: theme === "space" ? 0.8 : theme === "sea" ? 0.75 : 0.25,
       transparent: false,
       opacity: 1,
@@ -781,7 +781,7 @@ function addLandmarks(store: MeshStore, root: THREE.Object3D, track: TrackRuntim
   if (theme === "desert") addDesertSet(store, root, track, reach);
   if (theme === "forest" || theme === "village") addForestSet(store, root, track);
   if (theme === "sea") addSeaSet(store, root, track, reach);
-  if (theme === "space") addSpaceSet(store, root, track, reach, motions);
+  if (theme === "space" && track.def.id !== "mine") addSpaceSet(store, root, track, reach, motions);
 }
 
 function palmGeometry(): THREE.BufferGeometry {

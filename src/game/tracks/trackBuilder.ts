@@ -18,6 +18,7 @@ import { chevronBanner, guideAsphalt, guideBarrier, guideCurb, guideDirt, guideS
 import { decorOutsideSlot, loadHdrEnvironment } from "../assetLoader";
 import { surfaceAt } from "./trackLayouts";
 import { buildDesertTheme, type DesertThemeView } from "./desertTheme";
+import { buildMineTheme, type MineThemeView } from "./mineTheme";
 import { updateYBillboards } from "../assetLoader";
 import { DECOR_WALL_CLEAR_M, START_LINE_S } from "../../config/constants";
 import {
@@ -563,7 +564,7 @@ function addTunnelAndDeck(store: Store, root: THREE.Group, track: TrackRuntime):
   const glass = mat(store, new THREE.MeshStandardMaterial({ color: 0x9fe7ff, transparent: true, opacity: 0.28, roughness: 0.15, metalness: 0.1, side: THREE.DoubleSide }));
   const neon = mat(store, new THREE.MeshStandardMaterial({ color: 0x7cf0ff, emissive: 0x39d0ff, emissiveIntensity: 1.6, roughness: 0.3 }));
   const guide = mat(store, new THREE.MeshStandardMaterial({ color: 0xfff1a8, emissive: 0xffd56a, emissiveIntensity: 1.2 }));
-  if (track.tunnel) {
+  if (track.tunnel && track.def.id !== "mine") {
     const frames = rangeFrames(track, track.tunnel.t0, track.tunnel.t1);
     for (let i = 0; i < frames.length; i += 3) {
       const frame = frames[i];
@@ -774,8 +775,8 @@ const ATMOSPHERE: Record<TrackRuntime["def"]["id"], Atmosphere> = {
     hemiSky: 0x9ee8ff, hemiGround: 0x937ec4, hemiIntensity: 1.06, ambient: 0xeff8ff, ambientIntensity: 0.28, sun: 0xe8f6ff, sunIntensity: 2.16, exposure: 1.12,
   },
   mine: {
-    background: 0x16132e, fog: 0x1e193b, fogNear: 145, fogFar: 1140, fogDensity: 0.00105, sky: "nebula",
-    hemiSky: 0x6ce2ff, hemiGround: 0x2d2442, hemiIntensity: 0.9, ambient: 0xb6c4ea, ambientIntensity: 0.24, sun: 0xcad7ff, sunIntensity: 1.48, exposure: 1.08,
+    background: 0x0c1424, fog: 0x163038, fogNear: 175, fogFar: 1280, fogDensity: 0.0008, sky: "nebula",
+    hemiSky: 0x8fd4e0, hemiGround: 0x3a2a28, hemiIntensity: 1.16, ambient: 0xd5e4ea, ambientIntensity: 0.38, sun: 0xe8f2ff, sunIntensity: 1.94, exposure: 1.18,
   },
 };
 
@@ -1397,6 +1398,12 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   alt.polygonOffset = true;
   alt.polygonOffsetFactor = -1;
   alt.polygonOffsetUnits = -1;
+  if (id === "mine") {
+    for (const road of [main, alt, stone, dirt, wood]) {
+      road.emissive = new THREE.Color(0x4a4f57);
+      road.emissiveIntensity = 0.2;
+    }
+  }
   const tunnel = mat(store, surfaceMaterial(tunnelSet, { bumpScale: 0.1, roughness: 0.7, metalness: 0.12, emissiveIntensity: 1.1 }));
   const shoulder = mat(store, surfaceMaterial(surfaces.shoulder, { bumpScale: 0.35, roughness: 1, metalness: 0.02 }));
   const pit = mat(store, surfaceMaterial(surfaces.pit, { bumpScale: 0.08, emissiveIntensity: 0.7, metalness: 0.04 }));
@@ -1455,6 +1462,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const gantry = buildMegaArch(store, root, track, theme.arch, theme.balloons);
   const world = buildWorld(store, root, track, look, reach, lite);
   const desertTheme: DesertThemeView | null = id === "forest" ? buildDesertTheme(store, root, track, lite) : null;
+  const mineTheme: MineThemeView | null = id === "mine" ? buildMineTheme(store, root, track, lite) : null;
   addJumpLips(store, root, track);
   const ramps = addBoostRamps(store, root, track);
   const cinemaHide: THREE.Object3D[] = [];
@@ -1477,6 +1485,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
     sky.update(time);
     for (const motion of motions) motion.update(time);
     desertTheme?.update(time, camera);
+    mineTheme?.update(time);
     if (camera) updateYBillboards(root, camera);
     // U increases with travel distance, so decreasing offset.x moves the >>> / <<< glyphs forward along the rail.
     const scroll = -time * 0.62;
@@ -1485,6 +1494,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
 
   const dispose = (): void => {
     desertTheme?.dispose();
+    mineTheme?.dispose();
     root.removeFromParent();
     sky.dispose();
     const shared = sharedSurfaceTextures();

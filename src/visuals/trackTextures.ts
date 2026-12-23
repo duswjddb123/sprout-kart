@@ -97,7 +97,36 @@ export function guideDirt(): SurfaceSet {
 }
 
 export function guideWood(): SurfaceSet {
-  return grayRoad("#4A4E52", "#5B5852", "#32363C", true);
+  const albedo = paint((ctx, size) => {
+    ctx.fillStyle = "#4A4F57";
+    ctx.fillRect(0, 0, size, size);
+    for (let y = 0; y < size; y += 32) {
+      ctx.fillStyle = "#5A564E";
+      ctx.fillRect(0, y, size, 26);
+      ctx.fillStyle = "#32363C";
+      ctx.fillRect(0, y + 26, size, 6);
+    }
+    ctx.fillStyle = "#3A3E44";
+    ctx.fillRect(0, 0, size * 0.07, size);
+    ctx.fillRect(size * 0.93, 0, size * 0.07, size);
+    ctx.fillStyle = "#F2F4F7";
+    for (let y = 0; y < size; y += 48) ctx.fillRect(size * 0.47, y, size * 0.06, 26);
+  });
+  const rough = paint((ctx, size) => {
+    ctx.fillStyle = "#9aa0a8";
+    ctx.fillRect(0, 0, size, size);
+  });
+  const bump = paint((ctx, size) => {
+    ctx.fillStyle = "#808080";
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = "#5a5a5a";
+    for (let y = 0; y < size; y += 32) ctx.fillRect(0, y + 26, size, 6);
+  });
+  return {
+    albedo: asTexture(albedo, true),
+    roughness: asTexture(rough, false),
+    bump: asTexture(bump, false),
+  };
 }
 
 export function guideCurb(theme: GuideTheme): THREE.CanvasTexture {
