@@ -18,6 +18,11 @@ export interface NetPose {
   inPit?: boolean;
   pitExitBuff?: boolean;
   brakeGuard?: boolean;
+  bullUlt?: boolean;
+  ceremony?: number;
+  squashStun?: number;
+  squashAge?: number;
+  squashRecover?: number;
 }
 
 export interface NetSkillCast {

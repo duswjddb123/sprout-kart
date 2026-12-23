@@ -89,6 +89,8 @@ import {
   HUD_KMH_PER_MPS,
   MAX_TOTAL_SPEED_MULT,
   BEAR_SLAB_BLEND_SEC,
+  BULL_SQUASH_OUT_SEC,
+  BULL_SQUASH_STUN_SEC,
   BEAR_SLAB_MIN_KMH,
   HAMSTER_METEOR_MIN_KMH,
   HAMSTER_METEOR_SLOW,
@@ -299,6 +301,14 @@ export interface KartBody {
   slabSpeedTarget: number;
   slabSlowing: boolean;
   bearSlabLane: number | null;
+  squashStunTimer: number;
+  squashAge: number;
+  squashRecover: number;
+  squashLockX: number;
+  squashLockZ: number;
+  ceremonyTimer: number;
+  bullHitVictims: Set<string>;
+  bullHuntLane: number | null;
 }
 
 export interface SpeedFactors {
@@ -494,6 +504,14 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     slabSpeedTarget: 1,
     slabSlowing: false,
     bearSlabLane: null,
+    squashStunTimer: 0,
+    squashAge: 0,
+    squashRecover: 0,
+    squashLockX: 0,
+    squashLockZ: 0,
+    ceremonyTimer: 0,
+    bullHitVictims: new Set(),
+    bullHuntLane: null,
   };
   syncBodyStats(body);
   return body;
@@ -600,6 +618,10 @@ export function resetRaceState(body: KartBody): void {
   body.slabSpeedTarget = 1;
   body.slabSlowing = false;
   body.bearSlabLane = null;
+  clearSquashState(body);
+  body.ceremonyTimer = 0;
+  body.bullHitVictims.clear();
+  body.bullHuntLane = null;
   body.aiGuardHold = 0;
   body.aiGuardKey = "";
   body.aiSteerHold = 0;
@@ -891,7 +913,7 @@ export interface AiSense {
 }
 
 export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBody[] = [], sense: AiSense = {}): DriveInput {
-  if (body.finished) return { left: false, right: false, brake: false, drift: false };
+  if (body.finished || squashLocked(body)) return { left: false, right: false, brake: false, drift: false };
   const dt = sense.dt ?? 1 / 60;
   if (body.tutorialPractice) return practiceAiDriveInput(body, track, karts);
   const look = AI_LOOKAHEAD_MIN_M + Math.min(1, body.speed / 42) * (AI_LOOKAHEAD_MAX_M - AI_LOOKAHEAD_MIN_M);
@@ -927,6 +949,7 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
   if (onFork && !pitNow) lane = clamp(0, minLane, maxLane);
   if (pitNow) lane = pitSide * (half + 1.55);
   if (!pitNow && body.bearSlabLane !== null) lane = clamp(body.bearSlabLane, minLane, maxLane);
+  if (!pitNow && body.bullHuntLane !== null) lane = clamp(body.bullHuntLane, minLane, maxLane);
   const fx = Math.sin(body.yaw);
   const fz = Math.cos(body.yaw);
   const lx = fz;
@@ -1064,6 +1087,76 @@ export function healTirePercent(body: KartBody, ratio: number): void {
   refreshTireWear(body, false);
 }
 
+export function squashLocked(body: KartBody): boolean {
+  return body.squashStunTimer > 0;
+}
+
+export function clearSquashState(body: KartBody): void {
+  body.squashStunTimer = 0;
+  body.squashAge = 0;
+  body.squashRecover = 0;
+  body.squashLockX = body.x;
+  body.squashLockZ = body.z;
+}
+
+export function applySquashStun(body: KartBody): void {
+  body.squashStunTimer = BULL_SQUASH_STUN_SEC;
+  body.squashAge = 0;
+  body.squashRecover = 0;
+  body.squashLockX = body.x;
+  body.squashLockZ = body.z;
+  body.speed = 0;
+  body.mode = "NORMAL";
+  body.driftChargeTime = 0;
+  body.driftTimer = 0;
+  body.driftChargeTier = 0;
+  body.driftTurboMul = 1;
+  body.itemBoostTimer = 0;
+  body.itemBoostFactor = 1;
+  body.wallReboundVx = 0;
+  body.wallReboundVz = 0;
+  body.unstuckHold = 0;
+  body.unstuckOverlap = 0;
+}
+
+export function tickSquashTimers(body: KartBody, dt: number): void {
+  body.ceremonyTimer = Math.max(0, body.ceremonyTimer - dt);
+  if (body.squashStunTimer > 0) {
+    body.squashStunTimer = Math.max(0, body.squashStunTimer - dt);
+    body.squashAge += dt;
+    body.speed = 0;
+    body.x = body.squashLockX;
+    body.z = body.squashLockZ;
+    if (body.squashStunTimer <= 0) body.squashRecover = BULL_SQUASH_OUT_SEC;
+    return;
+  }
+  if (body.squashRecover > 0) {
+    body.squashAge += dt;
+    body.squashRecover = Math.max(0, body.squashRecover - dt);
+    if (body.squashRecover <= 0) body.squashAge = 0;
+  }
+}
+
+export function cleanseHostileDebuffs(body: KartBody): void {
+  body.roseTimer = 0;
+  body.slowTimer = 0;
+  body.slowFactor = 1;
+  body.skillSlowTimer = 0;
+  body.skillSlowFactor = 1;
+  body.skillAcornHits = 0;
+  body.skillAcornWindow = 0;
+  body.freezeTimer = 0;
+  body.bumpTimer = 0;
+  body.tempCollisionSlowTimer = 0;
+  body.wallBounceSlowTimer = 0;
+  body.spinTimer = 0;
+  body.slipTimer = 0;
+  body.slabSpeedMul = 1;
+  body.slabSpeedTarget = 1;
+  body.slabSlowing = false;
+  clearSquashState(body);
+}
+
 export function beginUltimate(body: KartBody): void {
   const spec = getUltimate(body.characterId);
   body.ultimateGauge = 0;
@@ -1074,6 +1167,12 @@ export function beginUltimate(body: KartBody): void {
   body.ultimateMeteorWait = 0;
   body.ultimateMeteorsLeft = 0;
   body.ultimateStormWait = body.characterId === "tanuki" ? 0.45 : 0;
+  if (body.characterId === "bull") {
+    cleanseHostileDebuffs(body);
+    body.bullHitVictims.clear();
+    body.ceremonyTimer = 0;
+    body.bullHuntLane = null;
+  }
   if (body.mode === "DRIFTING") {
     body.mode = "NORMAL";
     body.driftChargeTime = 0;
@@ -1097,12 +1196,8 @@ export function tickUltimateTimers(body: KartBody, dt: number): void {
   }
 }
 
-export function extendBullUltimate(body: KartBody): void {
-  if (body.characterId !== "bull" || body.ultimateTimer <= 0) return;
-  if (body.ultimateExtend >= 1.5) return;
-  const add = Math.min(0.5, 1.5 - body.ultimateExtend);
-  body.ultimateExtend += add;
-  body.ultimateTimer = Math.min(body.ultimateMaxTimer, body.ultimateTimer + add);
+export function bullCrushImmune(body: KartBody): boolean {
+  return pitExitBuffActive(body) || ultimateInvuln(body);
 }
 
 export function grantPitExitBuff(body: KartBody): void {
@@ -1229,8 +1324,8 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     if (next <= 0) body.kartCollisionCooldowns.delete(id);
     else body.kartCollisionCooldowns.set(id, next);
   }
-  if (body.startStunTimer > 0) input = { left: false, right: false, brake: false, drift: false };
-  body.isBrakeGuarding = Boolean(input.brake);
+  if (body.startStunTimer > 0 || squashLocked(body)) input = { left: false, right: false, brake: false, drift: false };
+  body.isBrakeGuarding = Boolean(input.brake) && !squashLocked(body);
   body.wallBounceSlowTimer = Math.max(0, body.wallBounceSlowTimer - dt);
   if (body.roseTimer > 0) body.roseTimer = Math.max(0, body.roseTimer - dt);
   if (body.itemBoostTimer > 0) body.itemBoostTimer = Math.max(0, body.itemBoostTimer - dt);
@@ -1247,6 +1342,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   else body.skillAcornHits = 0;
   if (body.freezeTimer > 0) body.freezeTimer = Math.max(0, body.freezeTimer - dt);
   tickUltimateTimers(body, dt);
+  tickSquashTimers(body, dt);
   if (body.spinTimer > 0) body.spinTimer = Math.max(0, body.spinTimer - dt);
   if (body.slipTimer > 0) body.slipTimer = Math.max(0, body.slipTimer - dt);
   const steerAxis = (input.left ? 1 : 0) - (input.right ? 1 : 0);
@@ -1334,7 +1430,11 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   const slabBlend = Math.min(1, dt / Math.max(0.01, BEAR_SLAB_BLEND_SEC));
   body.slabSpeedMul += (body.slabSpeedTarget - body.slabSpeedMul) * slabBlend;
   if (Math.abs(body.slabSpeedMul - 1) < 0.01 && body.slabSpeedTarget === 1) body.slabSpeedMul = 1;
-  if (body.slabSpeedMul !== 1) target *= body.slabSpeedMul;
+  if (ultimateInvuln(body)) {
+    body.slabSpeedMul = 1;
+    body.slabSpeedTarget = 1;
+    body.slabSlowing = false;
+  } else if (body.slabSpeedMul !== 1) target *= body.slabSpeedMul;
   if (body.pitPhase === "entry") {
     const entryLength = DRIVE_SPEED * PIT_ENTRY_TARGET_SEC;
     const floor = Math.max(DRIVE_SPEED * PIT_ENTRY_MIN_SPEED_RATIO, entryLength / PIT_ENTRY_MAX_SEC);
@@ -1447,7 +1547,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.driftStarted && body.speed > target) body.speed = target;
   if (body.boostStarted && body.speed < target) body.speed = target;
 
-  if (body.freezeTimer > 0) body.speed = 0;
+  if (body.freezeTimer > 0 || squashLocked(body)) body.speed = 0;
   if (!Number.isFinite(target) || target < 0) target = DRIVE_SPEED * SPEED_DECAY_FLOOR;
   if (!Number.isFinite(body.speed) || body.speed < 0) body.speed = 0;
   const rate = body.speed < target ? SPEED.accel * stats.accel : SPEED.brakeDecel;
@@ -1602,6 +1702,11 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     body.landBoostTimer = LAND_BOOST_SEC;
     body.speedNotes.push({ kind: "fast", percent: 15, note: "+15%↑" });
   }
+  if (squashLocked(body)) {
+    body.x = body.squashLockX;
+    body.z = body.squashLockZ;
+    body.speed = 0;
+  }
   advanceSpeedDecay(body, dt);
 }
 
@@ -1641,6 +1746,10 @@ export function resolveKartCollisions(
       }
       const nx = dx / dist;
       const nz = dz / dist;
+      const crushPass =
+        (ultimateInvuln(a) && a.bullHitVictims.has(b.id)) ||
+        (ultimateInvuln(b) && b.bullHitVictims.has(a.id));
+      if (crushPass) continue;
       const ghost = a.unstuckImmune > 0 || b.unstuckImmune > 0;
       const overlap = (minDist - dist) * (ghost ? 0.55 : COLLISION.separationBias);
       const kinA = isKinematic(a);
@@ -2377,7 +2486,7 @@ function findSafeRespawn(track: TrackRuntime, lastValidS: number, radius: number
 
 export function tickUnstuck(body: KartBody, track: TrackRuntime, dt: number, enabled: boolean): boolean {
   if (body.unstuckImmune > 0) body.unstuckImmune = Math.max(0, body.unstuckImmune - dt);
-  if (!enabled || body.startStunTimer > 0 || body.pitExpressing || body.pitStopping || body.finished) {
+  if (!enabled || body.startStunTimer > 0 || squashLocked(body) || body.pitExpressing || body.pitStopping || body.finished) {
     body.unstuckHold = 0;
     body.unstuckOverlap = 0;
     body.unstuckMarkT = body.s / track.length;

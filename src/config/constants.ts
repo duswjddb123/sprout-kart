@@ -867,11 +867,23 @@ export const HAMSTER_METEOR_SLOW = 0.55;
 export const HAMSTER_METEOR_SLOW_SEC = 1.6;
 export const HAMSTER_METEOR_MIN_KMH = 35;
 export const HAMSTER_METEOR_CRATER_SEC = 0.9;
+export const BULL_ULT_SEC = 3;
+export const BULL_ULT_SPEED_MUL = 1.4;
+export const BULL_SQUASH_HEIGHT_KM = 0.3;
+export const BULL_SQUASH_IN_SEC = 0.1;
+export const BULL_SQUASH_STUN_SEC = 2;
+export const BULL_SQUASH_OUT_SEC = 0.22;
+export const BULL_CEREMONY_SEC = 0.85;
+export const BULL_MANTLE_RISE_SEC = 0.25;
+export const BULL_MANTLE_WARN_SEC = 0.45;
+export const BULL_CRUSH_SHAKE_SEC = 0.28;
+export const BULL_AI_HUNT_MIN_M = 5;
+export const BULL_AI_HUNT_MAX_M = 22;
 
 export const ULTIMATES: Record<CharacterId, UltimateSpec> = {
   bear: { id: "bear", name: "대지 강타 빙하 장판", duration: BEAR_SLAB_DEPLOY_SEC + BEAR_SLAB_ACTIVE_SEC, speedMul: 1, theme: "#38D9FF" },
   hamster: { id: "hamster", name: "황금 도토리 유성 폭격", duration: HAMSTER_ULT_SEC, speedMul: 1, theme: "#FFD84D" },
-  bull: { id: "bull", name: "용암 폭군 로드롤러", duration: 4.5, maxDuration: 6, speedMul: 1.35, theme: "#FF4D2E" },
+  bull: { id: "bull", name: "붉은 뿔 폭주", duration: BULL_ULT_SEC, speedMul: BULL_ULT_SPEED_MUL, theme: "#FF2A2A" },
   tanuki: { id: "tanuki", name: "행운의 에메랄드 스톰", duration: 4.5, speedMul: 1.32, theme: "#22E58B" },
 };
 
@@ -886,5 +898,4 @@ export const ULTIMATE_VFX = {
   fovAdd: 9,
   fadeSec: 0.45,
   shakeSec: 0.2,
-  bullScale: 1.25,
 } as const;

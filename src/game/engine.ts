@@ -84,6 +84,15 @@ import {
   ULTIMATE_VFX,
   BEAR_SLAB_DEPLOY_SEC,
   BEAR_SLAB_ACTIVE_SEC,
+  BULL_SQUASH_HEIGHT_KM,
+  BULL_SQUASH_IN_SEC,
+  BULL_SQUASH_OUT_SEC,
+  BULL_SQUASH_STUN_SEC,
+  BULL_CEREMONY_SEC,
+  BULL_CRUSH_SHAKE_SEC,
+  BULL_AI_HUNT_MIN_M,
+  BULL_AI_HUNT_MAX_M,
+  KART_METER_M,
   getUltimate,
   UNIQUE_SKILL_AI_CHANCE,
   UNIQUE_SKILL_AI_CHECK_MAX_SEC,
@@ -127,6 +136,9 @@ import {
   disposeKartVisual,
   loadCharacterImage,
   updateKartVisual,
+  bullCeremonyRaise,
+  squashGroundLift,
+  squashScaleY,
   type KartFeel,
   type KartVisual,
 } from "./characters";
@@ -159,6 +171,7 @@ import { clampSlabCenterD, kartOnBearSlab, slabIsActive, slabIsLive, slabSpeedTa
 import { createBearSlabVfx, type BearSlabVfx } from "../vfx/bearSlabVfx";
 import { kartHitByMeteor, pickMeteorTarget, rivalInMeteorRange, spawnMeteor, startBarrage, type HamsterBarrage, type HamsterMeteor } from "./hamsterMeteor";
 import { createHamsterMeteorVfx, type HamsterMeteorVfx } from "../vfx/hamsterMeteorVfx";
+import { createBullHornVfx, type BullHornVfx } from "../vfx/bullHornVfx";
 import { buildPickups, type PickupField } from "./pickups";
 import { buildPitCrews, disposePitCrews, updatePitCrews, type CrewService, type PitCrew } from "./pit";
 import {
@@ -178,7 +191,6 @@ import {
   applyFreeze,
   applyHamsterAcornHit,
   applySkillShove,
-  applyUltimateShove,
   applySkillSlow,
   applyUltimateSlow,
   skillProjectileHitsWall,
@@ -186,10 +198,13 @@ import {
   applySlow,
   addUltimateCharge,
   beginUltimate,
-  extendBullUltimate,
   tickUltimateTimers,
   ultimateActive,
   ultimateInvuln,
+  applySquashStun,
+  bullCrushImmune,
+  squashLocked,
+  clearSquashState,
   clearStepFlags,
   createKartBody,
   grantBoost,
@@ -575,6 +590,8 @@ class Game {
   private hamsterBarrages: HamsterBarrage[] = [];
   private hamsterMeteors: HamsterMeteor[] = [];
   private hamsterMeteorVfx!: HamsterMeteorVfx;
+  private bullHornVfx!: BullHornVfx;
+  private readonly bullMantleAge = new Map<string, number>();
   private ultAura = 0;
   private ultCastAge = 0;
   private ultAuraOwner = "";
@@ -719,6 +736,7 @@ class Game {
     this.skillVfx = createSkillVfx(this.scene);
     this.bearSlabVfx = createBearSlabVfx(this.scene);
     this.hamsterMeteorVfx = createHamsterMeteorVfx(this.scene);
+    this.bullHornVfx = createBullHornVfx(this.scene);
     this.impacts = createImpacts(this.scene);
     this.animalView = createAnimalCastView();
     this.pitAnimals = createPitAnimalShow();
@@ -849,6 +867,7 @@ class Game {
     this.skillVfx.dispose();
     this.bearSlabVfx.dispose();
     this.hamsterMeteorVfx.dispose();
+    this.bullHornVfx.dispose();
     window.removeEventListener("keydown", this.onSkillKey);
     this.tutorial.dispose();
     this.animalView.dispose();
@@ -920,6 +939,7 @@ class Game {
     this.skillVfx.syncMeteors([]);
     this.bearSlabVfx.sync(this.runtime, this.bearSlabs, dt);
     this.hamsterMeteorVfx.sync(this.runtime, this.hamsterMeteors, this.camera, dt);
+    this.syncBullHornVfx(dt);
     this.bearSlabVfx.syncKartRings(this.slabRingViews());
     this.skillVfx.syncTelegraphs(this.skillTelegraphs.flatMap((item) => {
       const caster = this.racers.find((entry) => entry.body.id === item.ownerId)?.body;
@@ -1099,6 +1119,7 @@ class Game {
       resolveKartCollisions(pack, locked);
       resolveKartWalls(pack, this.runtime, locked);
     }
+    this.resolveBullCrush();
     const playerBody = this.player().body;
     const impacting = playerBody.wallHit || playerBody.kartHit;
     if (impacting && !this.impactContact) this.noteImpact(playerBody);
@@ -1313,6 +1334,8 @@ class Game {
     this.state = "PIT_ENTER_VIDEO";
     this.restoreSkillSky();
     this.endUltimate(this.player().body);
+    clearSquashState(this.player().body);
+    this.player().body.ceremonyTimer = 0;
     this.clearUltimateStage();
     this.skillVfx.reset();
     this.pitCutscene.play("enter", this.pitVideoSoundOn());
@@ -1516,6 +1539,24 @@ class Game {
         racer.body.finishTime = netPose.finishTime;
         racer.body.pitExitBuffTimer = netPose.pitExitBuff ? Math.max(racer.body.pitExitBuffTimer, 0.2) : 0;
         racer.body.isBrakeGuarding = Boolean(netPose.brakeGuard);
+        if (typeof netPose.bullUlt === "boolean" && racer.body.characterId === "bull") {
+          if (netPose.bullUlt) {
+            racer.body.ultimateTimer = Math.max(racer.body.ultimateTimer, 0.12);
+            racer.body.ultimateSpeedMul = getUltimate("bull").speedMul;
+          } else if (this.isNetDriven(racer.body)) {
+            racer.body.ultimateTimer = 0;
+            racer.body.ultimateSpeedMul = 1;
+          }
+        }
+        if (typeof netPose.ceremony === "number") racer.body.ceremonyTimer = netPose.ceremony;
+        if (typeof netPose.squashStun === "number") racer.body.squashStunTimer = netPose.squashStun;
+        if (typeof netPose.squashAge === "number") racer.body.squashAge = netPose.squashAge;
+        if (typeof netPose.squashRecover === "number") racer.body.squashRecover = netPose.squashRecover;
+        if ((netPose.squashStun ?? 0) > 0) {
+          racer.body.squashLockX = netPose.x;
+          racer.body.squashLockZ = netPose.z;
+          racer.body.speed = 0;
+        }
         racer.visual.root.visible = !netPose.inPit;
         racer.blob.visible = !netPose.inPit;
         if (typeof netPose.clover === "number") racer.body.cloverCount = netPose.clover;
@@ -1554,9 +1595,10 @@ class Game {
         racer.visPitch += (targetPitch - racer.visPitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
         racer.visRoll += (targetRoll - racer.visRoll) * (1 - Math.exp(-SUSPENSION_ROLL_LAMBDA * dt));
       }
-      if (!parked) racer.visual.root.position.set(pose.x, racer.visY + hitHop + racer.body.impactHop * 0.85 + cheer, pose.z);
-      const ultScale = ultimateActive(racer.body) && racer.body.characterId === "bull" ? ULTIMATE_VFX.bullScale : 1;
-      racer.visual.root.scale.setScalar(ultScale);
+      const squashY = this.kartSquashScale(racer);
+      const squashLift = squashGroundLift(racer.visual, squashY);
+      if (!parked) racer.visual.root.position.set(pose.x, racer.visY + hitHop + racer.body.impactHop * 0.85 + cheer + squashLift, pose.z);
+      racer.visual.root.scale.set(1, squashY, 1);
       this.syncBlob(racer);
       if (!parked) {
         racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + hitU * Math.PI * 2;
@@ -1621,6 +1663,7 @@ class Game {
         flying: racer.body.flying,
         overtake: this.time < racer.overtakeUntil,
         jumped: racer.body.airTime > 0 || racer.body.flying,
+        ceremony: racer.body.ceremonyTimer > 0 ? bullCeremonyRaise(BULL_CEREMONY_SEC - racer.body.ceremonyTimer, BULL_CEREMONY_SEC) : 0,
       };
       const tireService = this.service?.kind === "tire" ? this.service.time : -1;
       if (racer.body.isPlayer) {
@@ -1632,7 +1675,7 @@ class Game {
         racer.body.steerVisual,
         racer.body.speed,
         racer.body.mode,
-        racer.body.scrape,
+        squashLocked(racer.body) || racer.body.squashRecover > 0 ? 0 : racer.body.scrape,
         this.time,
         tire.tone === "bad",
         racer.body.airTime > 0 ? 1 : 0,
@@ -2262,6 +2305,8 @@ class Game {
     this.hamsterBarrages = [];
     this.hamsterMeteors = [];
     this.hamsterMeteorVfx.reset();
+    this.bullHornVfx.reset();
+    this.bullMantleAge.clear();
     this.ultAura = 0;
     this.resetUniqueSkills();
     this.skillVfx.reset();
@@ -2361,6 +2406,8 @@ class Game {
     this.snapCam = true;
     this.restoreSkillSky();
     this.endUltimate(this.player().body);
+    clearSquashState(this.player().body);
+    this.player().body.ceremonyTimer = 0;
     this.clearUltimateStage();
     this.skillVfx.reset();
     this.clearAnimalCast();
@@ -2542,6 +2589,8 @@ class Game {
     this.camShake.reset();
     this.bearSlabs = [];
     this.bearSlabVfx.reset();
+    this.bullHornVfx.reset();
+    this.bullMantleAge.clear();
     this.ultAura = 0;
     this.ultCastAge = 0;
     this.ultAuraOwner = "";
@@ -2628,7 +2677,7 @@ class Game {
     if (!this.skillClockOpen()) return false;
     if (caster.isPlayer && this.goTimer < UNIQUE_SKILL_START_DELAY_SEC) return false;
     if ((this.skillCd.get(caster.id) ?? UNIQUE_SKILL_START_DELAY_SEC) > 0) return false;
-    if (caster.finished || caster.asleep) return false;
+    if (caster.finished || caster.asleep || squashLocked(caster)) return false;
     const spec = getUniqueSkill(caster.characterId);
     const target = this.findSkillTarget(caster);
     this.skillCd.set(caster.id, spec.cooldown);
@@ -2730,11 +2779,11 @@ class Game {
   }
 
   private skillBlocked(body: KartBody): boolean {
-    return body.roseShield > 0 || pitExitBuffActive(body) || brakeGuarding(body);
+    return body.roseShield > 0 || pitExitBuffActive(body) || brakeGuarding(body) || ultimateInvuln(body) || squashLocked(body);
   }
 
   private ultimateBlocked(body: KartBody): boolean {
-    return body.roseShield > 0 || pitExitBuffActive(body);
+    return body.roseShield > 0 || pitExitBuffActive(body) || ultimateInvuln(body) || squashLocked(body);
   }
 
   private noteBrakeGuard(target: KartBody, ownerId: string): void {
@@ -2903,7 +2952,13 @@ class Game {
   }
 
   private restoreUltimateVisuals(): void {
-    for (const racer of this.racers) racer.visual.root.scale.setScalar(1);
+    for (const racer of this.racers) {
+      racer.visual.root.scale.set(1, 1, 1);
+      clearSquashState(racer.body);
+      racer.body.ceremonyTimer = 0;
+      racer.body.bullHitVictims.clear();
+      racer.body.bullHuntLane = null;
+    }
     this.ultShakeUntil = 0;
     this.camShake.reset();
     this.restoreSkillSky();
@@ -2915,7 +2970,9 @@ class Game {
     body.ultimateMeteorsLeft = 0;
     body.ultimateStormWait = 0;
     const racer = this.racers.find((item) => item.body.id === body.id);
-    if (racer) racer.visual.root.scale.setScalar(1);
+    if (racer) racer.visual.root.scale.set(1, 1, 1);
+    body.ceremonyTimer = 0;
+    body.bullHuntLane = null;
     if (body.isPlayer) {
       this.ultShakeUntil = 0;
       this.ultAura = 0;
@@ -2926,7 +2983,7 @@ class Game {
 
   private tryCastUltimate(caster: KartBody, localPlayer: boolean): boolean {
     if (!this.skillClockOpen()) return false;
-    if (caster.ultimateGauge < 100 || caster.ultimateTimer > 0 || caster.finished || caster.asleep) return false;
+    if (caster.ultimateGauge < 100 || caster.ultimateTimer > 0 || caster.finished || caster.asleep || squashLocked(caster)) return false;
     beginUltimate(caster);
     const proj = projectNear(this.runtime, caster.x, caster.z, caster.s, caster.y, Math.sin(caster.yaw), Math.cos(caster.yaw));
     this.resolveUltimateCast({
@@ -2976,6 +3033,12 @@ class Game {
     }, localPlayer, spec.duration);
     if (cast.character === "bear") this.spawnBearUltimateSlab(cast);
     if (cast.character === "hamster") this.startHamsterBarrage(cast.id);
+    if (cast.character === "bull") {
+      this.bullMantleAge.set(cast.id, 0);
+      this.skillDebuffs = this.skillDebuffs.filter((item) => item.id !== cast.id);
+      if (cast.id === this.player().body.id) this.leafUntil = 0;
+      // SFX_HOOK: ult_bull_start
+    }
     if (localPlayer) {
       this.skillSkyAge = 0;
       this.skillSkyHold = SKILL_VFX.skyHold;
@@ -3008,31 +3071,25 @@ class Game {
           const rivalNear = this.racers.some((rival) => rival.body.id !== body.id && !rival.body.asleep && !rival.body.finished && Math.hypot(rival.body.x - body.x, rival.body.z - body.z) <= 24);
           const bearReady = body.characterId === "bear" && this.bearAiShouldCast(body);
           const hamsterReady = body.characterId === "hamster" && this.hamsterAiShouldCast(body);
-          if ((rivalNear || bearReady || hamsterReady) && Math.random() < AI_SKILL_FIRE_CHANCE && this.tryCastUltimate(body, false)) this.ultAiReadyAt = this.time + ULTIMATE_CHARGE.aiStaggerSec;
+          const bullReady = body.characterId === "bull" && this.bullAiShouldCast(body);
+          if ((rivalNear || bearReady || hamsterReady || bullReady) && Math.random() < AI_SKILL_FIRE_CHANCE && this.tryCastUltimate(body, false)) this.ultAiReadyAt = this.time + ULTIMATE_CHARGE.aiStaggerSec;
           else this.ultAiReadyAt = this.time + 0.45;
         }
       }
-      if (!ultimateActive(body)) continue;
+      if (!ultimateActive(body)) {
+        this.bullMantleAge.delete(body.id);
+        body.bullHuntLane = null;
+        continue;
+      }
       if (body.characterId === "bear") {
         const slab = this.bearSlabs.find((item) => item.ownerId === body.id && slabIsActive(item));
         body.bearSlabLane = slab ? slab.centerD : null;
       }
       if (body.characterId === "bull") {
-        for (const rival of this.racers) {
-          if (rival.body.id === body.id || rival.body.asleep || rival.body.finished || this.isNetDriven(rival.body)) continue;
-          const dx = rival.body.x - body.x;
-          const dz = rival.body.z - body.z;
-          if (Math.hypot(dx, dz) > 3.2) continue;
-          if (this.ultimateBlocked(rival.body) || rival.body.hitCooldown > 0) {
-            continue;
-          }
-          if (applyUltimateShove(rival.body, dx, dz, 2) && applyUltimateSlow(rival.body, 0.8, 1.6)) {
-            rival.body.hitCooldown = 0.7;
-            extendBullUltimate(body);
-            this.skillVfx.playHit({ kind: "bull", targetId: rival.body.id, x: rival.body.x, y: rival.body.y, z: rival.body.z });
-          }
-        }
-      }
+        const age = (this.bullMantleAge.get(body.id) ?? 0) + dt;
+        this.bullMantleAge.set(body.id, age);
+        this.aimBullHunt(body);
+      } else if (body.bullHuntLane !== null) body.bullHuntLane = null;
       if (body.characterId === "tanuki" && body.ultimateStormWait > 0) {
         body.ultimateStormWait -= dt;
         if (body.ultimateStormWait <= 0) {
@@ -3300,6 +3357,8 @@ class Game {
     this.hamsterBarrages = [];
     this.hamsterMeteors = [];
     this.hamsterMeteorVfx.reset();
+    this.bullHornVfx.reset();
+    this.bullMantleAge.clear();
     this.camShake.reset();
     this.ultAura = 0;
     this.ultCastAge = 0;
@@ -3334,6 +3393,139 @@ class Game {
 
   private hamsterAiShouldCast(body: KartBody): boolean {
     return this.racers.some((rival) => rivalInMeteorRange(this.runtime, body, rival.body));
+  }
+
+  private easeOutQuad(t: number): number {
+    const u = Math.max(0, Math.min(1, t));
+    return 1 - (1 - u) * (1 - u);
+  }
+
+  private easeOutElastic(t: number): number {
+    const u = Math.max(0, Math.min(1, t));
+    if (u === 0 || u === 1) return u;
+    return Math.pow(2, -10 * u) * Math.sin((u * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1;
+  }
+
+  private kartSquashScale(racer: { body: KartBody; visual: KartVisual }): number {
+    const target = squashScaleY(racer.visual, BULL_SQUASH_HEIGHT_KM * KART_METER_M);
+    if (racer.body.squashStunTimer > 0) {
+      const u = this.easeOutQuad(racer.body.squashAge / Math.max(0.01, BULL_SQUASH_IN_SEC));
+      return 1 + (target - 1) * u;
+    }
+    if (racer.body.squashRecover > 0) {
+      const u = this.easeOutElastic(1 - racer.body.squashRecover / Math.max(0.01, BULL_SQUASH_OUT_SEC));
+      return target + (1 - target) * u;
+    }
+    return 1;
+  }
+
+  private bullAiShouldCast(body: KartBody): boolean {
+    return this.racers.some((rival) => {
+      if (rival.body.id === body.id || rival.body.asleep || rival.body.finished) return false;
+      const dist = Math.hypot(rival.body.x - body.x, rival.body.z - body.z);
+      if (dist >= BULL_AI_HUNT_MIN_M && dist <= BULL_AI_HUNT_MAX_M) return true;
+      const gap = rival.body.s - body.s;
+      const wrapped = gap < -this.runtime.length * 0.5 ? gap + this.runtime.length : gap;
+      if (wrapped > 2 && wrapped < BULL_AI_HUNT_MAX_M && (rival.body.skillSlowTimer > 0 || rival.body.slabSlowing)) return true;
+      return this.bearSlabs.some((slab) => slabIsActive(slab) && Math.abs(slab.s0 - body.s) < 28);
+    });
+  }
+
+  private aimBullHunt(body: KartBody): void {
+    let best: KartBody | null = null;
+    let bestDist = BULL_AI_HUNT_MAX_M;
+    for (const rival of this.racers) {
+      if (rival.body.id === body.id || rival.body.asleep || rival.body.finished) continue;
+      if (body.bullHitVictims.has(rival.body.id)) continue;
+      const dist = Math.hypot(rival.body.x - body.x, rival.body.z - body.z);
+      if (dist < bestDist) {
+        best = rival.body;
+        bestDist = dist;
+      }
+    }
+    if (!best) {
+      body.bullHuntLane = null;
+      return;
+    }
+    const proj = projectNear(this.runtime, best.x, best.z, best.s, best.y, Math.sin(best.yaw), Math.cos(best.yaw));
+    body.bullHuntLane = proj.lateral;
+  }
+
+  private resolveBullCrush(): void {
+    if (this.state !== "RACING") return;
+    for (const bull of this.racers) {
+      if (!ultimateInvuln(bull.body) || bull.body.asleep || bull.body.finished) continue;
+      for (const rival of this.racers) {
+        if (rival.body.id === bull.body.id || rival.body.asleep || rival.body.finished) continue;
+        const dist = Math.hypot(rival.body.x - bull.body.x, rival.body.z - bull.body.z);
+        if (dist > bull.body.radius + rival.body.radius + 0.08) continue;
+        if (bull.body.bullHitVictims.has(rival.body.id)) continue;
+        bull.body.bullHitVictims.add(rival.body.id);
+        const mx = (bull.body.x + rival.body.x) * 0.5;
+        const mz = (bull.body.z + rival.body.z) * 0.5;
+        if (bullCrushImmune(rival.body)) {
+          this.bullHornVfx.clashBurst(mx, rival.body.y, mz);
+          continue;
+        }
+        bull.body.ceremonyTimer = BULL_CEREMONY_SEC;
+        this.bullHornVfx.crushBurst(mx, rival.body.y, mz);
+        const player = this.player().body;
+        this.camShake.trigger(0.62, BULL_CRUSH_SHAKE_SEC, { x: mx, z: mz }, { x: player.x, z: player.z });
+        // SFX_HOOK: ult_bull_crush_hit
+        // SFX_HOOK: ult_bull_ceremony
+        if (!this.isNetDriven(rival.body)) applySquashStun(rival.body);
+        else {
+          rival.body.squashStunTimer = BULL_SQUASH_STUN_SEC;
+          rival.body.squashAge = 0;
+        }
+        if (bull.body.isPlayer) {
+          this.skillHitText = "💥 압착! CRUSH!";
+          this.skillHitUntil = this.time + 1.1;
+          this.skillHitSeq += 1;
+        }
+        if (rival.body.isPlayer) {
+          this.skillHitText = "💫 찌그러짐! 2.0초";
+          this.skillHitUntil = this.time + 1.4;
+          this.skillHitSeq += 1;
+        }
+      }
+    }
+  }
+
+  private syncBullHornVfx(dt: number): void {
+    const mantles = this.racers.flatMap((racer) => {
+      if (!ultimateInvuln(racer.body) || racer.body.asleep || !racer.visual.root.visible) return [];
+      const age = this.bullMantleAge.get(racer.body.id) ?? Math.max(0, getUltimate("bull").duration - racer.body.ultimateTimer);
+      return [{
+        id: racer.body.id,
+        x: racer.body.x,
+        y: racer.body.y,
+        z: racer.body.z,
+        yaw: racer.body.yaw,
+        age,
+        remain: racer.body.ultimateTimer,
+        ceremony: racer.body.ceremonyTimer,
+      }];
+    });
+    const squashes = this.racers.flatMap((racer) => {
+      if (racer.body.squashStunTimer <= 0 && racer.body.squashRecover <= 0) return [];
+      return [{
+        id: racer.body.id,
+        x: racer.body.x,
+        y: racer.body.y,
+        z: racer.body.z,
+        yaw: racer.body.yaw,
+        age: racer.body.squashAge,
+        stun: racer.body.squashStunTimer,
+        recover: racer.body.squashRecover,
+      }];
+    });
+    for (const racer of this.racers) {
+      if (racer.body.squashRecover > 0 && racer.body.squashRecover <= dt + 0.001) {
+        // SFX_HOOK: ult_bull_unsquash
+      }
+    }
+    this.bullHornVfx.sync(mantles, squashes, dt);
   }
 
   private tickHamsterMeteors(dt: number): void {
@@ -3452,7 +3644,7 @@ class Game {
   private applyBearSlabSpeeds(): void {
     for (const racer of this.racers) {
       const body = racer.body;
-      const immune = pitExitBuffActive(body);
+      const immune = pitExitBuffActive(body) || ultimateInvuln(body);
       body.slabSpeedTarget = slabSpeedTarget(this.runtime, this.bearSlabs, body, immune);
       body.slabSlowing = body.slabSpeedTarget < 0.99;
       if (body.characterId !== "bear" || !ultimateActive(body)) body.bearSlabLane = null;
@@ -3531,6 +3723,7 @@ class Game {
 
   private enterFinish(): void {
     this.state = "FINISH";
+    this.restoreUltimateVisuals();
     this.clearUltimateStage();
     this.clearAnimalCast();
     this.itemPick.close();
@@ -3631,12 +3824,6 @@ class Game {
             this.openOffer();
             this.pushToast("클로버 7개! 각성 +25%");
           }
-          continue;
-        }
-        if (ultimateActive(racer.body) && racer.body.characterId === "bull") {
-          this.itemVfx.roseBurst(racer.body.x, racer.body.y, racer.body.z);
-          this.skillVfx.playHit({ kind: "bull", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
-          extendBullUltimate(racer.body);
           continue;
         }
         if (ultimateInvuln(racer.body) || racer.body.roseShield > 0 || pitExitBuffActive(racer.body)) {
@@ -4292,6 +4479,11 @@ class Game {
       inPit: isPitLocked(this.state) || isPitCutscene(this.state),
       pitExitBuff: pitExitBuffActive(body),
       brakeGuard: brakeGuarding(body),
+      bullUlt: ultimateInvuln(body),
+      ceremony: body.ceremonyTimer,
+      squashStun: body.squashStunTimer,
+      squashAge: body.squashAge,
+      squashRecover: body.squashRecover,
       badge: this.poseBadge?.percent,
       badgeKind: this.poseBadge?.kind,
       badgeSeq: this.poseBadge?.seq,
@@ -4313,6 +4505,11 @@ class Game {
         inPit: false,
         pitExitBuff: pitExitBuffActive(racer.body),
         brakeGuard: brakeGuarding(racer.body),
+        bullUlt: ultimateInvuln(racer.body),
+        ceremony: racer.body.ceremonyTimer,
+        squashStun: racer.body.squashStunTimer,
+        squashAge: racer.body.squashAge,
+        squashRecover: racer.body.squashRecover,
       });
     }
   }

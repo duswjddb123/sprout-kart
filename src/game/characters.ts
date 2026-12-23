@@ -51,6 +51,8 @@ export interface KartVisual {
   lean: number;
   shockLife: number;
   prevMode: DriveMode;
+  unscaledHeightM: number;
+  unscaledMinY: number;
 }
 
 const imageCache = new Map<CharacterId, Promise<HTMLImageElement | null>>();
@@ -138,6 +140,7 @@ function contactShadow(store: Bag): THREE.Mesh {
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.04;
   shadow.renderOrder = 2;
+  shadow.userData.ignoreBounds = true;
   return shadow;
 }
 
@@ -480,12 +483,80 @@ function pointCloud(store: Bag, parent: THREE.Object3D, count: number, color: nu
   return { points, parts };
 }
 
-function raiseArm(store: Bag, parent: THREE.Group, side: number): THREE.Group {
+function raiseArm(store: Bag, parent: THREE.Group, side: number, bull = false): THREE.Group {
   const arm = new THREE.Group();
-  arm.position.set(side * 0.48, 0.8, 0.02);
-  box(store, arm, 0.12, 0.36, 0.12, 0xffe0c4, 0, -0.16, 0);
+  if (bull) {
+    arm.position.set(side * 0.54, 0.92, 0.04);
+    sphere(store, arm, 0.11, 0xc68642, 0, 0, 0, 1.05, 0.92, 1);
+    box(store, arm, 0.18, 0.42, 0.18, 0xc68642, 0, -0.22, 0.01);
+    box(store, arm, 0.16, 0.28, 0.16, 0xb57438, 0, -0.52, 0.04);
+    sphere(store, arm, 0.13, 0xf0c097, 0, -0.7, 0.06, 1.05, 0.92, 1.1);
+    arm.rotation.z = side * 0.42;
+    arm.rotation.x = 0.18;
+  } else {
+    arm.position.set(side * 0.48, 0.8, 0.02);
+    box(store, arm, 0.12, 0.36, 0.12, 0xffe0c4, 0, -0.16, 0);
+  }
   parent.add(arm);
   return arm;
+}
+
+const kartBoundBox = new THREE.Box3();
+const kartBoundSize = new THREE.Vector3();
+
+export function measureKartBounds(visual: KartVisual): void {
+  const prevScale = visual.root.scale.clone();
+  const prevRot = visual.root.rotation.clone();
+  const prevPos = visual.root.position.clone();
+  visual.root.scale.set(1, 1, 1);
+  visual.root.rotation.set(0, 0, 0);
+  visual.root.position.set(0, 0, 0);
+  visual.root.updateMatrixWorld(true);
+  kartBoundBox.makeEmpty();
+  visual.root.traverse((obj) => {
+    if (obj.userData.ignoreBounds) return;
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.visible || !mesh.geometry) return;
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    if (!mesh.geometry.boundingBox) return;
+    kartBoundBox.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld));
+  });
+  visual.root.scale.copy(prevScale);
+  visual.root.rotation.copy(prevRot);
+  visual.root.position.copy(prevPos);
+  visual.root.updateMatrixWorld(true);
+  if (kartBoundBox.isEmpty()) {
+    visual.unscaledMinY = 0;
+    visual.unscaledHeightM = 1.53;
+    return;
+  }
+  kartBoundBox.getSize(kartBoundSize);
+  visual.unscaledMinY = kartBoundBox.min.y;
+  visual.unscaledHeightM = Math.max(0.4, kartBoundSize.y);
+}
+
+export function squashScaleY(visual: KartVisual, targetHeightM: number): number {
+  const height = Math.max(0.4, visual.unscaledHeightM);
+  return Math.max(0.12, Math.min(1, targetHeightM / height));
+}
+
+export function squashGroundLift(visual: KartVisual, scaleY: number): number {
+  return visual.unscaledMinY * (1 - scaleY);
+}
+
+function easeOutBack(t: number): number {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  const u = t - 1;
+  return 1 + c3 * u * u * u + c1 * u * u;
+}
+
+export function bullCeremonyRaise(age: number, duration = 0.85): number {
+  if (age <= 0 || age >= duration) return 0;
+  if (age < 0.15) return easeOutBack(age / 0.15);
+  if (age < 0.6) return 1;
+  const u = (age - 0.6) / 0.25;
+  return 1 - u * u * (3 - 2 * u);
 }
 
 function finishRig(store: Bag, id: CharacterId, root: THREE.Group, tilt: THREE.Group, head: THREE.Group, scarf: THREE.Group, wheelFL: THREE.Group, wheelFR: THREE.Group, spins: THREE.Object3D[]): KartVisual {
@@ -567,8 +638,10 @@ function finishRig(store: Bag, id: CharacterId, root: THREE.Group, tilt: THREE.G
   gliderR.visible = false;
   tilt.add(gliderL);
   tilt.add(gliderR);
-  const armL = raiseArm(store, tilt, -1);
-  const armR = raiseArm(store, tilt, 1);
+  const bull = id === "bull";
+  const armParent = bull ? root : tilt;
+  const armL = raiseArm(store, armParent, -1, bull);
+  const armR = raiseArm(store, armParent, 1, bull);
   const shoulder = driverShoulderOffsets(id, head.position.y);
   const visual: KartVisual = {
     id,
@@ -603,8 +676,11 @@ function finishRig(store: Bag, id: CharacterId, root: THREE.Group, tilt: THREE.G
     lean: 0,
     shockLife: 0,
     prevMode: "NORMAL",
+    unscaledHeightM: 1.53,
+    unscaledMinY: 0,
   };
   applyPortrait(visual, null);
+  measureKartBounds(visual);
   return visual;
 }
 
@@ -754,6 +830,7 @@ function mountExternalModel(visual: KartVisual): void {
       if (spins.length > 0) visual.spins = spins;
       visual.tilt.visible = false;
       visual.root.add(model);
+      measureKartBounds(visual);
     },
     undefined,
     () => undefined,
@@ -830,6 +907,7 @@ export interface KartFeel {
   flying?: boolean;
   overtake?: boolean;
   jumped?: boolean;
+  ceremony?: number;
 }
 
 export function updateKartVisual(
@@ -854,7 +932,8 @@ export function updateKartVisual(
   const flying = feel?.flying === true;
   const overtake = feel?.overtake === true;
   const jumped = feel?.jumped === true || flying;
-  const poseCheer = Math.max(cheer, overtake ? 0.85 : 0, jumped ? 0.55 : 0);
+  const ceremony = Math.max(0, Math.min(1, feel?.ceremony ?? 0));
+  const poseCheer = Math.max(cheer, overtake ? 0.85 : 0, jumped ? 0.55 : 0, ceremony);
   visual.gliderL.visible = flying;
   visual.gliderR.visible = flying;
   visual.tilt.position.y = (boosting ? -0.045 : 0) + hop;
@@ -863,8 +942,16 @@ export function updateKartVisual(
   visual.tilt.rotation.y = Math.sin(time * 11.5) * 0.62 * poseCheer + Math.sin(time * 28) * wobble;
   visual.tilt.rotation.x = (flying ? -0.16 : boosting ? -0.16 : drifting ? -0.05 : 0) + Math.sin(time * 9) * 0.12 * poseCheer + hop * 0.35;
   if (flying) visual.tilt.rotation.z += Math.sin(time * 2.2) * 0.06;
-  visual.armL.rotation.z = -0.15 - poseCheer * 2.35 + Math.sin(time * 16) * 0.18 * poseCheer;
-  visual.armR.rotation.z = 0.15 + poseCheer * 2.35 + Math.sin(time * 16 + 1) * 0.18 * poseCheer;
+  const bullArms = visual.id === "bull";
+  const restZ = bullArms ? 0.42 : 0.15;
+  const raiseZ = bullArms ? 2.88 : 2.35;
+  const shake = Math.sin(time * 16) * (bullArms ? 0.22 : 0.18) * poseCheer;
+  visual.armL.rotation.z = -restZ - poseCheer * raiseZ + shake;
+  visual.armR.rotation.z = restZ + poseCheer * raiseZ + Math.sin(time * 16 + 1) * (bullArms ? 0.22 : 0.18) * poseCheer;
+  visual.armL.rotation.x = bullArms ? 0.18 - ceremony * 0.55 : 0;
+  visual.armR.rotation.x = bullArms ? 0.18 - ceremony * 0.55 : 0;
+  visual.armL.rotation.y = bullArms ? ceremony * 0.18 : 0;
+  visual.armR.rotation.y = bullArms ? -ceremony * 0.18 : 0;
   visual.lean += (-steer * 0.48 - visual.lean) * Math.min(1, dt * 7);
   visual.head.rotation.z = visual.lean + Math.sin(time * 19) * 0.28 * poseCheer + Math.sin(time * 26) * wobble * 0.8;
   visual.head.rotation.x = boosting ? -0.18 : jumped ? 0.16 + Math.sin(time * 10) * 0.08 : overtake ? 0.12 : 0;

@@ -256,6 +256,11 @@ function readPose(msg, id) {
   if (typeof msg.inPit === "boolean") pose.inPit = msg.inPit;
   if (typeof msg.pitExitBuff === "boolean") pose.pitExitBuff = msg.pitExitBuff;
   if (typeof msg.brakeGuard === "boolean") pose.brakeGuard = msg.brakeGuard;
+  if (typeof msg.bullUlt === "boolean") pose.bullUlt = msg.bullUlt;
+  if (finiteIn(msg.ceremony, 0, 2)) pose.ceremony = msg.ceremony;
+  if (finiteIn(msg.squashStun, 0, 3)) pose.squashStun = msg.squashStun;
+  if (finiteIn(msg.squashAge, 0, 4)) pose.squashAge = msg.squashAge;
+  if (finiteIn(msg.squashRecover, 0, 1)) pose.squashRecover = msg.squashRecover;
   return pose;
 }
 

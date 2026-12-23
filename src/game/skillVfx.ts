@@ -1405,21 +1405,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
             ring.position.y = 0.08;
             group.add(ring);
           } else if (item.characterId === "bull") {
-            const lava = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 10.4), additiveMat(hdrColor("#ff451f", 2.5), 0.88));
-            lava.rotation.x = -Math.PI / 2;
-            lava.position.set(0, 0.08, -4.4);
-            group.add(lava);
-            const lavaCore = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 9.6), additiveMat(hdrColor("#ffe066", 3.0), 0.82));
-            lavaCore.rotation.x = -Math.PI / 2;
-            lavaCore.position.set(0, 0.1, -4.2);
-            group.add(lavaCore);
-            for (const side of [-1, 1]) {
-              const horn = new THREE.Mesh(new THREE.ConeGeometry(0.4, 2.9, 8), additiveMat(hdrColor("#ff6a2b", 2.9), 0.95));
-              horn.rotation.x = Math.PI / 2.25;
-              horn.rotation.z = side * 0.38;
-              horn.position.set(side * 0.95, 1.05, 1.75);
-              group.add(horn);
-            }
+            group.visible = false;
           } else {
             const cone = new THREE.Mesh(new THREE.ConeGeometry(3.8, 6.4, 18, 1, true), additiveMat(hdrColor(theme, 2.3), 0.76));
             cone.position.y = 2.6;
