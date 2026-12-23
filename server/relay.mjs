@@ -394,6 +394,24 @@ function onMessage(socket, raw) {
         ...(s === null ? {} : { s }),
         ...(d === null ? {} : { d }),
       }), socket);
+      return;
+    }
+    if (msg.t === "ultMeteor") {
+      const index = clampFinite(msg.index, 0, 6);
+      const s = clampFinite(msg.s, -80, 4000);
+      const d = clampFinite(msg.d, -40, 40);
+      const spawnAge = clampFinite(msg.spawnAge, 0, 8);
+      const fallSec = clampFinite(msg.fallSec, 0.4, 0.8);
+      if (index === null || s === null || d === null || spawnAge === null || fallSec === null) return;
+      broadcast(room, JSON.stringify({
+        t: "ultMeteor",
+        id: poseOwnerId(peer, room, msg),
+        index,
+        s,
+        d,
+        spawnAge,
+        fallSec,
+      }), socket);
     }
   } catch {
     closePolitely(socket, "연결을 처리하지 못했어요");

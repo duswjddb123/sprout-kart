@@ -11,7 +11,7 @@ interface ShakeVoice {
   seed: number;
 }
 
-const MAX_VOICES = 4;
+const MAX_VOICES = 6;
 
 /** 카메라 추적 좌표를 영구 왜곡하지 않는 가산 오프셋 지진 셰이크. */
 export class CameraShake {

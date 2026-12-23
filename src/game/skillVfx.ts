@@ -1400,25 +1400,10 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
             trail.position.set(0, 0.07, -1.7);
             group.add(trail);
           } else if (item.characterId === "hamster") {
-            const wheel = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.2, 10, 36), additiveMat(hdrColor("#ffd84d", 2.8), 0.96));
-            wheel.rotation.x = Math.PI / 2;
-            wheel.position.y = 0.55;
-            group.add(wheel);
-            for (let i = 0; i < 8; i += 1) {
-              const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 2.0), additiveMat(hdrColor("#ffffff", 3.1), 0.92));
-              const ang = (i / 8) * Math.PI * 2;
-              spoke.position.set(Math.cos(ang) * 1.0, 0.55, Math.sin(ang) * 1.0);
-              spoke.rotation.y = ang;
-              group.add(spoke);
-            }
-            const sparkGeo = new THREE.BufferGeometry();
-            const sparkPos = new Float32Array(32 * 3);
-            for (let i = 0; i < 32; i += 1) {
-              const ang = (i / 32) * Math.PI * 2;
-              sparkPos.set([Math.cos(ang) * 2.2, 0.65 + (i % 4) * 0.3, Math.sin(ang) * 2.2], i * 3);
-            }
-            sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
-            group.add(new THREE.Points(sparkGeo, new THREE.PointsMaterial({ color: hdrColor("#fff4b0", 2.6), size: 0.24, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending })));
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.06, 8, 22), additiveMat(hdrColor("#ffd84d", 2.2), 0.72));
+            ring.rotation.x = Math.PI / 2;
+            ring.position.y = 0.08;
+            group.add(ring);
           } else if (item.characterId === "bull") {
             const lava = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 10.4), additiveMat(hdrColor("#ff451f", 2.5), 0.88));
             lava.rotation.x = -Math.PI / 2;

@@ -90,6 +90,9 @@ import {
   MAX_TOTAL_SPEED_MULT,
   BEAR_SLAB_BLEND_SEC,
   BEAR_SLAB_MIN_KMH,
+  HAMSTER_METEOR_MIN_KMH,
+  HAMSTER_METEOR_SLOW,
+  HAMSTER_METEOR_SLOW_SEC,
   getUltimate,
   PIT_APPROACH_WIDTH,
   PIT_APPROACH_GAP,
@@ -1068,8 +1071,8 @@ export function beginUltimate(body: KartBody): void {
   body.ultimateMaxTimer = spec.maxDuration ?? spec.duration;
   body.ultimateExtend = 0;
   body.ultimateSpeedMul = spec.speedMul;
-  body.ultimateMeteorWait = body.characterId === "hamster" ? 0.25 : 0;
-  body.ultimateMeteorsLeft = body.characterId === "hamster" ? 6 : 0;
+  body.ultimateMeteorWait = 0;
+  body.ultimateMeteorsLeft = 0;
   body.ultimateStormWait = body.characterId === "tanuki" ? 0.45 : 0;
   if (body.mode === "DRIFTING") {
     body.mode = "NORMAL";
@@ -1309,8 +1312,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     }
   }
 
-  const hamsterUlt = ultimateActive(body) && body.characterId === "hamster";
-  const penalized = !hamsterUlt && body.steerGuard <= 0 && body.mode !== "DRIFTING" && body.steerHold >= STEER.penaltyDelay;
+  const penalized = body.steerGuard <= 0 && body.mode !== "DRIFTING" && body.steerHold >= STEER.penaltyDelay;
   if (penalized && body.steerMul > 0.96) body.speedNotes.push({ kind: "slow", percent: 10 });
   body.steerMul = damp(body.steerMul, penalized ? STEER.penaltyRatio : 1, STEER.penaltyLerp, dt);
 
@@ -1438,6 +1440,10 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     const slabFloor = BEAR_SLAB_MIN_KMH / HUD_KMH_PER_MPS;
     target = Math.max(target, slabFloor);
   }
+  if (body.skillSlowTimer > 0 && body.skillSlowFactor <= HAMSTER_METEOR_SLOW + 0.001 && !input.brake) {
+    const meteorFloor = HAMSTER_METEOR_MIN_KMH / HUD_KMH_PER_MPS;
+    target = Math.max(target, meteorFloor);
+  }
   if (body.driftStarted && body.speed > target) body.speed = target;
   if (body.boostStarted && body.speed < target) body.speed = target;
 
@@ -1464,7 +1470,6 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   const speedScale = clamp(0.7 + body.speed / (DRIVE_SPEED * 1.5), 0.6, 1.2);
   let yawRate = steer * STEER.rate * stats.corner * track.def.steerMul * speedScale;
   if (isIce) yawRate *= body.isPlayer ? 1.12 : 1.03;
-  if (ultimateActive(body) && body.characterId === "hamster") yawRate *= 1.3;
   if (body.mode === "DRIFTING") yawRate *= isIce ? DRIFT.steerMultiplier * 1.08 : DRIFT.steerMultiplier;
   if (body.spinTimer > 0) {
     body.yaw = wrapAngle(body.yaw + dt * 5.5);
@@ -1881,12 +1886,13 @@ export function applyHamsterAcornHit(body: KartBody, awayX: number, awayZ: numbe
 
 export function applyUltMeteorHit(body: KartBody, awayX: number, awayZ: number): boolean {
   if (ultimateImmune(body)) return false;
-  body.skillAcornHits = Math.min(2, body.skillAcornHits + 1);
-  body.skillAcornWindow = 2.2;
-  if (body.skillAcornHits >= 2) applyUltimateSlow(body, 0.72, 1.5);
-  else applyUltimateSlow(body, 0.78, 1.5);
+  applyUltimateSlow(body, HAMSTER_METEOR_SLOW, HAMSTER_METEOR_SLOW_SEC);
   applyKnockbackImpulse(body, awayX, awayZ);
-  body.impactHop = Math.max(body.impactHop, 1.05);
+  body.impactHop = Math.max(body.impactHop, 1.18);
+  const latX = Math.cos(body.yaw);
+  const latZ = -Math.sin(body.yaw);
+  const side = awayX * latX + awayZ * latZ;
+  body.impactRoll = side >= 0 ? -16 : 16;
   return true;
 }
 

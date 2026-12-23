@@ -41,6 +41,15 @@ export interface NetUltimateCast {
   d?: number;
 }
 
+export interface NetUltMeteor {
+  id: string;
+  index: number;
+  s: number;
+  d: number;
+  spawnAge: number;
+  fallSec: number;
+}
+
 export interface NetRosterSlot {
   id: string;
   character: CharacterId;
@@ -63,6 +72,7 @@ interface Handlers {
   onPose: (pose: NetPose) => void;
   onSkillCast: (cast: NetSkillCast) => void;
   onUltimateCast: (cast: NetUltimateCast) => void;
+  onUltMeteor: (shot: NetUltMeteor) => void;
   onBye: (id: string) => void;
   onPeer: (peer: NetPeerInfo) => void;
   onPeers: (peers: NetPeerInfo[]) => void;
@@ -77,6 +87,7 @@ export interface RaceNet {
   sendPose: (pose: Omit<NetPose, "id"> & { id?: string }) => void;
   sendSkillCast: (cast: Omit<NetSkillCast, "id"> & { id?: string }) => void;
   sendUltimateCast: (cast: Omit<NetUltimateCast, "id"> & { id?: string }) => void;
+  sendUltMeteor: (shot: Omit<NetUltMeteor, "id"> & { id?: string }) => void;
   leaveRoom: () => void;
   close: () => void;
 }
@@ -124,7 +135,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
   socket?.addEventListener("close", fail);
   socket?.addEventListener("error", fail);
   socket?.addEventListener("message", (event) => {
-    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; targetId?: string; roster?: NetRosterSlot[]; peers?: NetPeerInfo[] };
+    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; index?: number; spawnAge?: number; fallSec?: number; targetId?: string; roster?: NetRosterSlot[]; peers?: NetPeerInfo[] };
     try {
       msg = JSON.parse(String(event.data)) as typeof msg;
     } catch {
@@ -183,6 +194,16 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
         d: typeof msg.d === "number" ? msg.d : undefined,
       });
     }
+    if (msg.t === "ultMeteor" && msg.id && typeof msg.index === "number" && typeof msg.s === "number" && typeof msg.d === "number") {
+      handlers.onUltMeteor({
+        id: msg.id,
+        index: msg.index,
+        s: msg.s,
+        d: msg.d,
+        spawnAge: typeof msg.spawnAge === "number" ? msg.spawnAge : 0,
+        fallSec: typeof msg.fallSec === "number" ? msg.fallSec : 0.6,
+      });
+    }
     if (msg.t === "bye" && msg.id) handlers.onBye(msg.id);
   });
 
@@ -200,6 +221,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     sendPose: (pose) => send({ t: "pose", ...pose }),
     sendSkillCast: (cast) => send({ t: "skillCast", ...cast }),
     sendUltimateCast: (cast) => send({ t: "ultimateCast", ...cast }),
+    sendUltMeteor: (shot) => send({ t: "ultMeteor", ...shot }),
     leaveRoom: () => send({ t: "leave" }),
     close: () => socket?.close(),
   };
