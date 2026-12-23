@@ -181,6 +181,15 @@ export const ROAD_SURFACE_LIFT = 0.08;
 export const TERRAIN_CARVE_DEPTH = 1.5;
 export const KART_BODY_WIDTH = 1.84;
 export const KART_BODY_LENGTH = 2.24;
+/**
+ * 1 KartMeter. 물리 충돌 직경 `KART_BODY_WIDTH`(반경 0.92)와 동일.
+ * 절차 카트 바퀴 외곽은 bear 1.24m / bull 1.54m, GLB는 max span 1.75m로 정규화된다.
+ * 트랙 클리어런스·충돌과 같은 설계 폭을 필살기 규격의 기준으로 쓴다. 20 KM ≈ 36.8m.
+ */
+export const KART_METER_M = KART_BODY_WIDTH;
+export function kartMeters(n: number): number {
+  return n * KART_METER_M;
+}
 export const ROAD_CLEAR_GAP = KART_BODY_WIDTH * 3;
 export const MIN_PASS_WIDTH = KART_BODY_WIDTH * 2.6;
 export const UNSTUCK_SPEED_KMH = 20;
@@ -831,8 +840,22 @@ export interface UltimateSpec {
   theme: string;
 }
 
+export const ULTIMATE_GUARDIAN_SEC = SKILL_VFX.total;
+export const BEAR_SLAB_WIDTH_KM = 4;
+export const BEAR_SLAB_LENGTH_KM = 20;
+export const BEAR_SLAB_DEPLOY_SEC = 0.55;
+export const BEAR_SLAB_ACTIVE_SEC = 5;
+export const BEAR_SLAB_OUTRO_SEC = 0.4;
+export const BEAR_SLAB_WARN_SEC = 0.7;
+export const BEAR_SLAB_SEGMENTS = 24;
+export const BEAR_SLAB_OWNER_MUL = 1.2;
+export const BEAR_SLAB_RIVAL_MUL = 0.5;
+export const BEAR_SLAB_BLEND_SEC = 0.15;
+export const BEAR_SLAB_MIN_KMH = 35;
+export const ULT_AURA_FADE_SEC = 0.35;
+
 export const ULTIMATES: Record<CharacterId, UltimateSpec> = {
-  bear: { id: "bear", name: "절대영도 빙하 폭주", duration: 4.5, speedMul: 1.38, theme: "#38D9FF" },
+  bear: { id: "bear", name: "대지 강타 빙하 장판", duration: BEAR_SLAB_DEPLOY_SEC + BEAR_SLAB_ACTIVE_SEC, speedMul: 1, theme: "#38D9FF" },
   hamster: { id: "hamster", name: "초광속 번개 쳇바퀴", duration: 4.0, speedMul: 1.5, theme: "#FFD84D" },
   bull: { id: "bull", name: "용암 폭군 로드롤러", duration: 4.5, maxDuration: 6, speedMul: 1.35, theme: "#FF4D2E" },
   tanuki: { id: "tanuki", name: "행운의 에메랄드 스톰", duration: 4.5, speedMul: 1.32, theme: "#22E58B" },

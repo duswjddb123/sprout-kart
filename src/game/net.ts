@@ -37,6 +37,8 @@ export interface NetUltimateCast {
   y: number;
   z: number;
   yaw: number;
+  s?: number;
+  d?: number;
 }
 
 export interface NetRosterSlot {
@@ -122,7 +124,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
   socket?.addEventListener("close", fail);
   socket?.addEventListener("error", fail);
   socket?.addEventListener("message", (event) => {
-    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; targetId?: string; roster?: NetRosterSlot[]; peers?: NetPeerInfo[] };
+    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; targetId?: string; roster?: NetRosterSlot[]; peers?: NetPeerInfo[] };
     try {
       msg = JSON.parse(String(event.data)) as typeof msg;
     } catch {
@@ -177,6 +179,8 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
         y: Number(msg.y) || 0,
         z: Number(msg.z) || 0,
         yaw: Number(msg.yaw) || 0,
+        s: typeof msg.s === "number" ? msg.s : undefined,
+        d: typeof msg.d === "number" ? msg.d : undefined,
       });
     }
     if (msg.t === "bye" && msg.id) handlers.onBye(msg.id);

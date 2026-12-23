@@ -988,7 +988,8 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       cinematic.age = 0;
       cinematic.active = true;
       cinematic.ult = true;
-      cinematic.ultLife = duration + ULTIMATE_VFX.fadeSec;
+      cinematic.ultLife = SKILL_VFX.total;
+      void duration;
       cinematic.boltStamp = -1;
       cinematic.root.visible = true;
       cinematic.root.position.set(pose.x, pose.y, pose.z);
@@ -1390,25 +1391,14 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           group.userData.characterId = item.characterId;
           const theme = getUltimate(item.characterId).theme;
           if (item.characterId === "bear") {
-            const trail = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 12.2), additiveMat(hdrColor(theme, 2.3), 0.85));
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.07, 8, 24), additiveMat(hdrColor(theme, 2.4), 0.88));
+            ring.rotation.x = Math.PI / 2;
+            ring.position.y = 0.08;
+            group.add(ring);
+            const trail = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 3.4), additiveMat(hdrColor("#9af6ff", 2.1), 0.55));
             trail.rotation.x = -Math.PI / 2;
-            trail.position.set(0, 0.08, -5.2);
+            trail.position.set(0, 0.07, -1.7);
             group.add(trail);
-            for (let i = 0; i < 8; i += 1) {
-              const shard = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.85, 6), additiveMat(hdrColor("#dffaff", 2.8), 0.92));
-              const ang = (i / 8) * Math.PI * 2;
-              shard.position.set(Math.cos(ang) * 1.85, 0.85, Math.sin(ang) * 1.85);
-              group.add(shard);
-            }
-            const snowGeo = new THREE.BufferGeometry();
-            const snowPos = new Float32Array(54 * 3);
-            for (let i = 0; i < 54; i += 1) {
-              const ang = (i / 54) * Math.PI * 6;
-              const rad = 1.2 + (i % 5) * 0.45;
-              snowPos.set([Math.cos(ang) * rad, 0.35 + (i % 7) * 0.34, Math.sin(ang) * rad - 0.8], i * 3);
-            }
-            snowGeo.setAttribute("position", new THREE.BufferAttribute(snowPos, 3));
-            group.add(new THREE.Points(snowGeo, new THREE.PointsMaterial({ color: hdrColor("#a8f5ff", 2.2), size: 0.26, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending })));
           } else if (item.characterId === "hamster") {
             const wheel = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.2, 10, 36), additiveMat(hdrColor("#ffd84d", 2.8), 0.96));
             wheel.rotation.x = Math.PI / 2;
@@ -1619,8 +1609,8 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         cinematic.root.rotation.y = pose.yaw;
       }
       const t = cinematic.age;
-      const holdEnd = cinematic.ult ? Math.max(0.2, cinematic.ultLife - ULTIMATE_VFX.fadeSec) : SKILL_VFX.holdEnd;
-      const total = cinematic.ult ? cinematic.ultLife : SKILL_VFX.total;
+      const holdEnd = SKILL_VFX.holdEnd;
+      const total = SKILL_VFX.total;
       const fade = t < holdEnd ? 1 : Math.max(0, 1 - (t - holdEnd) / Math.max(0.01, total - holdEnd));
       cinematic.goldRing.rotation.z += dt * 4.2;
       cinematic.themeRing.rotation.z -= dt * 3.4;

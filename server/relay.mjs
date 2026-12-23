@@ -381,6 +381,8 @@ function onMessage(socket, raw) {
       const z = clampFinite(msg.z, -20000, 20000);
       const yaw = clampFinite(msg.yaw, -1000, 1000);
       if (x === null || y === null || z === null || yaw === null) return;
+      const s = clampFinite(msg.s, -80, 4000);
+      const d = clampFinite(msg.d, -40, 40);
       broadcast(room, JSON.stringify({
         t: "ultimateCast",
         id: poseOwnerId(peer, room, msg),
@@ -389,6 +391,8 @@ function onMessage(socket, raw) {
         y,
         z,
         yaw,
+        ...(s === null ? {} : { s }),
+        ...(d === null ? {} : { d }),
       }), socket);
     }
   } catch {

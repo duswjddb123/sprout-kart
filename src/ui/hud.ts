@@ -83,6 +83,7 @@ export interface HudModel {
   ultChargeText: string;
   ultChargeSeq: number;
   ultSpeedlines: boolean;
+  ultAura: number;
   rearView: boolean;
   rearCamEnabled: boolean;
 }
@@ -115,6 +116,7 @@ export interface HudController {
   drawMap: (samples: { x: number; y?: number; z: number }[], pins: MapPin[], extras?: MapExtras) => void;
   rearCamHeld: () => boolean;
   releaseRear: () => void;
+  ultAura: HTMLElement;
 }
 
 export function createHud(handlers: { onLobby: () => void; onRestart: () => void; onSkill: () => void; onUltimate: () => void }): HudController {
@@ -147,6 +149,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   ultBanner.dataset.testid = "ult-banner";
   const ultSpeedlines = el("div", "ult-speedlines-overlay hidden");
   ultSpeedlines.dataset.testid = "ult-speedlines";
+  const ultAura = el("div", "ult-edge-aura hidden");
+  ultAura.dataset.testid = "ult-edge-aura";
   const dash = el("div", "race-dash");
   dash.dataset.testid = "race-dash";
   const speed = el("div", "speed-badge");
@@ -402,6 +406,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     root,
     rearCamHeld: () => rearPointers.size > 0,
     releaseRear: releaseRearHold,
+    ultAura,
     update(model) {
       root.classList.toggle("hidden", !model.visible);
       if (!model.visible) closeLobbyConfirm();
@@ -580,6 +585,9 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       ultBanner.textContent = model.ultBanner;
       ultBanner.classList.toggle("hidden", model.ultBanner.length === 0);
       ultSpeedlines.classList.toggle("hidden", !model.ultSpeedlines);
+      const aura = model.visible ? Math.max(0, Math.min(1, model.ultAura)) : 0;
+      ultAura.classList.toggle("hidden", aura <= 0.01);
+      ultAura.style.opacity = String(aura);
     },
     drawMap(samples, pins, extras) {
       const ctx = map.getContext("2d");

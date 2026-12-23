@@ -88,6 +88,8 @@ import {
   GLOBAL_SPEED_SCALE,
   HUD_KMH_PER_MPS,
   MAX_TOTAL_SPEED_MULT,
+  BEAR_SLAB_BLEND_SEC,
+  BEAR_SLAB_MIN_KMH,
   getUltimate,
   PIT_APPROACH_WIDTH,
   PIT_APPROACH_GAP,
@@ -290,6 +292,10 @@ export interface KartBody {
   ultimateMeteorsLeft: number;
   ultimateStormWait: number;
   ultimateFreezeCd: number;
+  slabSpeedMul: number;
+  slabSpeedTarget: number;
+  slabSlowing: boolean;
+  bearSlabLane: number | null;
 }
 
 export interface SpeedFactors {
@@ -481,6 +487,10 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     ultimateMeteorsLeft: 0,
     ultimateStormWait: 0,
     ultimateFreezeCd: 0,
+    slabSpeedMul: 1,
+    slabSpeedTarget: 1,
+    slabSlowing: false,
+    bearSlabLane: null,
   };
   syncBodyStats(body);
   return body;
@@ -583,6 +593,10 @@ export function resetRaceState(body: KartBody): void {
   body.wallBounceTimer = 0;
   body.wallBounceSlowTimer = 0;
   body.isBrakeGuarding = false;
+  body.slabSpeedMul = 1;
+  body.slabSpeedTarget = 1;
+  body.slabSlowing = false;
+  body.bearSlabLane = null;
   body.aiGuardHold = 0;
   body.aiGuardKey = "";
   body.aiSteerHold = 0;
@@ -909,6 +923,7 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
   if (!onFork && Math.abs(proj.lateral) > 2.4) lane = clamp(proj.lateral * 0.35, minLane, maxLane);
   if (onFork && !pitNow) lane = clamp(0, minLane, maxLane);
   if (pitNow) lane = pitSide * (half + 1.55);
+  if (!pitNow && body.bearSlabLane !== null) lane = clamp(body.bearSlabLane, minLane, maxLane);
   const fx = Math.sin(body.yaw);
   const fz = Math.cos(body.yaw);
   const lx = fz;
@@ -1031,7 +1046,7 @@ export function ultimateActive(body: KartBody): boolean {
 }
 
 export function ultimateInvuln(body: KartBody): boolean {
-  return ultimateActive(body) && (body.characterId === "bear" || body.characterId === "bull");
+  return ultimateActive(body) && body.characterId === "bull";
 }
 
 export function addUltimateCharge(body: KartBody, amount: number): number {
@@ -1056,7 +1071,6 @@ export function beginUltimate(body: KartBody): void {
   body.ultimateMeteorWait = body.characterId === "hamster" ? 0.25 : 0;
   body.ultimateMeteorsLeft = body.characterId === "hamster" ? 6 : 0;
   body.ultimateStormWait = body.characterId === "tanuki" ? 0.45 : 0;
-  if (body.characterId === "bear") healTirePercent(body, 0.35);
   if (body.mode === "DRIFTING") {
     body.mode = "NORMAL";
     body.driftChargeTime = 0;
@@ -1315,6 +1329,10 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (input.brake && body.mode !== "DRIFTING") target *= SPEED.brakeRatio;
   if (body.itemBoostTimer > 0) target *= body.itemBoostFactor;
   if (body.kartChargeTimer > 0) target *= body.kartChargeMul;
+  const slabBlend = Math.min(1, dt / Math.max(0.01, BEAR_SLAB_BLEND_SEC));
+  body.slabSpeedMul += (body.slabSpeedTarget - body.slabSpeedMul) * slabBlend;
+  if (Math.abs(body.slabSpeedMul - 1) < 0.01 && body.slabSpeedTarget === 1) body.slabSpeedMul = 1;
+  if (body.slabSpeedMul !== 1) target *= body.slabSpeedMul;
   if (body.pitPhase === "entry") {
     const entryLength = DRIVE_SPEED * PIT_ENTRY_TARGET_SEC;
     const floor = Math.max(DRIVE_SPEED * PIT_ENTRY_MIN_SPEED_RATIO, entryLength / PIT_ENTRY_MAX_SEC);
@@ -1411,9 +1429,14 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     body.freezeTimer <= 0 &&
     body.spinTimer <= 0 &&
     !body.pitStopping &&
-    body.startStunTimer <= 0
+    body.startStunTimer <= 0 &&
+    !body.slabSlowing
   ) {
     target = Math.max(target, cruiseFloorMps());
+  }
+  if (body.slabSlowing && !input.brake) {
+    const slabFloor = BEAR_SLAB_MIN_KMH / HUD_KMH_PER_MPS;
+    target = Math.max(target, slabFloor);
   }
   if (body.driftStarted && body.speed > target) body.speed = target;
   if (body.boostStarted && body.speed < target) body.speed = target;
@@ -1825,6 +1848,18 @@ function skillImmune(body: KartBody): boolean {
   return body.asleep || body.finished || body.roseShield > 0 || pitExitBuffActive(body) || ultimateInvuln(body) || body.isBrakeGuarding;
 }
 
+function ultimateImmune(body: KartBody): boolean {
+  return body.asleep || body.finished || body.roseShield > 0 || pitExitBuffActive(body) || ultimateInvuln(body);
+}
+
+export function applyUltimateSlow(body: KartBody, factor: number, time: number): boolean {
+  if (ultimateImmune(body)) return false;
+  if (body.skillSlowTimer <= 0 || factor < body.skillSlowFactor) body.skillSlowFactor = factor;
+  body.skillSlowTimer = Math.max(body.skillSlowTimer, time);
+  body.speedNotes.push({ kind: "slow", percent: Math.round((1 - factor) * 100) });
+  return true;
+}
+
 export function applySkillSlow(body: KartBody, factor: number, time: number): boolean {
   if (skillImmune(body)) return false;
   if (body.skillSlowTimer <= 0 || factor < body.skillSlowFactor) body.skillSlowFactor = factor;
@@ -1845,11 +1880,11 @@ export function applyHamsterAcornHit(body: KartBody, awayX: number, awayZ: numbe
 }
 
 export function applyUltMeteorHit(body: KartBody, awayX: number, awayZ: number): boolean {
-  if (skillImmune(body)) return false;
+  if (ultimateImmune(body)) return false;
   body.skillAcornHits = Math.min(2, body.skillAcornHits + 1);
   body.skillAcornWindow = 2.2;
-  if (body.skillAcornHits >= 2) applySkillSlow(body, 0.72, 1.5);
-  else applySkillSlow(body, 0.78, 1.5);
+  if (body.skillAcornHits >= 2) applyUltimateSlow(body, 0.72, 1.5);
+  else applyUltimateSlow(body, 0.78, 1.5);
   applyKnockbackImpulse(body, awayX, awayZ);
   body.impactHop = Math.max(body.impactHop, 1.05);
   return true;
@@ -1857,6 +1892,21 @@ export function applyUltMeteorHit(body: KartBody, awayX: number, awayZ: number):
 
 export function skillProjectileHitsWall(track: TrackRuntime, x: number, y: number, z: number): boolean {
   return wallPenetration(track, x, z, y, 0.45) > 0.02;
+}
+
+export function applyUltimateShove(body: KartBody, awayX: number, awayZ: number, mul = 1.2): boolean {
+  if (ultimateImmune(body)) return false;
+  const beforeX = body.x;
+  const beforeZ = body.z;
+  applyKnockbackImpulse(body, awayX, awayZ);
+  body.x += (body.x - beforeX) * (mul - 1);
+  body.z += (body.z - beforeZ) * (mul - 1);
+  const latX = Math.cos(body.yaw);
+  const latZ = -Math.sin(body.yaw);
+  const side = awayX * latX + awayZ * latZ;
+  body.impactRoll = side >= 0 ? -18 * Math.min(1.35, mul) : 18 * Math.min(1.35, mul);
+  body.impactHop = Math.max(body.impactHop, 0.42);
+  return true;
 }
 
 export function applySkillShove(body: KartBody, awayX: number, awayZ: number, mul = 1.2): boolean {
