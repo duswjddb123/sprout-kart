@@ -342,10 +342,11 @@ export const CHASE_CAM_LOCK_HEADING = true;
 export const CHASE_CAM_PITCH_DEG = 10;
 export const CHASE_CAM_DIST = CAM_BACK_DIST;
 export const CHASE_CAM_HEIGHT = CAM_HEIGHT;
-export const REAR_CAM_HOLD_KEY = "r";
-export const REAR_CAM_DIST = 6.4;
-export const REAR_CAM_HEIGHT = 3.4;
-export const REAR_LOOK_AHEAD = 14;
+export const REAR_CAM_HOLD_KEY = "c";
+export const REAR_CAM_DIST = 8.2;
+export const REAR_CAM_HEIGHT = 3.5;
+export const REAR_LOOK_AHEAD = 6.5;
+export const REAR_CAM_SNAP_SEC = 0.06;
 export const KART_COLLISION_Y_GAP = 2.2;
 export const TRACK_PROGRESS_SEARCH_WINDOW = 0.08;
 export const TRACK_DECK_Y_TOLERANCE = 3.5;
@@ -441,8 +442,27 @@ export const CAMERA = {
   steerShift: 1.05,
 } as const;
 
+export const AI_BASE_SPEED_MULT_MIN = 1.0;
+export const AI_BASE_SPEED_MULT_MAX = 1.05;
+export const AI_SLOT_SPEED_MULTS = [1.0, 1.025, 1.05] as const;
+export const AI_LOOKAHEAD_MIN_M = 18;
+export const AI_LOOKAHEAD_MAX_M = 30;
+export const AI_CORNER_CURVE_RAD = 0.26;
+export const AI_PIT_TIRE_PCT = 55;
+export const AI_PIT_DECAY_STEPS = 2;
+export const AI_SKILL_FIRE_CHANCE = 0.8;
+export const AI_GUARD_CHANCE_MIN = 0.25;
+export const AI_GUARD_CHANCE_MAX = 0.35;
+export const AI_GUARD_RANGE_MIN_M = 10;
+export const AI_GUARD_RANGE_MAX_M = 14;
+export const AI_GUARD_HOLD_MIN_SEC = 0.4;
+export const AI_GUARD_HOLD_MAX_SEC = 0.6;
+export const AI_ROSE_LOOK_M = 22;
+export const AI_CLOVER_LOOK_M = 20;
+export const AI_PRACTICE_SPEED_MULT = 0.72;
+
 export const RACE = {
-  aiSkill: 0.93,
+  aiSkill: AI_BASE_SPEED_MULT_MIN,
   countdown: COUNTDOWN_DURATION_SEC,
   goBanner: 0.7,
 } as const;
@@ -641,9 +661,9 @@ export const MAP_PALETTE = {
 /** 캐릭터 고유 공격 스킬. 클로버 아이템과 완전히 독립된 시간 쿨타임. */
 export const UNIQUE_SKILL_START_DELAY_SEC = 5;
 export const SKILL_CAST_WINDUP_SEC = 0.5;
-export const UNIQUE_SKILL_AI_CHECK_MIN_SEC = 2;
-export const UNIQUE_SKILL_AI_CHECK_MAX_SEC = 4;
-export const UNIQUE_SKILL_AI_CHANCE = 0.5;
+export const UNIQUE_SKILL_AI_CHECK_MIN_SEC = 0.35;
+export const UNIQUE_SKILL_AI_CHECK_MAX_SEC = 0.7;
+export const UNIQUE_SKILL_AI_CHANCE = AI_SKILL_FIRE_CHANCE;
 export const UNIQUE_SKILL_BURST_SEC = 0.45;
 export const UNIQUE_SKILL_ULT_TOAST_SEC = 1.2;
 

@@ -24,6 +24,7 @@ export interface PickupField {
   object: THREE.Group;
   update: (time: number, dt: number) => void;
   gather: (kartId: string, x: number, y: number, z: number, radius?: number) => RoadGift[];
+  listActive: () => { kind: RoadGift; x: number; z: number }[];
   reset: () => void;
   dispose: () => void;
 }
@@ -188,6 +189,14 @@ export function buildPickups(track: TrackRuntime): PickupField {
         found.push("rose");
       }
       return found;
+    },
+    listActive() {
+      const active: { kind: RoadGift; x: number; z: number }[] = [];
+      for (const gift of gifts) {
+        if (!gift.active) continue;
+        active.push({ kind: gift.kind, x: gift.x, z: gift.z });
+      }
+      return active;
     },
     reset() {
       for (const gift of gifts) {

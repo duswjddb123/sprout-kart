@@ -136,6 +136,7 @@ export function createControls(parent: HTMLElement): ControlsController {
   };
   rear.addEventListener("pointerup", releaseRear);
   rear.addEventListener("pointercancel", releaseRear);
+  rear.addEventListener("lostpointercapture", releaseRear);
   rear.addEventListener("pointerleave", releaseRear);
 
   const onKey = (event: KeyboardEvent, down: boolean): void => {
@@ -157,7 +158,7 @@ export function createControls(parent: HTMLElement): ControlsController {
       key.brake = down;
       handled = true;
       brake.classList.toggle("is-down", down || ptr.brake);
-    } else if (event.code === `Key${REAR_CAM_HOLD_KEY.toUpperCase()}`) {
+    } else if (event.code === "KeyC" || event.code === `Key${REAR_CAM_HOLD_KEY.toUpperCase()}` || event.code === "KeyR") {
       rearKey = down;
       handled = true;
       rear.classList.toggle("is-down", down || rearPointers.size > 0);

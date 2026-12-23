@@ -54,6 +54,23 @@ import {
   TIRE_WEAR_MIN_SPEED_KMH,
   TIRE_WEAR_MAX_STEPS,
   AI_WALL_CLEAR_M,
+  AI_BASE_SPEED_MULT_MIN,
+  AI_BASE_SPEED_MULT_MAX,
+  AI_LOOKAHEAD_MIN_M,
+  AI_LOOKAHEAD_MAX_M,
+  AI_CORNER_CURVE_RAD,
+  AI_PIT_TIRE_PCT,
+  AI_PIT_DECAY_STEPS,
+  AI_GUARD_CHANCE_MIN,
+  AI_GUARD_CHANCE_MAX,
+  AI_GUARD_RANGE_MIN_M,
+  AI_GUARD_RANGE_MAX_M,
+  AI_GUARD_HOLD_MIN_SEC,
+  AI_GUARD_HOLD_MAX_SEC,
+  AI_ROSE_LOOK_M,
+  AI_CLOVER_LOOK_M,
+  AI_PRACTICE_SPEED_MULT,
+  DRIFT_CHARGE_SEC,
   GRID_FRONT_GAP_M,
   GRID_LANE_OFFSET_M,
   GRID_ROW_SPACING_M,
@@ -70,7 +87,6 @@ import {
   PIT_EXIT_SPEED_BONUS,
   PIT_POST_MERGE_BOOST_DECAY_SEC,
   PIT_POST_MERGE_BOOST_MULT,
-  RACE,
   DRIVE_SPEED,
   GLOBAL_SPEED_SCALE,
   HUD_KMH_PER_MPS,
@@ -94,7 +110,7 @@ import { clamp, damp, lerp, positiveMod, wrapAngle } from "./math";
 import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachHit, pitApproachOpen, pitSurfaceY, pitTunnelTrigger } from "./pitHub";
 import { rampAt, rampSidePush, rampSurfaceY, straightRunway } from "./ramps";
 import { resolveSolidWalls, substepCount, wallPenetration } from "./solidWalls";
-import { boundaryAt, checkpointCursor, frameAt, loopDelta, onShortcut, pitAt, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
+import { boundaryAt, checkpointCursor, frameAt, loopDelta, onShortcut, pitApproach, pitAt, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
 
 export interface DriveInput {
   left: boolean;
@@ -246,6 +262,11 @@ export interface KartBody {
   wallBounceTimer: number;
   wallBounceSlowTimer: number;
   isBrakeGuarding: boolean;
+  aiSpeedMul: number;
+  tutorialPractice: boolean;
+  aiGuardHold: number;
+  aiGuardKey: string;
+  aiSteerHold: number;
   wallBounceNx: number;
   wallBounceNz: number;
   wallReboundVx: number;
@@ -428,6 +449,11 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     wallBounceTimer: 0,
     wallBounceSlowTimer: 0,
     isBrakeGuarding: false,
+    aiSpeedMul: 1,
+    tutorialPractice: false,
+    aiGuardHold: 0,
+    aiGuardKey: "",
+    aiSteerHold: 0,
     wallBounceNx: 0,
     wallBounceNz: 0,
     wallReboundVx: 0,
@@ -551,6 +577,9 @@ export function resetRaceState(body: KartBody): void {
   body.wallBounceTimer = 0;
   body.wallBounceSlowTimer = 0;
   body.isBrakeGuarding = false;
+  body.aiGuardHold = 0;
+  body.aiGuardKey = "";
+  body.aiSteerHold = 0;
   body.wallBounceNx = 0;
   body.wallBounceNz = 0;
   body.wallReboundVx = 0;
@@ -823,19 +852,32 @@ export function speedFactors(body: KartBody): SpeedFactors {
   return { mode, steer, tire: tire * collision };
 }
 
-export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBody[] = []): DriveInput {
+export interface AiSense {
+  gifts?: { kind: "clover" | "rose"; x: number; z: number }[];
+  threats?: { x: number; z: number; ownerId?: string }[];
+  dt?: number;
+}
+
+export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBody[] = [], sense: AiSense = {}): DriveInput {
   if (body.finished) return { left: false, right: false, brake: false, drift: false };
-  const look = 16 + Math.min(body.speed, 50) * 0.42;
+  const dt = sense.dt ?? 1 / 60;
+  if (body.tutorialPractice) return practiceAiDriveInput(body, track, karts);
+  const look = AI_LOOKAHEAD_MIN_M + Math.min(1, body.speed / 42) * (AI_LOOKAHEAD_MAX_M - AI_LOOKAHEAD_MIN_M);
   const ahead = frameAt(track, body.s + look);
+  const near = frameAt(track, body.s + 8);
   const proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
   const half = track.def.roadHalfWidth;
   const margin = Math.max(AI_WALL_CLEAR_M, 1.84 * 0.9);
   const here = driveCorridor(track, body.s);
   const aheadCorridor = driveCorridor(track, body.s + look);
   const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
+  const needPit = !body.pitUsedThisLap && (body.tireHealth <= AI_PIT_TIRE_PCT || body.decaySteps >= AI_PIT_DECAY_STEPS);
+  body.wantPit = needPit ? "tire" : null;
+  const pitNow = needPit && (pitApproach(track, body.s) || Boolean(here.preview || here.lane || here.split || aheadCorridor.preview || aheadCorridor.lane));
   let minLane = -(half - margin);
   let maxLane = half - margin;
   const applyMainLane = (corridor: typeof here): void => {
+    if (pitNow) return;
     if (corridor.split && corridor.dividerLat !== null) {
       if (pitSide < 0) minLane = Math.max(minLane, corridor.dividerLat + margin);
       else maxLane = Math.min(maxLane, corridor.dividerLat - margin);
@@ -848,15 +890,35 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
   applyMainLane(aheadCorridor);
   const onFork = Boolean(here.lane || aheadCorridor.lane || here.preview || aheadCorridor.preview || here.split || aheadCorridor.split);
   const spread = ((body.id.charCodeAt(body.id.length - 1) % 5) - 2) * (0.35 * half) / 2;
-  let lane = clamp(onFork ? spread * 0.25 : spread, minLane, maxLane);
+  let lane = clamp(onFork && !pitNow ? spread * 0.25 : spread, minLane, maxLane);
   if (!onFork && Math.abs(proj.lateral) > 2.4) lane = clamp(proj.lateral * 0.35, minLane, maxLane);
-  if (onFork) lane = clamp(0, minLane, maxLane);
+  if (onFork && !pitNow) lane = clamp(0, minLane, maxLane);
+  if (pitNow) lane = pitSide * (half + 1.55);
+  const fx = Math.sin(body.yaw);
+  const fz = Math.cos(body.yaw);
+  const lx = fz;
+  const lz = -fx;
+  if (!pitNow && sense.gifts) {
+    for (const gift of sense.gifts) {
+      const dx = gift.x - body.x;
+      const dz = gift.z - body.z;
+      const aheadDist = dx * fx + dz * fz;
+      const giftLat = dx * lx + dz * lz;
+      if (aheadDist < 2.2) continue;
+      if (gift.kind === "rose" && aheadDist <= AI_ROSE_LOOK_M && Math.abs(giftLat - proj.lateral) < 2.3) {
+        const dodge = giftLat >= proj.lateral ? -2.5 : 2.5;
+        lane = clamp(lane + dodge, minLane, maxLane);
+      } else if (gift.kind === "clover" && aheadDist <= AI_CLOVER_LOOK_M && Math.abs(giftLat - lane) < 2.6) {
+        lane = clamp(lane * 0.35 + giftLat * 0.65, minLane, maxLane);
+      }
+    }
+  }
   const targetBlocked = (lat: number): boolean => {
     const tx = ahead.x + ahead.nx * lat;
     const tz = ahead.z + ahead.nz * lat;
     return wallPenetration(track, tx, tz, ahead.y, KART_BODY_WIDTH * 1.1) > 0;
   };
-  if (targetBlocked(lane) || wallPenetration(track, ahead.x, ahead.z, ahead.y, KART_BODY_WIDTH * 1.1) > 0) {
+  if (!pitNow && (targetBlocked(lane) || wallPenetration(track, ahead.x, ahead.z, ahead.y, KART_BODY_WIDTH * 1.1) > 0)) {
     lane = clamp(0, minLane, maxLane);
   }
   const blocked = karts.some((other) => {
@@ -864,25 +926,85 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
     const gap = loopDelta(other.s, body.s, track.length);
     return gap > 0.4 && gap < 14 && other.speed < body.speed - 1.5 * GLOBAL_SPEED_SCALE;
   });
-  if (blocked || body.bumpTimer > 0 || body.wallHit) {
+  if (!pitNow && (blocked || body.bumpTimer > 0 || body.wallHit)) {
     const side = onFork ? (pitSide < 0 ? 1 : -1) : spread >= 0 ? 1 : -1;
     lane = clamp(lane + side * 2.4, minLane, maxLane);
     if (targetBlocked(lane)) lane = clamp(0, minLane, maxLane);
   }
-  const targetX = ahead.x + ahead.nx * lane;
-  const targetZ = ahead.z + ahead.nz * lane;
+  const targetX = pitNow ? ahead.x + ahead.nx * lane : ahead.x + ahead.nx * lane;
+  const targetZ = pitNow ? ahead.z + ahead.nz * lane : ahead.z + ahead.nz * lane;
   const desiredYaw = Math.atan2(targetX - body.x, targetZ - body.z);
   let aim = wrapAngle(desiredYaw - body.yaw);
   aim -= clamp(proj.lateral, -4.5, 4.5) * 0.12;
-  const left = aim > 0.07;
-  const right = aim < -0.07;
+  let left = aim > 0.07;
+  let right = aim < -0.07;
+  const curve = Math.abs(wrapAngle(Math.atan2(ahead.tx, ahead.tz) - Math.atan2(near.tx, near.tz)));
+  const sharp = curve >= AI_CORNER_CURVE_RAD || Math.abs(aim) > 0.42;
   const wantDrift =
     body.mode === "NORMAL" &&
     body.boostCooldown <= 0 &&
     body.speed > 8 &&
-    Math.abs(aim) > 0.56;
-  const drift = body.mode === "DRIFTING" ? Math.abs(aim) > 0.16 && (left || right) : wantDrift && (left || right);
-  return { left, right, brake: false, drift };
+    sharp &&
+    (left || right);
+  if (body.mode === "DRIFTING" && body.driftChargeTime < DRIFT_CHARGE_SEC) {
+    if (!left && !right) {
+      if (body.aiSteerHold >= 0) left = true;
+      else right = true;
+    }
+  }
+  if (left) body.aiSteerHold = 1;
+  else if (right) body.aiSteerHold = -1;
+  const drift =
+    body.mode === "DRIFTING"
+      ? body.driftChargeTime < DRIFT_CHARGE_SEC || (Math.abs(aim) > 0.12 && (left || right))
+      : wantDrift && (left || right);
+  let brake = false;
+  if (body.aiGuardHold > 0) {
+    body.aiGuardHold = Math.max(0, body.aiGuardHold - dt);
+    brake = body.aiGuardHold > 0;
+  } else if (sense.threats) {
+    const range = AI_GUARD_RANGE_MIN_M + ((body.id.charCodeAt(0) + body.id.length) % 5) * ((AI_GUARD_RANGE_MAX_M - AI_GUARD_RANGE_MIN_M) / 4);
+    let threatKey = "";
+    for (const threat of sense.threats) {
+      if (threat.ownerId === body.id) continue;
+      const dist = Math.hypot(threat.x - body.x, threat.z - body.z);
+      if (dist <= range) {
+        threatKey = `${threat.ownerId ?? "shot"}:${Math.round(threat.x)}:${Math.round(threat.z)}`;
+        break;
+      }
+    }
+    if (threatKey && threatKey !== body.aiGuardKey) {
+      body.aiGuardKey = threatKey;
+      const chance = AI_GUARD_CHANCE_MIN + Math.random() * (AI_GUARD_CHANCE_MAX - AI_GUARD_CHANCE_MIN);
+      if (Math.random() < chance) {
+        body.aiGuardHold = AI_GUARD_HOLD_MIN_SEC + Math.random() * (AI_GUARD_HOLD_MAX_SEC - AI_GUARD_HOLD_MIN_SEC);
+        brake = true;
+      }
+    } else if (!threatKey) {
+      body.aiGuardKey = "";
+    }
+  }
+  return { left, right, brake, drift };
+}
+
+function practiceAiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBody[]): DriveInput {
+  const look = 16 + Math.min(body.speed, 50) * 0.42;
+  const ahead = frameAt(track, body.s + look);
+  const proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
+  const half = track.def.roadHalfWidth;
+  const margin = Math.max(AI_WALL_CLEAR_M, 1.84 * 0.9);
+  let lane = clamp(((body.id.charCodeAt(body.id.length - 1) % 5) - 2) * (0.18 * half), -(half - margin), half - margin);
+  if (Math.abs(proj.lateral) > 2.4) lane = clamp(proj.lateral * 0.35, -(half - margin), half - margin);
+  const blocked = karts.some((other) => {
+    if (other === body || other.asleep || other.finished) return false;
+    const gap = loopDelta(other.s, body.s, track.length);
+    return gap > 0.4 && gap < 14 && other.speed < body.speed - 1.5 * GLOBAL_SPEED_SCALE;
+  });
+  if (blocked || body.wallHit) lane = clamp(lane + 2.2, -(half - margin), half - margin);
+  const targetX = ahead.x + ahead.nx * lane;
+  const targetZ = ahead.z + ahead.nz * lane;
+  const aim = wrapAngle(Math.atan2(targetX - body.x, targetZ - body.z) - body.yaw);
+  return { left: aim > 0.07, right: aim < -0.07, brake: false, drift: false };
 }
 
 export function pitExitBuffActive(body: KartBody): boolean {
@@ -1135,7 +1257,11 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
 
   const stats = getCharacter(body.characterId);
   const factors = speedFactors(body);
-  const skill = body.isPlayer ? 1 : RACE.aiSkill;
+  const skill = body.isPlayer
+    ? 1
+    : body.tutorialPractice
+      ? AI_PRACTICE_SPEED_MULT
+      : Math.max(AI_BASE_SPEED_MULT_MIN, Math.min(AI_BASE_SPEED_MULT_MAX, body.aiSpeedMul || AI_BASE_SPEED_MULT_MIN));
   const cruise =
     DRIVE_SPEED * stats.speed * track.def.speedMul * skill * safeDecayMultiplier(body) * body.tireWearMultiplier;
   const flooredCruise = Math.max(cruiseFloorMps(), cruise);
@@ -1521,7 +1647,7 @@ function dividerNoseNormal(body: KartBody, track: TrackRuntime): { nx: number; n
     const nz0 = noseF.z + noseF.nz * noseLat;
     if (Math.hypot(body.x - nx0, body.z - nz0) > 4.2) continue;
     const kartLat = (body.x - noseF.x) * noseF.nx + (body.z - noseF.z) * noseF.nz;
-    const goPit = body.isPlayer && !body.pitUsedThisLap && kartLat * side >= (half + PIT_APPROACH_GAP * 0.5 - 0.15);
+    const goPit = !body.pitUsedThisLap && (body.isPlayer || Boolean(body.wantPit)) && kartLat * side >= (half + PIT_APPROACH_GAP * 0.5 - 0.15);
     const pushSign = goPit ? side : -side;
     const wx = noseF.nx * pushSign * 0.9 + noseF.tx * 0.44;
     const wz = noseF.nz * pushSign * 0.9 + noseF.tz * 0.44;
@@ -1971,7 +2097,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   const pitY = pitSurfaceY(track, body.x, body.z);
   const insideMain = Math.abs(proj.lateral) <= half + 0.35 && Math.abs(body.y - proj.frame.y) < 2.2;
   if (pitY !== null && !insideMain && body.committedPit === 0) {
-    if (!body.isPlayer) {
+    if (!body.isPlayer && !body.wantPit) {
       const lateral = Math.max(-limit, Math.min(limit, proj.lateral));
       body.x = proj.frame.x + proj.frame.nx * lateral;
       body.z = proj.frame.z + proj.frame.nz * lateral;

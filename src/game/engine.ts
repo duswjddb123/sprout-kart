@@ -35,7 +35,6 @@ import {
   VISUAL_ROLL_DRIFT_DEG,
   VISUAL_ROLL_STEER_DEG,
   WILLY_PITCH_DEG,
-  CAM_RETRACT_K,
   SUSPENSION_PITCH_LAMBDA,
   SUSPENSION_ROLL_LAMBDA,
   SUSPENSION_Y_LAMBDA,
@@ -44,6 +43,8 @@ import {
   REAR_CAM_DIST,
   REAR_CAM_HEIGHT,
   REAR_LOOK_AHEAD,
+  AI_SLOT_SPEED_MULTS,
+  AI_SKILL_FIRE_CHANCE,
   ANIMAL_ITEM_CAST_DURATION_SEC,
   CAMERA,
   CHARACTERS,
@@ -512,6 +513,7 @@ class Game {
   private startJudged = false;
   private overhead: OverheadLayer | null = null;
   private snapCam = true;
+  private wasRearView = false;
   private pitCutscene: PitCutsceneController = createPitCutscene();
   private readonly pitBuffFx = new Map<string, PitBuffFx>();
   private skillVfx!: SkillVfx;
@@ -657,7 +659,6 @@ class Game {
   private cameraLock = 0;
   private cameraRecover = false;
   private impactContact = false;
-  private chaseBack = CHASE_CAM_DIST;
   private cameraY = 0;
   private lookY = 0;
   private decayBanner = "";
@@ -942,7 +943,7 @@ class Game {
           hasLeftWall: boundaryAt(this.runtime, body.s).hasLeftWall,
           hasRightWall: boundaryAt(this.runtime, body.s).hasRightWall,
           clovers: this.clovers,
-          rear: this.controls.rearCamHeld(),
+          rear: this.rearViewActive(),
           yaw: body.yaw,
           pitProgress: body.pitProgress,
           pitTransitTimer: body.pitTransitTimer,
@@ -1028,10 +1029,11 @@ class Game {
       }
       const input = racer.body.isPlayer
         ? this.playerDriveInput()
-        : aiDriveInput(racer.body, this.runtime, this.racers.map((item) => item.body));
+        : aiDriveInput(racer.body, this.runtime, this.racers.map((item) => item.body), this.aiSense(dt));
       if (racer.body.isPlayer && this.state === "RACING") this.tryPitEntry();
       if (racer.body.isPlayer && this.state !== "RACING") continue;
       stepKart(racer.body, input, this.runtime, dt);
+      if (!racer.body.isPlayer) this.tryAiPitStop(racer.body);
       const canUnstuck = this.state === "RACING" && this.countdown <= 0 && !pitting && !expressing && racer.body.startStunTimer <= 0;
       if (tickUnstuck(racer.body, this.runtime, dt, canUnstuck)) {
         this.autopilot.noteUnstuck(racer.body, this.runtime);
@@ -1177,6 +1179,55 @@ class Game {
       this.enterFinish();
       return;
     }
+  }
+
+  private rearViewAllowed(): boolean {
+    const body = this.player().body;
+    return this.state === "RACING" && this.countdown <= 0 && !body.finished && !isPitLocked(this.state) && !isPitCutscene(this.state) && !isPitExpress(this.state);
+  }
+
+  private rearViewActive(): boolean {
+    if (!this.rearViewAllowed()) {
+      this.hud.releaseRear();
+      return false;
+    }
+    return this.controls.rearCamHeld() || this.hud.rearCamHeld();
+  }
+
+  private aiSense(dt: number): { gifts: { kind: "clover" | "rose"; x: number; z: number }[]; threats: { x: number; z: number; ownerId?: string }[]; dt: number } {
+    return {
+      gifts: this.pickups?.listActive() ?? [],
+      threats: this.skillBolts.map((bolt) => ({ x: bolt.x, z: bolt.z, ownerId: bolt.ownerId })),
+      dt,
+    };
+  }
+
+  private assignAiSpeedSlots(): void {
+    const ais = this.racers.filter((racer) => !racer.body.isPlayer && !racer.body.asleep && racer.body.x < 4000 && !this.isRemoteBody(racer.body));
+    ais.forEach((racer, index) => {
+      racer.body.aiSpeedMul = racer.body.tutorialPractice ? 0.72 : AI_SLOT_SPEED_MULTS[index % AI_SLOT_SPEED_MULTS.length];
+    });
+  }
+
+  private tryAiPitStop(body: KartBody): void {
+    if (this.state !== "RACING" || this.countdown > 0 || body.finished || body.tutorialPractice) return;
+    if (!body.wantPit || body.pitUsedThisLap) return;
+    const trigger = pitTunnelTrigger(this.runtime, body.x, body.z);
+    const approach = pitApproachHit(this.runtime, body.x, body.z);
+    const nearMouth = Boolean(approach && approach.sample.s >= approach.lane.approachLength - 2.4);
+    if (!trigger && !nearMouth) return;
+    replaceTires(body);
+    resetPitSpeedDecay(body);
+    grantPitExitBuff(body);
+    body.pitUsedThisLap = true;
+    body.wantPit = null;
+    body.inPitLane = false;
+    this.skillCd.set(body.id, 0);
+    const pitId = trigger?.id ?? approach?.lane.id;
+    const lane = pitId ? this.runtime.pitLanes.find((item) => item.id === pitId) : undefined;
+    if (lane) mergePitExit(body, this.runtime, lane);
+    else returnKartToMain(body, this.runtime);
+    body.speed = Math.max(body.speed, DRIVE_SPEED * getCharacter(body.characterId).speed * this.runtime.def.speedMul * 1.3);
   }
 
   private tryPitEntry(): void {
@@ -1652,7 +1703,9 @@ class Game {
       return;
     }
     this.followCameraYaw(body, pose.yaw, dt);
-    const rear = this.controls.rearCamHeld() && this.state !== "MENU" && !(USE_BLACKHOLE_PIT_TUNNEL && isPitExpress(this.state));
+    const rear = this.rearViewActive();
+    if (this.wasRearView !== rear) this.snapCam = true;
+    this.wasRearView = rear;
     const viewYaw = rear ? pose.yaw : this.cameraYaw;
     this.forward.set(Math.sin(viewYaw), 0, Math.cos(viewYaw));
     this.left.set(this.forward.z, 0, -this.forward.x);
@@ -1676,16 +1729,16 @@ class Game {
           this.fov = Math.min(this.fov, CAM_BASE_FOV - 4);
         }
       }
-    } else if (this.controls.rearCamHeld() && this.state !== "MENU") {
+    } else if (rear) {
       this.desired.set(body.x, body.y + REAR_CAM_HEIGHT, body.z);
       this.desired.addScaledVector(this.forward, REAR_CAM_DIST);
       this.clampRearCamera(body);
-      this.retractChaseCamera(body, REAR_CAM_HEIGHT, dt);
-      this.look.set(body.x, body.y + 1.1, body.z);
+      this.look.set(body.x, body.y + 1.15, body.z);
       this.look.addScaledVector(this.forward, -REAR_LOOK_AHEAD);
       this.camera.position.copy(this.desired);
       this.lookTarget.copy(this.look);
-      this.snapCam = false;
+      this.cameraY = this.desired.y;
+      this.lookY = this.look.y;
     } else {
       const back = Math.max(CAM_MIN_BACK, Math.min(CAM_MAX_BACK, CHASE_CAM_DIST));
       const height = Math.max(CAM_MIN_HEIGHT, Math.min(CAM_MAX_HEIGHT, CHASE_CAM_HEIGHT));
@@ -1719,10 +1772,10 @@ class Game {
         this.lookTarget.lerp(this.look, 1 - Math.exp(-CAM_LOOK_K * dt));
       }
     }
-    if (!pitting && !this.controls.rearCamHeld()) this.enforceChaseRig(pose, dt);
+    if (!pitting && !rear) this.enforceChaseRig(pose, dt);
     if (!pitting) this.clampCameraInsideWalls(body);
     this.guardLookTarget(pose);
-    if (!pitting && !this.controls.rearCamHeld()) this.lookTarget.y = this.lookY;
+    if (!pitting && !rear) this.lookTarget.y = this.lookY;
     this.snapCam = false;
     if (this.itemShake > 0) {
       this.itemShake = Math.max(0, this.itemShake - dt);
@@ -1926,6 +1979,8 @@ class Game {
       ultChargeText: this.time < this.ultChargeUntil ? this.ultChargeText : "",
       ultChargeSeq: this.ultChargeSeq,
       ultSpeedlines: ultimateActive(body) && this.state === "RACING",
+      rearView: this.rearViewActive(),
+      rearCamEnabled: this.rearViewAllowed(),
     });
     this.scanRearDanger();
     const counting = this.state === "RACING" && this.countdown > 0;
@@ -2846,8 +2901,10 @@ class Game {
           const rate = place >= 3 ? ULTIMATE_CHARGE.catchupPerSec : ULTIMATE_CHARGE.cruisePerSec;
           this.chargeUltimate(body, rate * dt, false);
         }
-        if (!body.isPlayer && body.ultimateGauge >= 100 && body.ultimateTimer <= 0 && this.time >= this.ultAiReadyAt) {
-          if (this.tryCastUltimate(body, false)) this.ultAiReadyAt = this.time + ULTIMATE_CHARGE.aiStaggerSec;
+        if (!body.isPlayer && !body.tutorialPractice && body.ultimateGauge >= 100 && body.ultimateTimer <= 0 && this.time >= this.ultAiReadyAt) {
+          const rivalNear = this.racers.some((rival) => rival.body.id !== body.id && !rival.body.asleep && !rival.body.finished && Math.hypot(rival.body.x - body.x, rival.body.z - body.z) <= 24);
+          if (rivalNear && Math.random() < AI_SKILL_FIRE_CHANCE && this.tryCastUltimate(body, false)) this.ultAiReadyAt = this.time + ULTIMATE_CHARGE.aiStaggerSec;
+          else this.ultAiReadyAt = this.time + 0.45;
         }
       }
       if (!ultimateActive(body)) continue;
@@ -2960,7 +3017,7 @@ class Game {
       if (this.isNetDriven(racer.body)) continue;
       const left = Math.max(0, (this.skillCd.get(racer.body.id) ?? UNIQUE_SKILL_START_DELAY_SEC) - dt);
       this.skillCd.set(racer.body.id, left);
-      if (racer.body.isPlayer || left > 0 || this.goTimer < UNIQUE_SKILL_START_DELAY_SEC) continue;
+      if (racer.body.isPlayer || racer.body.tutorialPractice || left > 0 || this.goTimer < UNIQUE_SKILL_START_DELAY_SEC) continue;
       const wait = (this.skillAiWait.get(racer.body.id) ?? UNIQUE_SKILL_AI_CHECK_MIN_SEC) - dt;
       if (wait > 0) {
         this.skillAiWait.set(racer.body.id, wait);
@@ -3859,15 +3916,19 @@ class Game {
         if (!racer) continue;
         racer.body.asleep = false;
         racer.body.isPlayer = false;
+        racer.body.tutorialPractice = false;
         racer.visual.root.visible = true;
         racer.blob.visible = true;
         placeKart(racer.body, this.runtime, slot.travel, slot.lat);
       }
+      this.assignAiSpeedSlots();
     } else {
       this.clearOnlineAi();
       for (const slot of roster.filter((item) => item.ai)) {
         const racer = this.ensureAiRacer(slot.id, slot.character);
         racer.body.asleep = false;
+        racer.body.isPlayer = false;
+        racer.body.tutorialPractice = false;
         racer.visual.root.visible = true;
         racer.blob.visible = true;
         placeKart(racer.body, this.runtime, slot.travel, slot.lat);
@@ -3899,6 +3960,7 @@ class Game {
       if (!racer) continue;
       placeKart(racer.body, this.runtime, remote.travel, remote.lat);
     }
+    this.assignAiSpeedSlots();
   }
 
   private layoutGrid(): void {
@@ -4100,29 +4162,6 @@ class Game {
     racer.blob.scale.setScalar(Math.max(0.42, 1 - height * 0.16));
     const material = racer.blob.material as THREE.MeshBasicMaterial;
     material.opacity = 0.72 * fade;
-  }
-
-  private retractChaseCamera(body: KartBody, height: number, dt: number): void {
-    this.desired.y = body.y + height;
-    if (!this.view) return;
-    const origin = new THREE.Vector3(body.x, body.y + 1.2, body.z);
-    const dir = this.desired.clone().sub(origin);
-    const dist = dir.length();
-    if (dist < 0.6) return;
-    dir.multiplyScalar(1 / dist);
-    let targetBack = dist;
-    const ray = new THREE.Raycaster(origin, dir, 0.2, dist);
-    const hits = ray.intersectObject(this.view.object, true);
-    for (const hit of hits) {
-      const mesh = hit.object as THREE.Mesh;
-      if (!mesh.isMesh || mesh.userData.driveSurface || mesh.userData.visualOnly || hit.distance < 1.2) continue;
-      targetBack = Math.max(CAM_MIN_BACK_DIST, hit.distance - 0.45);
-      break;
-    }
-    const follow = 1 - Math.exp(-CAM_RETRACT_K * dt);
-    this.chaseBack += (targetBack - this.chaseBack) * follow;
-    this.desired.copy(origin).addScaledVector(dir, this.chaseBack);
-    this.desired.y = body.y + height;
   }
 
   private enforceChaseRig(pose: { x: number; y: number; z: number }, dt: number): void {

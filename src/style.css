@@ -1685,18 +1685,44 @@ button, input { font-family: inherit; }
   box-shadow: 0 0 18px rgba(56, 217, 255, 0.95);
   background: rgba(56, 217, 255, 0.38);
 }
+.controls .rear-btn {
+  display: none;
+}
 .rear-btn {
   position: absolute;
-  top: calc(118px + env(safe-area-inset-top));
-  right: calc(10px + env(safe-area-inset-right));
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.7);
-  background: rgba(12, 18, 26, 0.28);
+  left: calc(14px + env(safe-area-inset-left));
+  bottom: calc(118px + env(safe-area-inset-bottom));
+  width: 58px;
+  height: 52px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.78);
+  background: rgba(12, 18, 26, 0.42);
   color: #fff;
   font-weight: 800;
-  z-index: 9;
+  font-size: 11px;
+  line-height: 1.05;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 64;
+}
+.rear-btn.is-down {
+  background: rgba(56, 217, 255, 0.42);
+}
+.rear-view-indicator {
+  position: absolute;
+  left: 50%;
+  top: calc(52px + env(safe-area-inset-top));
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(10, 16, 24, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: #fffaf4;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+  z-index: 66;
 }
 .start-lights {
   position: absolute;

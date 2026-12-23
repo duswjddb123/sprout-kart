@@ -82,6 +82,8 @@ export interface HudModel {
   ultChargeText: string;
   ultChargeSeq: number;
   ultSpeedlines: boolean;
+  rearView: boolean;
+  rearCamEnabled: boolean;
 }
 
 export interface MapPin {
@@ -109,6 +111,8 @@ export interface HudController {
   root: HTMLElement;
   update: (model: HudModel) => void;
   drawMap: (samples: { x: number; y?: number; z: number }[], pins: MapPin[], extras?: MapExtras) => void;
+  rearCamHeld: () => boolean;
+  releaseRear: () => void;
 }
 
 export function createHud(handlers: { onLobby: () => void; onRestart: () => void; onSkill: () => void; onUltimate: () => void }): HudController {
@@ -323,6 +327,37 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     handlers.onUltimate();
   });
   skillPad.append(skillBtn, ultBtn);
+  const rearBtn = el("button", "rear-btn", "👁 후방");
+  rearBtn.type = "button";
+  rearBtn.dataset.testid = "btn-rear";
+  rearBtn.setAttribute("aria-label", "후방 카메라");
+  const rearViewBadge = el("div", "rear-view-indicator hidden", "◀ REAR VIEW ▶");
+  rearViewBadge.dataset.testid = "rear-view-indicator";
+  const rearPointers = new Set<number>();
+  const releaseRearHold = (): void => {
+    rearPointers.clear();
+    rearBtn.classList.remove("is-down");
+  };
+  rearBtn.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (document.body.classList.contains("tutorial-open")) return;
+    try {
+      rearBtn.setPointerCapture(event.pointerId);
+    } catch {
+      /* 캡처가 거절돼도 누르는 동안 후방 시점을 유지한다. */
+    }
+    rearPointers.add(event.pointerId);
+    rearBtn.classList.add("is-down");
+  });
+  const releaseRearPointer = (event: PointerEvent): void => {
+    rearPointers.delete(event.pointerId);
+    if (rearPointers.size === 0) rearBtn.classList.remove("is-down");
+  };
+  rearBtn.addEventListener("pointerup", releaseRearPointer);
+  rearBtn.addEventListener("pointercancel", releaseRearPointer);
+  rearBtn.addEventListener("lostpointercapture", releaseRearPointer);
+  window.addEventListener("blur", releaseRearHold);
   const leafOverlay = el("div", "leaf-overlay hidden");
   leafOverlay.dataset.testid = "leaf-overlay";
   for (let i = 0; i < 6; i += 1) leafOverlay.append(el("i", `leaf leaf-${i}`));
@@ -354,6 +389,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     finishBanner,
     startFlame,
     skillPad,
+    rearBtn,
+    rearViewBadge,
     ultBanner,
     ultSpeedlines,
     leafOverlay,
@@ -361,6 +398,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
 
   return {
     root,
+    rearCamHeld: () => rearPointers.size > 0,
+    releaseRear: releaseRearHold,
     update(model) {
       root.classList.toggle("hidden", !model.visible);
       if (!model.visible) closeLobbyConfirm();
@@ -369,6 +408,9 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       dash.classList.toggle("hidden", model.hideDriveHud);
       ultWrap.classList.toggle("hidden", model.hideDriveHud);
       skillPad.classList.toggle("hidden", !model.visible || model.hideDriveHud);
+      rearBtn.classList.toggle("hidden", !model.visible || !model.rearCamEnabled);
+      rearViewBadge.classList.toggle("hidden", !model.rearView);
+      if (!model.rearCamEnabled) releaseRearHold();
       speedNum.textContent = model.speedText;
       speed.classList.toggle("is-boost", model.boosting);
       speed.classList.toggle("is-hot", model.hot);
@@ -488,6 +530,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       finishBanner.classList.toggle("is-record", model.recordFlash);
       startFlame.classList.toggle("hidden", !model.startFlame);
       skillPad.classList.toggle("hidden", !model.visible || model.hideDriveHud);
+      rearBtn.classList.toggle("hidden", !model.visible || !model.rearCamEnabled);
       skillBtn.style.setProperty("--skill-theme", model.skillTheme);
       const cdRatio = model.skillCooldown > 0 ? Math.max(0, Math.min(1, model.skillRemain / model.skillCooldown)) : 0;
       skillBtn.style.setProperty("--skill-cd", String(cdRatio));
