@@ -105,6 +105,7 @@ export interface MapExtras {
   pitEntry?: MapRoad[][];
   pitExit?: MapRoad[][];
   hub?: { x: number; z: number; radius: number };
+  trackId?: string;
 }
 
 export interface HudController {
@@ -626,7 +627,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         ctx.setLineDash([]);
       };
       strokeLayer(0, "rgba(40, 190, 190, 0.9)", 2, [4, 3]);
-      strokeLayer(1, "rgba(255,255,255,0.92)", 2.4, []);
+      const roadStroke = extras?.trackId === "mine" ? "rgba(180, 245, 255, 0.95)" : extras?.trackId === "forest" ? "rgba(255, 214, 150, 0.95)" : extras?.trackId === "village" ? "rgba(210, 255, 190, 0.95)" : "rgba(255,255,255,0.92)";
+      strokeLayer(1, roadStroke, 2.4, []);
       strokeLayer(2, "rgba(255, 230, 140, 0.95)", 2.6, []);
       const strokeRoad = (road: MapRoad[], color: string): void => {
         if (road.length < 2) return;

@@ -208,6 +208,7 @@ import {
 } from "./physics";
 import { buildTrackView, getTrackAtmosphere, type TrackView } from "./tracks/trackBuilder";
 import { boundaryAt, createTrackRuntime, frameAt, inTunnel, pitApproach, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
+import { surfaceAt } from "./tracks/trackLayouts";
 import { createAutopilot, snapshotKart, type AutopilotController } from "./autopilot";
 
 const DOVE_ARC_POINTS = 8;
@@ -1572,7 +1573,7 @@ class Game {
         tirePercent: tire.tireConditionPercent,
         boosting: racer.body.mode === "DRIFT_BOOST" || racer.body.itemBoostTimer > 0 || racer.body.pitBoostElapsed > 0 || racer.body.pitMergeBoostElapsed > 0 || racer.body.stairBoostTimer > 0,
         express: racer.body.isPlayer && isPitExpress(this.state),
-        surface: roadSurface(this.trackId, racer.body.s / this.runtime.length),
+        surface: roadSurface(this.trackId, racer.body.s / this.runtime.length, this.runtime),
         rose: racer.body.roseTimer > 0,
         driftLeft: racer.body.driftTimer,
         driftChargeTier: racer.body.driftChargeTier,
@@ -1996,9 +1997,10 @@ class Game {
     this.hud.drawMap(this.runtime.samples, this.mapPinsWithGhost(pitBlocked), {
       shortcut: this.runtime.shortcut?.samples,
       crossings: this.runtime.crossings,
-      pitEntry: this.runtime.pitLanes.map((lane) => lane.entrySamples),
+      pitEntry: this.runtime.pitLanes.map((lane) => lane.approachSamples.length > 0 ? lane.approachSamples : lane.entrySamples),
       pitExit: this.runtime.pitLanes.map((lane) => lane.exitSamples),
       hub: this.runtime.pitHub ? { x: this.runtime.pitHub.center.x, z: this.runtime.pitHub.center.z, radius: this.runtime.pitHub.radius } : undefined,
+      trackId: this.runtime.def.id,
     });
   }
 
@@ -4533,10 +4535,10 @@ function tireLift(time: number): number {
   return 0;
 }
 
-function roadSurface(id: TrackId, t: number): KartFeel["surface"] {
+function roadSurface(id: TrackId, t: number, runtime?: TrackRuntime): KartFeel["surface"] {
   if (id === "ice") return "wet";
-  if (id === "village" && t > 0.4 && t < 0.66) return "sand";
-  if (id === "forest" && t > 0.42 && t < 0.7) return "sand";
+  const surface = surfaceAt(runtime?.zones ?? [], t);
+  if (surface === "dirt" || surface === "stone") return "sand";
   return "asphalt";
 }
 

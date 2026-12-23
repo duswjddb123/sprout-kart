@@ -24,6 +24,7 @@ import { buildSampleGrid, gridFor } from "../sampleGrid";
 import { buildPitNetwork, pitGateOpen, verifyPitNetwork, type PitNetwork } from "../pitHub";
 import { planStairs, type BoostRamp, type StairSpec } from "../ramps";
 import { buildSolidWalls, type SolidWallWorld } from "../solidWalls";
+import { countLayoutCorners, layoutFor, restampSharedStartFinish, warpSharedBodyToLength, type TrackLayout, type TrackZone } from "./trackLayouts";
 
 export interface Frame {
   s: number;
@@ -121,6 +122,8 @@ export interface TrackRuntime {
   solidWalls: SolidWallWorld;
   ramps: BoostRamp[];
   deletedStairs: StairSpec[];
+  zones: TrackZone[];
+  layout: TrackLayout | null;
 }
 
 const SAMPLE_COUNT = 720;
@@ -345,6 +348,8 @@ function mineCourse(): THREE.Vector3[] {
 }
 
 function controlPoints(id: TrackDef["id"]): THREE.Vector3[] {
+  const layout = layoutFor(id);
+  if (layout) return layout.points;
   if (id === "village") return villageCourse();
   if (id === "forest") return desertCourse();
   if (id === "mine") return mineCourse();
@@ -466,8 +471,11 @@ export function frameAt(track: TrackRuntime, s: number): Frame {
 }
 
 export function createTrackRuntime(def: TrackDef): TrackRuntime {
-  const curve = fitLength(controlPoints(def.id));
-  const length = curve.getLength();
+  const layout = layoutFor(def.id);
+  const curve = layout?.sharedStart
+    ? new THREE.CatmullRomCurve3(controlPoints(def.id).map((point) => point.clone()), true, "centripetal")
+    : fitLength(controlPoints(def.id));
+  let length = curve.getLength();
   const samples: Frame[] = [];
   for (let i = 0; i < SAMPLE_COUNT; i += 1) {
     samples.push(frameFromCurve(curve, length, (i / SAMPLE_COUNT) * length));
@@ -475,7 +483,26 @@ export function createTrackRuntime(def: TrackDef): TrackRuntime {
   separateOverlappingRoads(samples, length, def.roadHalfWidth);
   smoothSampleLine(samples);
   separateOverlappingRoads(samples, length, def.roadHalfWidth);
+  if (layout?.sharedStart) {
+    for (let pass = 0; pass < 6; pass += 1) {
+      restampSharedStartFinish(samples, length);
+      refreshSampleTangents(samples);
+      const stamped = curveFromSamples(samples);
+      length = stamped.getLength();
+      samples.length = 0;
+      for (let i = 0; i < SAMPLE_COUNT; i += 1) {
+        samples.push(frameFromCurve(stamped, length, (i / SAMPLE_COUNT) * length));
+      }
+      if (Math.abs(length - TRACK_LENGTH) < 2) break;
+      warpSharedBodyToLength(samples, length, TRACK_LENGTH);
+    }
+    restampSharedStartFinish(samples, length);
+    separateOverlappingRoads(samples, length, def.roadHalfWidth);
+    restampSharedStartFinish(samples, length);
+  }
+  refreshSampleTangents(samples);
   const liveCurve = curveFromSamples(samples);
+  length = liveCurve.getLength();
   const tunnel = tunnelSpan(samples, length);
   const crossings = findCrossings(samples, length, def.roadHalfWidth);
   const openings: WallOpening[] = [];
@@ -500,7 +527,7 @@ export function createTrackRuntime(def: TrackDef): TrackRuntime {
     pushWindow(mark.s, "both");
   }
   const pits = placeSafePits(liveCurve, length, def.roadHalfWidth, samples, crossings, tunnel, shortcut);
-  const runtime: TrackRuntime = { def, length, samples, curve: liveCurve, pits, tunnel, jumps: findJumps(liveCurve, length), openings, crossings, shortcut, boundaries: [], pitNetwork: null, pitHub: null, pitLanes: [], solidWalls: { segments: [], cellSize: 6, grid: new Map(), seamGaps: 0, inwardFails: 0 }, ramps: [], deletedStairs: [] };
+  const runtime: TrackRuntime = { def, length, samples, curve: liveCurve, pits, tunnel, jumps: findJumps(liveCurve, length), openings, crossings, shortcut, boundaries: [], pitNetwork: null, pitHub: null, pitLanes: [], solidWalls: { segments: [], cellSize: 6, grid: new Map(), seamGaps: 0, inwardFails: 0 }, ramps: [], deletedStairs: [], zones: layout?.zones ?? [], layout };
   runtime.pitNetwork = buildPitNetwork(runtime);
   runtime.pitHub = runtime.pitNetwork.hub;
   runtime.pitLanes = runtime.pitNetwork.lanes;
@@ -689,6 +716,22 @@ function smoothSampleLine(samples: Frame[]): void {
   }
 }
 
+function refreshSampleTangents(samples: Frame[]): void {
+  for (let i = 0; i < samples.length; i += 1) {
+    const prev = samples[(i - 1 + samples.length) % samples.length];
+    const after = samples[(i + 1) % samples.length];
+    const tx = after.x - prev.x;
+    const ty = after.y - prev.y;
+    const tz = after.z - prev.z;
+    const horiz = Math.hypot(tx, tz) || 1;
+    samples[i].tx = tx / horiz;
+    samples[i].tz = tz / horiz;
+    samples[i].ty = ty / horiz;
+    samples[i].nx = samples[i].tz;
+    samples[i].nz = -samples[i].tx;
+  }
+}
+
 function curveFromSamples(samples: Frame[]): THREE.CatmullRomCurve3 {
   return new THREE.CatmullRomCurve3(samples.map((sample) => new THREE.Vector3(sample.x, sample.y, sample.z)), true, "centripetal");
 }
@@ -857,7 +900,9 @@ export function verifyTrack(track: TrackRuntime): void {
     const crossGap = track.crossings.reduce((best, mark) => Math.min(best, Math.abs(loopDelta(pit.boxS, mark.s, track.length))), track.length);
     return `P${pit.id} t=${pit.centerT.toFixed(3)} y=${frame.y.toFixed(2)} slope=${slope.toFixed(2)} crossGap=${crossGap.toFixed(0)}`;
   });
-  console.info(`[track] ${track.def.id} length=${track.length.toFixed(1)} lap=${(track.length / SPEED.base).toFixed(1)}s slope=${maxSlope.toFixed(2)} seam=${seam.toFixed(2)} gradeCross=${gradeCross} flatCross=${flatCross} tunnel=${track.tunnel ? `${track.tunnel.t0.toFixed(3)}-${track.tunnel.t1.toFixed(3)}` : "none"}`);
+  const width = (track.def.roadHalfWidth * 2).toFixed(1);
+  const corners = countLayoutCorners(track.samples);
+  console.info(`[track] ${track.def.id} length=${track.length.toFixed(1)} width=${width} corners=${corners} zones=${track.zones.length} lap=${(track.length / SPEED.base).toFixed(1)}s slope=${maxSlope.toFixed(2)} seam=${seam.toFixed(2)} gradeCross=${gradeCross} flatCross=${flatCross} tunnel=${track.tunnel ? `${track.tunnel.t0.toFixed(3)}-${track.tunnel.t1.toFixed(3)}` : "none"}`);
   console.info(`[track] pits ${pits.join(" | ")}`);
   if (maxSlope > MAX_TRACK_SLOPE_DEG || seam > 2 || flatCross > 0) {
     console.warn(`[track] ${track.def.id} verification failed`);

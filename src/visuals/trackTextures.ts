@@ -56,6 +56,50 @@ export function guideAsphalt(): SurfaceSet {
   };
 }
 
+function grayRoad(fill: string, wear: string, edge: string, plank = false): SurfaceSet {
+  const albedo = paint((ctx, size) => {
+    ctx.fillStyle = fill;
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = wear;
+    if (plank) {
+      for (let y = 0; y < size; y += 28) ctx.fillRect(0, y, size, 10);
+    } else {
+      ctx.fillRect(size * 0.28, 0, size * 0.1, size);
+      ctx.fillRect(size * 0.62, 0, size * 0.1, size);
+    }
+    ctx.fillStyle = edge;
+    ctx.fillRect(0, 0, size * 0.07, size);
+    ctx.fillRect(size * 0.93, 0, size * 0.07, size);
+    ctx.fillStyle = "#F2F4F7";
+    for (let y = 0; y < size; y += 48) ctx.fillRect(size * 0.47, y, size * 0.06, 26);
+  });
+  const rough = paint((ctx, size) => {
+    ctx.fillStyle = "#9aa0a8";
+    ctx.fillRect(0, 0, size, size);
+  });
+  const bump = paint((ctx, size) => {
+    ctx.fillStyle = "#808080";
+    ctx.fillRect(0, 0, size, size);
+  });
+  return {
+    albedo: asTexture(albedo, true),
+    roughness: asTexture(rough, false),
+    bump: asTexture(bump, false),
+  };
+}
+
+export function guideStone(): SurfaceSet {
+  return grayRoad("#4A4F57", "#5C626B", "#32363C");
+}
+
+export function guideDirt(): SurfaceSet {
+  return grayRoad("#4C5156", "#5A5F64", "#34383C");
+}
+
+export function guideWood(): SurfaceSet {
+  return grayRoad("#4A4E52", "#5B5852", "#32363C", true);
+}
+
 export function guideCurb(theme: GuideTheme): THREE.CanvasTexture {
   const pair =
     theme === "village" ? ["#D94A38", "#FFFFFF"] :
@@ -99,20 +143,31 @@ export function guideBarrier(theme: GuideTheme): THREE.CanvasTexture {
 }
 
 export function chevronBanner(left: boolean, theme: GuideTheme): THREE.CanvasTexture {
-  const bg = theme === "mine" ? "#161922" : theme === "ice" ? "#10203B" : theme === "desert" ? "#2A1710" : "#1B2133";
-  const fg = theme === "mine" ? "#00E5FF" : theme === "ice" ? "#64F4FF" : theme === "desert" ? "#FFD166" : "#FFE066";
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 64;
   const ctx = canvas.getContext("2d");
   if (ctx) {
-    ctx.fillStyle = bg;
+    ctx.fillStyle = "#111111";
     ctx.fillRect(0, 0, 256, 64);
-    ctx.fillStyle = fg;
+    ctx.fillStyle = "#F1C40F";
+    for (let x = -64; x < 320; x += 36) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + 18, 0);
+      ctx.lineTo(x + 18 - 64, 64);
+      ctx.lineTo(x - 64, 64);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = "#111111";
     ctx.font = "900 42px Arial Black, Arial";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(left ? "<<<" : ">>>", 128, 34);
+    ctx.fillStyle = theme === "mine" ? "#00E5FF" : theme === "desert" ? "#E57A44" : "#F1C40F";
+    ctx.fillRect(0, 0, 256, 4);
+    ctx.fillRect(0, 60, 256, 4);
   }
   const texture = asTexture(canvas, true);
   texture.wrapS = THREE.RepeatWrapping;

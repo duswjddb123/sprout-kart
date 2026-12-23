@@ -14,7 +14,10 @@ import {
   type SurfaceSet,
 } from "../textures";
 import { buildLandmarks } from "../../visuals/landmarks";
-import { chevronBanner, guideAsphalt, guideBarrier, guideCurb, themeFromTrack } from "../../visuals/trackTextures";
+import { chevronBanner, guideAsphalt, guideBarrier, guideCurb, guideDirt, guideStone, guideWood, themeFromTrack } from "../../visuals/trackTextures";
+import { decorOutsideSlot, loadHdrEnvironment } from "../assetLoader";
+import { surfaceAt } from "./trackLayouts";
+import { DECOR_WALL_CLEAR_M, START_LINE_S } from "../../config/constants";
 import {
   PIT_APPROACH_GAP,
   PIT_FORK_PREVIEW_M,
@@ -241,15 +244,17 @@ function addSurface(store: Store, root: THREE.Group, frames: Frame[], left: numb
   return mesh;
 }
 
-function roadZone(track: TrackRuntime, frame: Frame): "tunnel" | "deck" | "ground" {
+function roadZone(track: TrackRuntime, frame: Frame): "tunnel" | "deck" | "ground" | "stone" | "dirt" | "wood" {
   const t = frame.s / track.length;
   if (track.tunnel && tInRange(t, track.tunnel.t0, track.tunnel.t1)) return "tunnel";
+  const surface = surfaceAt(track.zones, t);
+  if (surface === "stone" || surface === "dirt" || surface === "wood") return surface;
   if (frame.y >= 3.2) return "deck";
   return "ground";
 }
 
-function zoneRuns(track: TrackRuntime): { frames: Frame[]; zone: "tunnel" | "deck" | "ground" }[] {
-  const runs: { frames: Frame[]; zone: "tunnel" | "deck" | "ground" }[] = [];
+function zoneRuns(track: TrackRuntime): { frames: Frame[]; zone: "tunnel" | "deck" | "ground" | "stone" | "dirt" | "wood" }[] {
+  const runs: { frames: Frame[]; zone: "tunnel" | "deck" | "ground" | "stone" | "dirt" | "wood" }[] = [];
   let current: Frame[] = [];
   let zone = roadZone(track, track.samples[0]);
   for (const frame of track.samples) {
@@ -340,10 +345,10 @@ function skirtlessBarrier(track: TrackRuntime, frames: Frame[], side: number, ha
   return geometry;
 }
 
-function addCourse(store: Store, root: THREE.Group, track: TrackRuntime, ground: THREE.Material, deck: THREE.Material, tunnel: THREE.Material, shoulder: THREE.Material, curb: THREE.Material, skirt: THREE.Material, panel: THREE.Material, post: THREE.Material, occluders: THREE.Mesh[]): void {
+function addCourse(store: Store, root: THREE.Group, track: TrackRuntime, ground: THREE.Material, deck: THREE.Material, tunnel: THREE.Material, stone: THREE.Material, dirt: THREE.Material, wood: THREE.Material, shoulder: THREE.Material, curb: THREE.Material, skirt: THREE.Material, panel: THREE.Material, post: THREE.Material, occluders: THREE.Mesh[]): void {
   const half = track.def.roadHalfWidth;
   for (const run of zoneRuns(track)) {
-    const material = run.zone === "tunnel" ? tunnel : run.zone === "deck" ? deck : ground;
+    const material = run.zone === "tunnel" ? tunnel : run.zone === "deck" ? deck : run.zone === "stone" ? stone : run.zone === "dirt" ? dirt : run.zone === "wood" ? wood : ground;
     addSurface(store, root, run.frames, half, -half, ROAD_SURFACE_LIFT, false, material);
   }
   for (const side of [1, -1] as const) {
@@ -666,8 +671,8 @@ function layDecal(store: Store, root: THREE.Group, track: TrackRuntime, travel: 
 function addStartLine(store: Store, root: THREE.Group, track: TrackRuntime): void {
   const texture = startGrid();
   store.textures.push(texture);
-  layDecal(store, root, track, 128, 7.5, texture, 0.96);
-  layDecal(store, root, track, 112, 10, texture, 0.96);
+  layDecal(store, root, track, START_LINE_S + 10, 7.5, texture, 0.96);
+  layDecal(store, root, track, START_LINE_S, 10, texture, 0.96);
 }
 
 
@@ -819,9 +824,9 @@ function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime):
       mat(store, new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide })),
     );
     sign.position.set(
-      frame.x + frame.nx * outside * (track.def.roadHalfWidth + 3.2),
+      frame.x + frame.nx * outside * decorOutsideSlot(track.def.roadHalfWidth, 0.7),
       frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT + 1.15,
-      frame.z + frame.nz * outside * (track.def.roadHalfWidth + 3.2),
+      frame.z + frame.nz * outside * decorOutsideSlot(track.def.roadHalfWidth, 0.7),
     );
     sign.rotation.y = Math.atan2(-frame.tx, -frame.tz);
     sign.userData.signKind = kind;
@@ -874,7 +879,7 @@ function chevronStrip(frames: Frame[], side: number, half: number): THREE.Buffer
   for (let i = 0; i < frames.length; i += 1) {
     const frame = frames[i];
     if (i > 0) dist += Math.hypot(frame.x - frames[i - 1].x, frame.z - frames[i - 1].z);
-    const lat = side * (half + 3.15);
+    const lat = side * (half + DECOR_WALL_CLEAR_M + 0.65);
     positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT + 0.42, frame.z + frame.nz * lat);
     positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT - 0.08, frame.z + frame.nz * lat);
     uvs.push(dist / 3.2, 0, dist / 3.2, 1);
@@ -915,6 +920,8 @@ function addChevronRails(store: Store, root: THREE.Group, track: TrackRuntime, l
     const mesh = new THREE.Mesh(geo(store, chevronStrip(run, runSide, track.def.roadHalfWidth)), material);
     mesh.userData.visualOnly = true;
     mesh.userData.chevronRail = true;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
     root.add(mesh);
     run = [];
   };
@@ -1364,8 +1371,24 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const barrierMap = guideBarrier(guide);
   store.textures.push(curbMap, barrierMap);
   const tunnelSet = cachedSurface("tunnelEpoxy", tunnelEpoxy);
+  const stoneSet = cachedSurface("guideStone", guideStone);
+  const dirtSet = cachedSurface("guideDirt", guideDirt);
+  const woodSet = cachedSurface("guideWood", guideWood);
   const main = mat(store, surfaceMaterial(surfaces.main, surfaces.mainOpts));
   const alt = mat(store, surfaceMaterial(surfaces.alt, surfaces.altOpts));
+  const stone = mat(store, surfaceMaterial(stoneSet, surfaces.mainOpts));
+  const dirt = mat(store, surfaceMaterial(dirtSet, surfaces.mainOpts));
+  const wood = mat(store, surfaceMaterial(woodSet, surfaces.mainOpts));
+  stone.polygonOffset = true;
+  stone.polygonOffsetFactor = -1;
+  stone.polygonOffsetUnits = -1;
+  dirt.polygonOffset = true;
+  dirt.polygonOffsetFactor = -1;
+  dirt.polygonOffsetUnits = -1;
+  wood.polygonOffset = true;
+  wood.polygonOffsetFactor = -1;
+  wood.polygonOffsetUnits = -1;
+  void loadHdrEnvironment(`env/${id}-1k.hdr`);
   main.polygonOffset = true;
   main.polygonOffsetFactor = -1;
   main.polygonOffsetUnits = -1;
@@ -1383,7 +1406,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const sky = createArcadeSky(ATMOSPHERE[id].sky, reach + 640);
   root.add(sky.object);
   const fenceOccluders: THREE.Mesh[] = [];
-  addCourse(store, root, track, main, alt, tunnel, shoulder, curb, skirt, panel, post, fenceOccluders);
+  addCourse(store, root, track, main, alt, tunnel, stone, dirt, wood, shoulder, curb, skirt, panel, post, fenceOccluders);
   let leftMeshes = 0;
   let rightMeshes = 0;
   let leftSeg = 0;

@@ -394,7 +394,11 @@ export const CHECKPOINT_FRACTIONS = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.
 export const TOTAL_RACERS = 4;
 export const GRID_ROW_SPACING_M = 3.8;
 export const GRID_LANE_OFFSET_M = 2.6;
-export const GRID_FRONT_GAP_M = 2.2;
+/** 선두 그리드가 출발선보다 앞에 서지 않도록 두는 간격. 후미 카트는 출발선 뒤 10~14m. */
+export const GRID_FRONT_GAP_M = 6.2;
+export const START_LINE_S = 8;
+export const START_GRID_REAR_MARGIN_M = 12;
+export const DECOR_WALL_CLEAR_M = 2.5;
 export const RACE_ROSTER = ["bear", "hamster", "bull", "tanuki"] as const;
 export const CLOVER_GOAL_COUNT = 7;
 export const SPEED_BADGE_DURATION_SEC = 0.7;
@@ -573,7 +577,7 @@ export const TRACKS: readonly TrackDef[] = [
     blurb: "STARLIGHT VILLAGE",
     laps: 3,
     targetTime: 405,
-    roadHalfWidth: 12,
+    roadHalfWidth: 7.8,
     speedMul: 1,
     steerMul: 1,
   },
@@ -583,7 +587,7 @@ export const TRACKS: readonly TrackDef[] = [
     blurb: "MIRAGE DESERT",
     laps: 3,
     targetTime: 405,
-    roadHalfWidth: 12,
+    roadHalfWidth: 8.5,
     speedMul: 1,
     steerMul: 1,
   },
@@ -603,7 +607,7 @@ export const TRACKS: readonly TrackDef[] = [
     blurb: "CRYSTAL MINE",
     laps: 3,
     targetTime: 405,
-    roadHalfWidth: 12,
+    roadHalfWidth: 7,
     speedMul: 1,
     steerMul: 1,
   },
