@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { CLOVER_DISAPPEAR_ON_PICKUP, CLOVER_RESPAWN_SEC, CLOVER_SPAWN_MULTIPLIER, KART_BODY_WIDTH, KART_WIDTH, ROSE_COUNT_MULTIPLIER, ROSE_RESPAWN_SEC } from "../config/constants";
 import { frameAt, pitAt, pitBlocksGift, type TrackRuntime } from "./tracks/trackData";
+import { resolveTutorialZones } from "./tracks/tutorialLayout";
 
 export type RoadGift = "clover" | "rose";
 
@@ -12,6 +13,8 @@ interface Gift {
   stars: THREE.Points;
   x: number;
   z: number;
+  s: number;
+  lateral: number;
   baseY: number;
   hidden: number;
   burst: number;
@@ -25,6 +28,9 @@ export interface PickupField {
   update: (time: number, dt: number) => void;
   gather: (kartId: string, x: number, y: number, z: number, radius?: number) => RoadGift[];
   listActive: () => { kind: RoadGift; x: number; z: number }[];
+  countActiveClovers: () => number;
+  respawnClovers: () => void;
+  spawnAssistClovers: (track: TrackRuntime, s: number, count: number) => void;
   reset: () => void;
   dispose: () => void;
 }
@@ -42,6 +48,10 @@ function mulberry32(seed: number): () => number {
 export function buildPickups(track: TrackRuntime): PickupField {
   const root = new THREE.Group();
   const gifts: Gift[] = [];
+  if (track.def.id === "tutorial") {
+    placeTutorialGifts(root, gifts, track);
+    return createPickupField(root, gifts, track);
+  }
   const spacing = 42;
   const count = Math.floor(track.length / spacing);
   const spread = Math.max(4, track.def.roadHalfWidth - 3.2);
@@ -118,6 +128,34 @@ export function buildPickups(track: TrackRuntime): PickupField {
     }
   }
 
+  return createPickupField(root, gifts, track);
+}
+
+function placeTutorialGifts(root: THREE.Group, gifts: Gift[], track: TrackRuntime): void {
+  const zones = resolveTutorialZones(track.length);
+  const items = zones.find((zone) => zone.id === "items");
+  const drift = zones.find((zone) => zone.id === "drift-1");
+  if (!items || !drift) return;
+  const start = items.s0 + 2;
+  const end = Math.max(start + 36, drift.s0 - 6);
+  const span = end - start;
+  const weave = [-2.4, 2.2, -1.6, 2.6, 0.2, -2.2, 1.8];
+  for (let i = 0; i < 7; i += 1) {
+    const s = start + ((i + 0.5) / 7) * span;
+    addGift(root, gifts, track, "clover", `tut-clover-${i}`, s, weave[i] ?? 0);
+  }
+  const roses: { t: number; lat: number }[] = [
+    { t: 0.18, lat: 3.4 },
+    { t: 0.38, lat: -3.5 },
+    { t: 0.58, lat: 3.2 },
+    { t: 0.78, lat: -3.3 },
+  ];
+  roses.forEach((rose, index) => {
+    addGift(root, gifts, track, "rose", `tut-rose-${index}`, start + rose.t * span, rose.lat);
+  });
+}
+
+function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime): PickupField {
   return {
     object: root,
     update(time, dt) {
@@ -168,7 +206,7 @@ export function buildPickups(track: TrackRuntime): PickupField {
           if (!gift.active) continue;
           if (CLOVER_DISAPPEAR_ON_PICKUP) {
             gift.active = false;
-            gift.respawn = CLOVER_RESPAWN_SEC;
+            gift.respawn = track.def.id === "tutorial" ? 0.28 : CLOVER_RESPAWN_SEC;
             gift.floater.visible = false;
             gift.mesh.children[1].visible = false;
           }
@@ -197,6 +235,52 @@ export function buildPickups(track: TrackRuntime): PickupField {
         active.push({ kind: gift.kind, x: gift.x, z: gift.z });
       }
       return active;
+    },
+    countActiveClovers() {
+      let count = 0;
+      for (const gift of gifts) {
+        if (gift.kind === "clover" && gift.active) count += 1;
+      }
+      return count;
+    },
+    respawnClovers() {
+      for (const gift of gifts) {
+        if (gift.kind !== "clover" || gift.active) continue;
+        gift.active = true;
+        gift.respawn = 0;
+        gift.pop = 0.18;
+        gift.floater.visible = true;
+        gift.mesh.visible = true;
+        gift.mesh.children[1].visible = true;
+        gift.floater.scale.setScalar(1.55);
+      }
+    },
+    spawnAssistClovers(_track, s, count) {
+      const need = Math.max(0, Math.min(7, Math.floor(count)));
+      if (need <= 0) return;
+      const weave = [-1.8, 1.8, 0, -2.2, 2.2, -1.2, 1.2];
+      const ahead0 = wrapS(track, s);
+      let spawned = 0;
+      const take = (gift: Gift): void => {
+        relocateGift(gift, track, ahead0 + 8 + spawned * 6.2, weave[spawned] ?? 0);
+        spawned += 1;
+      };
+      for (const gift of gifts) {
+        if (spawned >= need) break;
+        if (gift.kind !== "clover" || gift.active) continue;
+        take(gift);
+      }
+      for (const gift of gifts) {
+        if (spawned >= need) break;
+        if (gift.kind !== "clover" || !gift.active) continue;
+        const behind = gift.s + 4 < ahead0 || gift.s > ahead0 + 70;
+        if (!behind) continue;
+        take(gift);
+      }
+      while (spawned < need && gifts.length < 28) {
+        addGift(root, gifts, track, "clover", `assist-clover-${gifts.length}`, ahead0 + 8 + spawned * 6.2, weave[spawned] ?? 0);
+        spawned += 1;
+      }
     },
     reset() {
       for (const gift of gifts) {
@@ -240,11 +324,37 @@ function addShortcutRose(root: THREE.Group, gifts: Gift[], frame: { x: number; y
   const baseY = frame.y + 0.28;
   mesh.position.set(frame.x, baseY, frame.z);
   root.add(mesh);
-  gifts.push({ id, kind: "rose", mesh, floater, stars, x: frame.x, z: frame.z, baseY, hidden: 0, burst: 0, pop: 0, active: true, respawn: 0 });
+  gifts.push({ id, kind: "rose", mesh, floater, stars, x: frame.x, z: frame.z, s: 0, lateral: 0, baseY, hidden: 0, burst: 0, pop: 0, active: true, respawn: 0 });
+}
+
+function wrapS(track: TrackRuntime, s: number): number {
+  return ((s % track.length) + track.length) % track.length;
+}
+
+function relocateGift(gift: Gift, track: TrackRuntime, s: number, lateral: number): void {
+  const along = wrapS(track, s);
+  const frame = frameAt(track, along);
+  gift.s = along;
+  gift.lateral = lateral;
+  gift.x = frame.x + frame.nx * lateral;
+  gift.z = frame.z + frame.nz * lateral;
+  gift.baseY = frame.y + 0.28;
+  gift.mesh.position.set(gift.x, gift.baseY, gift.z);
+  gift.mesh.rotation.y = along * 0.01;
+  gift.active = true;
+  gift.respawn = 0;
+  gift.pop = 0.18;
+  gift.hidden = 0;
+  gift.burst = 0;
+  gift.floater.visible = true;
+  gift.mesh.visible = true;
+  gift.mesh.children[1].visible = true;
+  gift.floater.scale.setScalar(gift.kind === "clover" ? 1.55 : 1.7);
 }
 
 function addGift(root: THREE.Group, gifts: Gift[], track: TrackRuntime, kind: RoadGift, id: string, s: number, lateral: number): void {
-  const frame = frameAt(track, s);
+  const along = wrapS(track, s);
+  const frame = frameAt(track, along);
   const mesh = kind === "clover" ? cloverMesh() : roseMesh();
   const floater = mesh.children[0] as THREE.Group;
   const stars = mesh.children[2] as THREE.Points;
@@ -252,9 +362,9 @@ function addGift(root: THREE.Group, gifts: Gift[], track: TrackRuntime, kind: Ro
   const z = frame.z + frame.nz * lateral;
   const baseY = frame.y + 0.28;
   mesh.position.set(x, baseY, z);
-  mesh.rotation.y = s * 0.01;
+  mesh.rotation.y = along * 0.01;
   root.add(mesh);
-  gifts.push({ id, kind, mesh, floater, stars, x, z, baseY, hidden: 0, burst: 0, pop: 0, active: true, respawn: 0 });
+  gifts.push({ id, kind, mesh, floater, stars, x, z, s: along, lateral, baseY, hidden: 0, burst: 0, pop: 0, active: true, respawn: 0 });
 }
 
 const leafMat = new THREE.MeshStandardMaterial({ color: 0x1fa86a, emissive: 0x0d6a3a, emissiveIntensity: 0.25, roughness: 0.28, metalness: 0.42, envMapIntensity: 0.9 });

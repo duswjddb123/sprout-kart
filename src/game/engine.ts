@@ -181,6 +181,8 @@ import { applyTanukiPull, kartInTornado, separateTornadoKarts, spawnTanukiTornad
 import { createTanukiTornadoVfx, type TanukiPullView, type TanukiStealFx, type TanukiTornadoVfx } from "../vfx/tanukiTornadoVfx";
 import { buildPickups, type PickupField } from "./pickups";
 import { createTutorialGuides, type TutorialGuideSystem } from "./tutorialGuides";
+import { createTutorialController, type TutorialLessonController } from "./tutorialController";
+import { createTutorialOverlay, type TutorialOverlay } from "../ui/tutorialOverlay";
 import { buildPitCrews, disposePitCrews, updatePitCrews, type CrewService, type PitCrew } from "./pit";
 import {
   beginPitExpress,
@@ -674,6 +676,10 @@ class Game {
   private pitSwap: PitSwapShow;
   private pickups: PickupField | null = null;
   private tutorialGuides: TutorialGuideSystem | null = null;
+  private tutorialOverlay: TutorialOverlay | null = null;
+  private tutorialLesson: TutorialLessonController | null = null;
+  private tutorialHold = false;
+  private tutorialItemChosen = false;
   private raceTrackId: TrackId = "village";
   private clovers = 0;
   private blackhole: PitBlackholeScene | null = null;
@@ -815,7 +821,7 @@ class Game {
       onCreateRoom: () => this.net?.createRoom(),
       onJoinRoom: (code) => this.net?.joinRoom(code),
       onGhostToggle: () => this.toggleGhost(),
-      onTutorial: () => this.tutorial.open("manual"),
+      onTutorial: () => this.startSoloTutorial(),
       audio: this.audio,
     });
     this.tutorial.maybeOpenFirstVisit();
@@ -868,6 +874,7 @@ class Game {
     });
     this.itemPick = createItemPick((id) => this.chooseItem(id));
     this.stage.append(this.hud.ultAura, this.lobby.root, this.hud.root, this.pitUi.root, this.results.root, this.itemPick.root);
+    this.tutorialOverlay = createTutorialOverlay(this.stage);
     this.lobby.root.dataset.track = this.trackId;
     this.ghostKart = createGhostKart();
     this.scene.add(this.ghostKart.object);
@@ -906,6 +913,9 @@ class Game {
     this.bullHornVfx.dispose();
     window.removeEventListener("keydown", this.onSkillKey);
     this.tutorial.dispose();
+    this.stopTutorialLesson();
+    this.tutorialOverlay?.dispose();
+    this.tutorialOverlay = null;
     this.animalView.dispose();
     this.pitAnimals.dispose();
     this.pitSwap.dispose();
@@ -924,6 +934,7 @@ class Game {
       this.itemHitStop = Math.max(0, this.itemHitStop - rawDt);
       dt = rawDt * 0.25;
     }
+    this.tutorialLesson?.tick(rawDt);
     this.acc += dt;
     let guard = 0;
     while (this.acc >= TIMESTEP.fixed && guard < 5) {
@@ -1186,6 +1197,7 @@ class Game {
     const finishAt = this.runtime.def.laps;
     for (const racer of this.racers) {
       if (!racer.body.finished && racer.body.lapsCompleted >= finishAt) {
+        if (this.isSoloTutorial()) continue;
         racer.body.finished = true;
         racer.body.finishTime = this.raceTime;
       }
@@ -1272,7 +1284,14 @@ class Game {
     if (ahead && !this.pitHint) this.pushToast(PIT_TUNNEL_SIDE === "left" ? "앞에 피트 있음 ←" : "앞에 피트 있음 →");
     this.pitHint = ahead;
     this.noteGhostSector(player.body);
-    if (this.state === "RACING" && player.body.finished) {
+    if (this.isSoloTutorial()) {
+      player.body.finished = false;
+      if (player.body.lapsCompleted >= 1) {
+        player.body.lapsCompleted = 0;
+        player.body.lapReady = false;
+        this.lastLaps = 0;
+      }
+    } else if (this.state === "RACING" && player.body.finished) {
       this.enterFinish();
       return;
     }
@@ -2268,8 +2287,11 @@ class Game {
     this.lobby.show(false);
     this.layoutGrid();
     this.state = "RACING";
-    this.countdown = RACE.countdown;
-    this.introLeft = INTRO_CAM_SEC;
+    this.countdown = this.isSoloTutorial() ? 0 : RACE.countdown;
+    this.introLeft = this.isSoloTutorial() ? 0 : INTRO_CAM_SEC;
+    this.tutorialItemChosen = false;
+    if (this.isSoloTutorial()) this.beginTutorialLesson();
+    else this.stopTutorialLesson();
     this.ceremonyLeft = 0;
     this.resultsShown = false;
     this.finalLapUntil = 0;
@@ -2337,6 +2359,7 @@ class Game {
 
   exitToLobby(): void {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    this.stopTutorialLesson();
     this.results.hide();
     this.pitUi.close();
     this.itemPick.close();
@@ -4212,6 +4235,8 @@ class Game {
     this.beginRoulette(id);
     this.itemVfx.burst(this.player().body.x, this.player().body.y, this.player().body.z, "cube");
     this.heldItem = id;
+    this.tutorialItemChosen = true;
+    this.tutorialLesson?.onItemChosen();
     this.heldItemUntil = this.time + 2.2;
     if (this.isAnimalItem(id)) {
       this.queueAnimal(id);
@@ -4965,10 +4990,46 @@ class Game {
 
   private playerDriveInput() {
     const body = this.player().body;
+    if (this.tutorialHold) return { left: false, right: false, brake: true, drift: false };
     if (this.autopilot.shouldOverride(this.isAutopilotDriveActive())) {
       return this.autopilot.driveInput(body, this.runtime);
     }
     return this.controls.getInput();
+  }
+
+  private beginTutorialLesson(): void {
+    this.stopTutorialLesson();
+    if (!this.isSoloTutorial() || !this.tutorialGuides || !this.pickups || !this.tutorialOverlay) return;
+    this.tutorialLesson = createTutorialController({
+      track: this.runtime,
+      guides: this.tutorialGuides,
+      pickups: this.pickups,
+      overlay: this.tutorialOverlay,
+      player: () => this.player().body,
+      input: () => this.controls.getInput(),
+      clovers: () => this.clovers,
+      offerOpen: () => this.offerOpen,
+      itemUsed: () => this.tutorialItemChosen,
+      placeAt: (s) => {
+        const body = this.player().body;
+        placeKart(body, this.runtime, s, 0);
+        body.speed = 0;
+        this.snapCam = true;
+      },
+      resetControls: () => this.controls.reset(),
+      setHold: (on) => {
+        this.tutorialHold = on;
+      },
+      exitToLobby: () => this.exitToLobby(),
+    });
+  }
+
+  private stopTutorialLesson(): void {
+    this.tutorialHold = false;
+    this.tutorialLesson?.dispose();
+    this.tutorialLesson = null;
+    this.tutorialOverlay?.hideAll();
+    this.controls?.reset();
   }
 
   private observeAutopilot(dt: number): void {
