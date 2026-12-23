@@ -131,7 +131,7 @@ import { createOverheadLayer, type OverheadLayer } from "../ui/overhead";
 import { createHud, type MapPin } from "../ui/hud";
 import { createItemPick } from "../ui/itemPick";
 import { createLobby } from "../ui/lobby";
-import { createTutorial, setOnTutorialUiEvent } from "../ui/tutorial";
+import { createTutorial, setOnStartPracticeTutorial, setOnTutorialUiEvent } from "../ui/tutorial";
 import { createPitUi } from "../ui/pitUi";
 import { createResults, type RaceReport, type ResultRow } from "../ui/results";
 import { createAudio, type RaceAudio } from "./audio";
@@ -180,6 +180,7 @@ import { createBullHornVfx, type BullHornVfx } from "../vfx/bullHornVfx";
 import { applyTanukiPull, kartInTornado, separateTornadoKarts, spawnTanukiTornado, tornadoLive, tornadoWorld, type TanukiTornado } from "./tanukiTornado";
 import { createTanukiTornadoVfx, type TanukiPullView, type TanukiStealFx, type TanukiTornadoVfx } from "../vfx/tanukiTornadoVfx";
 import { buildPickups, type PickupField } from "./pickups";
+import { createTutorialGuides, type TutorialGuideSystem } from "./tutorialGuides";
 import { buildPitCrews, disposePitCrews, updatePitCrews, type CrewService, type PitCrew } from "./pit";
 import {
   beginPitExpress,
@@ -672,6 +673,8 @@ class Game {
   private pitAnimals: PitAnimalShow;
   private pitSwap: PitSwapShow;
   private pickups: PickupField | null = null;
+  private tutorialGuides: TutorialGuideSystem | null = null;
+  private raceTrackId: TrackId = "village";
   private clovers = 0;
   private blackhole: PitBlackholeScene | null = null;
   private blackholeHome: THREE.Object3D | null = null;
@@ -817,6 +820,7 @@ class Game {
     });
     this.tutorial.maybeOpenFirstVisit();
     this.audio.playBgm(this.tutorial.isOpen() ? "tutorial" : "lobby");
+    setOnStartPracticeTutorial(() => this.startSoloTutorial());
     setOnTutorialUiEvent((event) => {
       if (event === "open") {
         this.audio.playBgm("tutorial");
@@ -887,6 +891,7 @@ class Game {
     this.autopilot.dispose();
     this.controls.dispose();
     setOnTutorialUiEvent(null);
+    setOnStartPracticeTutorial(null);
     this.audio.dispose();
     this.net?.close();
     this.releaseBuiltTrack();
@@ -1738,6 +1743,8 @@ class Game {
     });
     setPitPortalSpent(pitUsedThisLap(this.player().body));
     this.view.update(this.time, this.camera);
+    const guideKart = this.player().body;
+    this.tutorialGuides?.update(this.time, { x: guideKart.x, z: guideKart.z, s: guideKart.s, y: guideKart.y });
     this.pickups?.update(this.time, dt);
     this.updateLamps();
     const player = this.player();
@@ -2200,8 +2207,9 @@ class Game {
   }
 
   private setTrack(id: TrackId, broadcast = true): void {
-    if (this.state !== "MENU" || id === this.trackId) return;
+    if (this.state !== "MENU" || id === this.trackId || id === "tutorial") return;
     this.trackId = id;
+    this.raceTrackId = id;
     if (broadcast && this.roomCode) this.net?.sendTrack(id);
     this.lobby.setSelection(this.playerId, this.trackId);
     this.applyLobbyTheme(id);
@@ -2370,6 +2378,10 @@ class Game {
     this.itemVfx.reset();
     this.leaveOnlineRoom();
     this.pendingRoster = [];
+    if (this.trackId === "tutorial") {
+      this.trackId = this.raceTrackId;
+      this.rebuildTrack();
+    }
     this.layoutGrid();
     this.lobby.show(true);
     this.lobby.setSelection(this.playerId, this.trackId);
@@ -4555,6 +4567,10 @@ class Game {
     this.crews = buildPitCrews(runtime);
     this.scene.add(this.view.object);
     this.scene.add(this.pickups.object);
+    if (this.trackId === "tutorial") {
+      this.tutorialGuides = createTutorialGuides(runtime);
+      this.scene.add(this.tutorialGuides.object);
+    }
     for (const crew of this.crews) this.scene.add(crew.group);
     this.applyAtmosphere(this.view.atmosphere);
     this.currentBuiltTrackId = this.trackId;
@@ -4566,12 +4582,15 @@ class Game {
   private releaseBuiltTrack(): void {
     this.view?.object.removeFromParent();
     this.pickups?.object.removeFromParent();
+    this.tutorialGuides?.object.removeFromParent();
     for (const crew of this.crews) crew.group.removeFromParent();
     this.view?.dispose();
     this.pickups?.dispose();
+    this.tutorialGuides?.dispose();
     disposePitCrews(this.crews);
     this.view = null;
     this.pickups = null;
+    this.tutorialGuides = null;
     this.crews = [];
     this.currentBuiltTrackId = null;
   }
@@ -4650,8 +4669,31 @@ class Game {
     return humans.slice(0, TOTAL_RACERS);
   }
 
+  private isSoloTutorial(): boolean {
+    return this.trackId === "tutorial" && !this.roomCode;
+  }
+
+  private startSoloTutorial(): void {
+    if (this.roomCode) return;
+    if (this.state !== "MENU" && this.state !== "FINISH") return;
+    if (this.trackId !== "tutorial") this.raceTrackId = this.trackId;
+    this.trackId = "tutorial";
+    this.tutorial.close("start");
+    this.rebuildTrack();
+    this.restartRace();
+  }
+
   private buildRoster(): NetRosterSlot[] {
     const half = this.runtime.def.roadHalfWidth;
+    if (this.isSoloTutorial()) {
+      return [{
+        id: this.playerId,
+        character: this.playerId,
+        ai: false,
+        travel: 0,
+        lat: 0,
+      }];
+    }
     const humans = this.roomCode ? this.onlineHumans() : [{ id: this.playerId, character: this.playerId }];
     const used = new Set<CharacterId>();
     const resolved = humans.map((human) => {
@@ -4690,7 +4732,7 @@ class Game {
     const localSlot = roster.find((slot) => !slot.ai && (slot.id === this.netSelfId || slot.id === this.playerId || (!this.roomCode && slot.character === this.playerId)));
     if (localSlot && localSlot.character !== this.playerId) {
       this.playerId = localSlot.character;
-      this.lobby.setSelection(this.playerId, this.trackId);
+      if (this.trackId !== "tutorial") this.lobby.setSelection(this.playerId, this.trackId);
     }
     for (const racer of this.racers) {
       racer.hitSpin = 0;
@@ -5120,6 +5162,13 @@ class Game {
 
   private beginGhostRun(): void {
     this.ghostRecorder.reset();
+    if (this.trackId === "tutorial") {
+      this.ghostRecord = null;
+      this.ghostOn = false;
+      this.syncGhostToggle();
+      this.syncGhostKart();
+      return;
+    }
     this.ghostRecord = loadGhost(this.trackId);
     this.ghostDelta = "";
     this.ghostDeltaTone = "";
@@ -5166,6 +5215,7 @@ class Game {
   }
 
   private saveGhostIfBest(finishTime: number): void {
+    if (this.trackId === "tutorial") return;
     this.recordGhostSample();
     const bestTimeMs = Math.round(finishTime * 1000);
     const prev = this.ghostRecord?.bestTimeMs ?? loadGhost(this.trackId)?.bestTimeMs ?? 0;

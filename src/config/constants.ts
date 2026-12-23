@@ -1,5 +1,5 @@
 export type CharacterId = "bear" | "hamster" | "bull" | "tanuki";
-export type TrackId = "village" | "forest" | "ice" | "mine";
+export type TrackId = "village" | "forest" | "ice" | "mine" | "tutorial";
 export type GameState = "MENU" | "RACING" | "PIT_ENTRY_EXPRESS" | "PIT_ENTER_VIDEO" | "PIT_MENU" | "PIT_TIRE_ANIM" | "PIT_CHAR_ANIM" | "PIT_EXIT_EXPRESS" | "PIT_EXIT_VIDEO" | "FINISH";
 
 export function isPitLocked(state: GameState): boolean {
@@ -33,6 +33,8 @@ export const DRIVE_SPEED = SPEED.base * GLOBAL_SPEED_SCALE;
 /** 1.00배(감속 없음)로 한 바퀴가 40초. 36m/s × 40s = 1440m. */
 export const LAP_SECONDS = 40;
 export const TRACK_LENGTH = SPEED.base * LAP_SECONDS;
+/** 솔로 튜토리얼 1바퀴 훈련 코스. 레이스 맵 1440m와 분리해 드리프트 호를 넉넉히 확보한다. */
+export const TUTORIAL_TRACK_LENGTH = 1440;
 /** 예전 18m/s = 120km/h 눈금을 유지해서, 두 배가 된 속도는 약 240km/h로 보인다. */
 export const HUD_KMH_PER_MPS = 120 / 18;
 
@@ -623,6 +625,17 @@ export interface TrackDef {
   steerMul: number;
 }
 
+export const TUTORIAL_TRACK: TrackDef = {
+  id: "tutorial",
+  name: "새싹 훈련장",
+  blurb: "SPROUT ACADEMY",
+  laps: 1,
+  targetTime: 90,
+  roadHalfWidth: 8.4,
+  speedMul: 1,
+  steerMul: 1,
+};
+
 export const TRACKS: readonly TrackDef[] = [
   {
     id: "village",
@@ -673,6 +686,7 @@ export function getCharacter(id: CharacterId): CharacterDef {
 }
 
 export function getTrack(id: TrackId): TrackDef {
+  if (id === "tutorial") return TUTORIAL_TRACK;
   const found = TRACKS.find((t) => t.id === id);
   if (!found) throw new Error(`unknown track: ${id}`);
   return found;

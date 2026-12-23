@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { TRACK_LENGTH, type TrackId } from "../../config/constants";
+import { tutorialPoints, tutorialZones } from "./tutorialLayout";
 
 export type RoadSurfaceKind = "asphalt" | "stone" | "dirt" | "wood";
 export type TrackZoneKind = "start" | "straight" | "sweeper" | "hairpin" | "chicane" | "hill" | "tunnel" | "bridge" | "canyon" | "finish";
@@ -196,6 +197,9 @@ export function layoutFor(id: TrackId): TrackLayout | null {
   }
   if (id === "mine") {
     return { id, roadWidth: 14, points: minePoints(), zones: mineZones(), sharedStart: true };
+  }
+  if (id === "tutorial") {
+    return { id, roadWidth: 16.8, points: tutorialPoints(), zones: tutorialZones(), sharedStart: false };
   }
   return null;
 }

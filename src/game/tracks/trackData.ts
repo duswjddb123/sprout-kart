@@ -17,6 +17,7 @@ import {
   SPEED,
   TRACK_DECK_Y_TOLERANCE,
   TRACK_LENGTH,
+  TUTORIAL_TRACK_LENGTH,
   type TrackDef,
 } from "../../config/constants";
 import { positiveMod } from "../math";
@@ -358,13 +359,13 @@ function controlPoints(id: TrackDef["id"]): THREE.Vector3[] {
 }
 
 
-function fitLength(points: THREE.Vector3[]): THREE.CatmullRomCurve3 {
+function fitLength(points: THREE.Vector3[], target = TRACK_LENGTH): THREE.CatmullRomCurve3 {
   let pts = points.map((point) => point.clone());
   let curve = new THREE.CatmullRomCurve3(pts, true, "centripetal");
   for (let pass = 0; pass < 8; pass += 1) {
     const len = curve.getLength();
     if (len < 1) break;
-    const scale = TRACK_LENGTH / len;
+    const scale = target / len;
     if (Math.abs(scale - 1) < 0.003) break;
     pts = pts.map((point) => new THREE.Vector3(point.x * scale, point.y, point.z * scale));
     curve = new THREE.CatmullRomCurve3(pts, true, "centripetal");
@@ -474,7 +475,7 @@ export function createTrackRuntime(def: TrackDef): TrackRuntime {
   const layout = layoutFor(def.id);
   const curve = layout?.sharedStart
     ? new THREE.CatmullRomCurve3(controlPoints(def.id).map((point) => point.clone()), true, "centripetal")
-    : fitLength(controlPoints(def.id));
+    : fitLength(controlPoints(def.id), def.id === "tutorial" ? TUTORIAL_TRACK_LENGTH : TRACK_LENGTH);
   let length = curve.getLength();
   const samples: Frame[] = [];
   for (let i = 0; i < SAMPLE_COUNT; i += 1) {
