@@ -66,7 +66,6 @@ import {
   AI_GUARD_HOLD_MAX_SEC,
   AI_ROSE_LOOK_M,
   AI_CLOVER_LOOK_M,
-  AI_PRACTICE_SPEED_MULT,
   DRIFT_CHARGE_SEC,
   GRID_FRONT_GAP_M,
   GRID_LANE_OFFSET_M,
@@ -271,7 +270,6 @@ export interface KartBody {
   wallBounceSlowTimer: number;
   isBrakeGuarding: boolean;
   aiSpeedMul: number;
-  tutorialPractice: boolean;
   tutorialDummy: boolean;
   aiGuardHold: number;
   aiGuardKey: string;
@@ -475,7 +473,6 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     wallBounceSlowTimer: 0,
     isBrakeGuarding: false,
     aiSpeedMul: 1,
-    tutorialPractice: false,
     tutorialDummy: false,
     aiGuardHold: 0,
     aiGuardKey: "",
@@ -917,7 +914,6 @@ export interface AiSense {
 export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBody[] = [], sense: AiSense = {}): DriveInput {
   if (body.finished || squashLocked(body)) return { left: false, right: false, brake: false, drift: false };
   const dt = sense.dt ?? 1 / 60;
-  if (body.tutorialPractice) return practiceAiDriveInput(body, track, karts);
   const look = AI_LOOKAHEAD_MIN_M + Math.min(1, body.speed / 42) * (AI_LOOKAHEAD_MAX_M - AI_LOOKAHEAD_MIN_M);
   const ahead = frameAt(track, body.s + look);
   const near = frameAt(track, body.s + 8);
@@ -1043,26 +1039,6 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
     }
   }
   return { left, right, brake, drift };
-}
-
-function practiceAiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBody[]): DriveInput {
-  const look = 16 + Math.min(body.speed, 50) * 0.42;
-  const ahead = frameAt(track, body.s + look);
-  const proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
-  const half = track.def.roadHalfWidth;
-  const margin = Math.max(AI_WALL_CLEAR_M, 1.84 * 0.9);
-  let lane = clamp(((body.id.charCodeAt(body.id.length - 1) % 5) - 2) * (0.18 * half), -(half - margin), half - margin);
-  if (Math.abs(proj.lateral) > 2.4) lane = clamp(proj.lateral * 0.35, -(half - margin), half - margin);
-  const blocked = karts.some((other) => {
-    if (other === body || other.asleep || other.finished) return false;
-    const gap = loopDelta(other.s, body.s, track.length);
-    return gap > 0.4 && gap < 14 && other.speed < body.speed - 1.5 * GLOBAL_SPEED_SCALE;
-  });
-  if (blocked || body.wallHit) lane = clamp(lane + 2.2, -(half - margin), half - margin);
-  const targetX = ahead.x + ahead.nx * lane;
-  const targetZ = ahead.z + ahead.nz * lane;
-  const aim = wrapAngle(Math.atan2(targetX - body.x, targetZ - body.z) - body.yaw);
-  return { left: aim > 0.07, right: aim < -0.07, brake: false, drift: false };
 }
 
 export function pitExitBuffActive(body: KartBody): boolean {
@@ -1418,9 +1394,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   const factors = speedFactors(body);
   const skill = body.isPlayer
     ? 1
-    : body.tutorialPractice
-      ? AI_PRACTICE_SPEED_MULT
-      : Math.max(AI_BASE_SPEED_MULT_MIN, Math.min(AI_BASE_SPEED_MULT_MAX, body.aiSpeedMul || AI_BASE_SPEED_MULT_MIN));
+    : Math.max(AI_BASE_SPEED_MULT_MIN, Math.min(AI_BASE_SPEED_MULT_MAX, body.aiSpeedMul || AI_BASE_SPEED_MULT_MIN));
   const cruise =
     DRIVE_SPEED * stats.speed * track.def.speedMul * skill * safeDecayMultiplier(body) * body.tireWearMultiplier;
   const flooredCruise = Math.max(cruiseFloorMps(), cruise);

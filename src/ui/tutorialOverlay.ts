@@ -1,4 +1,5 @@
 import { el } from "./dom";
+import { createTutorialConfetti, type TutorialConfetti } from "./tutorialConfetti";
 import { playTutorialSfx } from "./tutorialSfx";
 
 export type TutorialHighlight =
@@ -25,6 +26,8 @@ export interface TutorialOverlay {
   showBanner: (text: string) => void;
   showNice: () => void;
   hideAll: () => void;
+  showFinale: (onLobby: () => void) => void;
+  hideFinale: () => void;
   onAdvance: (handler: (() => void) | null) => void;
   onSkip: (handler: (() => void) | null) => void;
   dispose: () => void;
@@ -97,11 +100,26 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
     pool.push({ ring, arrow });
   }
 
-  root.append(dialog, skip, banner, nice, keys, rings);
+  const finale = el("div", "tut-finale hidden");
+  finale.dataset.testid = "tutorial-finale";
+  const finaleCard = el("div", "tut-finale-card");
+  finaleCard.append(el("strong", undefined, "튜토리얼 완료!"));
+  finaleCard.append(el("p", undefined, "항상 4명 리버스 그리드: 실전(싱글·온라인)은 항상 4명이 달리며, 실제 플레이어는 AI 뒤에서 출발해 추월하는 방식!"));
+  finaleCard.append(el("p", undefined, "공정성 UI (일시정지 없음): 경기 중 일시정지 버튼은 없으며, 나가고 싶을 땐 우측 상단 로비로 버튼을 사용!"));
+  finaleCard.append(el("p", undefined, "공방 핵심: BRAKE 방어는 A 일반 스킬만 차단, Z 필살기는 방어 불가(관통) — 피트 3초 무적과 드리프트·후방 카메라로 승부!"));
+  const lobbyBtn = el("button", "tut-finale-lobby", "로비로 가기");
+  lobbyBtn.type = "button";
+  lobbyBtn.dataset.testid = "tutorial-finale-lobby";
+  finaleCard.append(lobbyBtn);
+  finale.append(finaleCard);
+
+  root.append(dialog, skip, banner, nice, keys, rings, finale);
   parent.append(root);
+  const confetti: TutorialConfetti = createTutorialConfetti(parent);
 
   let advance: (() => void) | null = null;
   let skipHandler: (() => void) | null = null;
+  let lobbyHandler: (() => void) | null = null;
   let bannerTimer = 0;
   let niceTimer = 0;
   let lastHighlights = "";
@@ -184,6 +202,11 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
     event.stopPropagation();
     skipHandler?.();
   });
+  lobbyBtn.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    lobbyHandler?.();
+  });
 
   const onKey = (event: KeyboardEvent): void => {
     if (root.classList.contains("hidden") || !hintOpen) return;
@@ -249,11 +272,37 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       banner.classList.add("hidden");
       nice.classList.add("hidden");
       keys.classList.add("hidden");
+      finale.classList.add("hidden");
+      confetti.stop();
       hideRings();
       document.body.classList.remove("tutorial-run");
       lastHighlights = "";
       liveHighlights = [];
       hintOpen = false;
+      lobbyHandler = null;
+    },
+    showFinale(onLobby) {
+      lobbyHandler = onLobby;
+      finale.classList.remove("hidden");
+      skip.classList.add("hidden");
+      dialog.classList.add("hidden");
+      playTutorialSfx("finish");
+      banner.textContent = "튜토리얼 완료!";
+      banner.classList.remove("hidden", "is-out");
+      banner.classList.add("is-in");
+      if (bannerTimer) window.clearTimeout(bannerTimer);
+      bannerTimer = window.setTimeout(() => {
+        banner.classList.add("is-out");
+        bannerTimer = window.setTimeout(() => banner.classList.add("hidden"), 280);
+      }, 1800);
+      confetti.start();
+    },
+    hideFinale() {
+      finale.classList.add("hidden");
+      skip.classList.remove("hidden");
+      dialog.classList.remove("hidden");
+      confetti.stop();
+      lobbyHandler = null;
     },
     onAdvance(handler) {
       advance = handler;
@@ -263,6 +312,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
     },
     dispose() {
       clearTimers();
+      confetti.dispose();
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("orientationchange", onResize);

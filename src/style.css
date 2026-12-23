@@ -2891,3 +2891,61 @@ body.tutorial-run .item-sheet { z-index: 72; }
   .codex-champ p, .codex-item span, .codex-common { font-size: 11px; }
   .codex-tab, .codex-confirm { min-height: 32px; }
 }
+
+.tut-confetti {
+  position: absolute;
+  inset: 0;
+  z-index: 74;
+  pointer-events: none;
+}
+.tut-confetti.hidden { display: none; }
+.tut-finale {
+  position: absolute;
+  inset: 0;
+  z-index: 77;
+  display: grid;
+  place-items: center;
+  padding:
+    max(12px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
+  background: rgba(18, 36, 52, 0.38);
+  pointer-events: auto;
+}
+.tut-finale.hidden { display: none; }
+.tut-finale-card {
+  width: min(520px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 20px;
+  background: rgba(255, 252, 247, 0.97);
+  box-shadow: 0 10px 0 rgba(143, 211, 244, 0.7);
+  color: #2c3a4a;
+}
+.tut-finale-card strong {
+  font-size: 20px;
+  color: #1a75d1;
+}
+.tut-finale-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 800;
+}
+.tut-finale-lobby {
+  min-height: 44px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(#8fd3f4, #1a75d1);
+  box-shadow: 0 4px 0 #155ea8;
+  color: #fff;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.tut-run-dialog.hidden,
+.tut-run-skip.hidden { display: none; }

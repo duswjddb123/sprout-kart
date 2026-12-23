@@ -20,6 +20,7 @@ export function createLobby(handlers: {
   onJoinRoom: (code: string) => void;
   onGhostToggle: () => void;
   onTutorial: () => void;
+  onCodex: () => void;
   audio: RaceAudio;
 }): LobbyController {
   const root = el("section", "lobby");
@@ -38,7 +39,11 @@ export function createLobby(handlers: {
   tutorialBtn.type = "button";
   tutorialBtn.dataset.testid = "tutorial";
   tutorialBtn.addEventListener("click", () => handlers.onTutorial());
-  headActions.append(tutorialBtn);
+  const codexBtn = el("button", "lobby-pill-btn", "도감");
+  codexBtn.type = "button";
+  codexBtn.dataset.testid = "lobby-codex";
+  codexBtn.addEventListener("click", () => handlers.onCodex());
+  headActions.append(codexBtn, tutorialBtn);
   head.append(title, headActions);
   body.append(head);
   body.append(el("p", "lobby-help", "3바퀴의 굽잇길을 달리고, 클로버로 능력을 고르고, 피트에서 고쳐요."));

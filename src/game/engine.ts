@@ -106,6 +106,7 @@ import {
   SKILL_CAST_WINDUP_SEC,
   getUniqueSkill,
   USE_BLACKHOLE_PIT_TUNNEL,
+  CHECKPOINT_FRACTIONS,
   TOTAL_RACERS,
   RACE_ROSTER,
   CAM_LOOK_FORWARD,
@@ -131,7 +132,6 @@ import { createOverheadLayer, type OverheadLayer } from "../ui/overhead";
 import { createHud, type MapPin } from "../ui/hud";
 import { createItemPick } from "../ui/itemPick";
 import { createLobby } from "../ui/lobby";
-import { createTutorial, setOnStartPracticeTutorial, setOnTutorialUiEvent } from "../ui/tutorial";
 import { createPitUi } from "../ui/pitUi";
 import { createResults, type RaceReport, type ResultRow } from "../ui/results";
 import { createAudio, type RaceAudio } from "./audio";
@@ -229,6 +229,7 @@ import {
   startGridTravel,
   tickUnstuck,
   replaceTires,
+  refreshTireWear,
   clearKartCharge,
   scaleTire,
   shiftTire,
@@ -511,7 +512,6 @@ class Game {
   private readonly ambient: THREE.AmbientLight;
   private readonly audio: RaceAudio;
   private readonly lobby;
-  private readonly tutorial;
   private readonly hud;
   private readonly controls;
   private readonly pitUi;
@@ -687,6 +687,8 @@ class Game {
   private tutorialDummyHit = false;
   private dummyHomeS = 0;
   private dummyHomeLat = 0;
+  private tutorialLapOpen = false;
+  private tutorialCloverOpen = false;
   private raceTrackId: TrackId = "village";
   private clovers = 0;
   private blackhole: PitBlackholeScene | null = null;
@@ -820,7 +822,6 @@ class Game {
         })
       : createIdleAutopilot();
 
-    this.tutorial = createTutorial();
     this.lobby = createLobby({
       onCharacter: (id) => this.setCharacter(id),
       onTrack: (id) => this.setTrack(id),
@@ -829,24 +830,10 @@ class Game {
       onJoinRoom: (code) => this.net?.joinRoom(code),
       onGhostToggle: () => this.toggleGhost(),
       onTutorial: () => this.startSoloTutorial(),
+      onCodex: () => this.tutorialCodex?.open(null),
       audio: this.audio,
     });
-    this.tutorial.maybeOpenFirstVisit();
-    this.audio.playBgm(this.tutorial.isOpen() ? "tutorial" : "lobby");
-    setOnStartPracticeTutorial(() => this.startSoloTutorial());
-    setOnTutorialUiEvent((event) => {
-      if (event === "open") {
-        this.audio.playBgm("tutorial");
-        this.audio.playSfx("tutorial_open");
-        return;
-      }
-      if (event === "slide") {
-        this.audio.playSfx("tutorial_slide");
-        return;
-      }
-      this.audio.playSfx(event === "complete" ? "tutorial_complete" : "tutorial_close");
-      if (this.state === "MENU") this.audio.playBgm("lobby");
-    });
+    this.audio.playBgm("lobby");
     this.bindNet();
     const pendingRoom = new URLSearchParams(location.search).get("room");
     if (pendingRoom) this.net?.joinRoom(pendingRoom);
@@ -905,8 +892,6 @@ class Game {
     this.resizeObserver.disconnect();
     this.autopilot.dispose();
     this.controls.dispose();
-    setOnTutorialUiEvent(null);
-    setOnStartPracticeTutorial(null);
     this.audio.dispose();
     this.net?.close();
     this.releaseBuiltTrack();
@@ -920,7 +905,6 @@ class Game {
     this.hamsterMeteorVfx.dispose();
     this.bullHornVfx.dispose();
     window.removeEventListener("keydown", this.onSkillKey);
-    this.tutorial.dispose();
     this.stopTutorialLesson();
     this.tutorialOverlay?.dispose();
     this.tutorialOverlay = null;
@@ -1299,7 +1283,7 @@ class Game {
     this.noteGhostSector(player.body);
     if (this.isSoloTutorial()) {
       player.body.finished = false;
-      if (player.body.lapsCompleted >= 1) {
+      if (!this.tutorialLapOpen && player.body.lapsCompleted >= 1) {
         player.body.lapsCompleted = 0;
         player.body.lapReady = false;
         this.lastLaps = 0;
@@ -1334,12 +1318,12 @@ class Game {
   private assignAiSpeedSlots(): void {
     const ais = this.racers.filter((racer) => !racer.body.isPlayer && !racer.body.tutorialDummy && !racer.body.asleep && racer.body.x < 4000 && !this.isRemoteBody(racer.body));
     ais.forEach((racer, index) => {
-      racer.body.aiSpeedMul = racer.body.tutorialPractice ? 0.72 : AI_SLOT_SPEED_MULTS[index % AI_SLOT_SPEED_MULTS.length];
+      racer.body.aiSpeedMul = AI_SLOT_SPEED_MULTS[index % AI_SLOT_SPEED_MULTS.length];
     });
   }
 
   private tryAiPitStop(body: KartBody): void {
-    if (this.state !== "RACING" || this.countdown > 0 || body.finished || body.tutorialPractice) return;
+    if (this.state !== "RACING" || this.countdown > 0 || body.finished) return;
     if (!body.wantPit || body.pitUsedThisLap) return;
     const trigger = pitTunnelTrigger(this.runtime, body.x, body.z);
     const approach = pitApproachHit(this.runtime, body.x, body.z);
@@ -2266,10 +2250,6 @@ class Game {
   private startRace(fromNet = false): void {
     if (this.isStartingRace) return;
     if (this.state !== "MENU" && this.state !== "FINISH") return;
-    if (this.tutorial.isOpen()) {
-      if (!fromNet) return;
-      this.tutorial.close("start");
-    }
     if (this.roomCode && !this.roomHost && !fromNet) {
       this.lobby.setOnline("호스트가 시작하면 같이 달려요");
       return;
@@ -2295,7 +2275,6 @@ class Game {
     this.results.hide();
     this.pitUi.close();
     this.itemPick.close();
-    if (this.tutorial.isOpen()) this.tutorial.close("start");
     this.clovers = 0;
     this.pendingOffers = 0;
     this.offerOpen = false;
@@ -2306,6 +2285,8 @@ class Game {
     this.countdown = this.isSoloTutorial() ? 0 : RACE.countdown;
     this.introLeft = this.isSoloTutorial() ? 0 : INTRO_CAM_SEC;
     this.tutorialItemChosen = false;
+    this.tutorialLapOpen = false;
+    this.tutorialCloverOpen = false;
     if (this.isSoloTutorial()) this.beginTutorialLesson();
     else this.stopTutorialLesson();
     this.ceremonyLeft = 0;
@@ -2650,7 +2631,6 @@ class Game {
 
   private readonly onSkillKey = (event: KeyboardEvent): void => {
     if (event.repeat) return;
-    if (this.tutorial.isOpen()) return;
     if (event.code === "KeyQ" || event.code === "KeyE") {
       event.preventDefault();
       this.tryCastUniqueSkill(this.player().body);
@@ -3178,7 +3158,7 @@ class Game {
           const rate = place >= 3 ? ULTIMATE_CHARGE.catchupPerSec : ULTIMATE_CHARGE.cruisePerSec;
           this.chargeUltimate(body, rate * dt, false);
         }
-        if (!body.isPlayer && !body.tutorialPractice && body.ultimateGauge >= 100 && body.ultimateTimer <= 0 && this.time >= this.ultAiReadyAt) {
+        if (!body.isPlayer && body.ultimateGauge >= 100 && body.ultimateTimer <= 0 && this.time >= this.ultAiReadyAt) {
           const rivalNear = this.racers.some((rival) => rival.body.id !== body.id && !rival.body.asleep && !rival.body.finished && Math.hypot(rival.body.x - body.x, rival.body.z - body.z) <= 24);
           const bearReady = body.characterId === "bear" && this.bearAiShouldCast(body);
           const hamsterReady = body.characterId === "hamster" && this.hamsterAiShouldCast(body);
@@ -3211,7 +3191,7 @@ class Game {
       if (this.isNetDriven(racer.body)) continue;
       const left = Math.max(0, (this.skillCd.get(racer.body.id) ?? UNIQUE_SKILL_START_DELAY_SEC) - dt);
       this.skillCd.set(racer.body.id, left);
-      if (racer.body.isPlayer || racer.body.tutorialPractice || racer.body.tutorialDummy || left > 0 || this.goTimer < UNIQUE_SKILL_START_DELAY_SEC) continue;
+      if (racer.body.isPlayer || racer.body.tutorialDummy || left > 0 || this.goTimer < UNIQUE_SKILL_START_DELAY_SEC) continue;
       const wait = (this.skillAiWait.get(racer.body.id) ?? UNIQUE_SKILL_AI_CHECK_MIN_SEC) - dt;
       if (wait > 0) {
         this.skillAiWait.set(racer.body.id, wait);
@@ -4248,7 +4228,7 @@ class Game {
   }
 
   private openOffer(): void {
-    if (this.isSoloTutorial() && this.tutorialItemChosen) return;
+    if (this.isSoloTutorial() && this.tutorialItemChosen && !this.tutorialCloverOpen) return;
     if (this.offerOpen) {
       this.pendingOffers += 1;
       return;
@@ -4734,7 +4714,6 @@ class Game {
     if (this.state !== "MENU" && this.state !== "FINISH") return;
     if (this.trackId !== "tutorial") this.raceTrackId = this.trackId;
     this.trackId = "tutorial";
-    this.tutorial.close("start");
     this.rebuildTrack();
     this.restartRace();
   }
@@ -4814,7 +4793,6 @@ class Game {
         if (!racer) continue;
         racer.body.asleep = false;
         racer.body.isPlayer = false;
-        racer.body.tutorialPractice = false;
         racer.visual.root.visible = true;
         racer.blob.visible = true;
         placeKart(racer.body, this.runtime, slot.travel, slot.lat);
@@ -4826,7 +4804,6 @@ class Game {
         const racer = this.ensureAiRacer(slot.id, slot.character);
         racer.body.asleep = false;
         racer.body.isPlayer = false;
-        racer.body.tutorialPractice = false;
         racer.visual.root.visible = true;
         racer.blob.visible = true;
         placeKart(racer.body, this.runtime, slot.travel, slot.lat);
@@ -5088,7 +5065,76 @@ class Game {
       },
       showCodex: (onConfirm) => this.tutorialCodex?.open(onConfirm),
       hideCodex: () => this.tutorialCodex?.close(),
+      wearTires: (health) => {
+        const body = this.player().body;
+        body.tireHealth = Math.max(0, Math.min(100, health));
+        body.pitUsedThisLap = false;
+        body.pitStopsThisLap = 0;
+        refreshTireWear(body, true);
+        this.lastTireHealth = body.tireHealth;
+      },
+      pitForkS: () => this.tutorialPitForkS(),
+      pitPassedS: () => this.tutorialPitPassedS(),
+      pitMissed: () => {
+        if (this.state !== "RACING" || this.player().body.pitUsedThisLap) return false;
+        const ahead = loopDelta(this.player().body.s, this.tutorialPitPassedS(), this.runtime.length);
+        return ahead > 6 && ahead < 180;
+      },
+      inPitFlow: () => this.state !== "RACING" && this.state !== "MENU" && this.state !== "FINISH",
+      pitServiced: () => this.state === "RACING" && this.player().body.pitUsedThisLap && this.player().body.tireHealth >= 99,
+      resetLapRun: () => this.resetTutorialLapRun(),
+      setLapOpen: (on) => {
+        this.tutorialLapOpen = on;
+      },
+      setCloverOfferOpen: (on) => {
+        this.tutorialCloverOpen = on;
+      },
+      lapsCompleted: () => this.player().body.lapsCompleted,
+      showFinale: () => this.tutorialOverlay?.showFinale(() => this.exitToLobby()),
+      hideFinale: () => this.tutorialOverlay?.hideFinale(),
     });
+  }
+
+  private tutorialPitLane() {
+    const target = 0.85 * this.runtime.length;
+    let best = this.runtime.pitLanes[0];
+    let bestGap = Number.POSITIVE_INFINITY;
+    for (const lane of this.runtime.pitLanes) {
+      const gap = Math.abs(loopDelta(lane.entryTrackT * this.runtime.length, target, this.runtime.length));
+      if (gap < bestGap) {
+        best = lane;
+        bestGap = gap;
+      }
+    }
+    return best;
+  }
+
+  private tutorialPitForkS(): number {
+    const lane = this.tutorialPitLane();
+    if (!lane) return Math.max(8, 0.78 * this.runtime.length);
+    const mouth = lane.entryTrackT * this.runtime.length - lane.approachLength;
+    return ((mouth - 18) % this.runtime.length + this.runtime.length) % this.runtime.length;
+  }
+
+  private tutorialPitPassedS(): number {
+    const lane = this.tutorialPitLane();
+    if (!lane) return 0.9 * this.runtime.length;
+    return (lane.entryTrackT * this.runtime.length + 16) % this.runtime.length;
+  }
+
+  private resetTutorialLapRun(): void {
+    const body = this.player().body;
+    body.lapsCompleted = 0;
+    body.lapReady = false;
+    body.nextCheckpoint = 0;
+    body.hasStartedRace = false;
+    body.checkpointsPassed = CHECKPOINT_FRACTIONS.map(() => false);
+    body.pitUsedThisLap = false;
+    body.pitStopsThisLap = 0;
+    this.lastLaps = 0;
+    placeKart(body, this.runtime, 12, 0);
+    body.speed = 0;
+    this.snapCam = true;
   }
 
   private spawnTutorialDummy(): void {
@@ -5096,7 +5142,6 @@ class Game {
     const dummy = this.racers.find((racer) => !racer.body.isPlayer && !this.isRemoteBody(racer.body));
     if (!dummy) return;
     dummy.body.tutorialDummy = true;
-    dummy.body.tutorialPractice = false;
     dummy.body.asleep = false;
     dummy.body.finished = false;
     dummy.body.cloverCount = 1;
@@ -5142,8 +5187,11 @@ class Game {
 
   private stopTutorialLesson(): void {
     this.tutorialHold = false;
+    this.tutorialLapOpen = false;
+    this.tutorialCloverOpen = false;
     this.tutorialLesson?.dispose();
     this.tutorialLesson = null;
+    this.tutorialOverlay?.hideFinale();
     this.tutorialOverlay?.hideAll();
     this.tutorialCodex?.close();
     this.tutorialProps?.showDrone(false);
