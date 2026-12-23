@@ -92,7 +92,12 @@ import {
   BULL_CRUSH_SHAKE_SEC,
   BULL_AI_HUNT_MIN_M,
   BULL_AI_HUNT_MAX_M,
+  TANUKI_STEAL_FLY_SEC,
+  TANUKI_STEAL_GAIN,
+  TANUKI_TORNADO_SPAN_KM,
+  TANUKI_ULT_SEC,
   KART_METER_M,
+  kartMeters,
   getUltimate,
   UNIQUE_SKILL_AI_CHANCE,
   UNIQUE_SKILL_AI_CHECK_MAX_SEC,
@@ -164,7 +169,7 @@ import {
 import { createPitAnimalShow, type PitAnimalShow } from "./pitCrewAnimals";
 import { createPitSwapShow, type PitSwapShow } from "./pitSwapShow";
 import { clamp, lerpAngle, wrapAngle } from "./math";
-import { connectRaceNet, type NetPeerInfo, type NetPose, type NetRosterSlot, type NetSkillCast, type NetUltMeteor, type NetUltimateCast, type RaceNet } from "./net";
+import { connectRaceNet, type NetPeerInfo, type NetPose, type NetRosterSlot, type NetSkillCast, type NetUltMeteor, type NetUltTanuki, type NetUltimateCast, type RaceNet } from "./net";
 import { createSkillVfx, type SkillVfx } from "./skillVfx";
 import { CameraShake } from "./cameraShake";
 import { clampSlabCenterD, kartOnBearSlab, slabIsActive, slabIsLive, slabSpeedTarget, spawnBearSlab, type BearSlab } from "./bearSlab";
@@ -172,6 +177,8 @@ import { createBearSlabVfx, type BearSlabVfx } from "../vfx/bearSlabVfx";
 import { kartHitByMeteor, pickMeteorTarget, rivalInMeteorRange, spawnMeteor, startBarrage, type HamsterBarrage, type HamsterMeteor } from "./hamsterMeteor";
 import { createHamsterMeteorVfx, type HamsterMeteorVfx } from "../vfx/hamsterMeteorVfx";
 import { createBullHornVfx, type BullHornVfx } from "../vfx/bullHornVfx";
+import { applyTanukiPull, kartInTornado, separateTornadoKarts, spawnTanukiTornado, tornadoLive, tornadoWorld, type TanukiTornado } from "./tanukiTornado";
+import { createTanukiTornadoVfx, type TanukiPullView, type TanukiStealFx, type TanukiTornadoVfx } from "../vfx/tanukiTornadoVfx";
 import { buildPickups, type PickupField } from "./pickups";
 import { buildPitCrews, disposePitCrews, updatePitCrews, type CrewService, type PitCrew } from "./pit";
 import {
@@ -192,7 +199,6 @@ import {
   applyHamsterAcornHit,
   applySkillShove,
   applySkillSlow,
-  applyUltimateSlow,
   skillProjectileHitsWall,
   applyUltMeteorHit,
   applySlow,
@@ -233,7 +239,7 @@ import {
   type KartBody,
 } from "./physics";
 import { buildTrackView, getTrackAtmosphere, type TrackView } from "./tracks/trackBuilder";
-import { boundaryAt, createTrackRuntime, frameAt, inTunnel, pitApproach, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
+import { boundaryAt, createTrackRuntime, frameAt, inTunnel, loopDelta, pitApproach, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
 import { surfaceAt } from "./tracks/trackLayouts";
 import { createAutopilot, snapshotKart, type AutopilotController } from "./autopilot";
 
@@ -592,6 +598,11 @@ class Game {
   private hamsterMeteorVfx!: HamsterMeteorVfx;
   private bullHornVfx!: BullHornVfx;
   private readonly bullMantleAge = new Map<string, number>();
+  private tanukiStorms: TanukiTornado[] = [];
+  private tanukiSteals: TanukiStealFx[] = [];
+  private tanukiTornadoVfx!: TanukiTornadoVfx;
+  private readonly tanukiPullScratch: TanukiPullView[] = [];
+  private readonly tanukiPullBodies: KartBody[] = [];
   private ultAura = 0;
   private ultCastAge = 0;
   private ultAuraOwner = "";
@@ -737,6 +748,7 @@ class Game {
     this.bearSlabVfx = createBearSlabVfx(this.scene);
     this.hamsterMeteorVfx = createHamsterMeteorVfx(this.scene);
     this.bullHornVfx = createBullHornVfx(this.scene);
+    this.tanukiTornadoVfx = createTanukiTornadoVfx(this.scene);
     this.impacts = createImpacts(this.scene);
     this.animalView = createAnimalCastView();
     this.pitAnimals = createPitAnimalShow();
@@ -940,6 +952,7 @@ class Game {
     this.bearSlabVfx.sync(this.runtime, this.bearSlabs, dt);
     this.hamsterMeteorVfx.sync(this.runtime, this.hamsterMeteors, this.camera, dt);
     this.syncBullHornVfx(dt);
+    this.syncTanukiTornadoVfx(dt);
     this.bearSlabVfx.syncKartRings(this.slabRingViews());
     this.skillVfx.syncTelegraphs(this.skillTelegraphs.flatMap((item) => {
       const caster = this.racers.find((entry) => entry.body.id === item.ownerId)?.body;
@@ -1067,6 +1080,7 @@ class Game {
     if (!isPitLocked(this.state) && !isPitCutscene(this.state)) this.raceTime += dt;
     this.tickBearSlabs(dt);
     this.tickHamsterMeteors(dt);
+    this.tickTanukiTornado(dt);
     this.applyBearSlabSpeeds();
     this.tickUltAura(dt);
     const pitting = isPitLocked(this.state);
@@ -1115,6 +1129,7 @@ class Game {
     else if (this.state === "RACING") this.tryPitEntry();
     const pack = this.racers.map((racer) => racer.body);
     const locked = (body: KartBody) => ((pitting || expressing) && body.isPlayer) || body.asleep || this.isNetDriven(body) || Boolean(this.netTargets.get(body.id)?.inPit);
+    this.applyTanukiPulls(dt);
     for (let pass = 0; pass < 3; pass += 1) {
       resolveKartCollisions(pack, locked);
       resolveKartWalls(pack, this.runtime, locked);
@@ -2307,6 +2322,9 @@ class Game {
     this.hamsterMeteorVfx.reset();
     this.bullHornVfx.reset();
     this.bullMantleAge.clear();
+    this.tanukiStorms = [];
+    this.tanukiSteals = [];
+    this.tanukiTornadoVfx.reset();
     this.ultAura = 0;
     this.resetUniqueSkills();
     this.skillVfx.reset();
@@ -2351,6 +2369,7 @@ class Game {
       onSkillCast: (cast) => this.applyRemoteSkill(cast),
       onUltimateCast: (cast) => this.applyRemoteUltimate(cast),
       onUltMeteor: (shot) => this.applyRemoteUltMeteor(shot),
+      onUltTanuki: (cast) => this.applyRemoteUltTanuki(cast),
       onBye: (id) => {
         this.remoteHumans.delete(id);
         this.removeRemote(id);
@@ -2591,6 +2610,9 @@ class Game {
     this.bearSlabVfx.reset();
     this.bullHornVfx.reset();
     this.bullMantleAge.clear();
+    this.tanukiStorms = [];
+    this.tanukiSteals = [];
+    this.tanukiTornadoVfx.reset();
     this.ultAura = 0;
     this.ultCastAge = 0;
     this.ultAuraOwner = "";
@@ -3039,6 +3061,7 @@ class Game {
       if (cast.id === this.player().body.id) this.leafUntil = 0;
       // SFX_HOOK: ult_bull_start
     }
+    if (cast.character === "tanuki") this.startTanukiUltimate(cast);
     if (localPlayer) {
       this.skillSkyAge = 0;
       this.skillSkyHold = SKILL_VFX.skyHold;
@@ -3072,7 +3095,8 @@ class Game {
           const bearReady = body.characterId === "bear" && this.bearAiShouldCast(body);
           const hamsterReady = body.characterId === "hamster" && this.hamsterAiShouldCast(body);
           const bullReady = body.characterId === "bull" && this.bullAiShouldCast(body);
-          if ((rivalNear || bearReady || hamsterReady || bullReady) && Math.random() < AI_SKILL_FIRE_CHANCE && this.tryCastUltimate(body, false)) this.ultAiReadyAt = this.time + ULTIMATE_CHARGE.aiStaggerSec;
+          const tanukiReady = body.characterId === "tanuki" && this.tanukiAiShouldCast(body);
+          if ((rivalNear || bearReady || hamsterReady || bullReady || tanukiReady) && Math.random() < AI_SKILL_FIRE_CHANCE && this.tryCastUltimate(body, false)) this.ultAiReadyAt = this.time + ULTIMATE_CHARGE.aiStaggerSec;
           else this.ultAiReadyAt = this.time + 0.45;
         }
       }
@@ -3090,22 +3114,6 @@ class Game {
         this.bullMantleAge.set(body.id, age);
         this.aimBullHunt(body);
       } else if (body.bullHuntLane !== null) body.bullHuntLane = null;
-      if (body.characterId === "tanuki" && body.ultimateStormWait > 0) {
-        body.ultimateStormWait -= dt;
-        if (body.ultimateStormWait <= 0) {
-          for (const rival of this.racers) {
-            if (rival.body.id === body.id || rival.body.asleep || rival.body.finished || this.isNetDriven(rival.body)) continue;
-            if (rival.body.pitPhase !== "none" || this.ultimateBlocked(rival.body)) {
-              continue;
-            }
-            if (applyUltimateSlow(rival.body, 0.75, 2.2)) {
-              this.skillVfx.playHit({ kind: "tanuki", targetId: rival.body.id, x: rival.body.x, y: rival.body.y, z: rival.body.z });
-              this.skillDebuffs.push({ id: rival.body.id, kind: "leaf", until: this.time + 2.2 });
-              if (rival.body.isPlayer) this.leafUntil = this.time + 2;
-            }
-          }
-        }
-      }
     }
   }
 
@@ -3359,6 +3367,9 @@ class Game {
     this.hamsterMeteorVfx.reset();
     this.bullHornVfx.reset();
     this.bullMantleAge.clear();
+    this.tanukiStorms = [];
+    this.tanukiSteals = [];
+    this.tanukiTornadoVfx.reset();
     this.camShake.reset();
     this.ultAura = 0;
     this.ultCastAge = 0;
@@ -3393,6 +3404,305 @@ class Game {
 
   private hamsterAiShouldCast(body: KartBody): boolean {
     return this.racers.some((rival) => rivalInMeteorRange(this.runtime, body, rival.body));
+  }
+
+  private tanukiAiShouldCast(body: KartBody): boolean {
+    const clovers = body.isPlayer ? this.clovers : body.cloverCount;
+    if (clovers >= 2) return true;
+    const span = kartMeters(TANUKI_TORNADO_SPAN_KM);
+    let near = 0;
+    for (const rival of this.racers) {
+      if (rival.body.id === body.id || rival.body.asleep || rival.body.finished) continue;
+      if (Math.abs(loopDelta(rival.body.s, body.s, this.runtime.length)) <= span) near += 1;
+    }
+    return near >= 2;
+  }
+
+  private cloverOf(body: KartBody): number {
+    return body.isPlayer ? this.clovers : body.cloverCount;
+  }
+
+  private setClover(body: KartBody, value: number): void {
+    const next = Math.max(0, value);
+    body.cloverCount = next;
+    if (body.isPlayer) this.clovers = next;
+  }
+
+  private grantTanukiClovers(caster: KartBody, amount: number): void {
+    const racer = this.racers.find((item) => item.body.id === caster.id);
+    if (!racer) return;
+    if (caster.isPlayer) {
+      this.clovers += amount;
+      this.cloverGot += amount;
+      this.audio.clover(this.clovers);
+      while (this.clovers >= PICKUP.goal) {
+        this.clovers -= PICKUP.goal;
+        this.audio.cloverAwaken();
+        this.triggerAwaken(racer);
+        this.openOffer();
+        this.pushToast("클로버 7개! 각성 +25%");
+      }
+      caster.cloverCount = this.clovers;
+      return;
+    }
+    caster.cloverCount = Math.max(0, caster.cloverCount + amount);
+    while (caster.cloverCount >= PICKUP.goal) {
+      caster.cloverCount -= PICKUP.goal;
+      this.triggerAwaken(racer);
+    }
+  }
+
+  private netKartId(body: KartBody): string {
+    if (body.isPlayer) return this.netSelfId || body.id;
+    return body.id;
+  }
+
+  private kartByNetId(id: string): KartBody | undefined {
+    if (id === this.netSelfId || id === this.player().body.id) return this.player().body;
+    return this.racers.find((item) => item.body.id === id)?.body;
+  }
+
+  private spawnTanukiStealFx(from: KartBody, to: KartBody, bonus: boolean): void {
+    this.tanukiSteals.push({
+      ownerId: to.id,
+      fromId: from.id,
+      fromX: from.x,
+      fromY: from.y + 1.15,
+      fromZ: from.z,
+      toX: to.x,
+      toY: to.y + 1.05,
+      toZ: to.z,
+      age: 0,
+      bonus,
+    });
+  }
+
+  private applyTanukiSteal(casterId: string): { stolen: string[]; casterClover: number } {
+    const caster = this.racers.find((item) => item.body.id === casterId)?.body;
+    const stolen: string[] = [];
+    if (!caster) return { stolen, casterClover: 0 };
+    for (const rival of this.racers) {
+      if (rival.body.id === caster.id || rival.body.asleep || rival.body.finished) continue;
+      if (pitExitBuffActive(rival.body)) continue;
+      const have = this.cloverOf(rival.body);
+      if (have <= 0) {
+        this.setClover(rival.body, 0);
+        continue;
+      }
+      this.setClover(rival.body, have - 1);
+      stolen.push(this.netKartId(rival.body));
+      this.spawnTanukiStealFx(rival.body, caster, false);
+      if (rival.body.isPlayer) {
+        this.skillHitText = "-1 🍀";
+        this.skillHitUntil = this.time + 1.05;
+        this.skillHitSeq += 1;
+      }
+    }
+    this.grantTanukiClovers(caster, TANUKI_STEAL_GAIN);
+    const bonus = Math.max(0, TANUKI_STEAL_GAIN - stolen.length);
+    for (let i = 0; i < bonus; i += 1) {
+      const ang = (i / Math.max(1, bonus)) * Math.PI * 2;
+      this.tanukiSteals.push({
+        ownerId: caster.id,
+        fromId: caster.id,
+        fromX: caster.x + Math.cos(ang) * 1.35,
+        fromY: caster.y + 0.35,
+        fromZ: caster.z + Math.sin(ang) * 1.35,
+        toX: caster.x,
+        toY: caster.y + 1.05,
+        toZ: caster.z,
+        age: 0,
+        bonus: true,
+      });
+    }
+    if (caster.isPlayer) {
+      this.skillHitText = "🍀 클로버 강탈! +5";
+      this.skillHitUntil = this.time + 1.2;
+      this.skillHitSeq += 1;
+    }
+    // SFX_HOOK: ult_raccoon_steal
+    return { stolen, casterClover: this.cloverOf(caster) };
+  }
+
+  private startTanukiUltimate(cast: { id: string; s?: number; x: number; z: number; y: number; yaw: number }): void {
+    const owner = this.racers.find((item) => item.body.id === cast.id)?.body;
+    const proj = owner
+      ? projectNear(this.runtime, owner.x, owner.z, owner.s, owner.y, Math.sin(owner.yaw), Math.cos(owner.yaw))
+      : projectNear(this.runtime, cast.x, cast.z, cast.s, cast.y, Math.sin(cast.yaw), Math.cos(cast.yaw));
+    const castS = typeof cast.s === "number" ? cast.s : proj.s;
+    let storm = this.tanukiStorms.find((item) => item.ownerId === cast.id);
+    if (!storm) {
+      storm = spawnTanukiTornado(cast.id, castS, this.runtime.length);
+      this.tanukiStorms.push(storm);
+      // SFX_HOOK: ult_raccoon_tornado_start
+    }
+    if (!this.meteorAuthority(cast.id) || storm.stealApplied) return;
+    const result = this.applyTanukiSteal(cast.id);
+    storm.stealApplied = true;
+    if (this.roomCode) {
+      this.net?.sendUltTanuki({
+        id: owner?.isPlayer ? undefined : cast.id,
+        castS: storm.castS,
+        startS: storm.startS,
+        endS: storm.endS,
+        startTime: this.raceTime,
+        duration: TANUKI_ULT_SEC,
+        stolen: result.stolen.join(","),
+        casterClover: result.casterClover,
+      });
+    }
+  }
+
+  private applyRemoteUltTanuki(cast: NetUltTanuki): void {
+    if (cast.id === this.player().body.id || cast.id === this.netSelfId) return;
+    let storm = this.tanukiStorms.find((item) => item.ownerId === cast.id);
+    if (!storm) {
+      storm = spawnTanukiTornado(cast.id, cast.castS, this.runtime.length);
+      storm.startS = cast.startS;
+      storm.endS = cast.endS;
+      storm.age = Math.max(0, this.raceTime - cast.startTime);
+      this.tanukiStorms.push(storm);
+    }
+    if (storm.stealApplied) return;
+    const caster = this.racers.find((item) => item.body.id === cast.id)?.body;
+    const stolen = cast.stolen.split(",").map((id) => id.trim()).filter(Boolean);
+    for (const id of stolen) {
+      const victim = this.kartByNetId(id);
+      if (!victim || pitExitBuffActive(victim)) continue;
+      this.setClover(victim, this.cloverOf(victim) - 1);
+      if (caster) this.spawnTanukiStealFx(victim, caster, false);
+      if (victim.isPlayer) {
+        this.skillHitText = "-1 🍀";
+        this.skillHitUntil = this.time + 1.05;
+        this.skillHitSeq += 1;
+      }
+    }
+    if (caster) {
+      if (caster.isPlayer) this.grantTanukiClovers(caster, TANUKI_STEAL_GAIN);
+      else {
+        const before = caster.cloverCount;
+        caster.cloverCount = Math.max(0, cast.casterClover);
+        const racer = this.racers.find((item) => item.body.id === caster.id);
+        if (racer && before < PICKUP.goal && before + TANUKI_STEAL_GAIN >= PICKUP.goal) this.triggerAwaken(racer);
+      }
+      const bonus = Math.max(0, TANUKI_STEAL_GAIN - stolen.length);
+      for (let i = 0; i < bonus; i += 1) {
+        const ang = (i / Math.max(1, bonus)) * Math.PI * 2;
+        this.tanukiSteals.push({
+          ownerId: caster.id,
+          fromId: caster.id,
+          fromX: caster.x + Math.cos(ang) * 1.35,
+          fromY: caster.y + 0.35,
+          fromZ: caster.z + Math.sin(ang) * 1.35,
+          toX: caster.x,
+          toY: caster.y + 1.05,
+          toZ: caster.z,
+          age: 0,
+          bonus: true,
+        });
+      }
+      if (caster.isPlayer) {
+        this.skillHitText = "🍀 클로버 강탈! +5";
+        this.skillHitUntil = this.time + 1.2;
+        this.skillHitSeq += 1;
+      }
+    }
+    storm.stealApplied = true;
+    // SFX_HOOK: ult_raccoon_steal
+  }
+
+  private tickTanukiTornado(dt: number): void {
+    if (this.state !== "RACING" || isPitLocked(this.state) || isPitExpress(this.state) || isPitCutscene(this.state)) {
+      if (this.tanukiStorms.length > 0 || this.tanukiSteals.length > 0) {
+        this.tanukiStorms = [];
+        this.tanukiSteals = [];
+        this.tanukiTornadoVfx.reset();
+      }
+      return;
+    }
+    for (const storm of this.tanukiStorms) {
+      const owner = this.racers.find((item) => item.body.id === storm.ownerId)?.body;
+      if (!owner || owner.asleep || owner.pitPhase !== "none") {
+        storm.age = TANUKI_ULT_SEC + 1;
+        continue;
+      }
+      const prev = storm.age;
+      storm.age += dt;
+      if (!storm.riseShaken && prev < 0.3 && storm.age >= 0.3) {
+        storm.riseShaken = true;
+        const world = tornadoWorld(this.runtime, storm);
+        const player = this.player().body;
+        this.camShake.trigger(0.22, 0.22, { x: world.x, z: world.z }, { x: player.x, z: player.z });
+      }
+      if (prev < TANUKI_ULT_SEC && storm.age >= TANUKI_ULT_SEC) {
+        // SFX_HOOK: ult_raccoon_tornado_end
+      }
+    }
+    this.tanukiStorms = this.tanukiStorms.filter(tornadoLive);
+    for (const steal of this.tanukiSteals) {
+      steal.age += dt;
+      const caster = this.racers.find((item) => item.body.id === steal.ownerId)?.body;
+      const from = steal.bonus ? caster : this.racers.find((item) => item.body.id === steal.fromId)?.body;
+      if (from && !steal.bonus) {
+        steal.fromX = from.x;
+        steal.fromY = from.y + 1.15;
+        steal.fromZ = from.z;
+      }
+      if (caster) {
+        steal.toX = caster.x;
+        steal.toY = caster.y + 1.05;
+        steal.toZ = caster.z;
+      }
+    }
+    this.tanukiSteals = this.tanukiSteals.filter((item) => item.age < TANUKI_STEAL_FLY_SEC);
+  }
+
+  private applyTanukiPulls(dt: number): void {
+    if (this.tanukiStorms.length === 0 || this.state !== "RACING") return;
+    this.tanukiPullBodies.length = 0;
+    for (const storm of this.tanukiStorms) {
+      for (const racer of this.racers) {
+        const body = racer.body;
+        if (body.id === storm.ownerId || body.asleep || body.finished || this.isNetDriven(body)) continue;
+        if (body.pitPhase !== "none" || body.inPitLane || pitExitBuffActive(body) || ultimateInvuln(body)) continue;
+        if (!applyTanukiPull(this.runtime, storm, body, dt)) continue;
+        this.tanukiPullBodies.push(body);
+        if (!storm.pullNoted.has(body.id)) {
+          storm.pullNoted.add(body.id);
+          // SFX_HOOK: ult_raccoon_tornado_pull
+          if (body.isPlayer) {
+            this.skillHitText = "🌪️ 태풍 흡입!";
+            this.skillHitUntil = this.time + 1.05;
+            this.skillHitSeq += 1;
+          }
+        }
+      }
+      separateTornadoKarts(this.runtime, this.tanukiPullBodies);
+      this.tanukiPullBodies.length = 0;
+    }
+  }
+
+  private syncTanukiTornadoVfx(dt: number): void {
+    const pulls = this.tanukiPullScratch;
+    pulls.length = 0;
+    for (const storm of this.tanukiStorms) {
+      const world = tornadoWorld(this.runtime, storm);
+      for (const racer of this.racers) {
+        if (racer.body.id === storm.ownerId || racer.body.asleep || !racer.visual.root.visible) continue;
+        if (pitExitBuffActive(racer.body) || ultimateInvuln(racer.body)) continue;
+        if (!kartInTornado(this.runtime, storm, racer.body)) continue;
+        pulls.push({
+          id: racer.body.id,
+          x: racer.body.x,
+          y: racer.body.y,
+          z: racer.body.z,
+          tx: world.x,
+          ty: world.y,
+          tz: world.z,
+        });
+      }
+    }
+    this.tanukiTornadoVfx.sync(this.runtime, this.tanukiStorms, this.tanukiSteals, pulls, dt);
   }
 
   private easeOutQuad(t: number): number {
@@ -3802,8 +4112,7 @@ class Game {
     const racers = this.racers.filter((racer) => !racer.body.asleep && !racer.body.finished && racer.body.x < 4000);
     const ordered = [...racers.filter((racer) => racer.body.isPlayer), ...racers.filter((racer) => !racer.body.isPlayer)];
     for (const racer of ordered) {
-      const magnet = ultimateActive(racer.body) && racer.body.characterId === "tanuki" ? 18 : 3.4;
-      for (const kind of this.pickups.gather(racer.body.id, racer.body.x, racer.body.y, racer.body.z, magnet)) {
+      for (const kind of this.pickups.gather(racer.body.id, racer.body.x, racer.body.y, racer.body.z, 3.4)) {
         if (kind === "clover") {
           this.chargeUltimate(racer.body, ULTIMATE_CHARGE.clover);
           this.itemVfx.burst(racer.body.x, racer.body.y, racer.body.z, "clover");

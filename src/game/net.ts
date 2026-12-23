@@ -55,6 +55,17 @@ export interface NetUltMeteor {
   fallSec: number;
 }
 
+export interface NetUltTanuki {
+  id: string;
+  castS: number;
+  startS: number;
+  endS: number;
+  startTime: number;
+  duration: number;
+  stolen: string;
+  casterClover: number;
+}
+
 export interface NetRosterSlot {
   id: string;
   character: CharacterId;
@@ -78,6 +89,7 @@ interface Handlers {
   onSkillCast: (cast: NetSkillCast) => void;
   onUltimateCast: (cast: NetUltimateCast) => void;
   onUltMeteor: (shot: NetUltMeteor) => void;
+  onUltTanuki: (cast: NetUltTanuki) => void;
   onBye: (id: string) => void;
   onPeer: (peer: NetPeerInfo) => void;
   onPeers: (peers: NetPeerInfo[]) => void;
@@ -93,6 +105,7 @@ export interface RaceNet {
   sendSkillCast: (cast: Omit<NetSkillCast, "id"> & { id?: string }) => void;
   sendUltimateCast: (cast: Omit<NetUltimateCast, "id"> & { id?: string }) => void;
   sendUltMeteor: (shot: Omit<NetUltMeteor, "id"> & { id?: string }) => void;
+  sendUltTanuki: (cast: Omit<NetUltTanuki, "id"> & { id?: string }) => void;
   leaveRoom: () => void;
   close: () => void;
 }
@@ -140,7 +153,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
   socket?.addEventListener("close", fail);
   socket?.addEventListener("error", fail);
   socket?.addEventListener("message", (event) => {
-    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; index?: number; spawnAge?: number; fallSec?: number; targetId?: string; roster?: NetRosterSlot[]; peers?: NetPeerInfo[] };
+    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; index?: number; spawnAge?: number; fallSec?: number; targetId?: string; castS?: number; startS?: number; endS?: number; startTime?: number; duration?: number; stolen?: string; casterClover?: number; roster?: NetRosterSlot[]; peers?: NetPeerInfo[] };
     try {
       msg = JSON.parse(String(event.data)) as typeof msg;
     } catch {
@@ -209,6 +222,18 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
         fallSec: typeof msg.fallSec === "number" ? msg.fallSec : 0.6,
       });
     }
+    if (msg.t === "ultTanuki" && msg.id && typeof msg.castS === "number") {
+      handlers.onUltTanuki({
+        id: msg.id,
+        castS: msg.castS,
+        startS: typeof msg.startS === "number" ? msg.startS : msg.castS,
+        endS: typeof msg.endS === "number" ? msg.endS : msg.castS,
+        startTime: typeof msg.startTime === "number" ? msg.startTime : 0,
+        duration: typeof msg.duration === "number" ? msg.duration : 5,
+        stolen: typeof msg.stolen === "string" ? msg.stolen : "",
+        casterClover: typeof msg.casterClover === "number" ? msg.casterClover : 0,
+      });
+    }
     if (msg.t === "bye" && msg.id) handlers.onBye(msg.id);
   });
 
@@ -227,6 +252,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     sendSkillCast: (cast) => send({ t: "skillCast", ...cast }),
     sendUltimateCast: (cast) => send({ t: "ultimateCast", ...cast }),
     sendUltMeteor: (shot) => send({ t: "ultMeteor", ...shot }),
+    sendUltTanuki: (cast) => send({ t: "ultTanuki", ...cast }),
     leaveRoom: () => send({ t: "leave" }),
     close: () => socket?.close(),
   };

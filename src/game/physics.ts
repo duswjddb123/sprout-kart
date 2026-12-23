@@ -1166,7 +1166,7 @@ export function beginUltimate(body: KartBody): void {
   body.ultimateSpeedMul = spec.speedMul;
   body.ultimateMeteorWait = 0;
   body.ultimateMeteorsLeft = 0;
-  body.ultimateStormWait = body.characterId === "tanuki" ? 0.45 : 0;
+  body.ultimateStormWait = 0;
   if (body.characterId === "bull") {
     cleanseHostileDebuffs(body);
     body.bullHitVictims.clear();

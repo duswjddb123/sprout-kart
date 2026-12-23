@@ -1404,7 +1404,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
             ring.rotation.x = Math.PI / 2;
             ring.position.y = 0.08;
             group.add(ring);
-          } else if (item.characterId === "bull") {
+          } else if (item.characterId === "bull" || item.characterId === "tanuki") {
             group.visible = false;
           } else {
             const cone = new THREE.Mesh(new THREE.ConeGeometry(3.8, 6.4, 18, 1, true), additiveMat(hdrColor(theme, 2.3), 0.76));
@@ -1433,10 +1433,10 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           scene.add(group);
           ultFx.set(item.id, group);
         }
-        group.visible = true;
+        group.visible = item.characterId !== "tanuki";
         group.position.set(item.x, item.y, item.z);
         group.rotation.y = item.yaw;
-        group.rotation.y += item.characterId === "hamster" || item.characterId === "tanuki" ? performance.now() * 0.004 : 0;
+        group.rotation.y += item.characterId === "hamster" ? performance.now() * 0.004 : 0;
       }
     },
     syncDebuffs(items) {

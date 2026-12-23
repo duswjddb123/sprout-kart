@@ -879,12 +879,21 @@ export const BULL_MANTLE_WARN_SEC = 0.45;
 export const BULL_CRUSH_SHAKE_SEC = 0.28;
 export const BULL_AI_HUNT_MIN_M = 5;
 export const BULL_AI_HUNT_MAX_M = 22;
+export const TANUKI_ULT_SEC = 5;
+export const TANUKI_TORNADO_WIDTH_KM = 3;
+export const TANUKI_TORNADO_LENGTH_KM = 4;
+export const TANUKI_TORNADO_SPAN_KM = 13;
+export const TANUKI_TORNADO_RISE_SEC = 0.55;
+export const TANUKI_TORNADO_OUTRO_SEC = 0.4;
+export const TANUKI_STEAL_GAIN = 5;
+export const TANUKI_PULL_MIN_KMH = 35;
+export const TANUKI_STEAL_FLY_SEC = 0.3;
 
 export const ULTIMATES: Record<CharacterId, UltimateSpec> = {
   bear: { id: "bear", name: "대지 강타 빙하 장판", duration: BEAR_SLAB_DEPLOY_SEC + BEAR_SLAB_ACTIVE_SEC, speedMul: 1, theme: "#38D9FF" },
   hamster: { id: "hamster", name: "황금 도토리 유성 폭격", duration: HAMSTER_ULT_SEC, speedMul: 1, theme: "#FFD84D" },
   bull: { id: "bull", name: "붉은 뿔 폭주", duration: BULL_ULT_SEC, speedMul: BULL_ULT_SPEED_MUL, theme: "#FF2A2A" },
-  tanuki: { id: "tanuki", name: "행운의 에메랄드 스톰", duration: 4.5, speedMul: 1.32, theme: "#22E58B" },
+  tanuki: { id: "tanuki", name: "클로버 대강탈 에메랄드 태풍", duration: TANUKI_ULT_SEC, speedMul: 1, theme: "#22E58B" },
 };
 
 export function getUltimate(id: CharacterId): UltimateSpec {

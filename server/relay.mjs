@@ -417,6 +417,29 @@ function onMessage(socket, raw) {
         spawnAge,
         fallSec,
       }), socket);
+      return;
+    }
+    if (msg.t === "ultTanuki") {
+      const castS = clampFinite(msg.castS, -80, 4000);
+      const startS = clampFinite(msg.startS, -80, 4000);
+      const endS = clampFinite(msg.endS, -80, 4000);
+      const startTime = clampFinite(msg.startTime, 0, 36000);
+      const duration = clampFinite(msg.duration, 4.5, 5.5);
+      const casterClover = clampFinite(msg.casterClover, 0, 28);
+      if (castS === null || startS === null || endS === null || startTime === null || duration === null || casterClover === null) return;
+      const stolen = typeof msg.stolen === "string" ? msg.stolen.slice(0, 80) : "";
+      broadcast(room, JSON.stringify({
+        t: "ultTanuki",
+        id: poseOwnerId(peer, room, msg),
+        castS,
+        startS,
+        endS,
+        startTime,
+        duration,
+        stolen,
+        casterClover,
+      }), socket);
+      return;
     }
   } catch {
     closePolitely(socket, "연결을 처리하지 못했어요");
