@@ -329,6 +329,14 @@ export const COLLISION_TIRE_DAMAGE = 5;
 export const VEHICLE_COLLISION_TIRE_DAMAGE = 5;
 export const WALL_COLLISION_TIRE_DAMAGE = 5;
 export const COLLISION_TIRE_DAMAGE_COOLDOWN_SEC = 2;
+export const TANUKI_WALL_TIRE_DAMAGE = 10;
+export const TANUKI_KART_TIRE_DAMAGE = 10;
+export const TANUKI_KART_TIRE_COOLDOWN_SEC = 1;
+export const BULL_WALL_TIRE_DAMAGE = 6;
+export const BULL_KART_TIRE_DAMAGE = 0;
+export const BULL_KART_CHARGE_MUL = 1.15;
+export const BULL_KART_CHARGE_SEC = 2;
+export const BULL_KART_CHARGE_COOLDOWN_SEC = 0.75;
 export const MIN_TIRE_SPEED_FLOOR = 0.35;
 export const WALL_COLLISION_COOLDOWN_SEC = 1.6;
 export const COLLISION_SLOW_IMMUNITY_SEC = 2.5;
@@ -482,6 +490,18 @@ export interface CharacterDef {
   corner: number;
   mass: number;
   collisionResist: number;
+  /** 벽 충돌 1회 타이어 손실(%). 벽 타이어 쿨다운 1.6초는 공통. */
+  wallTireDamage: number;
+  /** 카트 충돌 1회 타이어 손실(%). */
+  kartTireDamage: number;
+  /** 카트 충돌 타이어 손실 쿨다운(초). */
+  kartTireCooldownSec: number;
+  /** 카트 충돌 시 속도 배율. 1이면 가속 패시브 없음. */
+  kartChargeMul: number;
+  /** 카트 충돌 가속 지속(초). 재충돌 시 중첩 없이 이 값으로 갱신. */
+  kartChargeSec: number;
+  /** 카트 충돌 가속 재판정 쿨다운(초). */
+  kartChargeCooldownSec: number;
   /** 15초마다 최대 속도에 곱해 빠지는 비율. 곰은 기본 10%보다 25% 완화된 7.5%. */
   tireDecay: number;
   /** DRIFT.slowBase(0.80)에 곱하는 패시브. 1이면 20% 감속. */
@@ -503,6 +523,12 @@ export const CHARACTERS: readonly CharacterDef[] = [
     corner: 0.96,
     mass: 1.2,
     collisionResist: 1.25,
+    wallTireDamage: WALL_COLLISION_TIRE_DAMAGE,
+    kartTireDamage: VEHICLE_COLLISION_TIRE_DAMAGE,
+    kartTireCooldownSec: COLLISION_TIRE_DAMAGE_COOLDOWN_SEC,
+    kartChargeMul: 1,
+    kartChargeSec: 0,
+    kartChargeCooldownSec: 0,
     tireDecay: 0.05,
     driftSlowRatio: 1,
     boostMax: 1.22,
@@ -519,6 +545,12 @@ export const CHARACTERS: readonly CharacterDef[] = [
     corner: 1.05,
     mass: 0.64,
     collisionResist: 0.7,
+    wallTireDamage: WALL_COLLISION_TIRE_DAMAGE,
+    kartTireDamage: VEHICLE_COLLISION_TIRE_DAMAGE,
+    kartTireCooldownSec: COLLISION_TIRE_DAMAGE_COOLDOWN_SEC,
+    kartChargeMul: 1,
+    kartChargeSec: 0,
+    kartChargeCooldownSec: 0,
     tireDecay: 0.13,
     driftSlowRatio: 1,
     boostMax: 1.4,
@@ -528,13 +560,19 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "bull",
     name: "뿔황소",
     number: "03",
-    concept: "느리지만 부딪히면 상대가 크게 밀린다",
+    concept: "벽 충돌 타이어 -6%. 카트 충돌 시 타이어 무피해, 2초 +15% 가속",
     scale: 1.05,
     speed: 0.88,
     accel: 0.82,
     corner: 0.84,
     mass: 1.9,
     collisionResist: 1.85,
+    wallTireDamage: BULL_WALL_TIRE_DAMAGE,
+    kartTireDamage: BULL_KART_TIRE_DAMAGE,
+    kartTireCooldownSec: KART_COLLISION_COOLDOWN_SEC,
+    kartChargeMul: BULL_KART_CHARGE_MUL,
+    kartChargeSec: BULL_KART_CHARGE_SEC,
+    kartChargeCooldownSec: BULL_KART_CHARGE_COOLDOWN_SEC,
     tireDecay: TIRE.baseDecay,
     driftSlowRatio: 1,
     boostMax: 1.18,
@@ -544,13 +582,19 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "tanuki",
     name: "클로버너구리",
     number: "04",
-    concept: "코너 선회가 가장 날렵하고 회오리 추격에 강하다",
+    concept: "충돌 시 타이어 -10% 주의. 벽·카트 모두 적용",
     scale: 1,
     speed: 1.02,
     accel: 1.06,
     corner: 1.22,
     mass: 0.9,
     collisionResist: 0.95,
+    wallTireDamage: TANUKI_WALL_TIRE_DAMAGE,
+    kartTireDamage: TANUKI_KART_TIRE_DAMAGE,
+    kartTireCooldownSec: TANUKI_KART_TIRE_COOLDOWN_SEC,
+    kartChargeMul: 1,
+    kartChargeSec: 0,
+    kartChargeCooldownSec: 0,
     tireDecay: TIRE.baseDecay,
     driftSlowRatio: 1,
     boostMax: 1.25,

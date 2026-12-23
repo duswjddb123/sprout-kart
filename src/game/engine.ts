@@ -86,7 +86,6 @@ import {
   UNIQUE_SKILL_AI_CHECK_MIN_SEC,
   UNIQUE_SKILL_START_DELAY_SEC,
   SKILL_CAST_WINDUP_SEC,
-  WALL_COLLISION_TIRE_DAMAGE,
   getUniqueSkill,
   USE_BLACKHOLE_PIT_TUNNEL,
   TOTAL_RACERS,
@@ -193,6 +192,7 @@ import {
   startGridTravel,
   tickUnstuck,
   replaceTires,
+  clearKartCharge,
   scaleTire,
   shiftTire,
   resetRaceState,
@@ -669,6 +669,7 @@ class Game {
   private speedDeltaUntil = 0;
   private speedDeltaSeq = 0;
   private lastTireHealth = 100;
+  private tireFlashHeavy = false;
   private prevPlayer = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
   private playerPoseReady = false;
   private pendingOffers = 0;
@@ -1071,6 +1072,7 @@ class Game {
     const impacting = playerBody.wallHit || playerBody.kartHit;
     if (impacting && !this.impactContact) this.noteImpact(playerBody);
     this.impactContact = impacting;
+    this.noteCollisionPassives();
     const player = this.player();
     const engineMax = Math.max(1, DRIVE_SPEED * getCharacter(player.body.characterId).speed * this.runtime.def.speedMul);
     this.audio.engine(
@@ -1123,7 +1125,7 @@ class Game {
         this.lapBannerSeq += 1;
       }
     }
-    if (player.body.kartHit) this.pushToast("BUMP -10%");
+    if (player.body.kartHit && player.body.kartChargeTimer <= 0) this.pushToast("BUMP -10%");
     if (player.body.driftStarted) this.pushToast("DRIFT -20%");
     if (player.body.driftTierFlash === 1 || player.body.driftTierFlash === 2 || player.body.driftTierFlash === 3) {
       this.drivingVfx.flashTier(player.body.x, player.body.y, player.body.z, player.body.driftTierFlash);
@@ -1168,7 +1170,9 @@ class Game {
         : `▼ 속도 -7% (20초 경과!) · 누적 -${cumulative}%`;
       this.decayBannerUntil = this.time + 1.8;
     }
-    if (player.body.wallHit && player.body.tireHealth < this.lastTireHealth - 0.4) {
+    const tireDropped = player.body.tireHealth < this.lastTireHealth - 0.4;
+    this.tireFlashHeavy = tireDropped && (player.body.characterId === "tanuki" || this.lastTireHealth - player.body.tireHealth >= 9);
+    if (player.body.wallHit && tireDropped) {
       this.wallHitBannerUntil = this.time + 1.1;
     }
     this.lastTireHealth = player.body.tireHealth;
@@ -1219,6 +1223,7 @@ class Game {
     if (!trigger && !nearMouth) return;
     replaceTires(body);
     resetPitSpeedDecay(body);
+    clearKartCharge(body);
     grantPitExitBuff(body);
     body.pitUsedThisLap = true;
     body.wantPit = null;
@@ -1536,7 +1541,8 @@ class Game {
         racer.body.pitMergeBoostElapsed > 0 ||
         racer.body.stairBoostTimer > 0 ||
         racer.body.startBoostElapsed > 0 ||
-        racer.body.landBoostTimer > 0;
+        racer.body.landBoostTimer > 0 ||
+        racer.body.kartChargeTimer > 0;
       this.drivingVfx.syncKart(
         {
           id: racer.body.id,
@@ -1816,7 +1822,7 @@ class Game {
     const tire = tireView(body);
     const kmh = Math.round(body.speed * HUD_KMH_PER_MPS);
     const expressing = isPitExpress(this.state);
-    const boosting = body.mode === "DRIFT_BOOST" || body.itemBoostTimer > 0 || body.pitBoostElapsed > 0 || body.pitMergeBoostElapsed > 0 || body.stairBoostTimer > 0 || expressing;
+    const boosting = body.mode === "DRIFT_BOOST" || body.itemBoostTimer > 0 || body.pitBoostElapsed > 0 || body.pitMergeBoostElapsed > 0 || body.stairBoostTimer > 0 || body.kartChargeTimer > 0 || expressing;
     const cruiseKmh = Math.max(
       TIRE_WEAR_MIN_SPEED_KMH,
       DRIVE_SPEED * getCharacter(body.characterId).speed * this.runtime.def.speedMul * body.timeDecayMultiplier * body.tireWearMultiplier * HUD_KMH_PER_MPS,
@@ -1828,6 +1834,9 @@ class Game {
     let speedTone: "fast" | "slow" | "min" | "" = "";
     if (pitExitBuffActive(body)) {
       speedTag = "+30%";
+      speedTone = "fast";
+    } else if (body.kartChargeTimer > 0) {
+      speedTag = `▲ +${Math.round((getCharacter(body.characterId).kartChargeMul - 1) * 100)}%`;
       speedTone = "fast";
     } else if (boosting) {
       speedTag = body.mode === "DRIFT_BOOST" ? `▲ +${Math.round((DRIFT.boostMul - 1) * 100)}%` : "▲ UP";
@@ -1917,6 +1926,7 @@ class Game {
       tireTone: tire.tone,
       tireHint: tire.tone !== "good" || atFloor || tire.tireConditionPercent <= 0,
       tireHintText,
+      tireFlashHeavy: this.tireFlashHeavy,
       speedDeltaText: this.time < this.skillHitUntil ? "" : speedDeltaText,
       speedDeltaKind: this.time < this.skillHitUntil ? "" : speedDeltaKind,
       speedDeltaSeq: this.speedDeltaSeq,
@@ -1935,7 +1945,7 @@ class Game {
       lights: this.countdown > 2 ? 1 : this.countdown > 1 ? 2 : this.countdown > 0 ? 3 : countdown === "GO!" ? 3 : 0,
       wrongWay: this.state === "RACING" && this.countdown <= 0 && body.wrongWay,
       castText: this.castLabel,
-      damageText: this.time < this.wallHitBannerUntil ? `벽 충돌! 타이어 -${WALL_COLLISION_TIRE_DAMAGE}%` : "",
+      damageText: this.time < this.wallHitBannerUntil ? `벽 충돌! 타이어 -${getCharacter(body.characterId).wallTireDamage}%` : "",
       techText: this.techText,
       techTone: this.techTone,
       warpHide: USE_BLACKHOLE_PIT_TUNNEL && isPitExpress(this.state) && body.pitTransitTimer < 0.35,
@@ -2201,6 +2211,8 @@ class Game {
     this.offerOpen = false;
     this.state = "MENU";
     this.countdown = 0;
+    this.tireFlashHeavy = false;
+    for (const racer of this.racers) clearKartCharge(racer.body);
     this.audio.stopRace();
     this.audio.setPaused(false);
     this.releaseBlackhole();
@@ -2286,6 +2298,7 @@ class Game {
     player.body.speed = 0;
     player.body.wantPit = null;
     player.body.pitStopping = false;
+    clearKartCharge(player.body);
     const pitId = player.body.activePitId || this.activePit;
     this.activePit = pitId;
     snapToBay(player.body, this.runtime, pitId);
@@ -2423,6 +2436,19 @@ class Game {
         player: racer.body.isPlayer,
       }));
     this.overhead.sync(karts, this.camera, this.stage.clientWidth, this.stage.clientHeight, show);
+  }
+
+  private noteCollisionPassives(): void {
+    for (const racer of this.racers) {
+      if (!racer.body.kartChargeStarted) continue;
+      racer.body.kartChargeStarted = false;
+      this.drivingVfx.burstChargeSparks(racer.body.x, racer.body.y, racer.body.z, racer.body.yaw);
+      this.drivingVfx.shockwave(racer.body.x, racer.body.y, racer.body.z, racer.body.yaw, 0xff9f1c);
+      if (!racer.body.isPlayer) continue;
+      this.pushToast("돌진 가속 +15%!");
+      this.showTech("돌진 가속 +15%!", "gold");
+      // SFX hook: local bull charge sting can attach here later.
+    }
   }
 
   private pushToast(text: string): void {
@@ -3268,6 +3294,7 @@ class Game {
     this.offerOpen = false;
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     const player = this.player().body;
+    for (const racer of this.racers) clearKartCharge(racer.body);
     const place = 1 + this.racers.filter((racer) => !racer.body.asleep && !racer.body.isPlayer && (racer.body.finished ? racer.body.finishTime < player.finishTime : racer.body.travel > player.travel)).length;
     this.audio.finish(place);
     this.ceremonyLeft = CEREMONY_SEC;

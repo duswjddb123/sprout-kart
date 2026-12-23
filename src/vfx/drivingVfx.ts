@@ -26,6 +26,7 @@ export interface DrivingVfx {
   syncKart: (kart: DrivingVfxKart, dt: number) => void;
   flashTier: (x: number, y: number, z: number, tier: 1 | 2 | 3) => void;
   burstDriftSparks: (x: number, y: number, z: number, yaw: number, tier: 0 | 1 | 2 | 3) => void;
+  burstChargeSparks: (x: number, y: number, z: number, yaw: number) => void;
   shockwave: (x: number, y: number, z: number, yaw: number, color: number) => void;
   jumpRing: (x: number, y: number, z: number) => void;
   landDust: (x: number, y: number, z: number) => void;
@@ -383,6 +384,27 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
         spark.vy = 1.1 + (i % 3) * 0.25;
         spark.vz = -fz * (3.2 + (i % 3)) + lz * side * (1.8 + (i % 2));
         (spark.mesh.material as THREE.MeshBasicMaterial).color.setHex(tierColor(tier === 0 ? 1 : tier));
+      }
+    },
+    burstChargeSparks(x, y, z, yaw) {
+      const fx = Math.sin(yaw);
+      const fz = Math.cos(yaw);
+      const lx = fz;
+      const lz = -fx;
+      const count = lite ? 5 : 12;
+      for (let i = 0; i < count; i += 1) {
+        const spark = takeSpark();
+        const side = i % 2 === 0 ? 1 : -1;
+        spark.mesh.visible = true;
+        spark.mesh.position.set(x - fx * 0.55 + lx * 0.38 * side, y + 0.16, z - fz * 0.55 + lz * 0.38 * side);
+        spark.life = 0.28;
+        spark.maxLife = 0.28;
+        spark.vx = fx * (2.4 + (i % 3) * 0.7) + lx * side * (1.4 + (i % 2));
+        spark.vy = 1.15 + (i % 3) * 0.28;
+        spark.vz = fz * (2.4 + (i % 3) * 0.7) + lz * side * (1.4 + (i % 2));
+        (spark.mesh.material as THREE.MeshBasicMaterial).color.setHex(i % 2 === 0 ? 0xff9f1c : 0xffd36a);
+        sparkDir.set(spark.vx, 0.25, spark.vz).normalize();
+        spark.mesh.quaternion.setFromUnitVectors(sparkForward, sparkDir);
       }
     },
     shockwave(x, y, z, yaw, color) {

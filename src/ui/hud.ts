@@ -19,6 +19,7 @@ export interface HudModel {
   tireTone: TireTone;
   tireHint: boolean;
   tireHintText: string;
+  tireFlashHeavy: boolean;
   speedDeltaText: string;
   speedDeltaKind: "fast" | "slow" | "";
   speedDeltaSeq: number;
@@ -426,9 +427,15 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       tireLabel.textContent = model.tireText;
       tire.dataset.tone = model.tireTone;
       tireFill.style.width = `${Math.max(0, Math.min(100, model.tireRatio))}%`;
-      if (model.tireRatio < lastTire - 0.4) tireFlashUntil = performance.now() + 280;
+      if (model.tireRatio < lastTire - 0.4) {
+        const heavy = model.tireFlashHeavy || lastTire - model.tireRatio >= 9;
+        tireFlashUntil = performance.now() + (heavy ? 460 : 280);
+        tire.classList.toggle("is-hit-heavy", heavy);
+      }
       lastTire = model.tireRatio;
-      tire.classList.toggle("is-hit", performance.now() < tireFlashUntil);
+      const flashing = performance.now() < tireFlashUntil;
+      tire.classList.toggle("is-hit", flashing);
+      if (!flashing) tire.classList.remove("is-hit-heavy");
       tire.classList.toggle("is-warn", model.tireRatio <= 35);
       tireHint.textContent = model.tireHintText;
       tireHint.classList.toggle("hidden", !model.tireHint);

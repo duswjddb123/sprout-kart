@@ -3,9 +3,6 @@ import {
   COLLISION,
   COLLISION_TEMP_SLOW_MULT,
   COLLISION_TEMP_SLOW_SEC,
-  COLLISION_TIRE_DAMAGE_COOLDOWN_SEC,
-  VEHICLE_COLLISION_TIRE_DAMAGE,
-  WALL_COLLISION_TIRE_DAMAGE,
   DRIFT,
   MAX_DRIFT_HOLD_SEC,
   LAND_BOOST_MUL,
@@ -163,6 +160,10 @@ export interface KartBody {
   tireTarget: number;
   collisionTireCooldown: number;
   collisionPenaltyLocked: boolean;
+  kartChargeTimer: number;
+  kartChargeMul: number;
+  kartChargeCooldown: number;
+  kartChargeStarted: boolean;
   unstuckImmune: number;
   unstuckHold: number;
   unstuckOverlap: number;
@@ -350,6 +351,10 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     tireTarget: 1,
     collisionTireCooldown: 0,
     collisionPenaltyLocked: false,
+    kartChargeTimer: 0,
+    kartChargeMul: 1,
+    kartChargeCooldown: 0,
+    kartChargeStarted: false,
     unstuckImmune: 0,
     unstuckHold: 0,
     unstuckOverlap: 0,
@@ -557,6 +562,7 @@ export function resetRaceState(body: KartBody): void {
   body.wallCollisionCooldown = 0;
   body.collisionSlowImmunityTimer = 0;
   body.collisionTireCooldown = 0;
+  clearKartCharge(body);
   body.unstuckImmune = 0;
   body.unstuckHold = 0;
   body.unstuckOverlap = 0;
@@ -797,6 +803,13 @@ export function replaceTires(body: KartBody): void {
   resetSpeedDecay(body);
 }
 
+export function clearKartCharge(body: KartBody): void {
+  body.kartChargeTimer = 0;
+  body.kartChargeMul = 1;
+  body.kartChargeCooldown = 0;
+  body.kartChargeStarted = false;
+}
+
 /**
  * 플레이어의 카트·스탯을 newCharId로 바꾼다.
  * 같은 캐릭터를 쓰던 다른 카트가 있으면 외형만 서로 맞바꾸고, 플레이어 타이어는 옵션으로 새 바퀴가 된다.
@@ -814,6 +827,8 @@ export function switchCharacter(player: KartBody, newCharId: CharacterId, racers
     player.characterId = newCharId;
     syncBodyStats(player);
   }
+  if (player.characterId !== "bull") clearKartCharge(player);
+  if (other && other.characterId !== "bull") clearKartCharge(other);
   if (refreshTires) replaceTires(player);
   return other;
 }
@@ -1096,10 +1111,38 @@ function armCollisionSlowImmunity(body: KartBody): void {
   if (body.collisionSlowImmunityTimer <= 0) body.collisionSlowImmunityTimer = COLLISION_SLOW_IMMUNITY_SEC;
 }
 
+function collisionInvulnerable(body: KartBody, source: "wall" | "vehicle"): boolean {
+  if (pitExitBuffActive(body) || body.roseShield > 0 || body.startStunTimer > 0 || body.collisionPenaltyLocked || body.unstuckImmune > 0) return true;
+  if (ultimateActive(body) && body.characterId === "bull") return true;
+  if (ultimateInvuln(body) && source !== "wall") return true;
+  return false;
+}
+
+function loseCollisionTire(body: KartBody, amount: number): void {
+  if (amount <= 0) return;
+  body.tireHealth = Math.max(0, Math.min(100, Number((body.tireHealth - amount).toFixed(1))));
+  refreshTireWear(body);
+}
+
+/** 뿔황소 카트 충돌 가속. 무적 중에도 발동하며, 재충돌 시 지속시간만 갱신한다. */
+export function grantKartChargePassive(body: KartBody): void {
+  const spec = getCharacter(body.characterId);
+  if (spec.kartChargeSec <= 0 || spec.kartChargeMul <= 1) return;
+  if (body.asleep || body.finished) return;
+  if (body.collisionPenaltyLocked || body.startStunTimer > 0 || body.unstuckImmune > 0) return;
+  if (body.kartChargeCooldown > 0) return;
+  body.kartChargeTimer = spec.kartChargeSec;
+  body.kartChargeMul = spec.kartChargeMul;
+  body.kartChargeCooldown = spec.kartChargeCooldownSec;
+  body.kartChargeStarted = true;
+  const bonus = Math.round((spec.kartChargeMul - 1) * 100);
+  body.speedNotes.push({ kind: "fast", percent: bonus, note: `돌진 가속 +${bonus}%!` });
+  // SFX hook: bull kart-charge whoosh can attach here later.
+}
+
 export function applyCollisionPenalty(body: KartBody, source: "wall" | "vehicle" = "vehicle"): void {
-  if (pitExitBuffActive(body) || body.roseShield > 0 || body.startStunTimer > 0 || body.collisionPenaltyLocked || body.unstuckImmune > 0) return;
-  if (ultimateActive(body) && body.characterId === "bull") return;
-  if (ultimateInvuln(body) && source !== "wall") return;
+  if (collisionInvulnerable(body, source)) return;
+  const spec = getCharacter(body.characterId);
   const skipSlow = collisionSlowImmune(body);
   if (source !== "wall" && !skipSlow && body.tempCollisionSlowTimer <= 0) {
     if (STACK_TEMP_COLLISION_SLOW) body.tempCollisionSlowTimer += COLLISION_TEMP_SLOW_SEC;
@@ -1108,14 +1151,13 @@ export function applyCollisionPenalty(body: KartBody, source: "wall" | "vehicle"
     body.speedNotes.push({ kind: "slow", percent: slowPct });
   }
   if (source === "wall") {
-    body.tireHealth = Math.max(0, body.tireHealth - WALL_COLLISION_TIRE_DAMAGE);
-    refreshTireWear(body);
+    loseCollisionTire(body, spec.wallTireDamage);
     return;
   }
+  if (spec.kartTireDamage <= 0) return;
   if (body.collisionTireCooldown > 0) return;
-  body.collisionTireCooldown = COLLISION_TIRE_DAMAGE_COOLDOWN_SEC;
-  body.tireHealth = Math.max(0, Number((body.tireHealth - VEHICLE_COLLISION_TIRE_DAMAGE).toFixed(1)));
-  refreshTireWear(body);
+  body.collisionTireCooldown = spec.kartTireCooldownSec;
+  loseCollisionTire(body, spec.kartTireDamage);
 }
 
 function releaseDriftCharge(body: KartBody, completed: boolean): void {
@@ -1162,6 +1204,9 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     body.collisionSlowImmunityTimer = Math.max(0, body.collisionSlowImmunityTimer - dt);
   }
   body.collisionTireCooldown = Math.max(0, body.collisionTireCooldown - dt);
+  body.kartChargeCooldown = Math.max(0, body.kartChargeCooldown - dt);
+  if (body.kartChargeTimer > 0) body.kartChargeTimer = Math.max(0, body.kartChargeTimer - dt);
+  else body.kartChargeMul = 1;
   for (const [id, left] of body.kartCollisionCooldowns) {
     const next = left - dt;
     if (next <= 0) body.kartCollisionCooldowns.delete(id);
@@ -1269,6 +1314,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   let target = flooredCruise * factors.mode * factors.steer * collision;
   if (input.brake && body.mode !== "DRIFTING") target *= SPEED.brakeRatio;
   if (body.itemBoostTimer > 0) target *= body.itemBoostFactor;
+  if (body.kartChargeTimer > 0) target *= body.kartChargeMul;
   if (body.pitPhase === "entry") {
     const entryLength = DRIVE_SPEED * PIT_ENTRY_TARGET_SEC;
     const floor = Math.max(DRIVE_SPEED * PIT_ENTRY_MIN_SPEED_RATIO, entryLength / PIT_ENTRY_MAX_SEC);
@@ -1592,6 +1638,8 @@ export function resolveKartCollisions(
       if (slowB) knock(b, nx, nz, a.mass);
       a.kartCollisionCooldowns.set(b.id, KART_COLLISION_COOLDOWN_SEC);
       b.kartCollisionCooldowns.set(a.id, KART_COLLISION_COOLDOWN_SEC);
+      if (!kinA) grantKartChargePassive(a);
+      if (!kinB) grantKartChargePassive(b);
       if (!kinA && !guardA) {
         applyCollisionPenalty(a, "vehicle");
         if (slowA) armCollisionSlowImmunity(a);

@@ -4,13 +4,6 @@ import type { RaceAudio } from "../game/audio";
 import { createAudioControls } from "./audioControls";
 import { el } from "./dom";
 
-const ROLE: Record<CharacterId, string> = {
-  bear: "지구력",
-  hamster: "최고속",
-  bull: "몸빵",
-  tanuki: "드리프트",
-};
-
 export interface LobbyController {
   root: HTMLElement;
   setSelection: (characterId: CharacterId, trackId: TrackId) => void;
@@ -145,7 +138,7 @@ export function createLobby(handlers: {
     button.dataset.testid = `char-pick-${character.id}`;
     const pickPortrait = el("div", "portrait portrait-pick");
     fillPortrait(pickPortrait, character.id);
-    button.append(pickPortrait, el("strong", undefined, `${character.name} #${character.number}`), el("span", undefined, ROLE[character.id]));
+    button.append(pickPortrait, el("strong", undefined, `${character.name} #${character.number}`), el("span", undefined, character.concept));
     button.addEventListener("click", () => {
       applyCharacter(character.id, true);
       closeCharacterModal();
@@ -196,7 +189,7 @@ export function createLobby(handlers: {
     const character = getCharacter(CHARACTERS[charIndex].id);
     fillPortrait(portrait, character.id);
     charTitle.textContent = `${character.name} #${character.number}`;
-    charRole.textContent = ROLE[character.id];
+    charRole.textContent = character.concept;
     charCard.dataset.testid = `char-${character.id}`;
     charIndexLabel.textContent = `${charIndex + 1} / ${CHARACTERS.length}`;
     statList.replaceChildren(
