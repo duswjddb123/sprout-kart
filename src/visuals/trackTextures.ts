@@ -103,12 +103,12 @@ export function guideWood(): SurfaceSet {
 export function guideCurb(theme: GuideTheme): THREE.CanvasTexture {
   const pair =
     theme === "village" ? ["#D94A38", "#FFFFFF"] :
-    theme === "desert" ? ["#E57A44", "#FFE6A3"] :
+    theme === "desert" ? ["#1E9E52", "#F5F5F5", "#D9382E"] :
     theme === "mine" ? ["#242936", "#00E5FF"] :
     ["#00D4FF", "#F5FBFF"];
   return asTexture(paint((ctx, size) => {
     for (let i = 0; i < 8; i += 1) {
-      ctx.fillStyle = pair[i % 2];
+      ctx.fillStyle = pair[i % pair.length];
       ctx.fillRect((i * size) / 8, 0, size / 8, size);
     }
     if (theme === "mine") {

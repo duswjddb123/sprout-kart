@@ -1615,7 +1615,7 @@ class Game {
       flag.rotation.z = Math.sin(this.time * 3 + index) * 0.18;
     });
     setPitPortalSpent(pitUsedThisLap(this.player().body));
-    this.view.update(this.time);
+    this.view.update(this.time, this.camera);
     this.pickups?.update(this.time, dt);
     this.updateLamps();
     const player = this.player();

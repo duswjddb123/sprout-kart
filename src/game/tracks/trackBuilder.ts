@@ -17,6 +17,8 @@ import { buildLandmarks } from "../../visuals/landmarks";
 import { chevronBanner, guideAsphalt, guideBarrier, guideCurb, guideDirt, guideStone, guideWood, themeFromTrack } from "../../visuals/trackTextures";
 import { decorOutsideSlot, loadHdrEnvironment } from "../assetLoader";
 import { surfaceAt } from "./trackLayouts";
+import { buildDesertTheme, type DesertThemeView } from "./desertTheme";
+import { updateYBillboards } from "../assetLoader";
 import { DECOR_WALL_CLEAR_M, START_LINE_S } from "../../config/constants";
 import {
   PIT_APPROACH_GAP,
@@ -62,7 +64,7 @@ export interface TrackView {
   sky: ArcadeSky;
   occluders: THREE.Mesh[];
   cinemaHide: THREE.Object3D[];
-  update: (time: number) => void;
+  update: (time: number, camera?: THREE.Camera) => void;
   dispose: () => void;
 }
 
@@ -764,8 +766,8 @@ const ATMOSPHERE: Record<TrackRuntime["def"]["id"], Atmosphere> = {
     hemiSky: 0xa2bfff, hemiGround: 0x4c9640, hemiIntensity: 1.06, ambient: 0xfff1dc, ambientIntensity: 0.26, sun: 0xffe6bd, sunIntensity: 2.24, exposure: 1.12,
   },
   forest: {
-    background: 0xd88c5e, fog: 0xe6a574, fogNear: 170, fogFar: 1260, fogDensity: 0.00086, sky: "sun",
-    hemiSky: 0xffd8aa, hemiGround: 0xc97b3e, hemiIntensity: 1.06, ambient: 0xfff0d6, ambientIntensity: 0.24, sun: 0xffe4ad, sunIntensity: 2.42, exposure: 1.12,
+    background: 0x7eb4d8, fog: 0xf0c49a, fogNear: 180, fogFar: 1340, fogDensity: 0.00078, sky: "sun",
+    hemiSky: 0x9fd0f2, hemiGround: 0xc9a06a, hemiIntensity: 1.08, ambient: 0xfff1dc, ambientIntensity: 0.26, sun: 0xffd19a, sunIntensity: 2.38, exposure: 1.14,
   },
   ice: {
     background: 0x1a3260, fog: 0x29467a, fogNear: 200, fogFar: 1400, fogDensity: 0.00074, sky: "sea",
@@ -1452,6 +1454,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const garages = { update: (_time: number) => undefined };
   const gantry = buildMegaArch(store, root, track, theme.arch, theme.balloons);
   const world = buildWorld(store, root, track, look, reach, lite);
+  const desertTheme: DesertThemeView | null = id === "forest" ? buildDesertTheme(store, root, track, lite) : null;
   addJumpLips(store, root, track);
   const ramps = addBoostRamps(store, root, track);
   const cinemaHide: THREE.Object3D[] = [];
@@ -1470,15 +1473,18 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   });
 
   const motions = [circuit, garages, world, pitHub, ramps, landmarks];
-  const update = (time: number): void => {
+  const update = (time: number, camera?: THREE.Camera): void => {
     sky.update(time);
     for (const motion of motions) motion.update(time);
+    desertTheme?.update(time, camera);
+    if (camera) updateYBillboards(root, camera);
     // U increases with travel distance, so decreasing offset.x moves the >>> / <<< glyphs forward along the rail.
     const scroll = -time * 0.62;
     for (const texture of chevronMaps) texture.offset.x = scroll;
   };
 
   const dispose = (): void => {
+    desertTheme?.dispose();
     root.removeFromParent();
     sky.dispose();
     const shared = sharedSurfaceTextures();

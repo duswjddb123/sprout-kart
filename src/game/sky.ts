@@ -143,21 +143,21 @@ function palette(style: SkyStyle): {
       puffShade: 0x23294a,
     };
   }
-  // Mirage Desert ("sun": Golden-hour sunset amber + royal twilight violet nebula)
+  // Italian desert golden hour: clear blue zenith + warm apricot horizon
   return {
-    zenith: 0x233878,
-    horizon: 0xffbe78,
-    sun: new THREE.Vector3(0.42, 0.46, 0.22),
-    stars: 0.45,
-    clouds: 0.72,
-    aurora: 0.28,
-    nebula: 0.7,
-    auroraA: 0xff6b4a,
-    auroraB: 0xffd166,
-    cloudLit: 0xfff0d2,
-    cloudShade: 0xc97b63,
-    puff: 0xfff2d6,
-    puffShade: 0xd48b6a,
+    zenith: 0x3d8fd4,
+    horizon: 0xffc48a,
+    sun: new THREE.Vector3(0.48, 0.38, 0.18),
+    stars: 0.08,
+    clouds: 0.42,
+    aurora: 0,
+    nebula: 0,
+    auroraA: 0xffb070,
+    auroraB: 0xffe0a8,
+    cloudLit: 0xfff4e4,
+    cloudShade: 0xe0b48a,
+    puff: 0xfff6ea,
+    puffShade: 0xd4a078,
   };
 }
 

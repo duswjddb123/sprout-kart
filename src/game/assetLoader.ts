@@ -14,6 +14,8 @@ export interface BillboardOptions {
   height: number;
   standee?: boolean;
   opacity?: number;
+  alphaTest?: number;
+  yBillboard?: boolean;
 }
 
 const gltfCache = new Map<string, Promise<LoadedModel>>();
@@ -117,21 +119,57 @@ export function loadGltf(path: string): Promise<LoadedModel> {
   return pending;
 }
 
+function tryLoadTexture(path: string, seamless: boolean): Promise<THREE.Texture | null> {
+  const url = assetUrl(path);
+  return new Promise((resolve) => {
+    textureLoader.load(
+      url,
+      (texture) => resolve(prepareTexture(texture, seamless)),
+      undefined,
+      () => resolve(null),
+    );
+  });
+}
+
 export function loadTexture(path: string, seamless = false): Promise<THREE.Texture> {
   const url = assetUrl(path);
   const key = `${url}|${seamless ? "tile" : "clamp"}`;
   const hit = textureCache.get(key);
   if (hit) return hit;
-  const pending = new Promise<THREE.Texture>((resolve) => {
-    textureLoader.load(
-      url,
-      (texture) => resolve(prepareTexture(texture, seamless)),
-      undefined,
-      () => resolve(prepareTexture(fallbackTexture(path), seamless)),
-    );
-  });
+  const pending = tryLoadTexture(path, seamless).then((texture) => texture ?? prepareTexture(fallbackTexture(path), seamless));
   textureCache.set(key, pending);
   return pending;
+}
+
+/** `.png`/`.webp`와 `sprites/desert/`·`sprites/` 위치를 순서대로 찾아 첫 성공 파일을 쓴다. */
+export async function loadFirstTexture(paths: string[], seamless = false): Promise<THREE.Texture> {
+  for (const path of paths) {
+    const url = assetUrl(path);
+    const key = `${url}|${seamless ? "tile" : "clamp"}`;
+    const hit = textureCache.get(key);
+    if (hit) {
+      const texture = await hit;
+      if (!texture.userData.assetFallback) return texture;
+      continue;
+    }
+    const loaded = await tryLoadTexture(path, seamless);
+    if (!loaded) continue;
+    const pending = Promise.resolve(loaded);
+    textureCache.set(key, pending);
+    return loaded;
+  }
+  const fallback = prepareTexture(fallbackTexture(paths[0] ?? "sprite"), seamless);
+  fallback.userData.assetFallback = true;
+  return fallback;
+}
+
+export function desertSpritePaths(name: string): string[] {
+  return [
+    `sprites/desert/${name}.png`,
+    `sprites/desert/${name}.webp`,
+    `sprites/${name}.png`,
+    `sprites/${name}.webp`,
+  ];
 }
 
 export function loadSeamlessTexture(path: string): Promise<THREE.Texture> {
@@ -163,7 +201,7 @@ export function createSpriteBillboard(texture: THREE.Texture, options: Billboard
     map: texture,
     transparent: true,
     opacity: options.opacity ?? 1,
-    alphaTest: 0.12,
+    alphaTest: options.alphaTest ?? 0.12,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
@@ -176,7 +214,20 @@ export function createSpriteBillboard(texture: THREE.Texture, options: Billboard
     mesh.position.y = options.height * 0.5;
     mesh.userData.spriteStandee = true;
   }
+  if (options.yBillboard) mesh.userData.yBillboard = true;
   return mesh;
+}
+
+/** 카메라의 좌우 방향만 따라가고 위아래로는 기울지 않는 Y축 빌보드. */
+export function updateYBillboards(root: THREE.Object3D, camera: THREE.Camera): void {
+  root.traverse((obj) => {
+    if (!obj.userData.yBillboard) return;
+    const dx = camera.position.x - obj.position.x;
+    const dz = camera.position.z - obj.position.z;
+    obj.rotation.x = 0;
+    obj.rotation.z = 0;
+    obj.rotation.y = Math.atan2(dx, dz);
+  });
 }
 
 export async function loadSpriteBillboard(path: string, options: BillboardOptions): Promise<THREE.Mesh> {
