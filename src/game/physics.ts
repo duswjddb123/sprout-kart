@@ -272,6 +272,7 @@ export interface KartBody {
   isBrakeGuarding: boolean;
   aiSpeedMul: number;
   tutorialPractice: boolean;
+  tutorialDummy: boolean;
   aiGuardHold: number;
   aiGuardKey: string;
   aiSteerHold: number;
@@ -475,6 +476,7 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     isBrakeGuarding: false,
     aiSpeedMul: 1,
     tutorialPractice: false,
+    tutorialDummy: false,
     aiGuardHold: 0,
     aiGuardKey: "",
     aiSteerHold: 0,

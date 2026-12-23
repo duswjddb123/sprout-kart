@@ -183,6 +183,8 @@ import { buildPickups, type PickupField } from "./pickups";
 import { createTutorialGuides, type TutorialGuideSystem } from "./tutorialGuides";
 import { createTutorialController, type TutorialLessonController } from "./tutorialController";
 import { createTutorialOverlay, type TutorialOverlay } from "../ui/tutorialOverlay";
+import { createTutorialProps, dummyHomePose, placeDummyOnTrack, type TutorialPropSystem } from "./tutorialProps";
+import { createCodexModal, type CodexModal } from "../ui/codexModal";
 import { buildPitCrews, disposePitCrews, updatePitCrews, type CrewService, type PitCrew } from "./pit";
 import {
   beginPitExpress,
@@ -680,6 +682,11 @@ class Game {
   private tutorialLesson: TutorialLessonController | null = null;
   private tutorialHold = false;
   private tutorialItemChosen = false;
+  private tutorialProps: TutorialPropSystem | null = null;
+  private tutorialCodex: CodexModal | null = null;
+  private tutorialDummyHit = false;
+  private dummyHomeS = 0;
+  private dummyHomeLat = 0;
   private raceTrackId: TrackId = "village";
   private clovers = 0;
   private blackhole: PitBlackholeScene | null = null;
@@ -875,6 +882,7 @@ class Game {
     this.itemPick = createItemPick((id) => this.chooseItem(id));
     this.stage.append(this.hud.ultAura, this.lobby.root, this.hud.root, this.pitUi.root, this.results.root, this.itemPick.root);
     this.tutorialOverlay = createTutorialOverlay(this.stage);
+    this.tutorialCodex = createCodexModal(this.stage);
     this.lobby.root.dataset.track = this.trackId;
     this.ghostKart = createGhostKart();
     this.scene.add(this.ghostKart.object);
@@ -916,6 +924,8 @@ class Game {
     this.stopTutorialLesson();
     this.tutorialOverlay?.dispose();
     this.tutorialOverlay = null;
+    this.tutorialCodex?.dispose();
+    this.tutorialCodex = null;
     this.animalView.dispose();
     this.pitAnimals.dispose();
     this.pitSwap.dispose();
@@ -1132,11 +1142,14 @@ class Game {
       }
       const input = racer.body.isPlayer
         ? this.playerDriveInput()
-        : aiDriveInput(racer.body, this.runtime, this.racers.map((item) => item.body), this.aiSense(dt));
+        : racer.body.tutorialDummy
+          ? { left: false, right: false, brake: false, drift: false }
+          : aiDriveInput(racer.body, this.runtime, this.racers.map((item) => item.body), this.aiSense(dt));
       if (racer.body.isPlayer && this.state === "RACING") this.tryPitEntry();
       if (racer.body.isPlayer && this.state !== "RACING") continue;
       stepKart(racer.body, input, this.runtime, dt);
-      if (!racer.body.isPlayer) this.tryAiPitStop(racer.body);
+      if (racer.body.tutorialDummy) this.holdTutorialDummy(racer.body);
+      if (!racer.body.isPlayer && !racer.body.tutorialDummy) this.tryAiPitStop(racer.body);
       const canUnstuck = this.state === "RACING" && this.countdown <= 0 && !pitting && !expressing && racer.body.startStunTimer <= 0;
       if (tickUnstuck(racer.body, this.runtime, dt, canUnstuck)) {
         this.autopilot.noteUnstuck(racer.body, this.runtime);
@@ -1319,7 +1332,7 @@ class Game {
   }
 
   private assignAiSpeedSlots(): void {
-    const ais = this.racers.filter((racer) => !racer.body.isPlayer && !racer.body.asleep && racer.body.x < 4000 && !this.isRemoteBody(racer.body));
+    const ais = this.racers.filter((racer) => !racer.body.isPlayer && !racer.body.tutorialDummy && !racer.body.asleep && racer.body.x < 4000 && !this.isRemoteBody(racer.body));
     ais.forEach((racer, index) => {
       racer.body.aiSpeedMul = racer.body.tutorialPractice ? 0.72 : AI_SLOT_SPEED_MULTS[index % AI_SLOT_SPEED_MULTS.length];
     });
@@ -1584,7 +1597,7 @@ class Game {
     this.time += dt;
     const lift = this.service?.kind === "tire" && !this.service.done ? tireLift(this.service.time) : 0;
     const ranked = this.racers
-      .filter((item) => !item.body.asleep && item.body.x < 4000)
+      .filter((item) => !item.body.asleep && !item.body.tutorialDummy && item.body.x < 4000)
       .sort((a, b) => b.body.travel - a.body.travel);
     ranked.forEach((item, index) => {
       const rank = index + 1;
@@ -1764,6 +1777,9 @@ class Game {
     this.view.update(this.time, this.camera);
     const guideKart = this.player().body;
     this.tutorialGuides?.update(this.time, { x: guideKart.x, z: guideKart.z, s: guideKart.s, y: guideKart.y });
+    this.tutorialProps?.update(dt, this.time, guideKart, brakeGuarding(guideKart));
+    const dummyRacer = this.racers.find((racer) => racer.body.tutorialDummy && !racer.body.asleep);
+    this.tutorialProps?.updateDummy(dummyRacer?.body ?? null, dummyRacer?.body.cloverCount ?? 0, this.time);
     this.pickups?.update(this.time, dt);
     this.updateLamps();
     const player = this.player();
@@ -2701,7 +2717,7 @@ class Game {
 
   private rankedRacers(): Racer[] {
     return [...this.racers]
-      .filter((racer) => !racer.body.asleep && !racer.body.finished && racer.body.x < 4000)
+      .filter((racer) => !racer.body.asleep && !racer.body.tutorialDummy && !racer.body.finished && racer.body.x < 4000)
       .sort((a, b) => b.body.travel - a.body.travel);
   }
 
@@ -2734,7 +2750,10 @@ class Game {
       const ranked = this.rankedRacers();
       const index = ranked.findIndex((racer) => racer.body.id === caster.id);
       if (index < 0) return null;
-      if (index === 0) return ranked[1]?.body ?? null;
+      if (index === 0) {
+        if (ranked[1]) return ranked[1].body;
+        return this.racers.find((racer) => racer.body.tutorialDummy && !racer.body.asleep)?.body ?? null;
+      }
       return ranked[index - 1]?.body ?? null;
     }
     if (caster.characterId === "hamster") {
@@ -2890,6 +2909,7 @@ class Game {
       this.noteBrakeGuard(target, ownerId);
       return;
     }
+    if (target.tutorialDummy) this.tutorialDummyHit = true;
     if (this.skillBlocked(target)) {
       this.skillVfx.playHit({ kind: "block", targetId: target.id, x: target.x, y: target.y, z: target.z });
       if (localPlayer) this.showSkillHitBadge([], 1, Math.round((1 - factor) * 100));
@@ -3146,6 +3166,10 @@ class Game {
     for (const racer of this.racers) {
       const body = racer.body;
       if (body.asleep || body.finished) continue;
+      if (body.tutorialDummy) {
+        tickUltimateTimers(body, dt);
+        continue;
+      }
       if (this.isNetDriven(body)) tickUltimateTimers(body, dt);
       else {
         if (body.boostStarted) this.chargeUltimate(body, ULTIMATE_CHARGE.driftBoost);
@@ -3187,7 +3211,7 @@ class Game {
       if (this.isNetDriven(racer.body)) continue;
       const left = Math.max(0, (this.skillCd.get(racer.body.id) ?? UNIQUE_SKILL_START_DELAY_SEC) - dt);
       this.skillCd.set(racer.body.id, left);
-      if (racer.body.isPlayer || racer.body.tutorialPractice || left > 0 || this.goTimer < UNIQUE_SKILL_START_DELAY_SEC) continue;
+      if (racer.body.isPlayer || racer.body.tutorialPractice || racer.body.tutorialDummy || left > 0 || this.goTimer < UNIQUE_SKILL_START_DELAY_SEC) continue;
       const wait = (this.skillAiWait.get(racer.body.id) ?? UNIQUE_SKILL_AI_CHECK_MIN_SEC) - dt;
       if (wait > 0) {
         this.skillAiWait.set(racer.body.id, wait);
@@ -3309,6 +3333,7 @@ class Game {
       }
       if (bolt.kind === "hamster") {
         if (applyHamsterAcornHit(racer.body, bolt.dx, bolt.dz)) {
+          if (racer.body.tutorialDummy) this.tutorialDummyHit = true;
           this.skillVfx.playHit({ kind: "hamster", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
           this.reactSkillHit(racer.body);
           if (ownerLocal) this.showSkillHitBadge([racer.body], 0, racer.body.skillAcornHits >= 2 ? 18 : 12);
@@ -4175,7 +4200,7 @@ class Game {
 
   private gatherGifts(): void {
     if (!this.pickups || this.state !== "RACING") return;
-    const racers = this.racers.filter((racer) => !racer.body.asleep && !racer.body.finished && racer.body.x < 4000);
+    const racers = this.racers.filter((racer) => !racer.body.asleep && !racer.body.tutorialDummy && !racer.body.finished && racer.body.x < 4000);
     const ordered = [...racers.filter((racer) => racer.body.isPlayer), ...racers.filter((racer) => !racer.body.isPlayer)];
     for (const racer of ordered) {
       for (const kind of this.pickups.gather(racer.body.id, racer.body.x, racer.body.y, racer.body.z, 3.4)) {
@@ -4223,6 +4248,7 @@ class Game {
   }
 
   private openOffer(): void {
+    if (this.isSoloTutorial() && this.tutorialItemChosen) return;
     if (this.offerOpen) {
       this.pendingOffers += 1;
       return;
@@ -4512,7 +4538,7 @@ class Game {
   }
 
   private racingKarts(): KartBody[] {
-    return this.racers.map((racer) => racer.body).filter((body) => !body.asleep && !body.finished);
+    return this.racers.map((racer) => racer.body).filter((body) => !body.asleep && !body.tutorialDummy && !body.finished);
   }
 
   private snareAhead(body: KartBody): string | null {
@@ -4595,6 +4621,8 @@ class Game {
     if (this.trackId === "tutorial") {
       this.tutorialGuides = createTutorialGuides(runtime);
       this.scene.add(this.tutorialGuides.object);
+      this.tutorialProps = createTutorialProps(runtime);
+      this.scene.add(this.tutorialProps.object);
     }
     for (const crew of this.crews) this.scene.add(crew.group);
     this.applyAtmosphere(this.view.atmosphere);
@@ -4608,14 +4636,17 @@ class Game {
     this.view?.object.removeFromParent();
     this.pickups?.object.removeFromParent();
     this.tutorialGuides?.object.removeFromParent();
+    this.tutorialProps?.object.removeFromParent();
     for (const crew of this.crews) crew.group.removeFromParent();
     this.view?.dispose();
     this.pickups?.dispose();
     this.tutorialGuides?.dispose();
+    this.tutorialProps?.dispose();
     disposePitCrews(this.crews);
     this.view = null;
     this.pickups = null;
     this.tutorialGuides = null;
+    this.tutorialProps = null;
     this.crews = [];
     this.currentBuiltTrackId = null;
   }
@@ -4766,6 +4797,7 @@ class Game {
         racer.body.isPlayer = false;
         continue;
       }
+      racer.body.tutorialDummy = false;
       const mine = racer.body.characterId === this.playerId;
       racer.body.isPlayer = mine;
       if (!mine) {
@@ -5021,7 +5053,91 @@ class Game {
         this.tutorialHold = on;
       },
       exitToLobby: () => this.exitToLobby(),
+      rearHeld: () => this.rearViewActive(),
+      skillHitText: () => (this.time < this.skillHitUntil ? this.skillHitText : ""),
+      characterId: () => this.player().body.characterId,
+      showDrone: (on) => this.tutorialProps?.showDrone(on),
+      fireDrone: () => this.tutorialProps?.lockAndFire(),
+      droneBusy: () => this.tutorialProps?.droneBusy() ?? false,
+      consumeDroneHit: () => {
+        const hit = this.tutorialProps?.consumeHit() ?? null;
+        if (!hit) return null;
+        if (hit.guarded) this.noteBrakeGuard(this.player().body, "tutorial-drone");
+        else applySlow(this.player().body, 0.88, 0.8);
+        return hit;
+      },
+      resetDrone: () => this.tutorialProps?.resetShot(),
+      spawnDummies: () => this.spawnTutorialDummy(),
+      hideDummies: () => this.hideTutorialDummy(),
+      resetDummies: () => this.spawnTutorialDummy(),
+      dummySkillHit: () => this.tutorialDummyHit,
+      dummySquashed: () => this.racers.some((racer) => racer.body.tutorialDummy && (racer.body.squashStunTimer > 0 || racer.body.squashAge > 0)),
+      dummyClover: () => this.racers.find((racer) => racer.body.tutorialDummy)?.body.cloverCount ?? 0,
+      playerOnBearSlab: () => this.bearSlabs.some((slab) => kartOnBearSlab(this.runtime, slab, this.player().body)),
+      meteorsLive: () => this.hamsterMeteors.length > 0 || this.hamsterBarrages.length > 0,
+      ultActive: () => ultimateActive(this.player().body),
+      ultAura: () => this.ultAura,
+      readySkill: () => {
+        this.skillCd.set(this.player().body.id, 0);
+      },
+      skillCooling: () => this.playerSkillRemain() > 0,
+      fillUltimate: () => {
+        const body = this.player().body;
+        if (body.ultimateTimer > 0) return;
+        body.ultimateGauge = 100;
+      },
+      showCodex: (onConfirm) => this.tutorialCodex?.open(onConfirm),
+      hideCodex: () => this.tutorialCodex?.close(),
     });
+  }
+
+  private spawnTutorialDummy(): void {
+    const player = this.player().body;
+    const dummy = this.racers.find((racer) => !racer.body.isPlayer && !this.isRemoteBody(racer.body));
+    if (!dummy) return;
+    dummy.body.tutorialDummy = true;
+    dummy.body.tutorialPractice = false;
+    dummy.body.asleep = false;
+    dummy.body.finished = false;
+    dummy.body.cloverCount = 1;
+    dummy.body.isBrakeGuarding = false;
+    dummy.body.isPlayer = false;
+    this.clovers = 0;
+    player.cloverCount = 0;
+    dummy.visual.root.visible = true;
+    dummy.blob.visible = true;
+    const home = dummyHomePose(this.runtime, player, player.characterId === "hamster", player.characterId === "bull" ? 10 : 16);
+    this.dummyHomeS = home.s;
+    this.dummyHomeLat = home.lat;
+    placeDummyOnTrack(dummy.body, this.runtime, home.s, home.lat);
+    this.tutorialDummyHit = false;
+    clearSquashState(dummy.body);
+  }
+
+  private hideTutorialDummy(): void {
+    for (const racer of this.racers) {
+      if (!racer.body.tutorialDummy) continue;
+      racer.body.tutorialDummy = false;
+      racer.body.asleep = true;
+      racer.body.x = 8000;
+      racer.body.z = 8000;
+      racer.visual.root.visible = false;
+      racer.blob.visible = false;
+    }
+    this.tutorialDummyHit = false;
+    this.tutorialProps?.updateDummy(null, 0, this.time);
+  }
+
+  private holdTutorialDummy(body: KartBody): void {
+    if (squashLocked(body) || body.squashRecover > 0) return;
+    if (this.tanukiStorms.length > 0) return;
+    const player = this.player().body;
+    if (Math.abs(loopDelta(player.s, body.s, this.runtime.length)) > 34) {
+      const home = dummyHomePose(this.runtime, player, player.characterId === "hamster", player.characterId === "bull" ? 10 : 16);
+      this.dummyHomeS = home.s;
+      this.dummyHomeLat = home.lat;
+    }
+    placeDummyOnTrack(body, this.runtime, this.dummyHomeS, this.dummyHomeLat);
   }
 
   private stopTutorialLesson(): void {
@@ -5029,6 +5145,10 @@ class Game {
     this.tutorialLesson?.dispose();
     this.tutorialLesson = null;
     this.tutorialOverlay?.hideAll();
+    this.tutorialCodex?.close();
+    this.tutorialProps?.showDrone(false);
+    this.tutorialProps?.resetShot();
+    this.hideTutorialDummy();
     this.controls?.reset();
   }
 
@@ -5187,7 +5307,7 @@ class Game {
 
   private rankRows(): { place: number; name: string; accent: string; me: boolean }[] {
     return [...this.racers]
-      .filter((racer) => !racer.body.asleep && racer.body.x < 4000)
+      .filter((racer) => !racer.body.asleep && !racer.body.tutorialDummy && racer.body.x < 4000)
       .sort((a, b) => {
         if (a.body.finished !== b.body.finished) return a.body.finished ? -1 : 1;
         if (a.body.finished && b.body.finished) return a.body.finishTime - b.body.finishTime;

@@ -2768,3 +2768,126 @@ body.tutorial-run .item-sheet { z-index: 72; }
   .tut-run-nice { top: 34%; font-size: 22px; padding: 6px 16px; }
   .tut-run-skip { min-height: 26px; font-size: 11px; }
 }
+
+.codex-modal {
+  position: absolute;
+  inset: 0;
+  z-index: 76;
+  display: grid;
+  place-items: center;
+  padding:
+    max(10px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
+  background: rgba(18, 36, 52, 0.42);
+  pointer-events: auto;
+}
+.codex-modal.hidden { display: none; }
+.codex-card {
+  width: min(560px, 100%);
+  max-height: min(78dvh, 640px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 20px;
+  background: rgba(255, 252, 247, 0.97);
+  box-shadow: 0 10px 0 rgba(143, 211, 244, 0.7);
+  color: #2c3a4a;
+}
+.codex-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.codex-head span { color: #1a75d1; font-size: 12px; font-weight: 800; }
+.codex-tabs { display: flex; gap: 6px; }
+.codex-tab {
+  flex: 1 1 auto;
+  min-height: 36px;
+  border: 0;
+  border-radius: 12px;
+  background: #e8eef4;
+  color: #2c3a4a;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.codex-tab.is-on {
+  background: linear-gradient(#8fd3f4, #1a75d1);
+  color: #fff;
+}
+.codex-body {
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding-right: 2px;
+}
+.codex-pane.hidden { display: none; }
+.codex-common {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 800;
+  color: #3d5163;
+}
+.codex-champ, .codex-item {
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: #f4f8fb;
+  border-left: 4px solid var(--champ, #1a75d1);
+}
+.codex-champ h3 { margin: 0 0 4px; font-size: 16px; }
+.codex-champ p, .codex-item span {
+  margin: 0 0 3px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.codex-item {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 2px 8px;
+}
+.codex-icon {
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-style: normal;
+  font-size: 22px;
+  line-height: 1;
+}
+.codex-item b { font-size: 14px; }
+.codex-item em {
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 800;
+  color: #1a75d1;
+}
+.codex-confirm {
+  min-height: 44px;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(#ffe27a, #ffc14d);
+  box-shadow: 0 4px 0 #e0a24a;
+  color: #3c2a22;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+@media (orientation: landscape) and (max-height: 430px) {
+  .codex-card { max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); padding: 8px; }
+  .codex-champ p, .codex-item span, .codex-common { font-size: 11px; }
+  .codex-tab, .codex-confirm { min-height: 32px; }
+}

@@ -1,4 +1,4 @@
-import { DRIFT } from "../config/constants";
+import { DRIFT, type CharacterId } from "../config/constants";
 import type { DriveInput, KartBody } from "./physics";
 import type { PickupField } from "./pickups";
 import type { TrackRuntime } from "./tracks/trackData";
@@ -7,9 +7,11 @@ import type { TutorialGuideSystem } from "./tutorialGuides";
 import type { TutorialHighlight, TutorialOverlay } from "../ui/tutorialOverlay";
 import { playTutorialSfx } from "../ui/tutorialSfx";
 
-/** Phase 3~4에서 4~7을 이어 붙인다. */
+/** Phase 4에서 6~7을 이어 붙인다. */
 export type TutorialLessonId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | "done";
 export type TutorialPhase = "intro" | "active" | "triggerPrompt" | "clear";
+type Step4Sub = "rear" | "guard" | "rule";
+type Step5Sub = "skill" | "ult" | "codex";
 
 export interface TutorialControllerHost {
   track: TrackRuntime;
@@ -25,6 +27,29 @@ export interface TutorialControllerHost {
   resetControls: () => void;
   setHold: (on: boolean) => void;
   exitToLobby: () => void;
+  rearHeld: () => boolean;
+  skillHitText: () => string;
+  characterId: () => CharacterId;
+  showDrone: (on: boolean) => void;
+  fireDrone: () => void;
+  droneBusy: () => boolean;
+  consumeDroneHit: () => { guarded: boolean; missed: boolean } | null;
+  resetDrone: () => void;
+  spawnDummies: () => void;
+  hideDummies: () => void;
+  resetDummies: () => void;
+  dummySkillHit: () => boolean;
+  dummySquashed: () => boolean;
+  dummyClover: () => number;
+  playerOnBearSlab: () => boolean;
+  meteorsLive: () => boolean;
+  ultActive: () => boolean;
+  ultAura: () => number;
+  readySkill: () => void;
+  skillCooling: () => boolean;
+  fillUltimate: () => void;
+  showCodex: (onConfirm: () => void) => void;
+  hideCodex: () => void;
 }
 
 export interface TutorialLessonController {
@@ -45,8 +70,12 @@ interface LessonCopy {
 const HL_NONE: TutorialHighlight[] = [];
 const HL_STEER: TutorialHighlight[] = ["steer"];
 const HL_DRIFT: TutorialHighlight[] = ["steer", "drift"];
+const HL_REAR: TutorialHighlight[] = ["rear"];
+const HL_BRAKE: TutorialHighlight[] = ["brake"];
+const HL_SKILL: TutorialHighlight[] = ["skill"];
+const HL_ULT: TutorialHighlight[] = ["ult"];
 
-const LESSONS: Record<1 | 2 | 3, LessonCopy> = {
+const LESSONS: Record<1 | 2 | 3 | 4 | 5, LessonCopy> = {
   1: {
     banner: "STEP 1 · 기본 주행",
     intro: "좌우로 살짝 꺾으며 하늘색 화살표를 따라가 보자!",
@@ -62,6 +91,17 @@ const LESSONS: Record<1 | 2 | 3, LessonCopy> = {
     intro: `코너 앞에서 ◀/▶ 와 DRIFT를 같이 ${DRIFT.duration}초 유지하면 ${DRIFT.boostDuration}초 부스트!`,
     active: "하늘색 드리프트 존에서 방향키와 DRIFT를 함께 눌러 봐.",
     prompt: "지금이야! 방향키와 DRIFT를 동시에 꾹 눌러. BRAKE와는 달라.",
+  },
+  4: {
+    banner: "STEP 4 · 후방 & 가드",
+    intro: "뒤에 훈련 드론이 있어. 👁 후방을 누른 채 0.5초만 확인해 봐!",
+    active: "후방 버튼을 누른 채로 드론을 바라보자.",
+    prompt: "빨간 빔이다! BRAKE를 밟아 A 공격을 막아!",
+  },
+  5: {
+    banner: "STEP 5 · A 스킬 & Z 필살기",
+    intro: "앞에 연습 더미 카트가 있어. A 스킬로 맞춰 보자!",
+    active: "A 스킬(PC Q/E)로 더미를 맞히면 성공이야.",
   },
 };
 
@@ -83,6 +123,21 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
   let holding = false;
   let disposed = false;
   let lastPaint = "";
+  let step4: Step4Sub = "rear";
+  let step5: Step5Sub = "skill";
+  let rearHold = 0;
+  let retryWait = 0;
+  let skillArmed = false;
+  let skillPrimed = false;
+  let skillRetryArmed = false;
+  let ultArmed = false;
+  let droneFireTimer = 0;
+
+  const clearDroneFireTimer = (): void => {
+    if (!droneFireTimer) return;
+    window.clearTimeout(droneFireTimer);
+    droneFireTimer = 0;
+  };
 
   const kart = () => host.player();
   const pose = () => {
@@ -91,7 +146,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
   };
 
   const setGuides = (): void => {
-    host.guides.setChevronVisible(lesson !== "done");
+    host.guides.setChevronVisible(lesson !== "done" && lesson !== 4 && lesson !== 5);
     host.guides.setAllZonesVisible(false);
     if (lesson === 1) host.guides.setCheckpoint("checkpoint-1", true);
     if (lesson === 2) host.guides.setCheckpoint("checkpoint-2", true);
@@ -99,12 +154,17 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       host.guides.setDriftZone(0, driftIndex === 0);
       host.guides.setDriftZone(1, driftIndex === 1);
     }
+    if (lesson === 5) host.guides.setCheckpoint("checkpoint-skills", true);
   };
 
   const highlights = (): TutorialHighlight[] => {
     if (lesson === "done" || phase === "clear" || phase === "intro") return HL_NONE;
     if (lesson === 1) return HL_STEER;
     if (lesson === 3) return HL_DRIFT;
+    if (lesson === 4 && step4 === "rear") return HL_REAR;
+    if (lesson === 4 && (step4 === "guard" || phase === "triggerPrompt")) return HL_BRAKE;
+    if (lesson === 5 && step5 === "skill") return HL_SKILL;
+    if (lesson === 5 && step5 === "ult") return HL_ULT;
     return HL_NONE;
   };
 
@@ -119,10 +179,15 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
   };
 
   const dialogText = (): string => {
-    if (lesson === "done") return "Step 3까지 완료! 로비로 돌아가거나 건너뛰기를 눌러 줘.";
-    if (lesson !== 1 && lesson !== 2 && lesson !== 3) return "";
+    if (lesson === "done") return "Step 5까지 완료! 로비로 돌아가거나 건너뛰기를 눌러 줘.";
+    if (lesson !== 1 && lesson !== 2 && lesson !== 3 && lesson !== 4 && lesson !== 5) return "";
     const copy = LESSONS[lesson];
-    if (phase === "intro") return copy.intro;
+    if (phase === "intro") {
+      if (lesson === 5 && host.characterId() === "hamster") {
+        return "뒤에 연습 더미 카트가 있어. A 스킬로 맞춰 보자!";
+      }
+      return copy.intro;
+    }
     if (phase === "triggerPrompt") return copy.prompt ?? copy.active;
     if (phase === "clear") return "나이스! 다음 레슨으로 넘어갈게.";
     if (lesson === 2 && host.offerOpen()) return "둘 중 하나를 골라 바로 써 보자!";
@@ -130,6 +195,15 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     if (lesson === 3 && driftIndex === 1 && phase === "active") {
       return "좋아! 다음 하늘색 코너에서도 한 번 더 드리프트해 보자.";
     }
+    if (lesson === 4 && step4 === "guard") return "드론이 빨간 빔으로 조준하면 BRAKE로 막아!";
+    if (lesson === 4 && step4 === "rule") {
+      return "완벽해! BRAKE 방어는 A 일반 스킬만 막을 수 있고, 상대의 Z 필살기는 못 막으니(관통) 조심해!";
+    }
+    if (lesson === 5 && step5 === "skill" && host.characterId() === "hamster") {
+      return "1위면 도토리가 뒤로 나가! 뒤쪽 더미를 맞춰 봐.";
+    }
+    if (lesson === 5 && step5 === "ult") return "Z 게이지가 가득 찼어! 필살기를 써서 수호령과 보라색 기운을 봐.";
+    if (lesson === 5 && step5 === "codex") return "도감을 확인하면 다음으로 넘어가.";
     return copy.active;
   };
 
@@ -137,8 +211,8 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     const model = {
       visible: true,
       dialog: dialogText(),
-      hint: lesson === "done" ? "로비로 돌아가기" : "다음 (Space / 화면 탭)",
-      showHint: phase === "intro" || lesson === "done",
+      hint: lesson === "done" ? "로비로 돌아가기" : step4 === "rule" && lesson === 4 ? "다음 (Space / 화면 탭)" : "다음 (Space / 화면 탭)",
+      showHint: phase === "intro" || lesson === "done" || (lesson === 4 && step4 === "rule"),
       highlights: highlights(),
     };
     const stamp = `${model.dialog}|${model.hint}|${model.showHint}|${model.highlights.join(",")}`;
@@ -155,13 +229,36 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     host.setHold(on);
   };
 
-  const enterIntro = (next: 1 | 2 | 3): void => {
+  const cleanupLessonProps = (): void => {
+    clearDroneFireTimer();
+    host.showDrone(false);
+    host.resetDrone();
+    host.hideCodex();
+  };
+
+  const enterIntro = (next: 1 | 2 | 3 | 4 | 5): void => {
     lesson = next;
     phase = "intro";
     phaseAge = 0;
     setHold(true);
     host.resetControls();
     setGuides();
+    if (next === 4) {
+      step4 = "rear";
+      rearHold = 0;
+      retryWait = 0;
+      host.showDrone(true);
+    }
+    if (next === 5) {
+      step5 = "skill";
+      skillArmed = false;
+      skillPrimed = false;
+      skillRetryArmed = false;
+      ultArmed = false;
+      host.showDrone(false);
+      host.spawnDummies();
+      host.readySkill();
+    }
     host.overlay.showBanner(LESSONS[next].banner);
     playTutorialSfx("dialog");
     lastPaint = "";
@@ -185,11 +282,11 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     paint();
   };
 
-  const enterPrompt = (): void => {
+  const enterPrompt = (holdKart: boolean): void => {
     phase = "triggerPrompt";
     phaseAge = 0;
     host.resetControls();
-    setHold(true);
+    setHold(holdKart);
     playTutorialSfx("dialog");
     lastPaint = "";
     paint();
@@ -202,9 +299,10 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     setHold(false);
     host.guides.setChevronVisible(false);
     host.guides.setAllZonesVisible(false);
+    cleanupLessonProps();
+    host.hideDummies();
     playTutorialSfx("finish");
-    // Phase 3: finishAll 대신 enterIntro(4)로 가드·스킬 레슨을 연다.
-    host.overlay.showBanner("STEP 3 CLEAR · 기본기 완료");
+    host.overlay.showBanner("STEP 5 CLEAR · 전투 기본기 완료");
     lastPaint = "";
     paint();
   };
@@ -212,6 +310,10 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
   const advanceIntro = (): void => {
     if (lesson === "done") {
       host.exitToLobby();
+      return;
+    }
+    if (lesson === 4 && step4 === "rule") {
+      enterClear();
       return;
     }
     if (phase === "intro") enterActive();
@@ -222,7 +324,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     host.resetControls();
     host.placeAt(Math.max(8, current.s0 - 22));
     driftArmed = false;
-    enterPrompt();
+    enterPrompt(true);
   };
 
   const tickStep1 = (): void => {
@@ -257,7 +359,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       if (body.s >= current.s0 - 28 && body.s < current.s0 + 6) {
         if (body.mode === "DRIFT_BOOST") return;
         driftArmed = true;
-        enterPrompt();
+        enterPrompt(true);
         return;
       }
     }
@@ -285,12 +387,133 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     }
   };
 
+  const tickStep4 = (dt: number): void => {
+    if (step4 === "rear") {
+      if (host.rearHeld()) rearHold += dt;
+      else rearHold = 0;
+      if (rearHold >= 0.5) {
+        host.overlay.showNice();
+        step4 = "guard";
+        retryWait = 0.35;
+        lastPaint = "";
+        paint();
+      }
+      return;
+    }
+    if (step4 === "rule") return;
+    retryWait = Math.max(0, retryWait - dt);
+    const hit = host.consumeDroneHit();
+    if (hit?.guarded || host.skillHitText().includes("GUARD")) {
+      step4 = "rule";
+      host.resetDrone();
+      playTutorialSfx("dialog");
+      lastPaint = "";
+      paint();
+      return;
+    }
+    if (hit?.missed) {
+      retryWait = 2;
+      lastPaint = "";
+    }
+    if (phase === "triggerPrompt" && host.input().brake) enterActive();
+    if (retryWait <= 0 && !host.droneBusy()) {
+      playTutorialSfx("drone_lock");
+      host.fireDrone();
+      clearDroneFireTimer();
+      droneFireTimer = window.setTimeout(() => {
+        droneFireTimer = 0;
+        playTutorialSfx("drone_fire");
+      }, 520);
+      enterPrompt(false);
+    }
+  };
+
+  const ultExperienced = (): boolean => {
+    const id = host.characterId();
+    if (!host.ultActive() && host.ultAura() <= 0 && !ultArmed) return false;
+    if (id === "bear") return host.playerOnBearSlab() || host.ultActive();
+    if (id === "hamster") return host.meteorsLive() || host.ultActive();
+    if (id === "bull") return host.dummySquashed();
+    return host.dummyClover() <= 0 && (host.ultActive() || ultArmed);
+  };
+
+  const tickStep5 = (dt: number): void => {
+    retryWait = Math.max(0, retryWait - dt);
+    if (step5 === "skill") {
+      if (!skillPrimed) {
+        host.readySkill();
+        skillPrimed = true;
+      }
+      if (host.dummySkillHit()) {
+        host.overlay.showNice();
+        step5 = "ult";
+        host.fillUltimate();
+        host.resetDummies();
+        retryWait = 0.4;
+        lastPaint = "";
+        paint();
+        return;
+      }
+      if (host.skillCooling()) skillArmed = true;
+      if (skillArmed && !host.dummySkillHit() && !skillRetryArmed) {
+        retryWait = 2;
+        skillRetryArmed = true;
+      }
+      if (skillRetryArmed && retryWait <= 0 && !host.dummySkillHit()) {
+        host.readySkill();
+        host.resetDummies();
+        skillArmed = false;
+        skillPrimed = true;
+        skillRetryArmed = false;
+      }
+      return;
+    }
+    if (step5 === "ult") {
+      if (!host.ultActive()) host.fillUltimate();
+      if (host.ultActive()) ultArmed = true;
+      if (ultArmed && ultExperienced() && (host.characterId() !== "bull" || host.dummySquashed())) {
+        if (host.characterId() === "bull" && !host.dummySquashed()) return;
+        if (host.characterId() === "tanuki" && host.dummyClover() > 0) return;
+        host.overlay.showNice();
+        step5 = "codex";
+        setHold(true);
+        host.showCodex(() => {
+          setHold(false);
+          enterClear();
+        });
+        lastPaint = "";
+        paint();
+      } else if (ultArmed && !host.ultActive() && retryWait <= 0) {
+        const id = host.characterId();
+        const failed = (id === "bull" && !host.dummySquashed()) || (id === "tanuki" && host.dummyClover() > 0);
+        if (failed) {
+          host.fillUltimate();
+          host.resetDummies();
+          ultArmed = false;
+          retryWait = 2;
+        } else if (id === "bear" || id === "hamster") {
+          host.overlay.showNice();
+          step5 = "codex";
+          setHold(true);
+          host.showCodex(() => {
+            setHold(false);
+            enterClear();
+          });
+          lastPaint = "";
+          paint();
+        }
+      }
+    }
+  };
+
   const tickClear = (dt: number): void => {
     phaseAge += dt;
     if (phaseAge < 1.15) return;
     if (lesson === 1) enterIntro(2);
     else if (lesson === 2) enterIntro(3);
-    else if (lesson === 3) finishAll();
+    else if (lesson === 3) enterIntro(4);
+    else if (lesson === 4) enterIntro(5);
+    else if (lesson === 5) finishAll();
   };
 
   host.overlay.onAdvance(advanceIntro);
@@ -300,7 +523,10 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
   return {
     tick(dt) {
       if (disposed) return;
-      if (phase === "intro" || lesson === "done") {
+      if (lesson === 5 && step5 === "skill" && phase === "active") {
+        if (host.skillHitText().includes("명중")) skillArmed = true;
+      }
+      if (phase === "intro" || lesson === "done" || (lesson === 4 && step4 === "rule")) {
         paint();
         return;
       }
@@ -311,6 +537,8 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       if (lesson === 1) tickStep1();
       else if (lesson === 2) tickStep2(dt);
       else if (lesson === 3) tickStep3();
+      else if (lesson === 4) tickStep4(dt);
+      else if (lesson === 5) tickStep5(dt);
       paint();
     },
     isHolding: () => holding,
@@ -322,13 +550,23 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       driftIndex = 0;
       driftArmed = false;
       assistCool = 0;
+      rearHold = 0;
+      retryWait = 0;
+      skillArmed = false;
+      skillPrimed = false;
+      skillRetryArmed = false;
+      ultArmed = false;
       lastPaint = "";
+      cleanupLessonProps();
+      host.hideDummies();
       host.pickups.reset();
       enterIntro(1);
     },
     dispose() {
       disposed = true;
       setHold(false);
+      cleanupLessonProps();
+      host.hideDummies();
       host.resetControls();
       host.overlay.onAdvance(null);
       host.overlay.onSkip(null);
