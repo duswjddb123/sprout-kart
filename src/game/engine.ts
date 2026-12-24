@@ -2369,6 +2369,7 @@ class Game {
     this.offerOpen = false;
     this.pickups?.reset();
     this.clearCloverRewards();
+    this.clearCloverGraceAll();
     this.lobby.show(false);
     this.layoutGrid();
     this.state = "RACING";
@@ -3624,7 +3625,7 @@ class Game {
 
   private tanukiAiShouldCast(body: KartBody): boolean {
     const clovers = body.isPlayer ? this.clovers : body.cloverCount;
-    if (clovers >= 2) return true;
+    if (clovers >= 1) return true;
     const span = kartMeters(TANUKI_TORNADO_SPAN_KM);
     let near = 0;
     for (const rival of this.racers) {
@@ -5212,6 +5213,9 @@ class Game {
         body.tireSpeedMultiplier = body.tireWearMultiplier;
       }
       if (typeof pose.tireWearTimer === "number") body.tireWearTimer = Math.max(0, pose.tireWearTimer);
+      if (typeof pose.clover === "number") body.cloverCount = Math.max(0, pose.clover);
+      if (typeof pose.cloverGrace === "number") body.cloverGraceTimer = Math.max(0, pose.cloverGrace);
+      if (typeof pose.cloverGraceCd === "number") body.cloverGraceCooldown = Math.max(0, pose.cloverGraceCd);
       racer = { body, visual, visY: pose.y, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() };
       this.racers.push(racer);
       const slot = this.pendingRoster.find((item) => item.id === pose.id);

@@ -299,7 +299,13 @@ button, input { font-family: inherit; }
 }
 
 .driver-card .char-name { font-size: 15px; }
-.driver-card .char-concept { font-size: 12px; line-height: 1.35; }
+.driver-card .char-concept {
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
 
 .stat-list {
   display: flex;
@@ -869,6 +875,13 @@ button, input { font-family: inherit; }
 }
 
 .char-pick span { font-size: 12px; color: #7d6458; }
+.char-pick-blurb {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  line-height: 1.35;
+}
 .portrait-pick { max-height: 110px; }
 
 .pit-sheet {
@@ -2643,7 +2656,7 @@ body.tutorial-open .lobby {
   line-height: 1.32;
   font-weight: 800;
   display: -webkit-box;
-  -webkit-line-clamp: 6;
+  -webkit-line-clamp: 8;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -3011,7 +3024,7 @@ body.tutorial-run .item-sheet { z-index: 72; }
   .codex-champ-head em { font-size: 11px; }
   .codex-tab, .codex-confirm { min-height: 40px; }
   .tut-run-dialog { width: min(520px, calc(100vw - 20px)); }
-  .tut-run-line { font-size: 12px; -webkit-line-clamp: 6; }
+  .tut-run-line { font-size: 12px; -webkit-line-clamp: 8; }
 }
 
 .tut-confetti {

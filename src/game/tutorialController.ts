@@ -1,4 +1,4 @@
-import { BRAKE_GUARD_RULE, DRIFT, TIRE_PERIODIC_RULE, getChampionGuide, getCloverRewardThreshold, type CharacterId } from "../config/constants";
+import { BRAKE_GUARD_RULE, CLOVER_GOAL_COUNT, DRIFT, STEP6_PIT_RULE, TANUKI_CLOVER_GOAL_COUNT, TIRE_PERIODIC_RULE, getChampionGuide, getCloverRewardThreshold, type CharacterId } from "../config/constants";
 import type { DriveInput, KartBody } from "./physics";
 import type { PickupField } from "./pickups";
 import type { TrackRuntime } from "./tracks/trackData";
@@ -117,7 +117,7 @@ const LESSONS: Record<1 | 2 | 3 | 4 | 5 | 6 | 7, LessonCopy> = {
   },
   6: {
     banner: "STEP 6 · 피트스톱",
-    intro: `${TIRE_PERIODIC_RULE}, 타이어가 닳을수록 기본속도의 57%까지 줄고, 벽에 튕기면 1초 -50% 감속! 타이어가 닳았을 땐 피트스톱으로 한 방에 역전해!`,
+    intro: STEP6_PIT_RULE,
     active: "하늘색 피트 입구로 들어가 타이어를 고치고 탈출해!",
   },
   7: {
@@ -214,8 +214,14 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
         return `${guide.skillPractice} ${guide.traitTitle}: ${guide.traitDetail}`;
       }
       if (lesson === 2) {
+        return host.characterId() === "tanuki"
+          ? `빨간 장미는 피하고, 클로버너구리는 ${TANUKI_CLOVER_GOAL_COUNT}개만 모아도 랜덤 아이템을 고를 수 있어!`
+          : `빨간 장미는 피하고, 클로버 ${CLOVER_GOAL_COUNT}개를 모으면 랜덤 아이템을 고를 수 있어! (참고: 클로버너구리는 ${TANUKI_CLOVER_GOAL_COUNT}개!)`;
+      }
+      if (lesson === 6) return `${STEP6_PIT_RULE} ${TIRE_PERIODIC_RULE}.`;
+      if (lesson === 7) {
         const goal = getCloverRewardThreshold(host.characterId());
-        return `빨간 장미는 피하고, 초록 클로버 ${goal}개를 모아 보자!`;
+        return `배운 걸 바탕으로 한 바퀴만 더 돌아보자! 클로버 ${goal}개 보상과 피트 회복도 자유롭게 써 봐.`;
       }
       return copy.intro;
     }
@@ -224,8 +230,9 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     if (lesson === 2 && host.offerOpen()) return "둘 중 하나를 골라 바로 써 보자!";
     if (lesson === 2 && needsCloverAssist()) return "클로버가 부족해! 앞에 다시 채워 둘게.";
     if (lesson === 2) {
-      const goal = getCloverRewardThreshold(host.characterId());
-      return `클로버 ${goal}개를 모으면 10종 보상 중 서로 다른 2장이 떠. 마음에 드는 1장을 골라!`;
+      return host.characterId() === "tanuki"
+        ? `클로버너구리는 ${TANUKI_CLOVER_GOAL_COUNT}개만 모아도 랜덤 아이템을 고를 수 있어!`
+        : `클로버 ${CLOVER_GOAL_COUNT}개를 모으면 랜덤 아이템을 고를 수 있어! (참고: 클로버너구리는 ${TANUKI_CLOVER_GOAL_COUNT}개!)`;
     }
     if (lesson === 3 && driftIndex === 1 && phase === "active") {
       return "좋아! 다음 하늘색 코너에서도 한 번 더 드리프트해 보자.";
@@ -242,6 +249,11 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     if (lesson === 5 && step5 === "codex") return "도감을 확인하면 다음으로 넘어가.";
     if (lesson === 6 && host.inPitFlow()) return "정비가 끝나면 황금 무적과 함께 트랙으로 돌아가!";
     if (lesson === 6 && retryWait > 0) return "피트 입구를 지나쳤어! 갈림길 앞으로 다시 보내 줄게.";
+    if (lesson === 6) return `${STEP6_PIT_RULE} 하늘색 피트 입구로 들어가 타이어를 고치고 탈출해!`;
+    if (lesson === 7) {
+      const goal = getCloverRewardThreshold(host.characterId());
+      return `드리프트, A·Z, 클로버 ${goal}개 보상, 피트까지 자유롭게 쓰며 결승선을 통과해!`;
+    }
     return copy.active;
   };
 

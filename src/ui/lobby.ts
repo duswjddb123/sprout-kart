@@ -1,4 +1,4 @@
-import { CHARACTERS, TRACKS, characterBaseKmh, getCharacter, type CharacterId, type TrackId } from "../config/constants";
+import { CHARACTERS, TRACKS, championSelectBlurb, characterBaseKmh, getCharacter, type CharacterId, type TrackId } from "../config/constants";
 import { fillPortrait } from "../game/characters";
 import type { RaceAudio } from "../game/audio";
 import { createAudioControls } from "./audioControls";
@@ -143,7 +143,7 @@ export function createLobby(handlers: {
     button.dataset.testid = `char-pick-${character.id}`;
     const pickPortrait = el("div", "portrait portrait-pick");
     fillPortrait(pickPortrait, character.id);
-    button.append(pickPortrait, el("strong", undefined, `${character.name} #${character.number}`), el("span", undefined, `${character.speedGrade} · ${Math.round(characterBaseKmh(character.id))} km/h`), el("span", undefined, character.concept));
+    button.append(pickPortrait, el("strong", undefined, `${character.name} #${character.number}`), el("span", undefined, `${character.speedGrade} · ${Math.round(characterBaseKmh(character.id))} km/h`), el("span", "char-pick-blurb", championSelectBlurb(character.id)));
     button.addEventListener("click", () => {
       applyCharacter(character.id, true);
       closeCharacterModal();
@@ -194,7 +194,7 @@ export function createLobby(handlers: {
     const character = getCharacter(CHARACTERS[charIndex].id);
     fillPortrait(portrait, character.id);
     charTitle.textContent = `${character.name} #${character.number}`;
-    charRole.textContent = `${character.speedGrade} · ${Math.round(characterBaseKmh(character.id))} km/h · ${character.concept}`;
+    charRole.textContent = `${character.speedGrade} · ${championSelectBlurb(character.id)}`;
     charCard.dataset.testid = `char-${character.id}`;
     charIndexLabel.textContent = `${charIndex + 1} / ${CHARACTERS.length}`;
     const speedMin = Math.min(...CHARACTERS.map((item) => item.speed));

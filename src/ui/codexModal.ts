@@ -4,6 +4,7 @@ import {
   KART_BODY_WIDTH,
   BRAKE_GUARD_RULE,
   TIRE_PERIODIC_RULE,
+  CLOVER_REWARD_RULE,
   TIRE_SPEED_FLOOR_RATIO,
   ULTIMATE_GUARDIAN_SEC,
   CLOVER_REWARDS,
@@ -86,7 +87,7 @@ export function createCodexModal(parent: HTMLElement): CodexModal {
     champPane.append(block);
   }
 
-  itemPane.append(el("p", "codex-common", `클로버 7개(클로버너구리는 6개)를 모으면 A·Z와 별개로 아래 10종 중 서로 다른 2개가 뜨고, 그중 1개를 고른다. ${TIRE_PERIODIC_RULE}.`));
+  itemPane.append(el("p", "codex-common", `${CLOVER_REWARD_RULE}. ${TIRE_PERIODIC_RULE}.`));
   for (const item of CLOVER_REWARDS) {
     const row = el("article", "codex-item");
     row.style.setProperty("--champ", item.accentColor);

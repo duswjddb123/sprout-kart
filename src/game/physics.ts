@@ -64,7 +64,7 @@ import {
   AI_LOOKAHEAD_MAX_M,
   AI_CORNER_CURVE_RAD,
   AI_DRIFT_YAW_COMP,
-  AI_PIT_TIRE_PCT,
+  aiPitTirePct,
   AI_GUARD_CHANCE_MIN,
   AI_GUARD_CHANCE_MAX,
   AI_GUARD_RANGE_MIN_M,
@@ -73,6 +73,9 @@ import {
   AI_GUARD_HOLD_MAX_SEC,
   AI_ROSE_LOOK_M,
   AI_CLOVER_LOOK_M,
+  AI_TANUKI_CLOVER_LOOK_M,
+  AI_TANUKI_CLOVER_BLEND,
+  AI_CLOVER_BLEND,
   DRIFT_CHARGE_SEC,
   GRID_FRONT_GAP_M,
   GRID_LANE_OFFSET_M,
@@ -1043,7 +1046,7 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
   const here = driveCorridor(track, body.s);
   const aheadCorridor = driveCorridor(track, body.s + look);
   const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
-  const needPit = !body.pitUsedThisLap && body.tireHealth <= AI_PIT_TIRE_PCT;
+  const needPit = !body.pitUsedThisLap && body.tireHealth <= aiPitTirePct(body.characterId);
   body.wantPit = needPit ? "tire" : null;
   const pitNow = needPit && (pitApproach(track, body.s) || Boolean(here.preview || here.lane || here.split || aheadCorridor.preview || aheadCorridor.lane));
   let minLane = -(half - margin);
@@ -1083,8 +1086,14 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
       if (gift.kind === "rose" && aheadDist <= AI_ROSE_LOOK_M && Math.abs(giftLat - proj.lateral) < reach) {
         const dodge = giftLat >= proj.lateral ? -2.5 : 2.5;
         lane = clamp(lane + dodge, minLane, maxLane);
-      } else if (gift.kind === "clover" && aheadDist <= AI_CLOVER_LOOK_M && Math.abs(giftLat - lane) < reach) {
-        lane = clamp(lane * 0.35 + giftLat * 0.65, minLane, maxLane);
+      } else if (gift.kind === "clover") {
+        const tanuki = body.characterId === "tanuki";
+        const lookM = tanuki ? AI_TANUKI_CLOVER_LOOK_M : AI_CLOVER_LOOK_M;
+        const blend = tanuki ? AI_TANUKI_CLOVER_BLEND : AI_CLOVER_BLEND;
+        const window = tanuki ? reach * 1.35 : reach;
+        if (aheadDist <= lookM && Math.abs(giftLat - lane) < window) {
+          lane = clamp(lane * (1 - blend) + giftLat * blend, minLane, maxLane);
+        }
       }
     }
   }

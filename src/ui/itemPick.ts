@@ -19,7 +19,7 @@ export interface ItemPickController {
 export function createItemPick(onPick: (id: string) => void): ItemPickController {
   const root = el("section", "item-sheet hidden");
   root.dataset.testid = "item-pick";
-  const title = el("p", "item-kicker", "클로버 7개");
+  const title = el("p", "item-kicker", "클로버 보상");
   const help = el("p", "item-help", "1 / 2 또는 터치로 고르세요");
   const row = el("div", "item-row");
   root.append(title, help, row);

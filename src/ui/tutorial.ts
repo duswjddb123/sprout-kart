@@ -6,10 +6,11 @@ import {
   PIT_EXIT_SPEED_BONUS,
   PIT_TIRE_SWAP_DURATION_SEC,
   STEER,
-  TIRE_SPEED_FLOOR_RATIO,
   TIRE_PERIODIC_INTERVAL_SEC,
   BRAKE_GUARD_RULE,
   TIRE_PERIODIC_RULE,
+  CLOVER_REWARD_RULE,
+  STEP6_PIT_RULE,
   TIRE_WEAR_PER_15S_BY_CHAR,
   GUARD_ULT_CHARGE,
   TOTAL_RACERS,
@@ -222,7 +223,7 @@ export function createTutorial(): TutorialController {
       lobbyHint.append(el("span", "tut-lobby-btn", "⌂ 로비로"));
       visual.append(pit, lobbyHint);
       copy.append(
-        bullet(`${TIRE_PERIODIC_RULE}. 0%면 각 캐릭터 기본속도의 ${Math.round(TIRE_SPEED_FLOOR_RATIO * 100)}%까지 내려가요.`),
+        bullet(`${STEP6_PIT_RULE} ${TIRE_PERIODIC_RULE}.`),
         bullet(`벽·카트 충돌 뒤에는 ${COLLISION_SLOW_IMMUNITY_SEC}초 동안 속도감소 면역.`),
         bullet(`피트 ${PIT_TIRE_SWAP_DURATION_SEC}초 정비: 타이어 100%, A 쿨타임 초기화, Z 게이지 유지.`),
         bullet(`탈출 후 ${PIT_EXIT_BUFF_DURATION}초 무적 + 속도 +${pitBoostPct}%.`),
@@ -244,7 +245,7 @@ export function createTutorial(): TutorialController {
       visual.append(pick);
       copy.append(
         bullet("빨간 장미는 감속! 피해서 달리세요."),
-        bullet(`초록 클로버 ${CLOVER_GOAL_COUNT}개(클로버너구리는 6개)를 모으면 무작위 아이템 2개 중 1개를 골라요.`),
+        bullet(`${CLOVER_REWARD_RULE}.`),
       );
       return;
     }
