@@ -418,8 +418,9 @@ export const WALL_COLLISION_TIRE_DAMAGE = 5;
 export const COLLISION_TIRE_DAMAGE_COOLDOWN_SEC = 2;
 export const HAMSTER_WALL_TIRE_DAMAGE = 10;
 export const HAMSTER_KART_TIRE_DAMAGE = 10;
-export const TANUKI_CLOVER_BOOST_SEC = 0.8;
-export const TANUKI_CLOVER_BOOST_MUL = 1.08;
+export const TANUKI_CLOVER_BOOST_SEC = 1;
+export const TANUKI_CLOVER_BOOST_MUL = 1.2;
+export const TANUKI_CLOVER_BOOST_COOLDOWN_SEC = 2;
 export const TANUKI_ROSE_RELIEF = 0.3;
 export const BULL_WALL_TIRE_DAMAGE = 6;
 export const BULL_KART_TIRE_DAMAGE = 0;
@@ -429,6 +430,13 @@ export const BULL_KART_CHARGE_COOLDOWN_SEC = 0.25;
 /** 리밸런스 전 뿔황소 기본속도. 이번 보정은 이 값의 ×1.15만 적용한다. */
 export const BULL_BASE_SPEED_BEFORE = 0.88;
 export const STANDARD_REF_SPEED = 0.94;
+/** HUD km/h = DRIVE_SPEED × 배율 × HUD_KMH_PER_MPS = 168 × 배율. */
+export const HUD_KMH_PER_SPEED_MUL = DRIVE_SPEED * HUD_KMH_PER_MPS;
+export const BEAR_TARGET_KMH = 175;
+export const TANUKI_TARGET_KMH = 173;
+export function speedMulForHudKmh(kmh: number): number {
+  return kmh / HUD_KMH_PER_SPEED_MUL;
+}
 export const MIN_TIRE_SPEED_FLOOR = 0.35;
 export const WALL_COLLISION_COOLDOWN_SEC = 1.6;
 export const COLLISION_SLOW_IMMUNITY_SEC = 2.5;
@@ -516,6 +524,10 @@ export const START_GRID_REAR_MARGIN_M = 12;
 export const DECOR_WALL_CLEAR_M = 2.5;
 export const RACE_ROSTER = ["bear", "hamster", "bull", "tanuki"] as const;
 export const CLOVER_GOAL_COUNT = 7;
+export const TANUKI_CLOVER_GOAL_COUNT = 6;
+export function getCloverRewardThreshold(charId: CharacterId): number {
+  return charId === "tanuki" ? TANUKI_CLOVER_GOAL_COUNT : CLOVER_GOAL_COUNT;
+}
 export const SPEED_BADGE_DURATION_SEC = 0.7;
 export const SPEED_BADGE_SLOW_COLOR = "#FF3B30";
 export const SPEED_BADGE_FAST_COLOR = "#22E06A";
@@ -630,7 +642,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     number: "01",
     concept: "밸런스 · 올라운더 · 벽·카트 충돌 타이어 -5% · 빙하 장판으로 지형 장악",
     scale: 1,
-    speed: STANDARD_REF_SPEED,
+    speed: speedMulForHudKmh(BEAR_TARGET_KMH),
     speedGrade: "밸런스",
     accel: 0.96,
     corner: 0.96,
@@ -700,9 +712,9 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "tanuki",
     name: "클로버너구리",
     number: "04",
-    concept: "민첩 · 행운의 잎사귀 질주 · 클로버 +8% 0.8초 · 장미 감속 30% 경감",
+    concept: "민첩 · 행운의 잎사귀 질주 · 클로버 6개 보상 · 밟기 1초 +20% · 장미 감속 30% 경감",
     scale: 1,
-    speed: 1.02,
+    speed: speedMulForHudKmh(TANUKI_TARGET_KMH),
     speedGrade: "민첩",
     accel: 1.06,
     corner: 1.22,
@@ -1094,7 +1106,7 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
     ultDetail: `${TANUKI_ULT_SEC}초 · 라이벌 클로버 각 1개 강탈 · 확정 +${TANUKI_STEAL_GAIN} · 자석 태풍 ${TANUKI_TORNADO_WIDTH_KM}×${TANUKI_TORNADO_LENGTH_KM} 카트미터 · ±${TANUKI_TORNADO_SPAN_KM} KM 후진 스윕 · BRAKE 방어 불가(관통)`,
     ultPractice: `Z는 ${ULTIMATES.tanuki.name}! 상대 클로버를 뺏고 너는 +${TANUKI_STEAL_GAIN}개를 받아. ${TANUKI_TORNADO_WIDTH_KM}×${TANUKI_TORNADO_LENGTH_KM} 카트미터 태풍이 트랙 중앙을 쓸어. BRAKE로 막을 수 없어!`,
     traitTitle: "행운의 잎사귀 질주",
-    traitDetail: `클로버를 직접 주우면 ${TANUKI_CLOVER_BOOST_SEC}초 속도 +${Math.round((TANUKI_CLOVER_BOOST_MUL - 1) * 100)}% (연속 수집은 시간만 갱신, Z 강탈 +${TANUKI_STEAL_GAIN}는 제외) · 장미 감속 강도·시간 ${Math.round(TANUKI_ROSE_RELIEF * 100)}% 경감 · 충돌 타이어는 기본 -${WALL_COLLISION_TIRE_DAMAGE}%`,
+    traitDetail: `클로버 ${TANUKI_CLOVER_GOAL_COUNT}개로 보상 선택 · 트랙 클로버를 직접 주우면 ${TANUKI_CLOVER_BOOST_SEC}초 속도 +${Math.round((TANUKI_CLOVER_BOOST_MUL - 1) * 100)}% (쿨 ${TANUKI_CLOVER_BOOST_COOLDOWN_SEC}초, Z 강탈 +${TANUKI_STEAL_GAIN}는 제외) · 장미 감속 강도·시간 ${Math.round(TANUKI_ROSE_RELIEF * 100)}% 경감 · 충돌 타이어는 기본 -${WALL_COLLISION_TIRE_DAMAGE}%`,
   },
 ];
 

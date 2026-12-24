@@ -30,6 +30,7 @@ export interface HudModel {
   speedTone: "fast" | "slow" | "min" | "";
   cloverText: string;
   clovers: number;
+  cloverGoal: number;
   driftGauge: number;
   boostGauge: number;
   lapText: string;
@@ -441,7 +442,11 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       speedTag.classList.toggle("hidden", model.speedTag.length === 0);
       gaugeFill.style.width = `${Math.round(Math.max(0, Math.min(1, model.boosting ? model.boostGauge : model.driftGauge)) * 100)}%`;
       gauge.dataset.kind = model.boosting ? "boost" : "drift";
-      dots.forEach((dot, index) => dot.classList.toggle("is-on", index < model.clovers));
+      const cloverGoal = Math.max(1, Math.min(dots.length, model.cloverGoal || dots.length));
+      dots.forEach((dot, index) => {
+        dot.classList.toggle("hidden", index >= cloverGoal);
+        dot.classList.toggle("is-on", index < model.clovers);
+      });
       tireLabel.textContent = model.tireText;
       tire.dataset.tone = model.tireTone;
       tireFill.style.width = `${Math.max(0, Math.min(100, model.tireRatio))}%`;

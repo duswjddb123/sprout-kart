@@ -55,6 +55,7 @@ import {
   tireWearPer15s,
   TANUKI_CLOVER_BOOST_SEC,
   TANUKI_CLOVER_BOOST_MUL,
+  TANUKI_CLOVER_BOOST_COOLDOWN_SEC,
   TANUKI_ROSE_RELIEF,
   AI_WALL_CLEAR_M,
   AI_BASE_SPEED_MULT_MIN,
@@ -172,6 +173,8 @@ export interface KartBody {
   tireWearTimer: number;
   tireWearPulse: boolean;
   cloverGraceTimer: number;
+  cloverGraceCooldown: number;
+  cloverGraceStarted: boolean;
   tireWearSteps: number;
   prevTireWearSteps: number;
   tireWearMultiplier: number;
@@ -393,6 +396,8 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     tireWearTimer: 0,
     tireWearPulse: false,
     cloverGraceTimer: 0,
+    cloverGraceCooldown: 0,
+    cloverGraceStarted: false,
     tireWearSteps: 0,
     prevTireWearSteps: 0,
     tireWearMultiplier: 1,
@@ -604,6 +609,8 @@ export function resetRaceState(body: KartBody): void {
   body.tireWearTimer = 0;
   body.tireWearPulse = false;
   body.cloverGraceTimer = 0;
+  body.cloverGraceCooldown = 0;
+  body.cloverGraceStarted = false;
   body.tireWearSteps = 0;
   body.prevTireWearSteps = 0;
   body.tireWearMultiplier = 1;
@@ -937,10 +944,20 @@ export function tickPeriodicTireWear(body: KartBody, dt: number): boolean {
   return true;
 }
 
-export function grantCloverGrace(body: KartBody): void {
-  if (body.characterId !== "tanuki") return;
+export function clearCloverGrace(body: KartBody): void {
+  body.cloverGraceTimer = 0;
+  body.cloverGraceCooldown = 0;
+  body.cloverGraceStarted = false;
+}
+
+export function grantCloverGrace(body: KartBody): boolean {
+  if (body.characterId !== "tanuki") return false;
+  if (body.cloverGraceCooldown > 1e-4) return false;
   body.cloverGraceTimer = TANUKI_CLOVER_BOOST_SEC;
-  body.speedNotes.push({ kind: "fast", percent: Math.round((TANUKI_CLOVER_BOOST_MUL - 1) * 100), note: "+8%↑" });
+  body.cloverGraceCooldown = TANUKI_CLOVER_BOOST_COOLDOWN_SEC;
+  body.cloverGraceStarted = true;
+  body.speedNotes.push({ kind: "fast", percent: Math.round((TANUKI_CLOVER_BOOST_MUL - 1) * 100), note: "+20%↑" });
+  return true;
 }
 
 export function roseSlowFactorOf(body: KartBody): number {
@@ -1436,6 +1453,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   body.wallBounceSlowTimer = Math.max(0, body.wallBounceSlowTimer - dt);
   if (body.roseTimer > 0) body.roseTimer = Math.max(0, body.roseTimer - dt);
   if (body.cloverGraceTimer > 0) body.cloverGraceTimer = Math.max(0, body.cloverGraceTimer - dt);
+  if (body.cloverGraceCooldown > 0) body.cloverGraceCooldown = Math.max(0, body.cloverGraceCooldown - dt);
   if (body.itemBoostTimer > 0) body.itemBoostTimer = Math.max(0, body.itemBoostTimer - dt);
   else body.itemBoostFactor = 1;
   tickCloverRewardTimers(body, dt);

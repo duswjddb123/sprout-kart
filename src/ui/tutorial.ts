@@ -237,14 +237,14 @@ export function createTutorial(): TutorialController {
       const rose = el("div", "tutorial-token is-rose");
       rose.append(el("b", undefined, "장미"), el("small", undefined, "감속 · 피하기"));
       const clover = el("div", "tutorial-token is-clover");
-      clover.append(el("b", undefined, `클로버 ${CLOVER_GOAL_COUNT}`), el("small", undefined, "모으면 뽑기"));
+      clover.append(el("b", undefined, `클로버 ${CLOVER_GOAL_COUNT}`), el("small", undefined, "너구리는 6개"));
       const choice = el("div", "tutorial-choice");
       choice.append(el("span", undefined, "아이템 A"), el("em", undefined, "또는"), el("span", undefined, "아이템 B"));
       pick.append(rose, clover, choice);
       visual.append(pick);
       copy.append(
         bullet("빨간 장미는 감속! 피해서 달리세요."),
-        bullet(`초록 클로버 ${CLOVER_GOAL_COUNT}개를 모으면 무작위 아이템 2개 중 1개를 골라요.`),
+        bullet(`초록 클로버 ${CLOVER_GOAL_COUNT}개(클로버너구리는 6개)를 모으면 무작위 아이템 2개 중 1개를 골라요.`),
       );
       return;
     }

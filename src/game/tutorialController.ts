@@ -1,4 +1,4 @@
-import { BRAKE_GUARD_RULE, DRIFT, TIRE_PERIODIC_RULE, getChampionGuide, type CharacterId } from "../config/constants";
+import { BRAKE_GUARD_RULE, DRIFT, TIRE_PERIODIC_RULE, getChampionGuide, getCloverRewardThreshold, type CharacterId } from "../config/constants";
 import type { DriveInput, KartBody } from "./physics";
 import type { PickupField } from "./pickups";
 import type { TrackRuntime } from "./tracks/trackData";
@@ -95,8 +95,8 @@ const LESSONS: Record<1 | 2 | 3 | 4 | 5 | 6 | 7, LessonCopy> = {
   },
   2: {
     banner: "STEP 2 · 클로버 & 아이템",
-    intro: "빨간 장미는 피하고, 초록 클로버 7개를 모아 보자!",
-    active: "클로버 7개를 모으면 10종 보상 중 서로 다른 2장이 떠. 마음에 드는 1장을 골라!",
+    intro: "빨간 장미는 피하고, 초록 클로버를 모아 보자!",
+    active: "클로버를 목표만큼 모으면 10종 보상 중 서로 다른 2장이 떠. 마음에 드는 1장을 골라!",
   },
   3: {
     banner: "STEP 3 · 드리프트",
@@ -194,12 +194,13 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
 
   const needsCloverAssist = (): boolean => {
     if (lesson !== 2 || itemChosen || host.offerOpen() || host.itemUsed()) return false;
-    if (host.clovers() >= 7) return false;
+    const goal = getCloverRewardThreshold(host.characterId());
+    if (host.clovers() >= goal) return false;
     const body = kart();
     const items = zone("items");
     if (body.s < items.s0) return false;
     const remain = host.pickups.countActiveClovers();
-    return host.clovers() + remain < 7 || body.s > items.s1 - 2;
+    return host.clovers() + remain < goal || body.s > items.s1 - 2;
   };
 
   const dialogText = (): string => {
@@ -212,12 +213,20 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
         const guide = getChampionGuide(host.characterId());
         return `${guide.skillPractice} ${guide.traitTitle}: ${guide.traitDetail}`;
       }
+      if (lesson === 2) {
+        const goal = getCloverRewardThreshold(host.characterId());
+        return `빨간 장미는 피하고, 초록 클로버 ${goal}개를 모아 보자!`;
+      }
       return copy.intro;
     }
     if (phase === "triggerPrompt") return copy.prompt ?? copy.active;
     if (phase === "clear") return "나이스! 다음 레슨으로 넘어갈게.";
     if (lesson === 2 && host.offerOpen()) return "둘 중 하나를 골라 바로 써 보자!";
     if (lesson === 2 && needsCloverAssist()) return "클로버가 부족해! 앞에 다시 채워 둘게.";
+    if (lesson === 2) {
+      const goal = getCloverRewardThreshold(host.characterId());
+      return `클로버 ${goal}개를 모으면 10종 보상 중 서로 다른 2장이 떠. 마음에 드는 1장을 골라!`;
+    }
     if (lesson === 3 && driftIndex === 1 && phase === "active") {
       return "좋아! 다음 하늘색 코너에서도 한 번 더 드리프트해 보자.";
     }
@@ -275,6 +284,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     setHold(true);
     host.resetControls();
     setGuides();
+    if (next === 2) host.setCloverOfferOpen(true);
     if (next === 4) {
       step4 = "rear";
       rearHold = 0;
@@ -388,7 +398,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     assistCool = Math.max(0, assistCool - dt);
     if (needsCloverAssist() && assistCool <= 0) {
       host.pickups.respawnClovers();
-      const missing = Math.max(0, 7 - host.clovers());
+      const missing = Math.max(0, getCloverRewardThreshold(host.characterId()) - host.clovers());
       if (missing > 0) host.pickups.spawnAssistClovers(host.track, kart().s + 10, missing);
       assistCool = 1.2;
       lastPaint = "";

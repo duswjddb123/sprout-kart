@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import {
-  CLOVER_GOAL_COUNT,
   SPEED_BADGE_DURATION_SEC,
   SPEED_BADGE_FAST_COLOR,
   SPEED_BADGE_MAX_STACK,
@@ -14,6 +13,7 @@ export interface OverheadKart {
   z: number;
   headHeight: number;
   clovers: number;
+  cloverGoal: number;
   player: boolean;
 }
 
@@ -82,9 +82,10 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
         const popup = list[0];
         const clover = wrap.querySelector(".clover-head");
         if (clover) {
-          const dots = Array.from({ length: CLOVER_GOAL_COUNT }, (_, i) => (i < kart.clovers ? "●" : "○")).join("");
+          const goal = Math.max(1, kart.cloverGoal || 7);
+          const dots = Array.from({ length: goal }, (_, i) => (i < kart.clovers ? "●" : "○")).join("");
           clover.textContent = dots;
-          clover.classList.toggle("is-full", kart.clovers >= CLOVER_GOAL_COUNT);
+          clover.classList.toggle("is-full", kart.clovers >= goal);
           clover.classList.toggle("hidden", Boolean(popup));
           const prev = lastClovers.get(kart.id) ?? kart.clovers;
           if (kart.clovers > prev) {

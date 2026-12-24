@@ -14,6 +14,8 @@ export interface NetPose {
   clover?: number;
   tireHealth?: number;
   tireWearTimer?: number;
+  cloverGrace?: number;
+  cloverGraceCd?: number;
   badge?: number;
   badgeKind?: "fast" | "slow";
   badgeSeq?: number;

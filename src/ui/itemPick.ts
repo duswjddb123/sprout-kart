@@ -11,7 +11,7 @@ export interface OfferCard {
 
 export interface ItemPickController {
   root: HTMLElement;
-  show: (choices: [OfferCard, OfferCard]) => void;
+  show: (choices: [OfferCard, OfferCard], goal?: number) => void;
   close: () => void;
   pickIndex: (index: 0 | 1) => void;
 }
@@ -42,8 +42,9 @@ export function createItemPick(onPick: (id: string) => void): ItemPickController
 
   return {
     root,
-    show(choices) {
+    show(choices, goal = 7) {
       current = choices;
+      title.textContent = `클로버 ${goal}개`;
       choices.forEach((spec, index) => {
         const card = buttons[index];
         if (!card) return;

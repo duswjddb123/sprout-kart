@@ -1680,6 +1680,7 @@ button, input { font-family: inherit; }
   background: rgba(255, 255, 255, 0.22);
 }
 .clover-dots i.is-on { background: #7dffb0; box-shadow: 0 0 6px rgba(125, 255, 176, 0.7); }
+.clover-dots i.hidden { display: none; }
 .tire-badge.is-warn { animation: tire-pulse 0.7s ease-in-out infinite; }
 .tire-hint { font-size: 10px; color: #ffb703; font-weight: 800; }
 @keyframes tire-pulse {
