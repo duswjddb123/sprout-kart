@@ -254,7 +254,7 @@ export function createLobby(handlers: {
         charTally.textContent = "";
         return;
       }
-      roomTitle.textContent = `대기실 ${room.code} · ${room.peers.length}/${RACE_TOTAL_RACERS}`;
+      roomTitle.textContent = `${room.peers.length} / ${RACE_TOTAL_RACERS} · 대기실 ${room.code}`;
       const me = room.peers.find((peer) => peer.id === room.selfId);
       readyBtn.textContent = me?.ready ? "준비 완료" : "준비";
       readyBtn.classList.toggle("is-ready", Boolean(me?.ready));

@@ -6,7 +6,7 @@ const TRACKS = new Set(["village", "forest", "ice", "mine"]);
 const CHARACTERS = new Set(["bear", "hamster", "bull", "tanuki"]);
 const MAX_ROOM_MEMBERS = 8;
 const MAX_CONNECTIONS = 80;
-const MAX_CONNECTIONS_PER_IP = 16;
+const MAX_CONNECTIONS_PER_IP = 32;
 const RATE_PER_SEC = 180;
 const RATE_BURST = 240;
 const RATE_STRIKES = 8;
@@ -160,9 +160,17 @@ function drop(socket) {
   }
   if (room.racing) room.ghosts.set(peer.id, peer.character ?? "bear");
   if (room.hostId === peer.id) {
-    const nextSocket = room.members.values().next().value;
-    const nextPeer = peers.get(nextSocket);
-    if (nextPeer) {
+    let nextPeer = null;
+    let nextSocket = null;
+    for (const member of room.members) {
+      const candidate = peers.get(member);
+      if (!candidate) continue;
+      if (!nextPeer || (candidate.slotIndex ?? 99) < (nextPeer.slotIndex ?? 99)) {
+        nextPeer = candidate;
+        nextSocket = member;
+      }
+    }
+    if (nextPeer && nextSocket) {
       room.hostId = nextPeer.id;
       sendJson(nextSocket, { t: "room", code: peer.code, host: true, self: nextPeer.id });
     }
@@ -197,11 +205,22 @@ function readKartId(value) {
   return /^[a-zA-Z0-9_-]+$/.test(id) ? id : "";
 }
 
-function readRoster(value) {
+function roomMemberIds(room) {
+  const ids = new Set();
+  for (const member of room.members) {
+    const peer = peers.get(member);
+    if (peer) ids.add(peer.id);
+  }
+  return ids;
+}
+
+function readRoster(value, room) {
   if (!Array.isArray(value) || value.length !== 8) return null;
   const roster = [];
   const ids = new Set();
   const slots = new Set();
+  const members = roomMemberIds(room);
+  const humans = new Set();
   for (const slot of value) {
     if (!slot || typeof slot !== "object") return null;
     const id = readKartId(slot.id);
@@ -209,18 +228,30 @@ function readRoster(value) {
     const travel = clampFinite(slot.travel, -40, 80);
     const lat = clampFinite(slot.lat, -12, 12);
     const slotIndex = Number.isInteger(slot.slotIndex) ? slot.slotIndex : roster.length;
+    const ai = Boolean(slot.ai);
     if (!id || !character || travel === null || lat === null || ids.has(id)) return null;
     if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex > 7 || slots.has(slotIndex)) return null;
+    if (ai) {
+      if (!readAiId(id)) return null;
+    } else if (!members.has(id) || humans.has(id)) {
+      return null;
+    } else {
+      humans.add(id);
+    }
     ids.add(id);
     slots.add(slotIndex);
     roster.push({
       id,
       character,
-      ai: Boolean(slot.ai),
+      ai,
       travel: round2(travel),
       lat: round2(lat),
       slotIndex,
     });
+  }
+  if (humans.size !== members.size) return null;
+  for (const id of members) {
+    if (!humans.has(id)) return null;
   }
   return roster;
 }
@@ -264,6 +295,15 @@ function poseOwnerId(peer, room, msg) {
   return peer.id;
 }
 
+function hostSnapId(peer, room, msg) {
+  if (room.hostId !== peer.id) return "";
+  const aiId = readAiId(msg.id);
+  if (aiId) return aiId;
+  const ghostId = readKartId(msg.id);
+  if (ghostId && room.ghosts.has(ghostId)) return ghostId;
+  return "";
+}
+
 function round2(value) {
   return Math.round(value * 100) / 100;
 }
@@ -298,24 +338,26 @@ function readPose(msg, id) {
   if (finiteIn(msg.clover, 0, 28) && Number.isInteger(msg.clover)) pose.clover = msg.clover;
   if (finiteIn(msg.tireHealth, 0, 100)) pose.tireHealth = round2(msg.tireHealth);
   if (finiteIn(msg.tireWearTimer, 0, 20)) pose.tireWearTimer = round2(msg.tireWearTimer);
-  if (finiteIn(msg.cloverGrace, 0, 4)) pose.cloverGrace = round2(msg.cloverGrace);
-  if (finiteIn(msg.cloverGraceCd, 0, 4)) pose.cloverGraceCd = round2(msg.cloverGraceCd);
+  if (finiteIn(msg.cloverGrace, 0.01, 4)) pose.cloverGrace = round2(msg.cloverGrace);
+  if (finiteIn(msg.cloverGraceCd, 0.01, 4)) pose.cloverGraceCd = round2(msg.cloverGraceCd);
+  if (finiteIn(msg.kartCharge, 0.01, 2.5)) pose.kartCharge = round2(msg.kartCharge);
+  if (finiteIn(msg.kartChargeCd, 0.01, 2.5)) pose.kartChargeCd = round2(msg.kartChargeCd);
   if (finiteIn(msg.badge, 1, 500) && (msg.badgeKind === "fast" || msg.badgeKind === "slow") && finiteIn(msg.badgeSeq, 0, 100000) && Number.isInteger(msg.badgeSeq)) {
     pose.badge = msg.badge;
     pose.badgeKind = msg.badgeKind;
     pose.badgeSeq = msg.badgeSeq;
   }
-  if (typeof msg.inPit === "boolean") pose.inPit = msg.inPit;
-  if (typeof msg.pitExitBuff === "boolean") pose.pitExitBuff = msg.pitExitBuff;
-  if (typeof msg.brakeGuard === "boolean") pose.brakeGuard = msg.brakeGuard;
-  if (typeof msg.bullUlt === "boolean") pose.bullUlt = msg.bullUlt;
-  if (typeof msg.goldShield === "boolean") pose.goldShield = msg.goldShield;
-  if (typeof msg.cloverMagnet === "boolean") pose.cloverMagnet = msg.cloverMagnet;
-  if (typeof msg.tireCool === "boolean") pose.tireCool = msg.tireCool;
-  if (finiteIn(msg.ceremony, 0, 2)) pose.ceremony = msg.ceremony;
-  if (finiteIn(msg.squashStun, 0, 3)) pose.squashStun = msg.squashStun;
-  if (finiteIn(msg.squashAge, 0, 4)) pose.squashAge = msg.squashAge;
-  if (finiteIn(msg.squashRecover, 0, 1)) pose.squashRecover = msg.squashRecover;
+  if (msg.inPit === true) pose.inPit = true;
+  if (msg.pitExitBuff === true) pose.pitExitBuff = true;
+  if (msg.brakeGuard === true) pose.brakeGuard = true;
+  if (msg.bullUlt === true) pose.bullUlt = true;
+  if (msg.goldShield === true) pose.goldShield = true;
+  if (msg.cloverMagnet === true) pose.cloverMagnet = true;
+  if (msg.tireCool === true) pose.tireCool = true;
+  if (finiteIn(msg.ceremony, 0.01, 2)) pose.ceremony = round2(msg.ceremony);
+  if (finiteIn(msg.squashStun, 0.01, 3)) pose.squashStun = round2(msg.squashStun);
+  if (finiteIn(msg.squashAge, 0.01, 4)) pose.squashAge = round2(msg.squashAge);
+  if (finiteIn(msg.squashRecover, 0.01, 1)) pose.squashRecover = round2(msg.squashRecover);
   return pose;
 }
 
@@ -415,8 +457,11 @@ function onMessage(socket, raw) {
       const track = readTrack(msg);
       if (!track) return;
       if (msg.t === "start") {
-        const roster = readRoster(msg.roster);
-        if (!roster) return;
+        const roster = readRoster(msg.roster, room);
+        if (!roster) {
+          sendJson(socket, { t: "error", message: "출발 명단이 올바르지 않아요" });
+          return;
+        }
         room.racing = true;
         room.ghosts.clear();
         broadcast(room, JSON.stringify({ t: "start", track, id: peer.id, roster }), socket);
@@ -436,7 +481,9 @@ function onMessage(socket, raw) {
       const karts = [];
       for (const item of msg.karts) {
         if (!item || typeof item !== "object") continue;
-        const pose = readPose(item, poseOwnerId(peer, room, item));
+        const snapId = hostSnapId(peer, room, item);
+        if (!snapId) continue;
+        const pose = readPose(item, snapId);
         if (!pose) continue;
         const { t: _ignored, ...kart } = pose;
         karts.push(kart);

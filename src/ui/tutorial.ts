@@ -228,6 +228,7 @@ export function createTutorial(): TutorialController {
         bullet(`피트 ${PIT_TIRE_SWAP_DURATION_SEC}초 정비: 타이어 100%, A 쿨타임 초기화, Z 게이지 유지.`),
         bullet(`탈출 후 ${PIT_EXIT_BUFF_DURATION}초 무적 + 속도 +${pitBoostPct}%.`),
         bullet("실시간 공정 레이스라 일시정지 없음 — 나가려면 우측 상단 로비로!"),
+        bullet("좌상단에는 자기 등수만 보여. 뿔황소는 카트 충돌 시 2초 +30%, 가속이 끝난 뒤 쿨타임 2초!"),
       );
       return;
     }

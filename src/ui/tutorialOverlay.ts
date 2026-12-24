@@ -105,8 +105,8 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   const finaleCard = el("div", "tut-finale-card");
   finaleCard.append(el("strong", undefined, "튜토리얼 완료!"));
   finaleCard.append(el("p", undefined, "항상 8명 리버스 그리드 (친구들과 같은 캐릭터 중복 선택 가능!): 실전은 항상 8명이 달리며, 실제 플레이어는 AI 뒤에서 출발해 추월하는 방식!"));
-  finaleCard.append(el("p", undefined, "공정성 UI (일시정지 없음): 경기 중 일시정지 버튼은 없으며, 나가고 싶을 땐 우측 상단 로비로 버튼을 사용!"));
-  finaleCard.append(el("p", undefined, "공방 핵심: 브레이크를 밟으면 감속과 동시에 A 스킬을 방어하고, 막아내면 필살기 게이지가 +20% 차올라! (Z 필살기는 관통 주의!) — 피트 3초 무적과 드리프트·후방 카메라로 승부!"));
+  finaleCard.append(el("p", undefined, "공정성 UI (일시정지 없음): 좌상단에는 자기 등수만 보이고, 경기 중 일시정지 버튼은 없으며, 나가고 싶을 땐 우측 상단 로비로 버튼을 사용!"));
+  finaleCard.append(el("p", undefined, "공방 핵심: 브레이크를 밟으면 감속과 동시에 A 스킬을 방어하고, 막아내면 필살기 게이지가 +20% 차올라! 뿔황소는 카트 충돌 시 2초 +30%(쿨타임 2초). Z 필살기는 관통 주의!"));
   const lobbyBtn = el("button", "tut-finale-lobby", "로비로 가기");
   lobbyBtn.type = "button";
   lobbyBtn.dataset.testid = "tutorial-finale-lobby";

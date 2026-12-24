@@ -806,7 +806,17 @@ button, input { font-family: inherit; }
   justify-content: space-between;
   gap: 8px;
 }
-.room-head strong { font-size: 13px; }
+.room-head strong {
+  min-width: 0;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-head .room-btn {
+  flex: 0 0 auto;
+  min-width: 76px;
+}
 .room-slot-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3326,8 +3336,9 @@ body.tutorial-run .item-sheet { z-index: 72; }
   touch-action: manipulation;
 }
 @media (max-width: 430px) {
-  .room-slot { min-height: 46px; }
+  .room-slot { min-height: 44px; }
   .room-slot-grid { gap: 5px; }
+  .room-head .room-btn { min-height: 44px; }
   .codex-card { width: min(560px, calc(100vw - 16px)); }
   .codex-champ-head { flex-wrap: wrap; }
   .codex-champ-head em { margin-left: 0; white-space: normal; }
@@ -3338,7 +3349,7 @@ body.tutorial-run .item-sheet { z-index: 72; }
 }
 @media (orientation: landscape) and (max-height: 430px) {
   .room-slot-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .room-slot { min-height: 40px; padding: 3px 4px; }
+  .room-slot { min-height: 44px; padding: 3px 4px; }
   .room-slot-icon { width: 28px; height: 28px; max-height: 28px; }
   .codex-card { max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); padding: 8px; }
   .codex-row span, .codex-item span, .codex-common { font-size: 12px; }

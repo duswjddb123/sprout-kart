@@ -16,6 +16,8 @@ export interface NetPose {
   tireWearTimer?: number;
   cloverGrace?: number;
   cloverGraceCd?: number;
+  kartCharge?: number;
+  kartChargeCd?: number;
   badge?: number;
   badgeKind?: "fast" | "slow";
   badgeSeq?: number;

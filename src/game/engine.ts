@@ -1698,11 +1698,11 @@ class Game {
         racer.body.yaw = lerpAngle(racer.body.yaw, netPose.yaw, 0.4);
         racer.body.speed = netPose.speed;
         racer.body.lapsCompleted = netPose.lap;
-        racer.body.finished = netPose.finished;
+        racer.body.finished = Boolean(netPose.finished);
         racer.body.finishTime = netPose.finishTime;
         racer.body.pitExitBuffTimer = netPose.pitExitBuff ? Math.max(racer.body.pitExitBuffTimer, 0.2) : 0;
         racer.body.isBrakeGuarding = Boolean(netPose.brakeGuard);
-        if (typeof netPose.bullUlt === "boolean" && racer.body.characterId === "bull") {
+        if (racer.body.characterId === "bull") {
           if (netPose.bullUlt) {
             racer.body.ultimateTimer = Math.max(racer.body.ultimateTimer, 0.12);
             racer.body.ultimateSpeedMul = getUltimate("bull").speedMul;
@@ -1729,18 +1729,19 @@ class Game {
           racer.body.tireSpeedMultiplier = racer.body.tireWearMultiplier;
         }
         if (typeof netPose.tireWearTimer === "number") racer.body.tireWearTimer = Math.max(0, netPose.tireWearTimer);
-        if (typeof netPose.cloverGrace === "number") {
+        {
           const was = racer.body.cloverGraceTimer > 0;
-          racer.body.cloverGraceTimer = Math.max(0, netPose.cloverGrace);
+          racer.body.cloverGraceTimer = typeof netPose.cloverGrace === "number" ? Math.max(0, netPose.cloverGrace) : 0;
           if (racer.body.cloverGraceTimer > 0 && !was) racer.body.cloverGraceStarted = true;
         }
-        if (typeof netPose.cloverGraceCd === "number") racer.body.cloverGraceCooldown = Math.max(0, netPose.cloverGraceCd);
-        if (typeof netPose.goldShield === "boolean") {
-          racer.body.goldShieldTimer = netPose.goldShield ? Math.max(racer.body.goldShieldTimer, 0.25) : 0;
-          racer.body.goldShieldCharges = netPose.goldShield ? 1 : 0;
-        }
-        if (typeof netPose.cloverMagnet === "boolean") racer.body.cloverMagnetTimer = netPose.cloverMagnet ? Math.max(racer.body.cloverMagnetTimer, 0.25) : 0;
-        if (typeof netPose.tireCool === "boolean") racer.body.tireCoolTimer = netPose.tireCool ? Math.max(racer.body.tireCoolTimer, 0.25) : 0;
+        racer.body.cloverGraceCooldown = typeof netPose.cloverGraceCd === "number" ? Math.max(0, netPose.cloverGraceCd) : 0;
+        racer.body.kartChargeTimer = typeof netPose.kartCharge === "number" ? Math.max(0, netPose.kartCharge) : 0;
+        racer.body.kartChargeMul = racer.body.kartChargeTimer > 0 ? getCharacter(racer.body.characterId).kartChargeMul : 1;
+        racer.body.kartChargeCooldown = typeof netPose.kartChargeCd === "number" ? Math.max(0, netPose.kartChargeCd) : 0;
+        racer.body.goldShieldTimer = netPose.goldShield ? Math.max(racer.body.goldShieldTimer, 0.25) : 0;
+        racer.body.goldShieldCharges = netPose.goldShield ? 1 : 0;
+        racer.body.cloverMagnetTimer = netPose.cloverMagnet ? Math.max(racer.body.cloverMagnetTimer, 0.25) : 0;
+        racer.body.tireCoolTimer = netPose.tireCool ? Math.max(racer.body.tireCoolTimer, 0.25) : 0;
         if (typeof netPose.badgeSeq === "number" && netPose.badgeSeq !== this.remoteBadgeSeq.get(netPose.id) && typeof netPose.badge === "number" && (netPose.badgeKind === "fast" || netPose.badgeKind === "slow")) {
           this.remoteBadgeSeq.set(netPose.id, netPose.badgeSeq);
           this.overhead?.emit(netPose.id, netPose.badge, netPose.badgeKind, netPose.badgeKind === "fast" ? `+${netPose.badge}%↑` : undefined);
@@ -5318,15 +5319,17 @@ class Game {
       clover,
       tireHealth: q2(body.tireHealth),
       tireWearTimer: q2(body.tireWearTimer),
-      cloverGrace: q2(body.cloverGraceTimer),
-      cloverGraceCd: q2(body.cloverGraceCooldown),
-      inPit,
-      pitExitBuff: pitExitBuffActive(body),
-      brakeGuard: brakeGuarding(body),
-      bullUlt: ultimateInvuln(body),
-      goldShield: body.goldShieldTimer > 0 && body.goldShieldCharges > 0,
-      cloverMagnet: body.cloverMagnetTimer > 0,
-      tireCool: body.tireCoolTimer > 0,
+      cloverGrace: body.cloverGraceTimer > 0 ? q2(body.cloverGraceTimer) : undefined,
+      cloverGraceCd: body.cloverGraceCooldown > 0 ? q2(body.cloverGraceCooldown) : undefined,
+      kartCharge: body.kartChargeTimer > 0 ? q2(body.kartChargeTimer) : undefined,
+      kartChargeCd: body.kartChargeCooldown > 0 ? q2(body.kartChargeCooldown) : undefined,
+      inPit: inPit ? true : undefined,
+      pitExitBuff: pitExitBuffActive(body) ? true : undefined,
+      brakeGuard: brakeGuarding(body) ? true : undefined,
+      bullUlt: ultimateInvuln(body) ? true : undefined,
+      goldShield: body.goldShieldTimer > 0 && body.goldShieldCharges > 0 ? true : undefined,
+      cloverMagnet: body.cloverMagnetTimer > 0 ? true : undefined,
+      tireCool: body.tireCoolTimer > 0 ? true : undefined,
       ceremony: body.ceremonyTimer > 0 ? q2(body.ceremonyTimer) : undefined,
       squashStun: body.squashStunTimer > 0 ? q2(body.squashStunTimer) : undefined,
       squashAge: body.squashAge > 0 ? q2(body.squashAge) : undefined,
@@ -5361,10 +5364,16 @@ class Game {
       if (typeof pose.clover === "number") body.cloverCount = Math.max(0, pose.clover);
       if (typeof pose.cloverGrace === "number") body.cloverGraceTimer = Math.max(0, pose.cloverGrace);
       if (typeof pose.cloverGraceCd === "number") body.cloverGraceCooldown = Math.max(0, pose.cloverGraceCd);
+      body.kartChargeTimer = typeof pose.kartCharge === "number" ? Math.max(0, pose.kartCharge) : 0;
+      body.kartChargeMul = body.kartChargeTimer > 0 ? getCharacter(body.characterId).kartChargeMul : 1;
+      body.kartChargeCooldown = typeof pose.kartChargeCd === "number" ? Math.max(0, pose.kartChargeCd) : 0;
       racer = { body, visual, visY: pose.y, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() };
       this.racers.push(racer);
       const slot = this.pendingRoster.find((item) => item.id === pose.id);
-      if (slot) placeKart(body, this.runtime, slot.travel, slot.lat);
+      if (slot) {
+        body.slotIndex = slot.slotIndex;
+        placeKart(body, this.runtime, slot.travel, slot.lat);
+      }
       return;
     }
     if (racer.body.characterId !== pose.character) {
