@@ -8,7 +8,7 @@ export function createAudioControls(audio: RaceAudio): HTMLElement {
   const mute = el("button", "audio-mute", settings.muted ? "🔇" : "🔊");
   mute.type = "button";
   mute.dataset.testid = "audio-mute";
-  mute.setAttribute("aria-label", settings.muted ? "BGM 켜기" : "BGM 끄기");
+  mute.setAttribute("aria-label", settings.muted ? "소리 켜기" : "소리 끄기");
   const bgmLabel = el("label", "audio-row");
   bgmLabel.append(el("span", undefined, "BGM"));
   const bgm = document.createElement("input");
@@ -30,12 +30,12 @@ export function createAudioControls(audio: RaceAudio): HTMLElement {
   const syncMute = (): void => {
     const muted = audio.getSettings().muted;
     mute.textContent = muted ? "🔇" : "🔊";
-    mute.setAttribute("aria-label", muted ? "BGM 켜기" : "BGM 끄기");
+    mute.setAttribute("aria-label", muted ? "소리 켜기" : "소리 끄기");
     bgm.value = String(Math.round(audio.getSettings().bgmVolume * 100));
   };
   mute.addEventListener("click", () => {
     audio.unlock();
-    audio.setBgmMuted(!audio.getSettings().muted);
+    audio.setMuted(!audio.getSettings().muted);
     syncMute();
     audio.ui();
   });

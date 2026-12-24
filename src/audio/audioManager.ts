@@ -13,7 +13,7 @@ export interface AudioManager {
   setMuted: (muted: boolean) => void;
   setVolume: (volume: number) => void;
   getSettings: () => BgmSettings;
-  setDuck: (on: boolean) => void;
+  setDuck: (on: boolean, ratio?: number) => void;
   playSfx: (key: string) => void;
   onChange: (handler: ((settings: BgmSettings) => void) | null) => void;
   resolvedMap: () => Record<string, string>;
@@ -83,6 +83,7 @@ export function createAudioManager(): AudioManager {
   let unlocked = false;
   let hidden = false;
   let ducked = false;
+  let duckRatio = DUCK_RATIO;
   let scene: BgmScene = "lobby";
   let currentFile = "";
   let fadeToken = 0;
@@ -98,7 +99,7 @@ export function createAudioManager(): AudioManager {
   const targetVolume = (): number => {
     if (settings.muted || hidden) return 0;
     const base = settings.volume;
-    return ducked ? base * DUCK_RATIO : base;
+    return ducked ? base * duckRatio : base;
   };
 
   const applyDeckVolume = (deck: HTMLAudioElement, volume: number): void => {
@@ -213,11 +214,17 @@ export function createAudioManager(): AudioManager {
     pauseAll();
   };
 
+  const onPageShow = (): void => {
+    resumeIfNeeded();
+  };
+
   window.addEventListener("pointerdown", onGesture, { passive: true });
   window.addEventListener("touchstart", onGesture, { passive: true });
+  window.addEventListener("click", onGesture);
   window.addEventListener("keydown", onGesture);
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("pageshow", onPageShow);
 
   void startScene("lobby");
 
@@ -248,9 +255,11 @@ export function createAudioManager(): AudioManager {
     getSettings() {
       return { ...settings };
     },
-    setDuck(on) {
-      if (ducked === on) return;
+    setDuck(on, ratio = DUCK_RATIO) {
+      const nextRatio = on ? clamp01(ratio) : DUCK_RATIO;
+      if (ducked === on && duckRatio === nextRatio) return;
       ducked = on;
+      duckRatio = nextRatio;
       const token = ++fadeToken;
       void fadeDeck(decks[active], decks[active].volume, targetVolume(), DUCK_MS, token);
     },
@@ -268,9 +277,11 @@ export function createAudioManager(): AudioManager {
       fadeToken += 1;
       window.removeEventListener("pointerdown", onGesture);
       window.removeEventListener("touchstart", onGesture);
+      window.removeEventListener("click", onGesture);
       window.removeEventListener("keydown", onGesture);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
       for (const deck of decks) {
         deck.pause();
         deck.removeAttribute("src");

@@ -1,8 +1,12 @@
 import { createAudioManager, type AudioManager, type BgmScene } from "../audio/audioManager";
+import { createSfxBank, type CountdownStep, type PitSfxKind, type SfxBank } from "../audio/sfxBank";
 import { createSoundEngine, type SoundEngine, type SoundSettings } from "../audio/soundEngine";
 import type { TrackId } from "../config/constants";
 
 export type { SoundSettings };
+export type { CountdownStep, PitSfxKind };
+
+const LIGHT_DUCK_RATIO = 0.7;
 
 /** 기존 훅을 유지하면서 프로시저럴 사운드 엔진으로 연결한다. */
 export interface RaceAudio {
@@ -19,7 +23,7 @@ export interface RaceAudio {
   wallHit(): void;
   kartHit(): void;
   ui(): void;
-  countdown(): void;
+  countdown(step?: CountdownStep): void;
   go(): void;
   startBoost(): void;
   rouletteTick(): void;
@@ -41,15 +45,24 @@ export interface RaceAudio {
   getSettings(): SoundSettings;
   playBgm(scene: BgmScene): void;
   setBgmMuted(muted: boolean): void;
-  setBgmDuck(on: boolean): void;
+  setBgmDuck(on: boolean, ratio?: number): void;
   playSfx(key: string): void;
+  playPitBlackhole(kind: PitSfxKind): void;
+  stopPitBlackhole(fadeSec?: number): void;
+  stopTransientSfx(fadeSec?: number): void;
   onBgmChange(handler: ((settings: { muted: boolean; volume: number }) => void) | null): void;
   dispose(): void;
+}
+
+function asCountdownStep(step: number | undefined): CountdownStep {
+  if (step === 1 || step === 2 || step === 3) return step;
+  return 3;
 }
 
 export function createAudio(): RaceAudio {
   let engine: SoundEngine | null = null;
   let bgm: AudioManager | null = null;
+  let sfx: SfxBank | null = null;
   try {
     engine = createSoundEngine();
   } catch {
@@ -62,22 +75,36 @@ export function createAudio(): RaceAudio {
   }
   const safe = engine;
   const music = bgm;
+  const initialMuted = Boolean(safe?.getSettings().muted || music?.getSettings().muted);
+  const initialSfx = safe?.getSettings().sfxVolume ?? 0.7;
+  try {
+    sfx = createSfxBank({ muted: initialMuted, sfxVolume: initialSfx });
+  } catch {
+    sfx = null;
+  }
+  const bank = sfx;
   return {
     unlock() {
       safe?.unlock();
       music?.unlock();
+      bank?.unlock();
     },
     startRace(trackId = "village") {
+      bank?.stopAll(0.06);
       safe?.startRace(trackId);
       music?.playBgm(trackId);
     },
     stopRace() {
+      bank?.stopAll(0.06);
       safe?.stopRace();
       music?.setDuck(false);
       music?.playBgm("lobby");
     },
     update() {
       safe?.update();
+      const fallback = bank?.takeFallback();
+      if (fallback === "countdown") safe?.countdown();
+      else if (fallback === "go") safe?.go();
     },
     setPaused(paused) {
       safe?.setPaused(paused);
@@ -106,10 +133,16 @@ export function createAudio(): RaceAudio {
     ui() {
       safe?.ui();
     },
-    countdown() {
+    countdown(step) {
+      music?.setDuck(true, LIGHT_DUCK_RATIO);
+      const next = asCountdownStep(step);
+      if (bank?.playTick(next)) return;
       safe?.countdown();
     },
     go() {
+      music?.setDuck(true, LIGHT_DUCK_RATIO);
+      bank?.stopTick(0.03);
+      if (bank?.playGo()) return;
       safe?.go();
     },
     startBoost() {
@@ -140,6 +173,7 @@ export function createAudio(): RaceAudio {
       safe?.roseHit();
     },
     warp() {
+      if (bank && !bank.failed("pit-blackhole")) return;
       safe?.warp();
     },
     transform() {
@@ -152,11 +186,13 @@ export function createAudio(): RaceAudio {
       safe?.finalLap();
     },
     finish(place = 2) {
+      bank?.stopAll(0.06);
       safe?.finish(place);
     },
     setMuted(muted) {
       safe?.setMuted(muted);
       music?.setMuted(muted);
+      bank?.setMuted(muted);
     },
     setBgmVolume(volume) {
       safe?.setBgmVolume(volume);
@@ -164,12 +200,13 @@ export function createAudio(): RaceAudio {
     },
     setSfxVolume(volume) {
       safe?.setSfxVolume(volume);
+      bank?.setSfxVolume(volume);
     },
     getSettings() {
       const base = safe?.getSettings() ?? { muted: false, bgmVolume: 0.4, sfxVolume: 0.7 };
       const musicSettings = music?.getSettings();
       return {
-        muted: musicSettings?.muted ?? base.muted,
+        muted: Boolean(musicSettings?.muted || base.muted),
         bgmVolume: musicSettings?.volume ?? base.bgmVolume,
         sfxVolume: base.sfxVolume,
       };
@@ -179,17 +216,39 @@ export function createAudio(): RaceAudio {
     },
     setBgmMuted(muted) {
       music?.setMuted(muted);
+      bank?.setMuted(muted || Boolean(safe?.getSettings().muted));
     },
-    setBgmDuck(on) {
-      music?.setDuck(on);
+    setBgmDuck(on, ratio) {
+      music?.setDuck(on, ratio);
     },
     playSfx(key) {
+      if (key === "pit_tunnel" || key === "pit_blackhole" || key === "pit_blackhole_enter") {
+        music?.setDuck(true, LIGHT_DUCK_RATIO);
+        bank?.playPit("enter");
+        return;
+      }
+      if (key === "pit_blackhole_exit") {
+        music?.setDuck(true, LIGHT_DUCK_RATIO);
+        bank?.playPit("exit");
+        return;
+      }
       music?.playSfx(key);
+    },
+    playPitBlackhole(kind) {
+      music?.setDuck(true, LIGHT_DUCK_RATIO);
+      bank?.playPit(kind);
+    },
+    stopPitBlackhole(fadeSec = 0.18) {
+      bank?.stopPit(fadeSec);
+    },
+    stopTransientSfx(fadeSec = 0.06) {
+      bank?.stopAll(fadeSec);
     },
     onBgmChange(handler) {
       music?.onChange(handler);
     },
     dispose() {
+      bank?.dispose();
       safe?.dispose();
       music?.dispose();
     },

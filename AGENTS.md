@@ -40,7 +40,7 @@
   - 충돌 속도 감소 면역 **`2.5초`**(연속 접촉 시 타이머 재갱신 금지). `1.2초` 끼임 시 안전 차선 Anti-Stuck 자동 복귀 + 카메라 벽 클리핑 방지.
 - **피트스톱 (F1 전략):**
   - 갈림길 입구(`28m` 프리뷰)가 벽으로 막히지 않고 활짝 열려 있어야 하며, 분기 후 `1.65m` 3D 중앙 분리대 + 둥근 완충 노즈 + 상단 표지판으로 안내한다. 이미 피트를 사용한 바퀴에는 비스듬한 슬라이딩 유도 차단벽을 표시한다.
-  - `pit-tunnel.mp4`: 항시 음소거(`muted = true`) + `playbackRate = 2.0` 2중 고정, `object-fit: cover; transform: scale(1.08)`, 화이트아웃 정점(`opacity === 1`)에서 씬/카메라/UI 전환 후 페이드아웃.
+  - `pit-tunnel.mp4`: 항시 음소거(`muted = true`) + `playbackRate = 2.0` 2중 고정, `object-fit: cover; transform: scale(1.08)`, 화이트아웃 정점(`opacity === 1`)에서 씬/카메라/UI 전환 후 페이드아웃. 영상 소리는 절대 켜지 않고, 블랙홀 효과음은 오디오 매니저가 `pit-blackhole.mp3`를 Web Audio로 동기 재생한다.
   - 정비(3초 타이어 교체 / 2.6초 바톤터치) 완료 시: 타이어 `100%`, 마모·`20초` 속도 타이머·`15초` 타이어 타이머 초기화, **`A` 쿨타임 `0초` 리셋**, **`Z` 필살기 게이지 유지**.
   - **피트 탈출 버프(3초):** 무적 + 속도 `+30%` + 저투명 황금 방어막 + **양쪽 어깨 위 보라색 번개 빛을 두른 황금 비둘기 2마리**.
 
@@ -86,3 +86,13 @@
 - **Step 7 자유 완주:** 드론·더미를 치우고 가이드·클로버·장미·드리프트·피트가 열린 채 출발선에서 랩 진행을 초기화한 뒤 1바퀴를 완주한다. 출발 직후 결승선 오판 없이, 체크포인트를 돈 뒤 랩이 올라가면 완료다.
 - **축하 피날레:** 경량 종이조각, `튜토리얼 완료!` 파란 배너, 실전 규칙 3줄(4명 리버스 그리드 / 일시정지 없음·`로비로` / `BRAKE`는 `A`만 막고 `Z` 관통)과 `로비로 가기`를 보여 준다.
 - **로비 도감:** 메인 로비 `도감` 버튼이 같은 종합 도감 카드를 바로 연다. 문구는 `constants.ts`의 `CHAMPION_GUIDE`·`TIRE_PERIODIC_RULE`만 사용한다. 튜토리얼 도중·피트 컷신·도감·축하 화면에서 `로비로`로 나가면 가이드·드론·더미·입력 잠금·타이어 30%·축하 연출을 모두 정리하고, 이후 일반 레이스는 4명 리버스 그리드로 시작한다.
+
+---
+
+## 7. 레이스 SFX · Web Audio 저지연 재생
+- **파일 위치:** 실제 원본은 `public/audio/sfx/`에 있으며, 요청 경로 호환을 위해 `public/assets/audio/sfx/`에도 같은 파일(`tick.mp3`, `go-pop.mp3`, `pit-blackhole.mp3`)을 둔다. 로드는 `${import.meta.env.BASE_URL}assets/audio/sfx/...`를 먼저 시도하고, 없으면 `${import.meta.env.BASE_URL}audio/sfx/...`로 안전 매칭한다. 절대 경로 `/` 금지.
+- **재생 엔진:** `src/audio/sfxBank.ts`가 `AudioContext` + `decodeAudioData`로 `AudioBuffer`를 캐싱한다. 기존 `soundEngine.ts` 프로시저럴 SFX, `audioManager.ts` BGM, `SFX_HOOK`, `playTutorialSfx`는 유지한다. 버퍼 로드 실패 시에만 기존 카운트다운/`GO!` 프로시저럴 음으로 폴백한다.
+- **iOS 잠금 해제:** 최초 `pointerdown`/`touchstart`/`click`/`keydown`에서 `audioContext.resume()` + 무음 1샘플 킥. 디코드·`resume`이 끝나기 전의 `3`/`GO!`/블랙홀 요청은 대기열에 넣었다가 컨텍스트가 `running`이 되면 즉시 재생한다.
+- **카운트다운:** `3 → 2 → 1` 정수 단계 첫 프레임에만 `tick.mp3` 1회. `3`: rate `1.00` gain `0.85`, `2`: `1.07`/`0.92`, `1`: `1.15`/`1.00`. `GO!` 프레임에 `go-pop.mp3` 1회(`rate 1.00`, `gain 1.00`)이며 직전 tick은 `0.03초` 페이드. 튜토리얼은 카운트다운/`GO!` SFX를 재생하지 않는다.
+- **피트 블랙홀:** `PIT_ENTER_VIDEO` 시작 시 `pit-blackhole.mp3` (`playbackRate 0.98`, fade-in `0.05초`). 탈출 플래시 후 실제 영상 시작 시 같은 파일을 `playbackRate 1.19`, gain `0.85`로 재생. 컷신 종료·화이트아웃 전환 시 `0.18초` 페이드아웃. `exponentialRamp`는 `0`이 아니라 `0.0001`로 닫는다.
+- **덕킹·음소거·정리:** 카운트다운/`GO!`/블랙홀 동안 BGM을 `70%`로 낮춘다. 기존 `🔊/🔇` 토글은 BGM+SFX를 함께 끄고 `localStorage`에 저장한다. `로비로`·재시작·완주·탭 전환(`visibilitychange`/`pagehide`) 시 진행 중 SFX를 `0.06초` 안에 페이드 정지한다.

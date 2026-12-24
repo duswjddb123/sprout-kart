@@ -272,7 +272,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   const bgmBtn = el("button", "hud-btn hud-bgm-btn", "🔊");
   bgmBtn.type = "button";
   bgmBtn.dataset.testid = "hud-bgm";
-  bgmBtn.setAttribute("aria-label", "BGM 끄기");
+  bgmBtn.setAttribute("aria-label", "소리 끄기");
   bgmBtn.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -600,7 +600,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       const aura = model.visible ? Math.max(0, Math.min(1, model.ultAura)) : 0;
       ultAura.classList.toggle("hidden", aura <= 0.01);
       bgmBtn.textContent = model.bgmMuted ? "🔇" : "🔊";
-      bgmBtn.setAttribute("aria-label", model.bgmMuted ? "BGM 켜기" : "BGM 끄기");
+      bgmBtn.setAttribute("aria-label", model.bgmMuted ? "소리 켜기" : "소리 끄기");
       ultAura.style.opacity = String(aura);
     },
     drawMap(samples, pins, extras) {

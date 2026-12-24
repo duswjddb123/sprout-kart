@@ -220,10 +220,26 @@ export function createSoundEngine(): SoundEngine {
     else if (unlocked) void ctx.resume().catch(() => undefined);
   };
 
+  const onPageHide = (): void => {
+    hidden = true;
+    applyGains();
+    if (ctx) void ctx.suspend().catch(() => undefined);
+  };
+
+  const onPageShow = (): void => {
+    hidden = document.visibilityState === "hidden";
+    applyGains();
+    if (!ctx || hidden) return;
+    if (unlocked) void ctx.resume().catch(() => undefined);
+  };
+
   window.addEventListener("pointerdown", onGesture, { passive: true });
   window.addEventListener("touchstart", onGesture, { passive: true });
+  window.addEventListener("click", onGesture);
   window.addEventListener("keydown", onGesture);
   document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("pageshow", onPageShow);
 
   const now = (): number => ctx?.currentTime ?? 0;
 
@@ -490,8 +506,11 @@ export function createSoundEngine(): SoundEngine {
       disposed = true;
       window.removeEventListener("pointerdown", onGesture);
       window.removeEventListener("touchstart", onGesture);
+      window.removeEventListener("click", onGesture);
       window.removeEventListener("keydown", onGesture);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
       try {
         engineOscA?.stop();
         engineOscB?.stop();

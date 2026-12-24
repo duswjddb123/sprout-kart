@@ -1969,6 +1969,7 @@ export interface PitCutsceneController {
   whiteout: () => number;
   consumeDone: () => PitCutsceneKind | null;
   releaseWhiteout: () => void;
+  setTunnelStartHandler: (handler: ((kind: PitCutsceneKind) => void) | null) => void;
 }
 
 function pitVideoUrl(): string {
@@ -1990,8 +1991,11 @@ function lockPitTunnelVideo(video: HTMLVideoElement): void {
   video.setAttribute("muted", "");
 }
 
-function onPitTunnelSoundStart(): void {
-  // TODO: 추후 피트 터널 커스텀 SFX 재생 연결 지점
+let pitTunnelSoundHandler: ((kind: PitCutsceneKind) => void) | null = null;
+
+function onPitTunnelSoundStart(kind: PitCutsceneKind): void {
+  // pit-tunnel.mp4 stays muted; custom SFX is played by the Web Audio bank.
+  pitTunnelSoundHandler?.(kind);
 }
 
 export function createPitCutscene(): PitCutsceneController {
@@ -2081,6 +2085,7 @@ export function createPitCutscene(): PitCutsceneController {
     done = null;
     setWhite(0);
     if (!video) {
+      onPitTunnelSoundStart(next);
       beginFallback();
       return;
     }
@@ -2088,7 +2093,7 @@ export function createPitCutscene(): PitCutsceneController {
     lockPitTunnelVideo(video);
     video.currentTime = 0;
     video.playbackRate = PIT_TUNNEL_PLAYBACK_RATE;
-    onPitTunnelSoundStart();
+    onPitTunnelSoundStart(next);
     const attempt = video.play();
     if (attempt) {
       void attempt.then(() => {
@@ -2221,6 +2226,9 @@ export function createPitCutscene(): PitCutsceneController {
       fadeDur = kind === "enter" ? PIT_ENTER_WHITEOUT_FADE_SEC : PIT_EXIT_WHITEOUT_FADE_SEC;
       fadeLeft = fadeDur;
       setWhite(1);
+    },
+    setTunnelStartHandler(handler) {
+      pitTunnelSoundHandler = handler;
     },
   };
 }

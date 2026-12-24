@@ -817,6 +817,9 @@ class Game {
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.audio = createAudio();
+    this.pitCutscene.setTunnelStartHandler((kind) => {
+      this.audio.playPitBlackhole(kind);
+    });
     for (const character of CHARACTERS) {
       const body = createKartBody(character.id, character.id, character.id === this.playerId);
       const visual = createCharacterKart(character.id);
@@ -856,7 +859,7 @@ class Game {
       onUltimate: () => this.triggerUltimateSkill(),
       onBgmToggle: () => {
         this.audio.unlock();
-        this.audio.setBgmMuted(!this.audio.getSettings().muted);
+        this.audio.setMuted(!this.audio.getSettings().muted);
       },
     });
     window.addEventListener("keydown", this.onSkillKey);
@@ -904,6 +907,7 @@ class Game {
     this.resizeObserver.disconnect();
     this.autopilot.dispose();
     this.controls.dispose();
+    this.pitCutscene.setTunnelStartHandler(null);
     this.audio.dispose();
     this.net?.close();
     this.releaseBuiltTrack();
@@ -1018,7 +1022,10 @@ class Game {
     this.sendPose(dt);
     this.updateCamera(dt);
     this.audio.update();
-    if (!isPitCutscene(this.state) && !ultimateActive(this.player().body)) this.audio.setBgmDuck(false);
+    const countingDown = this.state === "RACING" && this.countdown > 0;
+    const goBanner = this.state === "RACING" && this.countdown <= 0 && this.goTimer < RACE.goBanner;
+    if (countingDown || goBanner || isPitCutscene(this.state)) this.audio.setBgmDuck(true, 0.7);
+    else if (!ultimateActive(this.player().body)) this.audio.setBgmDuck(false);
     this.updateHud();
     if (this.state === "FINISH" && this.ceremonyLeft <= 0 && !this.resultsShown) this.showResults();
     this.bloom.strength = isPitLocked(this.state) ? 0 : this.trackId === "ice" && isMobileGpu() ? 0.14 : 0.28;
@@ -1414,8 +1421,7 @@ class Game {
     this.clearUltimateStage();
     this.skillVfx.reset();
     this.pitCutscene.play("enter", this.pitVideoSoundOn());
-    this.audio.setBgmDuck(true);
-    this.audio.playSfx("pit_tunnel");
+    this.audio.setBgmDuck(true, 0.7);
     this.audio.warp();
   }
 
@@ -1425,11 +1431,13 @@ class Game {
     if (done === "enter") {
       this.enterPit();
       this.pitCutscene.releaseWhiteout();
+      this.audio.stopPitBlackhole(0.18);
       this.audio.setBgmDuck(false);
       return;
     }
     this.finishExitVideo();
     this.pitCutscene.releaseWhiteout();
+    this.audio.stopPitBlackhole(0.18);
     this.audio.setBgmDuck(false);
   }
 
@@ -1463,8 +1471,7 @@ class Game {
     this.restoreSkillSky();
     this.skillVfx.reset();
     this.pitCutscene.flashThenPlayExit(this.pitVideoSoundOn());
-    this.audio.setBgmDuck(true);
-    this.audio.playSfx("pit_tunnel");
+    this.audio.setBgmDuck(true, 0.7);
     this.audio.exitBoost();
   }
 
@@ -2056,15 +2063,15 @@ class Game {
         ? "▼ 최저속도 95km/h 도달 · 피트 교체 추천!"
         : "피트 교체 추천!";
     let countdown = "";
-    if (this.state === "RACING" && this.countdown > 0) countdown = String(Math.ceil(this.countdown - 1e-4));
+    if (this.state === "RACING" && this.countdown > 0) countdown = String(Math.max(1, Math.ceil(this.countdown - 1e-4)));
     else if (this.state === "RACING" && this.goTimer < RACE.goBanner) countdown = "GO!";
     if (this.state === "RACING" && this.countdown > 0) {
       const beep = Math.ceil(this.countdown - 1e-4);
-      if (beep !== this.lastCountBeep) {
+      if ((beep === 1 || beep === 2 || beep === 3) && beep !== this.lastCountBeep) {
         this.lastCountBeep = beep;
-        this.audio.countdown();
+        this.audio.countdown(beep);
       }
-    } else if (this.state === "RACING" && this.goTimer < RACE.goBanner && !this.goSounded) {
+    } else if (this.state === "RACING" && this.goTimer < RACE.goBanner && !this.goSounded && !this.isSoloTutorial()) {
       this.goSounded = true;
       this.audio.go();
     }
@@ -2371,6 +2378,7 @@ class Game {
     this.impactContact = false;
     this.autopilot.resetMonitor();
     this.audio.unlock();
+    this.audio.stopTransientSfx(0.06);
     this.pitCutscene.unlock();
     this.pitCutscene.lockPlayback();
     this.skillVfx.unlockVideos();
@@ -2395,6 +2403,7 @@ class Game {
     this.countdown = 0;
     this.tireFlashHeavy = false;
     for (const racer of this.racers) clearKartCharge(racer.body);
+    this.audio.stopTransientSfx(0.06);
     this.audio.stopRace();
     this.audio.setPaused(false);
     this.releaseBlackhole();
@@ -4141,6 +4150,7 @@ class Game {
     const player = this.player().body;
     for (const racer of this.racers) clearKartCharge(racer.body);
     const place = 1 + this.racers.filter((racer) => !racer.body.asleep && !racer.body.isPlayer && (racer.body.finished ? racer.body.finishTime < player.finishTime : racer.body.travel > player.travel)).length;
+    this.audio.stopTransientSfx(0.06);
     this.audio.finish(place);
     this.audio.setBgmDuck(false);
     this.audio.playBgm("results");
