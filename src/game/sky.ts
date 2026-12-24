@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-export type SkyStyle = "sun" | "sea" | "nebula" | "meadow";
+export type SkyStyle = "sun" | "sea" | "nebula" | "meadow" | "city";
 
 export interface ArcadeSky {
   object: THREE.Group;
@@ -105,6 +105,23 @@ function palette(style: SkyStyle): {
       cloudShade: 0x4b5c96,
       puff: 0xf4e8ff,
       puffShade: 0x6f82b8,
+    };
+  }
+  if (style === "city") {
+    return {
+      zenith: 0x6d8eb4,
+      horizon: 0xa8bdd6,
+      sun: new THREE.Vector3(0.38, 0.58, -0.28),
+      stars: 0,
+      clouds: 0.42,
+      aurora: 0,
+      nebula: 0,
+      auroraA: 0xa8bdd6,
+      auroraB: 0xd7e3f0,
+      cloudLit: 0xe8eef5,
+      cloudShade: 0x9aadc4,
+      puff: 0xe4ebf3,
+      puffShade: 0x9aadc4,
     };
   }
   if (style === "meadow") {

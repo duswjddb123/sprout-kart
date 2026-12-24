@@ -669,7 +669,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         ctx.setLineDash([]);
       };
       strokeLayer(0, "rgba(40, 190, 190, 0.9)", 2, [4, 3]);
-      const roadStroke = extras?.trackId === "mine" ? "rgba(180, 245, 255, 0.95)" : extras?.trackId === "forest" ? "rgba(255, 214, 150, 0.95)" : extras?.trackId === "village" || extras?.trackId === "tutorial" ? "rgba(210, 255, 190, 0.95)" : "rgba(255,255,255,0.92)";
+      const roadStroke = extras?.trackId === "mine" ? "rgba(180, 245, 255, 0.95)" : extras?.trackId === "forest" ? "rgba(255, 214, 150, 0.95)" : extras?.trackId === "village" ? "rgba(226, 232, 240, 0.95)" : extras?.trackId === "tutorial" ? "rgba(210, 255, 190, 0.95)" : "rgba(255,255,255,0.92)";
       strokeLayer(1, roadStroke, 2.4, []);
       strokeLayer(2, "rgba(255, 230, 140, 0.95)", 2.6, []);
       const strokeRoad = (road: MapRoad[], color: string): void => {

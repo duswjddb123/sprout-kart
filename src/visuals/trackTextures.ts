@@ -96,7 +96,48 @@ export function guideDirt(): SurfaceSet {
   return grayRoad("#4C5156", "#5A5F64", "#34383C");
 }
 
-/** 빌리지 힐 전용: 아이템 가독성(#4A4F57 계열 고대비 회색)을 지키면서 아기자기한 중세 돌길 질감을 살린다. */
+/** 인더스트리얼 시티 갓길: 콘크리트 블록 톤. */
+export function villageIndustrialShoulder(): SurfaceSet {
+  return grayRoad("#6B7280", "#7C8594", "#4B5563");
+}
+
+/** 인더스트리얼 시티 전용: 차분한 도시 아스팔트 + 또렷한 흰 중앙 점선. */
+export function villageIndustrialAsphalt(): SurfaceSet {
+  const albedo = paint((ctx, size) => {
+    ctx.fillStyle = "#4B5563";
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = "#5C6470";
+    ctx.fillRect(size * 0.27, 0, size * 0.11, size);
+    ctx.fillRect(size * 0.62, 0, size * 0.11, size);
+    ctx.fillStyle = "#3F4650";
+    ctx.fillRect(0, 0, size * 0.08, size);
+    ctx.fillRect(size * 0.92, 0, size * 0.08, size);
+    ctx.fillStyle = "#D6D3C9";
+    ctx.fillRect(0, 0, size * 0.035, size);
+    ctx.fillRect(size * 0.965, 0, size * 0.035, size);
+    ctx.fillStyle = "#F8FAFC";
+    for (let y = 0; y < size; y += 48) {
+      ctx.fillRect(size * 0.47, y, size * 0.06, 26);
+    }
+  });
+  const rough = paint((ctx, size) => {
+    ctx.fillStyle = "#8d949e";
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = "#6a7078";
+    for (let y = 0; y < size; y += 48) ctx.fillRect(size * 0.47, y, size * 0.06, 26);
+  });
+  const bump = paint((ctx, size) => {
+    ctx.fillStyle = "#808080";
+    ctx.fillRect(0, 0, size, size);
+  });
+  return {
+    albedo: asTexture(albedo, true),
+    roughness: asTexture(rough, false),
+    bump: asTexture(bump, false),
+  };
+}
+
+/** 튜토리얼 전용: 아이템 가독성(#4A4F57 계열 고대비 회색)을 지키면서 아기자기한 중세 돌길 질감을 살린다. */
 export function villageCobble(): SurfaceSet {
   const albedo = paint((ctx, size) => {
     ctx.fillStyle = "#525862";
@@ -179,8 +220,9 @@ export function guideWood(): SurfaceSet {
   };
 }
 
-export function guideCurb(theme: GuideTheme): THREE.CanvasTexture {
+export function guideCurb(theme: GuideTheme, industrial = false): THREE.CanvasTexture {
   const pair =
+    industrial ? ["#EAB308", "#9CA3AF"] :
     theme === "village" ? ["#D94A38", "#FFFFFF"] :
     theme === "desert" ? ["#1E9E52", "#F5F5F5", "#D9382E"] :
     theme === "mine" ? ["#242936", "#00E5FF"] :
@@ -200,9 +242,9 @@ export function guideCurb(theme: GuideTheme): THREE.CanvasTexture {
   }), true);
 }
 
-export function guideBarrier(theme: GuideTheme): THREE.CanvasTexture {
-  const fill = theme === "mine" ? "#242936" : theme === "desert" ? "#D96B38" : theme === "village" ? "#C84B52" : "#1F4E78";
-  const stripe = theme === "mine" ? "#00E5FF" : theme === "desert" ? "#FFE39F" : theme === "ice" ? "#7CF3FF" : "#FFF6E5";
+export function guideBarrier(theme: GuideTheme, industrial = false): THREE.CanvasTexture {
+  const fill = industrial ? "#374151" : theme === "mine" ? "#242936" : theme === "desert" ? "#D96B38" : theme === "village" ? "#C84B52" : "#1F4E78";
+  const stripe = industrial ? "#F59E0B" : theme === "mine" ? "#00E5FF" : theme === "desert" ? "#FFE39F" : theme === "ice" ? "#7CF3FF" : "#FFF6E5";
   return asTexture(paint((ctx, size) => {
     ctx.fillStyle = fill;
     ctx.fillRect(0, 0, size, size);
@@ -214,6 +256,9 @@ export function guideBarrier(theme: GuideTheme): THREE.CanvasTexture {
     } else if (theme === "ice") {
       ctx.fillStyle = "#FF6AD5";
       ctx.fillRect(0, size * 0.62, size, size * 0.09);
+    } else if (industrial) {
+      ctx.fillStyle = "#E5E7EB";
+      ctx.fillRect(0, size * 0.62, size, size * 0.07);
     } else if (theme === "village") {
       ctx.fillStyle = "#FFD166";
       ctx.fillRect(0, size * 0.62, size, size * 0.07);

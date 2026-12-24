@@ -200,8 +200,8 @@ function layeredCourse(): THREE.Vector3[] {
 
 
 /**
- * 빌리지 힐 (STARLIGHT VILLAGE):
- * 공통 1F 출발 직선 -> 동쪽 평지 직선 -> 풍차 언덕 크레스트 점프 -> 발광 꽃밭 밸런스 S자 연속 커브 -> 서쪽 메도우 직선 -> 완만한 복귀 시케인.
+ * 인더스트리얼 시티 (INDUSTRIAL CITY, id `village`):
+ * 공통 1F 출발 직선 -> 동쪽 평지 직선 -> 공장 언덕 크레스트 점프 -> 산업 단지 S자 연속 커브 -> 서쪽 직선 -> 완만한 복귀 시케인.
  */
 function villageCourse(): THREE.Vector3[] {
   const s: THREE.Vector3[] = [];

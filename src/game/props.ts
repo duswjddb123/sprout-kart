@@ -559,8 +559,11 @@ function awning(): THREE.CanvasTexture {
 }
 
 export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, theme: VisualTheme, reach: number, lite = false): WorldView {
-  const groundTex = theme === "desert" ? sandCanvas() : theme === "sea" ? snowIceCanvas() : theme === "space" ? plateCanvas() : mossCanvas();
-  groundTex.repeat.set(theme === "space" ? 18 : theme === "village" ? 32 : 24, theme === "space" ? 18 : theme === "village" ? 32 : 24);
+  const industrialCity = track.def.id === "village";
+  const groundTex = industrialCity
+    ? cityConcreteCanvas()
+    : theme === "desert" ? sandCanvas() : theme === "sea" ? snowIceCanvas() : theme === "space" ? plateCanvas() : mossCanvas();
+  groundTex.repeat.set(theme === "space" ? 18 : industrialCity ? 28 : theme === "village" ? 32 : 24, theme === "space" ? 18 : industrialCity ? 28 : theme === "village" ? 32 : 24);
   store.textures.push(groundTex);
   const width = reach * 2.5;
   const segs = lite ? 64 : 128;
@@ -606,9 +609,10 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
         }
       }
       const smoothRoadY = wSum > 0 ? ySum / wSum : roadY;
-      const hillWave =
-        Math.sin(x * 0.018) * Math.cos(z * 0.016) * 2.1 +
-        Math.sin((x - z) * 0.011) * 1.15;
+      const hillWave = industrialCity
+        ? Math.sin(x * 0.012) * Math.cos(z * 0.011) * 0.55 + Math.sin((x - z) * 0.008) * 0.28
+        : Math.sin(x * 0.018) * Math.cos(z * 0.016) * 2.1 +
+          Math.sin((x - z) * 0.011) * 1.15;
       let y: number;
       if (nearest < half + 2.4) {
         y = roadY - TERRAIN_CARVE_DEPTH;
@@ -622,7 +626,7 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
         y = (smoothRoadY - 0.14) * (1 - s) + (smoothRoadY + 0.12 + hillWave * 0.28) * s;
       } else {
         const u = Math.min(1, (nearest - (half + 11.5)) / 36);
-        const swell = u * u * (3 - 2 * u) * 3.4;
+        const swell = u * u * (3 - 2 * u) * (industrialCity ? 1.15 : 3.4);
         y = smoothRoadY * Math.max(0.2, 1 - u * 0.65) + swell + hillWave;
       }
       const hub = track.pitNetwork?.hub ?? track.pitHub;
@@ -704,7 +708,7 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
     groundGeo,
     keepMat(store, new THREE.MeshStandardMaterial({
       map: groundTex,
-      color: theme === "village" ? 0x7be058 : theme === "desert" ? 0xe8b96a : theme === "space" ? 0x6a4032 : 0xdff4ff,
+      color: industrialCity ? 0xffffff : theme === "village" ? 0x7be058 : theme === "desert" ? 0xe8b96a : theme === "space" ? 0x6a4032 : 0xdff4ff,
       roughness: theme === "space" ? 0.9 : theme === "sea" ? 0.48 : 0.88,
       metalness: theme === "space" ? 0.04 : theme === "sea" ? 0.08 : 0.02,
       envMapIntensity: theme === "space" ? 0.8 : theme === "sea" ? 0.28 : 0.3,
@@ -752,6 +756,45 @@ function sandCanvas(): THREE.CanvasTexture {
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.anisotropy = 16;
+  return texture;
+}
+
+function cityConcreteCanvas(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "#6B7280";
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = "#7C8594";
+    for (let y = 0; y < 256; y += 64) {
+      for (let x = 0; x < 256; x += 64) {
+        if (((x + y) / 64) % 2 === 0) ctx.fillRect(x + 2, y + 2, 60, 60);
+      }
+    }
+    ctx.fillStyle = "#3F5A3C";
+    ctx.fillRect(18, 22, 46, 28);
+    ctx.fillRect(168, 148, 52, 34);
+    ctx.fillStyle = "#4B6A46";
+    ctx.fillRect(28, 30, 26, 14);
+    ctx.fillRect(180, 158, 28, 16);
+    ctx.strokeStyle = "#5B6370";
+    ctx.lineWidth = 2;
+    for (let i = 0; i <= 256; i += 64) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, 256);
+      ctx.moveTo(0, i);
+      ctx.lineTo(256, i);
+      ctx.stroke();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 8;
   return texture;
 }
 

@@ -67,7 +67,7 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
   const fireflies: { points: THREE.Points; baseY: Float32Array; tick: number }[] = [];
 
   if (theme === "village") {
-    // Village buildings, towers, arch gates, windmills, pines, and fences are assembled from modular Kenney GLBs in villageTheme.ts.
+    // Industrial City Kit GLBs, overhead gates, and contact shadows are assembled in villageTheme.ts.
     counts.villageKenney = 1;
   }
 

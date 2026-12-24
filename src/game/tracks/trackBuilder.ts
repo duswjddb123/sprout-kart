@@ -14,7 +14,7 @@ import {
   type SurfaceSet,
 } from "../textures";
 import { buildLandmarks } from "../../visuals/landmarks";
-import { chevronBanner, guideAsphalt, guideBarrier, guideCurb, guideDirt, guideStone, guideWood, themeFromTrack, villageCobble } from "../../visuals/trackTextures";
+import { chevronBanner, guideAsphalt, guideBarrier, guideCurb, guideDirt, guideStone, guideWood, themeFromTrack, villageCobble, villageIndustrialAsphalt, villageIndustrialShoulder } from "../../visuals/trackTextures";
 import { decorOutsideSlot, loadHdrEnvironment } from "../assetLoader";
 import { surfaceAt } from "./trackLayouts";
 import { buildDesertTheme, type DesertThemeView } from "./desertTheme";
@@ -746,7 +746,7 @@ function sharedSurfaceTextures(): Set<THREE.Texture> {
   return shared;
 }
 
-function themeSurfaces(themeName: ReturnType<typeof visualTheme>): {
+function themeSurfaces(themeName: ReturnType<typeof visualTheme>, industrial = false): {
   main: SurfaceSet;
   alt: SurfaceSet;
   shoulder: SurfaceSet;
@@ -754,7 +754,7 @@ function themeSurfaces(themeName: ReturnType<typeof visualTheme>): {
   mainOpts: { bumpScale: number; metalness: number; roughness: number; envMapIntensity: number; emissiveIntensity?: number };
   altOpts: { bumpScale: number; metalness: number; roughness: number; envMapIntensity: number; emissiveIntensity?: number };
 } {
-  const main = cachedSurface("guideAsphalt", guideAsphalt);
+  const main = industrial ? cachedSurface("villageIndustrialAsphalt", villageIndustrialAsphalt) : cachedSurface("guideAsphalt", guideAsphalt);
   const pit = cachedSurface("pitSlate", pitSlate);
   if (themeName === "sea") {
     return {
@@ -788,8 +788,8 @@ function themeSurfaces(themeName: ReturnType<typeof visualTheme>): {
   }
   return {
     main,
-    alt: cachedSurface("guideAsphalt", guideAsphalt),
-    shoulder: cachedSurface("forestFloor", forestFloor),
+    alt: industrial ? cachedSurface("villageIndustrialAsphalt", villageIndustrialAsphalt) : cachedSurface("guideAsphalt", guideAsphalt),
+    shoulder: industrial ? cachedSurface("villageIndustrialShoulder", villageIndustrialShoulder) : cachedSurface("forestFloor", forestFloor),
     pit,
     mainOpts: { bumpScale: 0.04, metalness: 0.03, roughness: 1, envMapIntensity: 0.3 },
     altOpts: { bumpScale: 0.04, metalness: 0.03, roughness: 1, envMapIntensity: 0.3 },
@@ -797,7 +797,7 @@ function themeSurfaces(themeName: ReturnType<typeof visualTheme>): {
 }
 
 const TITLES: Record<TrackRuntime["def"]["id"], { arch: string; balloons: number[] }> = {
-  village: { arch: "LUCKY VILLAGE", balloons: [0xd94a38, 0xffd166, 0x3b9eff, 0xfff8eb, 0x56c858] },
+  village: { arch: "INDUSTRIAL CITY", balloons: [0xf59e0b, 0x3b82f6, 0xe5e7eb, 0x4b5563, 0xf97316] },
   forest: { arch: "MIRAGE DESERT", balloons: [0xff9e3d, 0xffe066, 0xff6b6b, 0x3ec0d8, 0xfff1d0] },
   ice: { arch: "AURORA ICE COAST", balloons: [0x5ce1e6, 0xff66c4, 0xffffff, 0x9d4edd, 0x8fd0ff] },
   mine: { arch: "CRYSTAL MINE", balloons: [0x00e5ff, 0xffb300, 0xc084fc, 0xfff6ea, 0xff5d8f] },
@@ -810,8 +810,8 @@ export function getTrackAtmosphere(id: TrackRuntime["def"]["id"]): Atmosphere {
 
 const ATMOSPHERE: Record<TrackRuntime["def"]["id"], Atmosphere> = {
   village: {
-    background: 0x62b8f0, fog: 0x9ad8f5, fogNear: 240, fogFar: 1480, fogDensity: 0.00056, sky: "meadow",
-    hemiSky: 0x9ed8ff, hemiGround: 0x5cae32, hemiIntensity: 1.12, ambient: 0xfff9ec, ambientIntensity: 0.34, sun: 0xfff2d2, sunIntensity: 2.34, exposure: 1.12,
+    background: 0x8fa8c8, fog: 0xa8bdd6, fogNear: 320, fogFar: 1720, fogDensity: 0.00036, sky: "city",
+    hemiSky: 0xd5e2f0, hemiGround: 0x4b5268, hemiIntensity: 0.74, ambient: 0xf4efe6, ambientIntensity: 0.18, sun: 0xffe0b4, sunIntensity: 1.78, exposure: 1.02,
   },
   forest: {
     background: 0x7eb4d8, fog: 0xf0c49a, fogNear: 180, fogFar: 1340, fogDensity: 0.00078, sky: "sun",
@@ -1420,14 +1420,23 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const reach = courseReach(track);
   const look = visualTheme(id);
   const guide = themeFromTrack(id);
-  const surfaces = themeSurfaces(look);
-  const curbMap = guideCurb(guide);
-  const barrierMap = guideBarrier(guide);
+  const industrial = id === "village";
+  const surfaces = themeSurfaces(look, industrial);
+  const curbMap = guideCurb(guide, industrial);
+  const barrierMap = guideBarrier(guide, industrial);
   store.textures.push(curbMap, barrierMap);
   const tunnelSet = cachedSurface("tunnelEpoxy", tunnelEpoxy);
-  const villageTone = id === "village" || id === "tutorial";
-  const stoneSet = villageTone ? cachedSurface("villageCobble", villageCobble) : cachedSurface("guideStone", guideStone);
-  const dirtSet = villageTone ? cachedSurface("villageCobble", villageCobble) : cachedSurface("guideDirt", guideDirt);
+  const villageTone = id === "tutorial";
+  const stoneSet = industrial
+    ? cachedSurface("villageIndustrialAsphalt", villageIndustrialAsphalt)
+    : villageTone
+      ? cachedSurface("villageCobble", villageCobble)
+      : cachedSurface("guideStone", guideStone);
+  const dirtSet = industrial
+    ? cachedSurface("villageIndustrialAsphalt", villageIndustrialAsphalt)
+    : villageTone
+      ? cachedSurface("villageCobble", villageCobble)
+      : cachedSurface("guideDirt", guideDirt);
   const woodSet = cachedSurface("guideWood", guideWood);
   const main = mat(store, surfaceMaterial(surfaces.main, surfaces.mainOpts));
   const alt = mat(store, surfaceMaterial(surfaces.alt, surfaces.altOpts));

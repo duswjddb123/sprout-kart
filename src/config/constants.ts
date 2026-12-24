@@ -773,8 +773,8 @@ export const TUTORIAL_TRACK: TrackDef = {
 export const TRACKS: readonly TrackDef[] = [
   {
     id: "village",
-    name: "빌리지 힐",
-    blurb: "STARLIGHT VILLAGE",
+    name: "인더스트리얼 시티",
+    blurb: "INDUSTRIAL CITY",
     laps: 3,
     targetTime: 405,
     roadHalfWidth: 7.8,
