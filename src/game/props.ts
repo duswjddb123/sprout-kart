@@ -562,16 +562,11 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
   const industrialCity = track.def.id === "village";
   const groundTex = industrialCity
     ? cityConcreteCanvas()
-    : theme === "desert" ? sandCanvas() : theme === "sea" ? snowIceCanvas() : theme === "space" ? plateCanvas() : mossCanvas();
+    : theme === "desert" ? sandCanvas() : theme === "sea" ? nightTownCanvas() : theme === "space" ? plateCanvas() : mossCanvas();
   groundTex.repeat.set(theme === "space" ? 18 : industrialCity ? 28 : theme === "village" ? 32 : 24, theme === "space" ? 18 : industrialCity ? 28 : theme === "village" ? 32 : 24);
   store.textures.push(groundTex);
   const width = reach * 2.5;
   const segs = lite ? 64 : 128;
-  let minRoadY = 0;
-  for (const sample of track.samples) {
-    if (sample.y < minRoadY) minRoadY = sample.y;
-  }
-  const waterY = Math.min(-1.2, minRoadY - TERRAIN_CARVE_DEPTH - 0.85);
   const groundGeo = keepGeo(store, new THREE.PlaneGeometry(width, width, segs, segs));
   groundGeo.rotateX(-Math.PI / 2);
   const positions = groundGeo.attributes.position;
@@ -647,8 +642,31 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
       positions.setY(i, y);
       continue;
     }
+    if (theme === "sea") {
+      let nearest = Infinity;
+      let roadY = 0;
+      for (const frame of sampleGrid.nearby(x, z, 48)) {
+        const dist = Math.hypot(frame.x - x, frame.z - z);
+        if (dist < nearest) {
+          nearest = dist;
+          roadY = frame.y;
+        }
+      }
+      let y = -0.32 + Math.sin(x * 0.014) * Math.cos(z * 0.012) * 0.38;
+      const hub = track.pitNetwork?.hub ?? track.pitHub;
+      if (hub && Math.hypot(x - hub.center.x, z - hub.center.z) < hub.radius + 16) y = Math.min(y, hub.groundY - TERRAIN_CARVE_DEPTH);
+      const pitY = pitSurfaceY(track, x, z);
+      if (pitY !== null) y = Math.min(y, pitY - TERRAIN_CARVE_DEPTH);
+      if (nearest < track.def.roadHalfWidth + 10) y = Math.min(y, roadY - TERRAIN_CARVE_DEPTH);
+      else if (nearest < track.def.roadHalfWidth + 24) {
+        const blend = (nearest - (track.def.roadHalfWidth + 10)) / 14;
+        y = Math.min(y, roadY - TERRAIN_CARVE_DEPTH) * (1 - blend) + y * blend;
+      }
+      positions.setY(i, y);
+      continue;
+    }
     const amp = theme === "desert" ? 1.8 : theme === "forest" ? 1.2 : 0.45;
-    let y = (theme === "sea" ? waterY - 2.4 : -2.5) + Math.sin(x * 0.018) * Math.cos(z * 0.016) * amp;
+    let y = -2.5 + Math.sin(x * 0.018) * Math.cos(z * 0.016) * amp;
     let nearest = Infinity;
     let roadY = 0;
     const cut = track.def.roadHalfWidth + 10;
@@ -708,10 +726,10 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
     groundGeo,
     keepMat(store, new THREE.MeshStandardMaterial({
       map: groundTex,
-      color: industrialCity ? 0xffffff : theme === "village" ? 0x7be058 : theme === "desert" ? 0xe8b96a : theme === "space" ? 0x6a4032 : 0xdff4ff,
-      roughness: theme === "space" ? 0.9 : theme === "sea" ? 0.48 : 0.88,
-      metalness: theme === "space" ? 0.04 : theme === "sea" ? 0.08 : 0.02,
-      envMapIntensity: theme === "space" ? 0.8 : theme === "sea" ? 0.28 : 0.3,
+      color: industrialCity ? 0xffffff : theme === "village" ? 0x7be058 : theme === "desert" ? 0xe8b96a : theme === "space" ? 0x6a4032 : theme === "sea" ? 0xffffff : 0xdff4ff,
+      roughness: theme === "space" ? 0.9 : theme === "sea" ? 0.9 : 0.88,
+      metalness: theme === "space" ? 0.04 : theme === "sea" ? 0.03 : 0.02,
+      envMapIntensity: theme === "space" ? 0.8 : theme === "sea" ? 0.18 : 0.3,
       transparent: false,
       opacity: 1,
       depthWrite: true,
@@ -723,7 +741,6 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
   ground.receiveShadow = theme !== "sea";
   root.add(ground);
   const motions: ((time: number) => void)[] = [];
-  if (theme === "sea") motions.push(addWater(store, root, width, waterY));
   addLandmarks(store, root, track, theme, reach, motions);
   return {
     groundHeightAt,
@@ -819,18 +836,23 @@ function mossCanvas(): THREE.CanvasTexture {
   return texture;
 }
 
-function snowIceCanvas(): THREE.CanvasTexture {
+function nightTownCanvas(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 128;
   canvas.height = 128;
   const ctx = canvas.getContext("2d");
   if (ctx) {
-    ctx.fillStyle = "#cdeeff";
+    ctx.fillStyle = "#1E2634";
     ctx.fillRect(0, 0, 128, 128);
-    ctx.fillStyle = "#eefaff";
-    for (let i = 0; i < 80; i += 1) ctx.fillRect(Math.random() * 128, Math.random() * 128, 9, 4);
-    ctx.fillStyle = "#8dd7ff";
-    for (let i = 0; i < 42; i += 1) ctx.fillRect(Math.random() * 128, Math.random() * 128, 6, 3);
+    ctx.fillStyle = "#263042";
+    for (let y = 0; y < 128; y += 32) {
+      for (let x = 0; x < 128; x += 32) {
+        if (((x + y) / 32) % 2 === 0) ctx.fillRect(x + 1, y + 1, 30, 30);
+      }
+    }
+    ctx.fillStyle = "#243028";
+    ctx.fillRect(10, 14, 28, 18);
+    ctx.fillRect(78, 82, 32, 20);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -865,67 +887,9 @@ function plateCanvas(): THREE.CanvasTexture {
   return texture;
 }
 
-function addWater(store: MeshStore, root: THREE.Object3D, width: number, waterY = -0.35): (time: number) => void {
-  const uniforms = { uTime: { value: 0 } };
-  const material = keepMat(store, new THREE.ShaderMaterial({
-    uniforms,
-    transparent: false,
-    depthWrite: true,
-    vertexShader: `
-      uniform float uTime;
-      varying float vSpark;
-      varying vec3 vWorldPos;
-      #include <fog_pars_vertex>
-      void main() {
-        vec3 p = position;
-        float wave = sin(p.x * 0.045 + uTime * 0.85) * cos(p.z * 0.042 - uTime * 0.65);
-        p.y += wave * 0.22;
-        vSpark = wave * 0.5 + 0.5;
-        vec4 worldPos = modelMatrix * vec4(p, 1.0);
-        vWorldPos = worldPos.xyz;
-        vec4 mvPosition = viewMatrix * worldPos;
-        gl_Position = projectionMatrix * mvPosition;
-        #include <fog_vertex>
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime;
-      varying float vSpark;
-      varying vec3 vWorldPos;
-      #include <fog_pars_fragment>
-      void main() {
-        // Glassy mirror aurora reflection inspired by Image 2
-        vec3 deep = vec3(0.04, 0.11, 0.28);
-        vec3 cyanIce = vec3(0.20, 0.82, 0.98);
-        vec3 magentaAurora = vec3(0.96, 0.24, 0.60);
-        vec3 violetAurora = vec3(0.56, 0.28, 0.92);
-        float ribA = sin(vWorldPos.x * 0.016 + sin(vWorldPos.z * 0.014 + uTime * 0.22) * 2.1 + uTime * 0.14);
-        float ribB = cos(vWorldPos.z * 0.021 - sin(vWorldPos.x * 0.015 - uTime * 0.18) * 1.7 + uTime * 0.11);
-        float band = pow(max(0.0, 1.0 - abs(ribA * 0.6 + ribB * 0.4)), 4.2);
-        vec3 col = mix(deep, violetAurora, 0.22 + 0.25 * vSpark);
-        col = mix(col, mix(magentaAurora, cyanIce, ribB * 0.5 + 0.5), band * 0.78);
-        float glint = smoothstep(0.84, 0.99, vSpark);
-        col += vec3(0.88, 0.96, 1.0) * glint * 0.55;
-        gl_FragColor = vec4(col, 1.0);
-        #include <fog_fragment>
-      }
-    `,
-  }));
-  const mesh = new THREE.Mesh(keepGeo(store, new THREE.PlaneGeometry(width * 0.94, width * 0.94, 18, 18)), material);
-  mesh.castShadow = false;
-  mesh.receiveShadow = false;
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.position.y = waterY;
-  root.add(mesh);
-  return (time: number) => {
-    uniforms.uTime.value = time;
-  };
-}
-
 function addLandmarks(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, theme: VisualTheme, reach: number, motions: ((time: number) => void)[]): void {
   if (theme === "desert") addDesertSet(store, root, track, reach);
   if (theme === "forest") addForestSet(store, root, track);
-  if (theme === "sea") addSeaSet(store, root, track, reach);
   if (theme === "space" && track.def.id !== "mine") addSpaceSet(store, root, track, reach, motions);
 }
 
@@ -1089,88 +1053,6 @@ function addForestSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntim
       castle.add(spire);
     }
     root.add(castle);
-  }
-}
-
-function addSeaSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, reach: number): void {
-  const cyanSpires: THREE.Matrix4[] = [];
-  const pinkCrystals: THREE.Matrix4[] = [];
-  const stride = Math.floor(track.length / 44);
-  for (let i = 0; i < 44; i += 1) {
-    const frame = frameAt(track, i * stride + 24);
-    const seat = seatOutside(track, frame, i % 2 === 0 ? -1 : 1, 5 + (i % 4) * 2.2, 0);
-    if (nearPitWorks(track, seat.x, seat.z, 8)) continue;
-    if (i % 3 === 0) pinkCrystals.push(place(seat.x, seat.y + 2.2, seat.z, i * 0.6, 1.3, 3.6 + (i % 3), 1.3));
-    else cyanSpires.push(place(seat.x, seat.y + 3.0, seat.z, i * 0.5, 1.8, 5.4 + (i % 4) * 1.4, 1.8));
-  }
-  bake(
-    store,
-    root,
-    new THREE.ConeGeometry(1.1, 1.6, 6),
-    new THREE.MeshStandardMaterial({ color: 0x8beeff, emissive: 0x2cd8ff, emissiveIntensity: 0.65, roughness: 0.18, metalness: 0.25 }),
-    cyanSpires,
-  );
-  bake(
-    store,
-    root,
-    new THREE.OctahedronGeometry(1.0, 0),
-    new THREE.MeshStandardMaterial({ color: 0xff8ad8, emissive: 0xff3b9a, emissiveIntensity: 0.85, roughness: 0.2, metalness: 0.2 }),
-    pinkCrystals,
-  );
-  const frame = frameAt(track, track.length * 0.22);
-  const foot = seatOutside(track, frame, 1, 11, 0);
-  const tower = new THREE.Group();
-  const shaft = new THREE.Mesh(
-    keepGeo(store, new THREE.CylinderGeometry(1.15, 1.65, 16, 8)),
-    keepMat(store, new THREE.MeshStandardMaterial({ color: 0xeaf8ff, emissive: 0x2b6cb0, emissiveIntensity: 0.25, roughness: 0.25 })),
-  );
-  shaft.position.set(foot.x, foot.y + 8, foot.z);
-  const band = new THREE.Mesh(
-    keepGeo(store, new THREE.CylinderGeometry(1.26, 1.26, 1.6, 8)),
-    keepMat(store, new THREE.MeshStandardMaterial({ color: 0x5ce1e6, emissive: 0x00e5ff, emissiveIntensity: 1.1, roughness: 0.25 })),
-  );
-  band.position.set(foot.x, foot.y + 11, foot.z);
-  const lamp = new THREE.Mesh(
-    keepGeo(store, new THREE.OctahedronGeometry(1.1, 0)),
-    keepMat(store, new THREE.MeshStandardMaterial({ color: 0xffa8e8, emissive: 0xff4da6, emissiveIntensity: 1.8, roughness: 0.18 })),
-  );
-  lamp.position.set(foot.x, foot.y + 17.2, foot.z);
-  tower.add(shaft, band, lamp);
-  root.add(tower);
-  highBeam(store, root, track, 0.48, keepMat(store, new THREE.MeshStandardMaterial({
-    color: 0x7af0ff,
-    roughness: 0.22,
-    emissive: 0x38d9ff,
-    emissiveIntensity: 0.75,
-  })), 12.5);
-  const glass = keepMat(store, new THREE.MeshStandardMaterial({
-    color: 0xc6f4ff,
-    roughness: 0.18,
-    metalness: 0.08,
-    transparent: false,
-    opacity: 1,
-    emissive: 0x7ad7ef,
-    emissiveIntensity: 0.22,
-  }));
-  const span = frameAt(track, track.length * 0.58);
-  const panel = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(track.def.roadHalfWidth * 2.2, 0.2, 22)), glass);
-  panel.position.set(span.x, span.y + 11, span.z);
-  panel.rotation.y = Math.atan2(span.tx, span.tz);
-  root.add(panel);
-  // Distant monumental aurora glacier peaks on horizon (Image 2 mountain silhouette)
-  const peakMat = keepMat(store, new THREE.MeshStandardMaterial({
-    color: 0x1c2d5a,
-    emissive: 0x3b266e,
-    emissiveIntensity: 0.35,
-    roughness: 0.6,
-  }));
-  for (let p = 0; p < 8; p += 1) {
-    const ang = (p / 8) * Math.PI * 2 + 0.2;
-    const far = seatDistant(track, Math.cos(ang) * reach * 0.85, 0, Math.sin(ang) * reach * 0.85);
-    const peak = new THREE.Mesh(keepGeo(store, new THREE.ConeGeometry(28 + (p % 3) * 8, 68 + (p % 4) * 16, 5)), peakMat);
-    peak.position.set(far.x, far.y + 22, far.z);
-    peak.rotation.y = ang;
-    root.add(peak);
   }
 }
 

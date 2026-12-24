@@ -1835,6 +1835,15 @@ class Game {
     });
     setPitPortalSpent(pitUsedThisLap(this.player().body));
     this.view.update(this.time, this.camera);
+    if (this.trackId === "ice") {
+      this.view.updateHeadlights?.(this.racers.map((racer) => ({
+        x: racer.body.x,
+        y: racer.body.y,
+        z: racer.body.z,
+        yaw: racer.body.yaw,
+        visible: racer.visual.root.visible && !racer.body.asleep,
+      })));
+    }
     const guideKart = this.player().body;
     this.tutorialGuides?.update(this.time, { x: guideKart.x, z: guideKart.z, s: guideKart.s, y: guideKart.y });
     this.tutorialProps?.update(dt, this.time, guideKart, brakeGuarding(guideKart));

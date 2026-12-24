@@ -14,12 +14,13 @@ import {
   type SurfaceSet,
 } from "../textures";
 import { buildLandmarks } from "../../visuals/landmarks";
-import { chevronBanner, guideAsphalt, guideBarrier, guideCurb, guideDirt, guideStone, guideWood, themeFromTrack, villageCobble, villageIndustrialAsphalt, villageIndustrialShoulder } from "../../visuals/trackTextures";
+import { chevronBanner, guideAsphalt, guideBarrier, guideCurb, guideDirt, guideStone, guideWood, iceCobbleFallback, iceSidewalk, themeFromTrack, villageCobble, villageIndustrialAsphalt, villageIndustrialShoulder } from "../../visuals/trackTextures";
 import { decorOutsideSlot, loadHdrEnvironment } from "../assetLoader";
 import { surfaceAt } from "./trackLayouts";
 import { buildDesertTheme, type DesertThemeView } from "./desertTheme";
 import { buildMineTheme, type MineThemeView } from "./mineTheme";
 import { buildVillageTheme, type VillageThemeView } from "./villageTheme";
+import { applyIceRoadTexture, buildIceTheme, type IceThemeView } from "./iceTheme";
 import { updateYBillboards } from "../assetLoader";
 import { DECOR_WALL_CLEAR_M, START_LINE_S } from "../../config/constants";
 import {
@@ -67,6 +68,7 @@ export interface TrackView {
   occluders: THREE.Mesh[];
   cinemaHide: THREE.Object3D[];
   update: (time: number, camera?: THREE.Camera) => void;
+  updateHeadlights?: (karts: { x: number; y: number; z: number; yaw: number; visible: boolean }[]) => void;
   dispose: () => void;
 }
 
@@ -527,8 +529,9 @@ function addCrossings(store: Store, root: THREE.Group, track: TrackRuntime, road
     const frames = track.shortcut.samples.map((frame, index) => ({ ...frame, s: index }));
     addSurface(store, root, frames, 6.4, -6.4, ROAD_SURFACE_LIFT, false, road);
   }
-  const rail = mat(store, new THREE.MeshStandardMaterial({ color: 0xf4f7fb, roughness: 0.4 }));
-  const pillar = mat(store, new THREE.MeshStandardMaterial({ color: 0x8d939c, roughness: 0.7 }));
+  const ice = track.def.id === "ice";
+  const rail = mat(store, new THREE.MeshStandardMaterial({ color: ice ? 0xc4b8a4 : 0xf4f7fb, roughness: ice ? 0.72 : 0.4 }));
+  const pillar = mat(store, new THREE.MeshStandardMaterial({ color: ice ? 0x6a645c : 0x8d939c, roughness: 0.7 }));
   const placed: { x: number; z: number }[] = [];
   for (const mark of track.crossings) {
     if (placed.some((spot) => Math.hypot(spot.x - mark.x, spot.z - mark.z) < 28)) continue;
@@ -585,7 +588,7 @@ function addTunnelAndDeck(store: Store, root: THREE.Group, track: TrackRuntime):
   const glass = mat(store, new THREE.MeshStandardMaterial({ color: 0x9fe7ff, transparent: false, opacity: 1, roughness: 0.28, metalness: 0.06, emissive: 0x3aa0c8, emissiveIntensity: 0.18 }));
   const neon = mat(store, new THREE.MeshStandardMaterial({ color: 0x7cf0ff, emissive: 0x39d0ff, emissiveIntensity: 1.6, roughness: 0.3 }));
   const guide = mat(store, new THREE.MeshStandardMaterial({ color: 0xfff1a8, emissive: 0xffd56a, emissiveIntensity: 1.2 }));
-  if (track.tunnel && track.def.id !== "mine") {
+  if (track.tunnel && track.def.id !== "mine" && track.def.id !== "ice") {
     const frames = rangeFrames(track, track.tunnel.t0, track.tunnel.t1);
     const ringSpots: THREE.Matrix4[] = [];
     const lampSpots: THREE.Matrix4[] = [];
@@ -648,7 +651,7 @@ function addTunnelAndDeck(store: Store, root: THREE.Group, track: TrackRuntime):
     root.add(slab);
     occluders.push(slab);
     for (const side of [-1, 1] as const) {
-      const rail = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.42, SIDE_FENCE_HEIGHT, 18)), mat(store, new THREE.MeshStandardMaterial({ color: 0xe8f6ff, transparent: false, opacity: 1, depthWrite: true, roughness: 0.2 })));
+      const rail = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.42, SIDE_FENCE_HEIGHT, 18)), mat(store, new THREE.MeshStandardMaterial({ color: track.def.id === "ice" ? 0xcfc6b8 : 0xe8f6ff, transparent: false, opacity: 1, depthWrite: true, roughness: track.def.id === "ice" ? 0.7 : 0.2 })));
       rail.position.set(frame.x + frame.nx * side * (track.def.roadHalfWidth + 0.3), frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5, frame.z + frame.nz * side * (track.def.roadHalfWidth + 0.3));
       rail.userData.sideFence = true;
       rail.rotation.y = slab.rotation.y;
@@ -757,13 +760,14 @@ function themeSurfaces(themeName: ReturnType<typeof visualTheme>, industrial = f
   const main = industrial ? cachedSurface("villageIndustrialAsphalt", villageIndustrialAsphalt) : cachedSurface("guideAsphalt", guideAsphalt);
   const pit = cachedSurface("pitSlate", pitSlate);
   if (themeName === "sea") {
+    const cobble = cachedSurface("iceCobbleFallback", iceCobbleFallback);
     return {
-      main,
-      alt: cachedSurface("guideAsphalt", guideAsphalt),
-      shoulder: cachedSurface("sandRipple", sandRipple),
+      main: cobble,
+      alt: cobble,
+      shoulder: cachedSurface("iceSidewalk", iceSidewalk),
       pit,
-      mainOpts: { bumpScale: 0.04, metalness: 0.04, roughness: 1, envMapIntensity: 0.35 },
-      altOpts: { bumpScale: 0.04, metalness: 0.04, roughness: 1, envMapIntensity: 0.35 },
+      mainOpts: { bumpScale: 0.08, metalness: 0.03, roughness: 1, envMapIntensity: 0.22 },
+      altOpts: { bumpScale: 0.08, metalness: 0.03, roughness: 1, envMapIntensity: 0.22 },
     };
   }
   if (themeName === "space") {
@@ -799,7 +803,7 @@ function themeSurfaces(themeName: ReturnType<typeof visualTheme>, industrial = f
 const TITLES: Record<TrackRuntime["def"]["id"], { arch: string; balloons: number[] }> = {
   village: { arch: "INDUSTRIAL CITY", balloons: [0xf59e0b, 0x3b82f6, 0xe5e7eb, 0x4b5563, 0xf97316] },
   forest: { arch: "MIRAGE DESERT", balloons: [0xff9e3d, 0xffe066, 0xff6b6b, 0x3ec0d8, 0xfff1d0] },
-  ice: { arch: "AURORA ICE COAST", balloons: [0x5ce1e6, 0xff66c4, 0xffffff, 0x9d4edd, 0x8fd0ff] },
+  ice: { arch: "MOONLIGHT VILLAGE", balloons: [0xff9e3d, 0xd8d5ce, 0xb83838, 0x4e6a96, 0xf2e6c8] },
   mine: { arch: "CRYSTAL MINE", balloons: [0x00e5ff, 0xffb300, 0xc084fc, 0xfff6ea, 0xff5d8f] },
   tutorial: { arch: "SPROUT ACADEMY", balloons: [0xd94a38, 0xffd166, 0x38bdf8, 0xfff8eb, 0x56c858] },
 };
@@ -818,8 +822,8 @@ const ATMOSPHERE: Record<TrackRuntime["def"]["id"], Atmosphere> = {
     hemiSky: 0x9fd0f2, hemiGround: 0xc9a06a, hemiIntensity: 1.08, ambient: 0xfff1dc, ambientIntensity: 0.26, sun: 0xffd19a, sunIntensity: 2.38, exposure: 1.14,
   },
   ice: {
-    background: 0x1a3260, fog: 0x29467a, fogNear: 200, fogFar: 1400, fogDensity: 0.00074, sky: "sea",
-    hemiSky: 0x9ee8ff, hemiGround: 0x937ec4, hemiIntensity: 1.06, ambient: 0xeff8ff, ambientIntensity: 0.28, sun: 0xe8f6ff, sunIntensity: 2.16, exposure: 1.12,
+    background: 0x0d1628, fog: 0x1a263c, fogNear: 180, fogFar: 1280, fogDensity: 0.00068, sky: "moonlit",
+    hemiSky: 0x4e6a96, hemiGround: 0x242838, hemiIntensity: 0.64, ambient: 0x8aa0c0, ambientIntensity: 0.16, sun: 0x9dbce8, sunIntensity: 1.18, exposure: 1.0,
   },
   mine: {
     background: 0x0c1424, fog: 0x163038, fogNear: 175, fogFar: 1280, fogDensity: 0.0008, sky: "nebula",
@@ -1469,7 +1473,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const shoulder = mat(store, surfaceMaterial(surfaces.shoulder, { bumpScale: 0.35, roughness: 1, metalness: 0.02 }));
   const pit = mat(store, surfaceMaterial(surfaces.pit, { bumpScale: 0.08, emissiveIntensity: 0.7, metalness: 0.04 }));
   const curb = mat(store, new THREE.MeshStandardMaterial({ map: curbMap, roughness: 0.48, metalness: 0.04, envMapIntensity: 0.4, side: THREE.DoubleSide, transparent: false, opacity: 1, depthWrite: true }));
-  const skirt = mat(store, new THREE.MeshStandardMaterial({ color: 0x3a414c, roughness: 0.78, metalness: 0.04, transparent: false, opacity: 1, depthWrite: true, side: THREE.FrontSide }));
+  const skirt = mat(store, new THREE.MeshStandardMaterial({ color: id === "ice" ? 0x5a5348 : 0x3a414c, roughness: 0.78, metalness: 0.04, transparent: false, opacity: 1, depthWrite: true, side: THREE.FrontSide }));
   const panel = mat(store, new THREE.MeshStandardMaterial({ map: barrierMap, roughness: 0.48, metalness: 0.08, transparent: false, opacity: 1, depthWrite: true, side: THREE.DoubleSide }));
   const post = mat(store, new THREE.MeshStandardMaterial({ color: 0xe8edf2, roughness: 0.34, metalness: 0.22, transparent: false, opacity: 1, depthWrite: true }));
 
@@ -1525,6 +1529,15 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const villageTheme: VillageThemeView | null = id === "village" ? buildVillageTheme(store, root, track, world.groundHeightAt, lite) : null;
   const desertTheme: DesertThemeView | null = id === "forest" ? buildDesertTheme(store, root, track, world.groundHeightAt, lite) : null;
   const mineTheme: MineThemeView | null = id === "mine" ? buildMineTheme(store, root, track, lite) : null;
+  const iceTheme: IceThemeView | null = id === "ice" ? buildIceTheme(store, root, track, world.groundHeightAt, lite) : null;
+  if (iceTheme) {
+    void iceTheme.roadMapsReady.then((maps) => {
+      if (!maps) return;
+      applyIceRoadTexture(main, maps.road, 17.8, 5.9, 0xb7c0c8);
+      applyIceRoadTexture(alt, maps.road, 17.8, 5.9, 0xb7c0c8);
+      applyIceRoadTexture(shoulder, maps.walk, 2.1, 5.9, 0xaeb6be);
+    });
+  }
   addJumpLips(store, root, track);
   const ramps = addBoostRamps(store, root, track);
   const cinemaHide: THREE.Object3D[] = [];
@@ -1549,6 +1562,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
     villageTheme?.update(time);
     desertTheme?.update(time, camera);
     mineTheme?.update(time);
+    iceTheme?.update(time);
     if (camera) updateYBillboards(root, camera);
     // U increases with travel distance, so decreasing offset.x moves the >>> / <<< glyphs forward along the rail.
     const scroll = -time * 0.62;
@@ -1559,6 +1573,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
     villageTheme?.dispose();
     desertTheme?.dispose();
     mineTheme?.dispose();
+    iceTheme?.dispose();
     root.removeFromParent();
     sky.dispose();
     const shared = sharedSurfaceTextures();
@@ -1600,6 +1615,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
     occluders,
     cinemaHide,
     update,
+    updateHeadlights: iceTheme ? (karts) => iceTheme.updateHeadlights(karts) : undefined,
     dispose,
   };
 }
