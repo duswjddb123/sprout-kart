@@ -127,8 +127,13 @@ import {
   getUniqueSkill,
   USE_BLACKHOLE_PIT_TUNNEL,
   CHECKPOINT_FRACTIONS,
-  TOTAL_RACERS,
+  RACE_TOTAL_RACERS,
   RACE_ROSTER,
+  LOCAL_KART_ID,
+  raceFieldSize,
+  slotPointColor,
+  soloKartId,
+  START_PACK_SOFT_SEC,
   CAM_LOOK_FORWARD,
   CAM_LOOK_LIFT,
   CAM_MIN_BACK_DIST,
@@ -525,13 +530,45 @@ interface Racer {
 
 type GridSlot = { row: number; lane: number };
 
-function gridPlan(humanCount: number): { ai: GridSlot[]; human: GridSlot[] } {
-  const humans = Math.max(1, Math.min(TOTAL_RACERS, humanCount));
-  const aiCount = TOTAL_RACERS - humans;
-  if (aiCount === 3) return { ai: [{ row: 0, lane: -1 }, { row: 0, lane: 1 }, { row: 1, lane: 0 }], human: [{ row: 2, lane: 0 }] };
-  if (aiCount === 2) return { ai: [{ row: 0, lane: -1 }, { row: 0, lane: 1 }], human: [{ row: 1, lane: -1 }, { row: 1, lane: 1 }] };
-  if (aiCount === 1) return { ai: [{ row: 0, lane: 0 }], human: [{ row: 1, lane: -1 }, { row: 1, lane: 1 }, { row: 2, lane: 0 }] };
-  return { ai: [], human: [{ row: 0, lane: -1 }, { row: 0, lane: 1 }, { row: 1, lane: -1 }, { row: 1, lane: 1 }] };
+function staggeredSlots(count: number): GridSlot[] {
+  const slots: GridSlot[] = [];
+  for (let i = 0; i < count; i += 1) {
+    slots.push({ row: Math.floor(i / 2), lane: i % 2 === 0 ? -1 : 1 });
+  }
+  return slots;
+}
+
+function gridPlan(humanCount: number, fieldSize: number): { ai: GridSlot[]; human: GridSlot[] } {
+  const humans = Math.max(1, Math.min(fieldSize, humanCount));
+  const aiCount = fieldSize - humans;
+  const all = staggeredSlots(fieldSize);
+  return { ai: all.slice(0, aiCount), human: all.slice(aiCount) };
+}
+
+function pickAiCharacters(playerChar: CharacterId, aiCount: number, uniqueOnly: boolean): CharacterId[] {
+  if (uniqueOnly) return RACE_ROSTER.filter((id) => id !== playerChar).slice(0, aiCount);
+  const counts: Record<CharacterId, number> = { bear: 0, hamster: 0, bull: 0, tanuki: 0 };
+  counts[playerChar] = 1;
+  const picked: CharacterId[] = [];
+  for (let i = 0; i < aiCount; i += 1) {
+    let best: CharacterId = RACE_ROSTER[0];
+    let bestCount = Number.POSITIVE_INFINITY;
+    for (const id of RACE_ROSTER) {
+      if (counts[id] < bestCount) {
+        best = id;
+        bestCount = counts[id];
+      }
+    }
+    counts[best] += 1;
+    picked.push(best);
+  }
+  return picked;
+}
+
+function racerLabel(characterId: CharacterId, slotIndex: number, ai: boolean, duplicate: boolean): string {
+  const stats = getCharacter(characterId);
+  const tag = duplicate ? ` #${slotIndex + 1}` : "";
+  return ai ? `${stats.name}${tag} (AI)` : `${stats.name}${tag}`;
 }
 
 class Game {
@@ -851,13 +888,7 @@ class Game {
     this.pitCutscene.setTunnelStartHandler((kind) => {
       this.audio.playPitBlackhole(kind);
     });
-    for (const character of CHARACTERS) {
-      const body = createKartBody(character.id, character.id, character.id === this.playerId);
-      const visual = createCharacterKart(character.id);
-      this.scene.add(visual.root);
-      this.paint(visual);
-      this.racers.push({ body, visual, visY: 0, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() });
-    }
+    this.spawnSoloField();
 
     this.rebuildTrack();
     this.autopilot = import.meta.env.DEV
@@ -1218,10 +1249,11 @@ class Game {
     else if (expressing) this.tickPitExpress(dt);
     else if (this.state === "RACING") this.tryPitEntry();
     const pack = this.racers.map((racer) => racer.body);
-    const locked = (body: KartBody) => ((pitting || expressing) && body.isPlayer) || body.asleep || this.isNetDriven(body) || Boolean(this.netTargets.get(body.id)?.inPit);
+    const locked = (body: KartBody) => ((pitting || expressing) && body.isPlayer) || body.asleep || this.isNetDriven(body) || Boolean(this.netTargets.get(body.id)?.inPit) || body.inPitLane || body.pitExpressing || body.pitStopping;
     this.applyTanukiPulls(dt);
+    const softStart = this.state === "RACING" && this.countdown <= 0 && this.raceTime < START_PACK_SOFT_SEC;
     for (let pass = 0; pass < 3; pass += 1) {
-      resolveKartCollisions(pack, locked);
+      resolveKartCollisions(pack, locked, { softStart });
       resolveKartWalls(pack, this.runtime, locked);
     }
     this.resolveBullCrush();
@@ -2641,17 +2673,13 @@ class Game {
 
   private applyCharacterSwap(id: CharacterId): void {
     const player = this.player();
-    const other = switchCharacter(
+    switchCharacter(
       player.body,
       id,
       this.racers.filter((racer) => !this.isRemoteBody(racer.body)).map((racer) => racer.body),
       true,
     );
     this.rebuildVisual(player);
-    if (other) {
-      const swapped = this.racers.find((racer) => racer.body === other);
-      if (swapped) this.rebuildVisual(swapped);
-    }
     this.playerId = player.body.characterId;
     this.usedCharacterIds.add(id);
     const keptGauge = player.body.ultimateGauge;
@@ -2716,6 +2744,8 @@ class Game {
         clovers: racer.body.isPlayer ? this.clovers : racer.body.cloverCount,
         cloverGoal: getCloverRewardThreshold(racer.body.characterId),
         player: racer.body.isPlayer,
+        tag: `#${racer.body.slotIndex + 1}`,
+        tagColor: slotPointColor(racer.body.slotIndex),
       }));
     this.overhead.sync(karts, this.camera, this.stage.clientWidth, this.stage.clientHeight, show);
   }
@@ -4325,24 +4355,26 @@ class Game {
     const target = this.runtime.def.targetTime;
     const total = player.finishTime;
     const best = this.lapTimes.length > 0 ? Math.min(...this.lapTimes) : null;
-    const ghosts = [
-      { name: "페이스 메이커", time: target * 0.98, accent: "#8fd0ff", isPlayer: false },
-      { name: "페이스 메이커 2", time: target * 1.06, accent: "#ffd08a", isPlayer: false },
-    ];
-    const racers = this.racers
-      .filter((racer) => racer.body.finished)
-      .map((racer) => {
-        const stats = getCharacter(racer.body.characterId);
-        return { name: stats.name, time: racer.body.finishTime, accent: stats.accent, isPlayer: racer.body.isPlayer };
-      });
-    const ranked = [...racers, ...ghosts].sort((a, b) => a.time - b.time);
-    const rows: ResultRow[] = ranked.map((row, index) => ({
-      position: index + 1,
-      name: row.name,
-      time: formatTime(row.time),
-      isPlayer: row.isPlayer,
-      accent: row.accent,
-    }));
+    const field = this.racers.filter((racer) => !racer.body.asleep && !racer.body.tutorialDummy && racer.body.x < 4000);
+    const dup = this.characterDuplicateMap(field);
+    const ranked = [...field].sort((a, b) => {
+      if (a.body.finished !== b.body.finished) return a.body.finished ? -1 : 1;
+      if (a.body.finished && b.body.finished) return a.body.finishTime - b.body.finishTime;
+      return b.body.travel - a.body.travel;
+    });
+    const rows: ResultRow[] = ranked.map((racer, index) => {
+      const ai = !racer.body.isPlayer;
+      const remain = Math.max(0, this.runtime.def.laps - racer.body.lapsCompleted);
+      const pace = Math.max(8, racer.body.speed);
+      const estimate = this.raceTime + (remain * this.runtime.length) / pace;
+      return {
+        position: index + 1,
+        name: racerLabel(racer.body.characterId, racer.body.slotIndex, ai, dup.get(racer.body.characterId) === true),
+        time: racer.body.finished ? formatTime(racer.body.finishTime) : `DNF · ${formatTime(estimate)}`,
+        isPlayer: racer.body.isPlayer,
+        accent: slotPointColor(racer.body.slotIndex),
+      };
+    });
     const report: RaceReport = {
       success: total <= target,
       totalText: formatTime(total),
@@ -4931,7 +4963,7 @@ class Game {
       }
       return racer;
     }
-    const body = createKartBody(id, character, false);
+    const body = createKartBody(id, character, false, this.racers.length);
     const visual = createCharacterKart(character);
     this.scene.add(visual.root);
     this.paint(visual);
@@ -4941,7 +4973,7 @@ class Game {
   }
 
   private onlineHumans(): { id: string; character: CharacterId }[] {
-    const humans = [{ id: this.netSelfId || this.playerId, character: this.playerId }];
+    const humans = [{ id: this.netSelfId || LOCAL_KART_ID, character: this.playerId }];
     for (const [id, character] of this.remoteHumans) {
       if (id === this.netSelfId) continue;
       humans.push({ id, character });
@@ -4951,7 +4983,32 @@ class Game {
       if (b.id === this.roomHostId) return 1;
       return a.id.localeCompare(b.id);
     });
-    return humans.slice(0, TOTAL_RACERS);
+    return humans.slice(0, this.raceFieldSize());
+  }
+
+  private raceFieldSize(): number {
+    return raceFieldSize(Boolean(this.roomCode));
+  }
+
+  private spawnSoloField(): void {
+    for (let slot = 0; slot < RACE_TOTAL_RACERS; slot += 1) {
+      const player = slot === RACE_TOTAL_RACERS - 1;
+      const id = soloKartId(slot);
+      const character = player ? this.playerId : RACE_ROSTER[slot % RACE_ROSTER.length];
+      const body = createKartBody(id, character, player, slot);
+      const visual = createCharacterKart(character);
+      this.scene.add(visual.root);
+      this.paint(visual);
+      this.racers.push({ body, visual, visY: 0, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() });
+    }
+  }
+
+  private characterDuplicateMap(racers: Racer[]): Map<CharacterId, boolean> {
+    const counts = new Map<CharacterId, number>();
+    for (const racer of racers) counts.set(racer.body.characterId, (counts.get(racer.body.characterId) ?? 0) + 1);
+    const dup = new Map<CharacterId, boolean>();
+    for (const [id, count] of counts) dup.set(id, count > 1);
+    return dup;
   }
 
   private isSoloTutorial(): boolean {
@@ -4978,32 +5035,35 @@ class Game {
     const half = this.runtime.def.roadHalfWidth;
     if (this.isSoloTutorial()) {
       return [{
-        id: this.playerId,
+        id: LOCAL_KART_ID,
         character: this.playerId,
         ai: false,
         travel: 0,
         lat: 0,
       }];
     }
-    const humans = this.roomCode ? this.onlineHumans() : [{ id: this.playerId, character: this.playerId }];
+    const humans = this.roomCode ? this.onlineHumans() : [{ id: LOCAL_KART_ID, character: this.playerId }];
     const used = new Set<CharacterId>();
     const resolved = humans.map((human) => {
       let character = human.character;
-      if (used.has(character)) character = RACE_ROSTER.find((id) => !used.has(id)) ?? character;
+      if (this.roomCode && used.has(character)) character = RACE_ROSTER.find((id) => !used.has(id)) ?? character;
       used.add(character);
       return { ...human, character };
     });
-    const aiChars = RACE_ROSTER.filter((id) => !used.has(id));
-    const plan = gridPlan(resolved.length);
+    const field = this.raceFieldSize();
+    const aiChars = this.roomCode
+      ? RACE_ROSTER.filter((id) => !used.has(id)).slice(0, Math.max(0, field - resolved.length))
+      : pickAiCharacters(this.playerId, Math.max(0, field - resolved.length), false);
+    const plan = gridPlan(resolved.length, field);
     const slots: NetRosterSlot[] = [];
     aiChars.forEach((character, index) => {
       const slot = plan.ai[index] ?? { row: 0, lane: 0 };
       slots.push({
-        id: this.roomCode ? `ai-${character}` : character,
+        id: this.roomCode ? `ai-${character}` : soloKartId(index),
         character,
         ai: true,
         travel: startGridTravel(slot.row),
-        lat: startGridLateral(slot.lane, half),
+        lat: startGridLateral(slot.lane, half, slot.row),
       });
     });
     resolved.forEach((human, index) => {
@@ -5013,18 +5073,19 @@ class Game {
         character: human.character,
         ai: false,
         travel: startGridTravel(slot.row),
-        lat: startGridLateral(slot.lane, half),
+        lat: startGridLateral(slot.lane, half, slot.row),
       });
     });
     return slots;
   }
 
   private applyRoster(roster: NetRosterSlot[]): void {
-    const localSlot = roster.find((slot) => !slot.ai && (slot.id === this.netSelfId || slot.id === this.playerId || (!this.roomCode && slot.character === this.playerId)));
+    const localSlot = roster.find((slot) => !slot.ai && (slot.id === this.netSelfId || slot.id === LOCAL_KART_ID || slot.id === this.playerId));
     if (localSlot && localSlot.character !== this.playerId) {
       this.playerId = localSlot.character;
       if (this.trackId !== "tutorial") this.lobby.setSelection(this.playerId, this.trackId);
     }
+    const slotById = new Map(roster.map((slot) => [slot.id, slot]));
     for (const racer of this.racers) {
       racer.hitSpin = 0;
       resetRaceState(racer.body);
@@ -5033,31 +5094,33 @@ class Game {
         continue;
       }
       racer.body.tutorialDummy = false;
-      const mine = racer.body.characterId === this.playerId;
+      const mine = racer.body.id === LOCAL_KART_ID;
       racer.body.isPlayer = mine;
-      if (!mine) {
+      const slot = mine ? (localSlot ?? slotById.get(racer.body.id)) : slotById.get(racer.body.id);
+      if (!slot) {
         racer.body.asleep = true;
         racer.body.x = 8000;
         racer.body.z = 8000;
         racer.visual.root.visible = false;
         racer.blob.visible = false;
+        continue;
       }
+      if (racer.body.characterId !== slot.character) {
+        racer.body.characterId = slot.character;
+        syncBodyStats(racer.body);
+        this.rebuildVisual(racer);
+      }
+      racer.body.slotIndex = roster.indexOf(slot);
+      racer.body.asleep = false;
+      racer.visual.root.visible = true;
+      racer.blob.visible = true;
+      placeKart(racer.body, this.runtime, slot.travel, slot.lat);
     }
-    if (!this.roomCode) {
-      for (const slot of roster.filter((item) => item.ai)) {
-        const racer = this.racers.find((item) => item.body.id === slot.character && !this.isRemoteBody(item.body));
-        if (!racer) continue;
-        racer.body.asleep = false;
-        racer.body.isPlayer = false;
-        racer.visual.root.visible = true;
-        racer.blob.visible = true;
-        placeKart(racer.body, this.runtime, slot.travel, slot.lat);
-      }
-      this.assignAiSpeedSlots();
-    } else {
+    if (this.roomCode) {
       this.clearOnlineAi();
       for (const slot of roster.filter((item) => item.ai)) {
         const racer = this.ensureAiRacer(slot.id, slot.character);
+        racer.body.slotIndex = roster.indexOf(slot);
         racer.body.asleep = false;
         racer.body.isPlayer = false;
         racer.visual.root.visible = true;
@@ -5081,21 +5144,32 @@ class Game {
     }
     const player = this.player();
     const slot = localSlot ?? roster.find((item) => !item.ai);
-    if (slot) placeKart(player.body, this.runtime, slot.travel, slot.lat);
+    if (slot) {
+      player.body.slotIndex = roster.indexOf(slot);
+      if (player.body.characterId !== slot.character) {
+        player.body.characterId = slot.character;
+        syncBodyStats(player.body);
+        this.rebuildVisual(player);
+      }
+      placeKart(player.body, this.runtime, slot.travel, slot.lat);
+    }
     player.body.pitGrace = 4;
     player.body.pitGraceId = 1;
     player.visual.root.visible = true;
     player.blob.visible = true;
-    for (const remote of roster.filter((item) => !item.ai && item.id !== this.netSelfId && item.id !== this.playerId)) {
+    for (const remote of roster.filter((item) => !item.ai && item.id !== this.netSelfId && item.id !== LOCAL_KART_ID && item.id !== this.playerId)) {
       const racer = this.racers.find((item) => item.body.id === remote.id);
       if (!racer) continue;
+      racer.body.slotIndex = roster.indexOf(remote);
       placeKart(racer.body, this.runtime, remote.travel, remote.lat);
     }
     this.assignAiSpeedSlots();
   }
 
   private layoutGrid(): void {
-    const roster = this.pendingRoster.length === TOTAL_RACERS ? this.pendingRoster : this.buildRoster();
+    const roster = this.pendingRoster.length === this.raceFieldSize() || (this.isSoloTutorial() && this.pendingRoster.length === 1)
+      ? this.pendingRoster
+      : this.buildRoster();
     this.applyRoster(roster);
   }
 
@@ -5641,19 +5715,23 @@ class Game {
   }
 
   private rankRows(): { place: number; name: string; accent: string; me: boolean }[] {
-    return [...this.racers]
+    const field = [...this.racers]
       .filter((racer) => !racer.body.asleep && !racer.body.tutorialDummy && racer.body.x < 4000)
       .sort((a, b) => {
         if (a.body.finished !== b.body.finished) return a.body.finished ? -1 : 1;
         if (a.body.finished && b.body.finished) return a.body.finishTime - b.body.finishTime;
         return b.body.travel - a.body.travel;
-      })
-      .slice(0, 4)
-      .map((racer, index) => {
-        const stats = getCharacter(racer.body.characterId);
-        const ai = !racer.body.isPlayer && (!this.roomCode || racer.body.id.startsWith("ai-") || !racer.body.id.startsWith("p"));
-        return { place: index + 1, name: ai ? `${stats.name} (AI)` : stats.name, accent: stats.accent, me: racer.body.isPlayer };
       });
+    const dup = this.characterDuplicateMap(field);
+    return field.map((racer, index) => {
+      const ai = !racer.body.isPlayer && (!this.roomCode || racer.body.id.startsWith("ai-") || racer.body.id.startsWith("kart-"));
+      return {
+        place: index + 1,
+        name: racerLabel(racer.body.characterId, racer.body.slotIndex, ai, dup.get(racer.body.characterId) === true),
+        accent: slotPointColor(racer.body.slotIndex),
+        me: racer.body.isPlayer,
+      };
+    });
   }
 
   private playerBoosting(body: KartBody): boolean {
@@ -5919,7 +5997,13 @@ function mapPins(runtime: TrackRuntime, racers: Racer[], pitUsed: boolean): MapP
   const pins: MapPin[] = [];
   for (const racer of racers) {
     if (racer.body.asleep || racer.body.x > 4000) continue;
-    pins.push({ x: racer.body.x, z: racer.body.z, yaw: racer.body.yaw, kind: racer.body.isPlayer ? "me" : "ghost" });
+    pins.push({
+      x: racer.body.x,
+      z: racer.body.z,
+      yaw: racer.body.yaw,
+      kind: racer.body.isPlayer ? "me" : "ghost",
+      color: slotPointColor(racer.body.slotIndex),
+    });
   }
   if (runtime.pitLanes.length > 0) {
     for (const lane of runtime.pitLanes) {

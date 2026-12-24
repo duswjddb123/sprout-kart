@@ -60,8 +60,8 @@ interface Crystal {
   life: number;
 }
 
-const PARTICLE_POOL = 64;
-const RING_POOL = 10;
+const PARTICLE_POOL = 96;
+const RING_POOL = 16;
 
 function particleMesh(color: number): THREE.Mesh {
   const mesh = new THREE.Mesh(

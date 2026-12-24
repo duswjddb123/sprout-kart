@@ -60,7 +60,12 @@ export interface KartVisual {
 
 const imageCache = new Map<CharacterId, Promise<HTMLImageElement | null>>();
 const sharedGeos = new Map<string, THREE.BufferGeometry>();
+const sharedMats = new Map<string, THREE.Material>();
+const sharedMatSet = new Set<THREE.Material>();
 const faceTexCache = new Map<CharacterId, THREE.CanvasTexture>();
+const portraitCache = new Map<CharacterId, THREE.Texture>();
+const numberTexCache = new Map<string, THREE.CanvasTexture>();
+const glbCache = new Map<CharacterId, Promise<THREE.Object3D | null>>();
 let sharedTread: THREE.CanvasTexture | null = null;
 let sharedSpoke: THREE.CanvasTexture | null = null;
 let sharedShadowTex: THREE.CanvasTexture | null = null;
@@ -143,6 +148,15 @@ function mat<T extends THREE.Material>(store: Bag, material: T): T {
   return material;
 }
 
+function sharedMat<T extends THREE.Material>(key: string, make: () => T): T {
+  const hit = sharedMats.get(key);
+  if (hit) return hit as T;
+  const created = make();
+  sharedMats.set(key, created);
+  sharedMatSet.add(created);
+  return created;
+}
+
 function sharedGeo<T extends THREE.BufferGeometry>(key: string, make: () => T): T {
   const hit = sharedGeos.get(key);
   if (hit) return hit as T;
@@ -151,8 +165,8 @@ function sharedGeo<T extends THREE.BufferGeometry>(key: string, make: () => T): 
   return created;
 }
 
-function satin(store: Bag, color: number, roughness = 0.72, metalness = 0.04): THREE.MeshStandardMaterial {
-  return mat(store, new THREE.MeshStandardMaterial({
+function satin(_store: Bag, color: number, roughness = 0.72, metalness = 0.04): THREE.MeshStandardMaterial {
+  return sharedMat(`satin:${color}:${roughness}:${metalness}`, () => new THREE.MeshStandardMaterial({
     color,
     roughness,
     metalness,
@@ -167,12 +181,12 @@ function paintKart(store: Bag, color: number): THREE.MeshStandardMaterial {
   return satin(store, color, 0.58, 0.08);
 }
 
-function metal(store: Bag, color: number): THREE.MeshStandardMaterial {
-  return mat(store, new THREE.MeshStandardMaterial({ color, roughness: 0.34, metalness: 0.72, envMapIntensity: 0.7 }));
+function metal(_store: Bag, color: number): THREE.MeshStandardMaterial {
+  return sharedMat(`metal:${color}`, () => new THREE.MeshStandardMaterial({ color, roughness: 0.34, metalness: 0.72, envMapIntensity: 0.7 }));
 }
 
-function glow(store: Bag, color: number, emissive: number, intensity: number): THREE.MeshStandardMaterial {
-  return mat(store, new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity: intensity, roughness: 0.42, metalness: 0.04 }));
+function glow(_store: Bag, color: number, emissive: number, intensity: number): THREE.MeshStandardMaterial {
+  return sharedMat(`glow:${color}:${emissive}:${intensity}`, () => new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity: intensity, roughness: 0.42, metalness: 0.04 }));
 }
 
 function addMesh(
@@ -369,7 +383,7 @@ function faceTexture(id: CharacterId): THREE.CanvasTexture {
 }
 
 function addFacePlate(store: Bag, head: THREE.Group, id: CharacterId, y: number, z: number, scale: number): void {
-  const material = mat(store, new THREE.MeshStandardMaterial({
+  const material = sharedMat(`face:${id}`, () => new THREE.MeshStandardMaterial({
     map: faceTexture(id),
     transparent: true,
     roughness: 0.7,
@@ -389,7 +403,7 @@ function addFacePlate(store: Bag, head: THREE.Group, id: CharacterId, y: number,
   }
 }
 
-function contactShadow(store: Bag, parent: THREE.Object3D): THREE.Mesh {
+function contactShadow(_store: Bag, parent: THREE.Object3D): THREE.Mesh {
   if (!sharedShadowTex) {
     sharedShadowTex = canvasTex(128, 128, (ctx) => {
       const gradient = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
@@ -400,7 +414,7 @@ function contactShadow(store: Bag, parent: THREE.Object3D): THREE.Mesh {
       ctx.fillRect(0, 0, 128, 128);
     });
   }
-  const material = mat(store, new THREE.MeshBasicMaterial({ map: sharedShadowTex, color: 0x3a2418, transparent: true, depthWrite: false }));
+  const material = sharedMat("shadow", () => new THREE.MeshBasicMaterial({ map: sharedShadowTex, color: 0x3a2418, transparent: true, depthWrite: false }));
   const shadow = addMesh(parent, sharedGeo("shadow", () => new THREE.CircleGeometry(1.15, 20)), material, 0, 0.04, 0);
   shadow.rotation.x = -Math.PI / 2;
   shadow.renderOrder = 2;
@@ -415,10 +429,10 @@ function addWheel(store: Bag, parent: THREE.Object3D, x: number, z: number, wide
   const spin = new THREE.Group();
   pivot.add(spin);
   const width = wide ? 0.3 : 0.22;
-  const tireMat = mat(store, new THREE.MeshStandardMaterial({ map: treadMap(), color: 0x22262c, roughness: 0.86, metalness: 0.02 }));
+  const tireMat = sharedMat("tire", () => new THREE.MeshStandardMaterial({ map: treadMap(), color: 0x22262c, roughness: 0.86, metalness: 0.02 }));
   const tire = addMesh(spin, sharedGeo(`tire:${width}`, () => new THREE.CylinderGeometry(0.32, 0.32, width, 16)), tireMat, 0, 0, 0);
   tire.rotation.z = Math.PI / 2;
-  const rimMat = mat(store, new THREE.MeshStandardMaterial({ map: spokeMap(), color: 0xd5dde6, metalness: 0.7, roughness: 0.32, envMapIntensity: 0.7 }));
+  const rimMat = sharedMat("rim", () => new THREE.MeshStandardMaterial({ map: spokeMap(), color: 0xd5dde6, metalness: 0.7, roughness: 0.32, envMapIntensity: 0.7 }));
   const hub = addMesh(spin, sharedGeo(`hub:${width}`, () => new THREE.CylinderGeometry(0.17, 0.17, width + 0.03, 12)), rimMat, 0, 0, 0);
   hub.rotation.z = Math.PI / 2;
   const cap = addMesh(spin, sharedGeo("hubcap", () => new THREE.CylinderGeometry(0.07, 0.07, width + 0.05, 10)), metal(store, 0xf0c14a), 0, 0, 0);
@@ -483,17 +497,20 @@ function addArcadeKart(store: Bag, tilt: THREE.Group, look: KartLook): { fl: THR
   wing.rotation.x = -0.38;
   addMesh(tilt, sharedGeo("wing-post-l", () => new THREE.BoxGeometry(0.05, 0.22, 0.05)), wingMat, -0.28, 0.88, -0.7);
   addMesh(tilt, sharedGeo("wing-post-r", () => new THREE.BoxGeometry(0.05, 0.22, 0.05)), wingMat, 0.28, 0.88, -0.7);
-  const numberTex = canvasTex(128, 64, (ctx) => {
-    ctx.fillStyle = "#fff8ee";
-    ctx.fillRect(0, 0, 128, 64);
-    ctx.fillStyle = "#1b2430";
-    ctx.font = "800 42px Nunito, Arial";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(look.number, 64, 34);
-  });
-  store.textures.push(numberTex);
-  const plate = addMesh(tilt, sharedGeo("num-plate", () => new THREE.PlaneGeometry(0.28, 0.16)), mat(store, new THREE.MeshStandardMaterial({ map: numberTex, roughness: 0.68, metalness: 0.03 })), 0, 0.7, 0.5);
+  let numberTex = numberTexCache.get(look.number);
+  if (!numberTex) {
+    numberTex = canvasTex(128, 64, (ctx) => {
+      ctx.fillStyle = "#fff8ee";
+      ctx.fillRect(0, 0, 128, 64);
+      ctx.fillStyle = "#1b2430";
+      ctx.font = "800 42px Nunito, Arial";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(look.number, 64, 34);
+    });
+    numberTexCache.set(look.number, numberTex);
+  }
+  const plate = addMesh(tilt, sharedGeo("num-plate", () => new THREE.PlaneGeometry(0.28, 0.16)), sharedMat(`num-plate:${look.number}`, () => new THREE.MeshStandardMaterial({ map: numberTex, roughness: 0.68, metalness: 0.03 })), 0, 0.7, 0.5);
   plate.rotation.x = -0.7;
   const track = look.wide ? 0.62 : 0.52;
   const fl = addWheel(store, tilt, -track, 0.58, !!look.wide);
@@ -916,46 +933,64 @@ export function createCharacterKart(id: CharacterId): KartVisual {
   return visual;
 }
 
-function mountExternalModel(visual: KartVisual): void {
-  const loader = new GLTFLoader();
-  loader.load(
-    `${import.meta.env.BASE_URL}assets/models/${visual.id}.glb`,
-    (gltf) => {
-      const model = gltf.scene;
-      const box = new THREE.Box3().setFromObject(model);
-      const size = box.getSize(new THREE.Vector3());
-      const center = box.getCenter(new THREE.Vector3());
-      const span = Math.max(size.x, size.z, 0.001);
-      model.scale.multiplyScalar(1.75 / span);
-      model.position.copy(center).multiplyScalar(-1.75 / span);
-      const spins: THREE.Object3D[] = [];
-      model.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (mesh.isMesh) {
+function prepareKartGltf(id: CharacterId): Promise<THREE.Object3D | null> {
+  const cached = glbCache.get(id);
+  if (cached) return cached;
+  const pending = new Promise<THREE.Object3D | null>((resolve) => {
+    const loader = new GLTFLoader();
+    loader.load(
+      `${import.meta.env.BASE_URL}assets/models/${id}.glb`,
+      (gltf) => {
+        const model = gltf.scene;
+        const box = new THREE.Box3().setFromObject(model);
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        const span = Math.max(size.x, size.z, 0.001);
+        model.scale.multiplyScalar(1.75 / span);
+        model.position.copy(center).multiplyScalar(-1.75 / span);
+        model.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
           mesh.castShadow = false;
           mesh.receiveShadow = false;
-        }
-        const name = obj.name.toLowerCase();
-        if (name.includes("wheelfl")) visual.wheelFL = obj as THREE.Group;
-        if (name.includes("wheelfr")) visual.wheelFR = obj as THREE.Group;
-        if (name.includes("spin") || name.includes("wheel")) spins.push(obj);
-      });
-      if (spins.length > 0) visual.spins = spins;
-      visual.tilt.visible = false;
-      visual.root.add(model);
-      measureKartBounds(visual);
-    },
-    undefined,
-    () => undefined,
-  );
+        });
+        resolve(model);
+      },
+      undefined,
+      () => resolve(null),
+    );
+  });
+  glbCache.set(id, pending);
+  return pending;
+}
+
+function mountExternalModel(visual: KartVisual): void {
+  void prepareKartGltf(visual.id).then((template) => {
+    if (!template || !visual.root.parent) return;
+    const model = template.clone(true);
+    const spins: THREE.Object3D[] = [];
+    model.traverse((obj) => {
+      const name = obj.name.toLowerCase();
+      if (name.includes("wheelfl")) visual.wheelFL = obj as THREE.Group;
+      if (name.includes("wheelfr")) visual.wheelFR = obj as THREE.Group;
+      if (name.includes("spin") || name.includes("wheel")) spins.push(obj);
+    });
+    if (spins.length > 0) visual.spins = spins;
+    visual.tilt.visible = false;
+    visual.root.add(model);
+    measureKartBounds(visual);
+  });
 }
 
 export function applyPortrait(visual: KartVisual, image: HTMLImageElement | null): void {
-  const source = image ?? drawCharacterIcon(visual.id, 256);
-  const texture = new THREE.Texture(source);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.needsUpdate = true;
-  if (visual.portrait) visual.portrait.dispose();
+  let texture = portraitCache.get(visual.id);
+  if (!texture) {
+    const source = image ?? drawCharacterIcon(visual.id, 256);
+    texture = new THREE.Texture(source);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.needsUpdate = true;
+    portraitCache.set(visual.id, texture);
+  }
   visual.portrait = texture;
   for (const plate of visual.plates) {
     const material = plate.material as THREE.MeshStandardMaterial;
@@ -966,10 +1001,11 @@ export function applyPortrait(visual: KartVisual, image: HTMLImageElement | null
 
 export function disposeKartVisual(visual: KartVisual): void {
   visual.root.removeFromParent();
-  visual.portrait?.dispose();
+  visual.portrait = null;
   for (const texture of visual.bag.textures) texture.dispose();
   for (const geometry of visual.bag.geos) geometry.dispose();
   for (const material of visual.bag.mats) {
+    if (sharedMatSet.has(material)) continue;
     const mapped = material as THREE.MeshBasicMaterial;
     if (mapped.map && mapped.map !== sharedTread && mapped.map !== sharedSpoke && mapped.map !== sharedShadowTex && mapped.map !== faceTexCache.get(visual.id)) {
       mapped.map.dispose();

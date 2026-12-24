@@ -514,11 +514,37 @@ export const CAM_LOOK_Y_K = 8.5;
 export const CAM_RETRACT_K = 7.4;
 export const SPEED_LINES_IMPACT_SEC = 0.32;
 export const CHECKPOINT_FRACTIONS = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875] as const;
-export const TOTAL_RACERS = 4;
-export const GRID_ROW_SPACING_M = 3.8;
+/** 싱글 레이스 총 인원. 캐릭터 종수(4)와 분리한다. */
+export const RACE_TOTAL_RACERS = 8;
+/** Phase 2 전까지 온라인 방은 기존 4인 필드를 유지한다. */
+export const ONLINE_FIELD_RACERS = 4;
+export const TOTAL_RACERS = RACE_TOTAL_RACERS;
+export const LOCAL_KART_ID = "local";
+export const GRID_ROW_SPACING_M = kartMeters(2.6);
 export const GRID_LANE_OFFSET_M = 2.6;
-/** 선두 그리드가 출발선보다 앞에 서지 않도록 두는 간격. 후미 카트는 출발선 뒤 10~14m. */
+export const GRID_STAGGER_M = kartMeters(0.38);
+export const START_PACK_SOFT_SEC = 1;
+/** 선두 그리드가 출발선보다 앞에 서지 않도록 두는 간격. 후미 카트는 출발선 뒤. */
 export const GRID_FRONT_GAP_M = 6.2;
+export const SLOT_POINT_COLORS = [
+  "#F97316",
+  "#38BDF8",
+  "#A3E635",
+  "#F472B6",
+  "#FACC15",
+  "#818CF8",
+  "#2DD4BF",
+  "#FB7185",
+] as const;
+export function raceFieldSize(online: boolean): number {
+  return online ? ONLINE_FIELD_RACERS : RACE_TOTAL_RACERS;
+}
+export function slotPointColor(slotIndex: number): string {
+  return SLOT_POINT_COLORS[((slotIndex % SLOT_POINT_COLORS.length) + SLOT_POINT_COLORS.length) % SLOT_POINT_COLORS.length];
+}
+export function soloKartId(slotIndex: number): string {
+  return slotIndex === RACE_TOTAL_RACERS - 1 ? LOCAL_KART_ID : `kart-${slotIndex}`;
+}
 export const START_LINE_S = 8;
 export const START_GRID_REAR_MARGIN_M = 12;
 export const DECOR_WALL_CLEAR_M = 2.5;
@@ -575,7 +601,7 @@ export const CAMERA = {
 
 export const AI_BASE_SPEED_MULT_MIN = 1.0;
 export const AI_BASE_SPEED_MULT_MAX = 1.05;
-export const AI_SLOT_SPEED_MULTS = [1.0, 1.025, 1.05] as const;
+export const AI_SLOT_SPEED_MULTS = [1.0, 1.012, 1.025, 1.033, 1.04, 1.046, 1.05] as const;
 export const AI_LOOKAHEAD_MIN_M = 18;
 export const AI_LOOKAHEAD_MAX_M = 30;
 export const AI_CORNER_CURVE_RAD = 0.2;

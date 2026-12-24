@@ -258,7 +258,7 @@ export function buildIceTheme(
     depthWrite: false,
   }));
   const headlights: THREE.Mesh[] = [];
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 8; i += 1) {
     const mesh = new THREE.Mesh(headlightGeo, headlightMat);
     mesh.castShadow = false;
     mesh.receiveShadow = false;

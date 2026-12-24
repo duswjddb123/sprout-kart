@@ -80,6 +80,7 @@ import {
   GRID_FRONT_GAP_M,
   GRID_LANE_OFFSET_M,
   GRID_ROW_SPACING_M,
+  GRID_STAGGER_M,
   JUMP,
   PICKUP,
   PIT_BOOST_CAP,
@@ -139,6 +140,7 @@ export interface DriveInput {
 export interface KartBody {
   id: string;
   characterId: CharacterId;
+  slotIndex: number;
   isPlayer: boolean;
   x: number;
   y: number;
@@ -358,10 +360,11 @@ export function syncBodyStats(body: KartBody): void {
   body.halfLength = KART_BODY_LENGTH * 0.5 * stats.scale;
 }
 
-export function createKartBody(id: string, characterId: CharacterId, isPlayer: boolean): KartBody {
+export function createKartBody(id: string, characterId: CharacterId, isPlayer: boolean, slotIndex = 0): KartBody {
   const body: KartBody = {
     id,
     characterId,
+    slotIndex,
     isPlayer,
     x: 0,
     y: 0,
@@ -756,9 +759,11 @@ export function startGridTravel(row: number): number {
   return -(GRID_FRONT_GAP_M + Math.max(0, row) * GRID_ROW_SPACING_M);
 }
 
-export function startGridLateral(lane: number, halfWidth: number): number {
+export function startGridLateral(lane: number, halfWidth: number, row = 0): number {
   const limit = Math.max(1.2, halfWidth - 1.35);
-  return clamp(lane * GRID_LANE_OFFSET_M, -limit, limit);
+  const stagger = (Math.max(0, row) % 2) * GRID_STAGGER_M;
+  const signed = lane * GRID_LANE_OFFSET_M + (lane < 0 ? -stagger : stagger);
+  return clamp(signed, -limit, limit);
 }
 
 export function placeKart(body: KartBody, track: TrackRuntime, travel: number, lateral: number): void {
@@ -984,23 +989,13 @@ export function clearKartCharge(body: KartBody): void {
  * 플레이어의 카트·스탯을 newCharId로 바꾼다.
  * 같은 캐릭터를 쓰던 다른 카트가 있으면 외형만 서로 맞바꾸고, 플레이어 타이어는 옵션으로 새 바퀴가 된다.
  */
-export function switchCharacter(player: KartBody, newCharId: CharacterId, racers: KartBody[], refreshTires = true): KartBody | null {
+export function switchCharacter(player: KartBody, newCharId: CharacterId, _racers: KartBody[], refreshTires = true): KartBody | null {
   if (player.characterId === newCharId) return null;
-  const other = racers.find((body) => body !== player && body.characterId === newCharId) ?? null;
-  if (other) {
-    const previous = player.characterId;
-    player.characterId = newCharId;
-    other.characterId = previous;
-    syncBodyStats(player);
-    syncBodyStats(other);
-  } else {
-    player.characterId = newCharId;
-    syncBodyStats(player);
-  }
+  player.characterId = newCharId;
+  syncBodyStats(player);
   if (player.characterId !== "bull") clearKartCharge(player);
-  if (other && other.characterId !== "bull") clearKartCharge(other);
   if (refreshTires) replaceTires(player);
-  return other;
+  return null;
 }
 
 function syncCruiseFromTires(body: KartBody): void {
@@ -1872,15 +1867,22 @@ export function resolveKartWalls(karts: KartBody[], track: TrackRuntime, isKinem
   }
 }
 
+function kartPitGhost(body: KartBody): boolean {
+  return body.inPitLane || body.pitExpressing || body.pitStopping || body.pitPhase !== "none";
+}
+
 export function resolveKartCollisions(
   karts: KartBody[],
   isKinematic: (body: KartBody) => boolean = () => false,
+  opts: { softStart?: boolean } = {},
 ): void {
+  const softStart = opts.softStart === true;
   for (let i = 0; i < karts.length; i += 1) {
     for (let j = i + 1; j < karts.length; j += 1) {
       const a = karts[i];
       const b = karts[j];
       if (a.asleep || b.asleep) continue;
+      if (kartPitGhost(a) || kartPitGhost(b)) continue;
       if (Math.abs(a.y - b.y) >= KART_COLLISION_Y_GAP) continue;
       let dx = b.x - a.x;
       let dz = b.z - a.z;
@@ -1899,7 +1901,7 @@ export function resolveKartCollisions(
         (ultimateInvuln(b) && b.bullHitVictims.has(a.id));
       if (crushPass) continue;
       const ghost = a.unstuckImmune > 0 || b.unstuckImmune > 0;
-      const overlap = (minDist - dist) * (ghost ? 0.55 : COLLISION.separationBias);
+      const overlap = (minDist - dist) * (ghost || softStart ? 0.42 : COLLISION.separationBias);
       const kinA = isKinematic(a);
       const kinB = isKinematic(b);
       const guardA = a.bumperTimer > 0;
@@ -1915,7 +1917,7 @@ export function resolveKartCollisions(
       a.z -= nz * overlap * (invA / inv);
       b.x += nx * overlap * (invB / inv);
       b.z += nz * overlap * (invB / inv);
-      if (ghost) continue;
+      if (ghost || softStart) continue;
       if ((a.kartCollisionCooldowns.get(b.id) ?? 0) > 0 || (b.kartCollisionCooldowns.get(a.id) ?? 0) > 0) continue;
       const slowA = !kinA && !guardA && !kartCollisionSlowImmune(a);
       const slowB = !kinB && !guardB && !kartCollisionSlowImmune(b);

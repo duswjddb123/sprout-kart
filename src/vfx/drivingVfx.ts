@@ -63,8 +63,8 @@ interface SkidRibbon {
   active: boolean;
 }
 
-const SPARK_POOL = 72;
-const RING_POOL = 16;
+const SPARK_POOL = 112;
+const RING_POOL = 24;
 const SKID_LIFE = 4.2;
 const SKID_WIDTH = 0.11;
 

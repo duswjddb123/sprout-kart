@@ -15,6 +15,8 @@ export interface OverheadKart {
   clovers: number;
   cloverGoal: number;
   player: boolean;
+  tag: string;
+  tagColor: string;
 }
 
 interface Badge {
@@ -50,7 +52,9 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
     stack.className = "speed-stack";
     const clover = document.createElement("div");
     clover.className = "clover-head";
-    wrap.append(stack, clover);
+    const tag = document.createElement("div");
+    tag.className = "kart-tag";
+    wrap.append(stack, clover, tag);
     root.append(wrap);
     nodes.set(id, wrap);
     return wrap;
@@ -80,6 +84,12 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
         wrap.style.transform = `translate(${sx}px, ${sy}px) translate(-50%, -100%) scale(${kart.player ? 1 : 0.82})`;
         const list = badges.get(kart.id) ?? [];
         const popup = list[0];
+        const tag = wrap.querySelector(".kart-tag") as HTMLElement | null;
+        if (tag) {
+          tag.textContent = kart.tag;
+          tag.style.borderColor = kart.tagColor;
+          tag.style.color = kart.tagColor;
+        }
         const clover = wrap.querySelector(".clover-head");
         if (clover) {
           const goal = Math.max(1, kart.cloverGoal || 7);

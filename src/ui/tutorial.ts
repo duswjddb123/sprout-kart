@@ -13,7 +13,7 @@ import {
   STEP6_PIT_RULE,
   TIRE_WEAR_PER_15S_BY_CHAR,
   GUARD_ULT_CHARGE,
-  TOTAL_RACERS,
+  RACE_TOTAL_RACERS,
   UNIQUE_SKILLS,
   ULTIMATE_CHARGE,
 } from "../config/constants";
@@ -202,7 +202,7 @@ export function createTutorial(): TutorialController {
       pads.append(leftPad, miniBtn("tut-drift", "DRIFT", "Shift"), miniBtn("tut-brake", "BRAKE", "S"));
       visual.append(grid, pads);
       copy.append(
-        bullet(`항상 ${TOTAL_RACERS}명이 달려요. AI보다 뒤에서 출발!`),
+        bullet(`항상 ${RACE_TOTAL_RACERS}명이 달려요. AI보다 뒤에서 출발!`),
         bullet(`멀티 인원이 적으면 AI가 빈자리를 채워요.`),
         bullet(`◀ A · ▶ D + DRIFT를 같이 누르면 ${DRIFT.duration}초 감속(-${driftSlowPct}%) 후 ${DRIFT.boostDuration}초 부스트(+${driftBoostPct}%).`),
         bullet(`드리프트 없이 ${STEER.penaltyDelay}초 이상 꺾으면 -${steerPenaltyPct}% 감속 주의. PC는 Shift(드리프트) · S(브레이크).`),

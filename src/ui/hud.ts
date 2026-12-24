@@ -118,6 +118,7 @@ export interface MapPin {
   yaw?: number;
   kind: "me" | "ghost" | "pit" | "pit-used" | "hub";
   label?: string;
+  color?: string;
 }
 
 export interface MapRoad {
@@ -152,9 +153,11 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   roulette.append(rouletteIcon);
   const ranks = el("ol", "rank-board");
   ranks.dataset.testid = "rank-board";
+  const rankBadge = el("div", "rank-place-badge hidden");
+  rankBadge.dataset.testid = "rank-place-badge";
   const damage = el("div", "damage-badge hidden");
   damage.dataset.testid = "hud-damage";
-  left.append(roulette, ranks, damage);
+  left.append(roulette, rankBadge, ranks, damage);
 
   const existingUlt = document.getElementById("ult-gauge-wrap");
   const ultWrap = existingUlt ?? el("div", "ult-gauge-wrap");
@@ -695,13 +698,30 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       roseVignette.classList.toggle("hidden", !model.roseVignette);
       splash.classList.toggle("hidden", !model.splash);
       awakenGlow.classList.toggle("hidden", !model.awakenGlow);
-      ranks.replaceChildren();
-      for (const row of model.ranks) {
-        const item = el("li", row.me ? "rank-row is-me" : "rank-row");
-        const dot = el("i");
-        dot.style.background = row.accent;
-        item.append(el("b", undefined, `${row.place}`), dot, el("span", undefined, row.name));
-        ranks.append(item);
+      const compact = model.ranks.length > 5 && (window.innerHeight <= 500 || window.innerWidth <= 719);
+      const me = model.ranks.find((row) => row.me);
+      const shown = compact && me
+        ? model.ranks.filter((row) => row.place <= 3 || Math.abs(row.place - me.place) <= 1)
+        : model.ranks;
+      rankBadge.textContent = me ? `${me.place} / ${model.ranks.length}위` : "";
+      rankBadge.classList.toggle("hidden", !compact || !me);
+      ranks.classList.toggle("is-compact", compact);
+      while (ranks.childElementCount > shown.length) ranks.lastElementChild?.remove();
+      for (let i = 0; i < shown.length; i += 1) {
+        const row = shown[i];
+        let item = ranks.children[i] as HTMLLIElement | undefined;
+        if (!item) {
+          item = el("li", "rank-row") as HTMLLIElement;
+          item.append(el("b"), el("i"), el("span"));
+          ranks.append(item);
+        }
+        item.className = row.me ? "rank-row is-me" : "rank-row";
+        const place = item.children[0] as HTMLElement;
+        const dot = item.children[1] as HTMLElement;
+        const name = item.children[2] as HTMLElement;
+        if (place.textContent !== `${row.place}`) place.textContent = `${row.place}`;
+        if (dot.style.background !== row.accent) dot.style.background = row.accent;
+        if (name.textContent !== row.name) name.textContent = row.name;
       }
       finalLap.classList.toggle("hidden", !model.finalLap);
       lapBadge.classList.toggle("is-last-lap", model.lapBadgePulse);
@@ -898,24 +918,32 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      for (const pin of pins) {
+      const kartPins = pins.filter((pin) => pin.kind === "ghost" || pin.kind === "me");
+      const otherPins = pins.filter((pin) => pin.kind !== "ghost" && pin.kind !== "me");
+      for (const pin of [...kartPins.filter((item) => item.kind !== "me"), ...otherPins, ...kartPins.filter((item) => item.kind === "me")]) {
         const [x, y] = project(pin.x, pin.z);
         if (pin.kind === "hub") continue;
         ctx.beginPath();
-        ctx.fillStyle = pin.kind === "me" ? "#ff8a1e" : pin.kind === "pit" ? "#49c07a" : pin.kind === "pit-used" ? "#9aa4ae" : "#7ecbff";
+        ctx.fillStyle = pin.kind === "me" ? "#ff8a1e" : pin.kind === "pit" ? "#49c07a" : pin.kind === "pit-used" ? "#9aa4ae" : (pin.color ?? "#7ecbff");
         if (pin.kind === "me") {
           const yaw = pin.yaw ?? 0;
           const fx = Math.sin(yaw);
           const fz = Math.cos(yaw);
-          ctx.moveTo(x + fx * 6, y + fz * 6);
-          ctx.lineTo(x - fx * 4 - fz * 4, y - fz * 4 + fx * 4);
-          ctx.lineTo(x - fx * 4 + fz * 4, y - fz * 4 - fx * 4);
+          ctx.moveTo(x + fx * 7.2, y + fz * 7.2);
+          ctx.lineTo(x - fx * 4.8 - fz * 4.8, y - fz * 4.8 + fx * 4.8);
+          ctx.lineTo(x - fx * 4.8 + fz * 4.8, y - fz * 4.8 - fx * 4.8);
           ctx.closePath();
         } else {
           ctx.arc(x, y, pin.kind === "pit" || pin.kind === "pit-used" ? 5 : 3.5, 0, Math.PI * 2);
         }
         ctx.fill();
-        if (pin.kind === "me" || pin.kind === "pit" || pin.kind === "pit-used") {
+        if (pin.kind === "me") {
+          ctx.beginPath();
+          ctx.arc(x, y, 8.2, 0, Math.PI * 2);
+          ctx.strokeStyle = "#fff";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        } else if (pin.kind === "pit" || pin.kind === "pit-used") {
           ctx.strokeStyle = "#fff";
           ctx.lineWidth = 1.5;
           ctx.stroke();
