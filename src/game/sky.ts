@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-export type SkyStyle = "sun" | "sea" | "nebula" | "meadow" | "city" | "moonlit";
+export type SkyStyle = "sun" | "sea" | "nebula" | "meadow" | "city";
 
 export interface ArcadeSky {
   object: THREE.Group;
@@ -105,23 +105,6 @@ function palette(style: SkyStyle): {
       cloudShade: 0x4b5c96,
       puff: 0xf4e8ff,
       puffShade: 0x6f82b8,
-    };
-  }
-  if (style === "moonlit") {
-    return {
-      zenith: 0x0d1628,
-      horizon: 0x283750,
-      sun: new THREE.Vector3(-0.42, 0.48, 0.22),
-      stars: 1,
-      clouds: 0,
-      aurora: 0,
-      nebula: 0,
-      auroraA: 0x283750,
-      auroraB: 0x9dbce8,
-      cloudLit: 0x9dbce8,
-      cloudShade: 0x1a263c,
-      puff: 0x9dbce8,
-      puffShade: 0x1a263c,
     };
   }
   if (style === "city") {
@@ -339,19 +322,6 @@ export function createArcadeSky(style: SkyStyle, radius: number): ArcadeSky {
       swirlB.rotation.set(-0.35, -0.4, 0.65);
       planet.add(moonCore, moonHalo, swirlA, swirlB);
       planet.position.set(radius * 0.26, radius * 0.38, -radius * 0.48);
-      group.add(planet);
-    } else if (style === "moonlit") {
-      const moon = new THREE.Mesh(
-        new THREE.SphereGeometry(22, 20, 16),
-        new THREE.MeshBasicMaterial({ color: 0xe8eef8, fog: false }),
-      );
-      const bite = new THREE.Mesh(
-        new THREE.SphereGeometry(18.5, 18, 14),
-        new THREE.MeshBasicMaterial({ color: 0x0d1628, fog: false }),
-      );
-      bite.position.set(8.5, 3.2, 6);
-      planet.add(moon, bite);
-      planet.position.set(radius * 0.28, radius * 0.42, -radius * 0.36);
       group.add(planet);
     } else if (style === "nebula" || style === "sun") {
       const isSun = style === "sun";

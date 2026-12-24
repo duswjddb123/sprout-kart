@@ -822,8 +822,8 @@ export const TRACKS: readonly TrackDef[] = [
   },
   {
     id: "ice",
-    name: "문라이트 빌리지",
-    blurb: "MOONLIGHT VILLAGE",
+    name: "아이스 코스트",
+    blurb: "AURORA ICE COAST",
     laps: 3,
     targetTime: 405,
     roadHalfWidth: 12,

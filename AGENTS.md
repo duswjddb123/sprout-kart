@@ -53,7 +53,7 @@
 - 모든 맵의 주행 노면은 아이템(초록 클로버·빨간 장미)과 화살표 시인성을 위해 불투명 고대비 회색 아스팔트를 유지한다. 기본 톤은 `#4A4F57`이고, `village`만 도시 아스팔트 `#4B5563`~`#5C6470`을 쓴다. 레이아웃·하늘·조명·랜드마크는 맵별로 차별화한다:
   1. **인더스트리얼 시티 (`village` ID 유지):** S자 스윕 밸런스 코스 + 완만한 고저차 + Kenney City Kit (Industrial) `.glb` 공장·탱크·굴뚝·컨테이너·급수탑·풍차 + 접촉 그림자 패드 + 차콜/주황 도시 아스팔트(`#4B5563`~`#5C6470`) + 청회 슬레이트 하늘(`#8FA8C8`~`#A8BDD6`). 튜토리얼(`tutorial`)은 기존 연습 맵 비주얼을 유지한다.
   2. **사막 오아시스 (`forest` ID 호환):** 초고속 직선 + 협곡 더블 헤어핀 + 메사 고원 점프 + 황혼 성운 하늘 & 사암 아치·거울 오아시스·황금 피라미드.
-  3. **문라이트 빌리지 (`ice` ID 유지, 텍스처 `public/assets/textures/ice_coast/`):** 기존 4층 입체 코스 레이아웃·빙판 관성 미끄러짐 물리는 유지하고, 배경만 야간 중세 판타지 골목으로 구성한다. 실제 파일만 사용한다: 돌바닥 `floor_stone.png`/`floor_stone_pattern.png`/`floor_stone_pattern_small.png`, 석벽 `wall_brick_stone_center.png`/`wall_brick_small_stone.png`/`wall_stone.png`, 목골 `wall_timber.png`/`wall_timber_structure.png`/`timber_square_clay.png`/`timber_square_frame.png`, 지붕 `roof_clay_grey_center.png`/`roof_clay_grey_top.png`/`roof_thatch_center.png`/`roof_thatch_top.png`/`roof_clay_red_center.png`, 창문 `window_square_divided_lit.png`/`window_tall_divided_lit.png`/`window_square_pane_lit.png`/`window_round_divided_lit.png`/`window_square_divided.png`, 문 `door_wood.png`/`door_wood_frame.png`/`door_wood_window_lit.png`, 목재 `floor_wood_planks.png`/`floor_wood_planks_wide.png`/`timber_square_planks.png`. 지상은 2층 목골 가옥·석조 아치, 고가 구간은 석조 교각/난간, 하늘은 초승달 밤하늘(`#0D1628`~`#283750`)이다. 실시간 PointLight 없이 창문 Emissive·횃불 스프라이트·카트 헤드라이트 데칼로 야간 조명을 만든다.
+  3. **아이스 코스트 (`ice`):** 기존 4층 입체 코스 레이아웃 유지 + **실제 빙판 관성 미끄러짐 물리(조향/드리프트 시 횡슬립)** + 오로라 성운 밤하늘·거울 빙판 수면·크리스탈 빙산 아치. 중세 판타지 배경과 `public/assets/textures/ice_coast/` 텍스처는 쓰지 않는다.
   4. **광산 릿지 (`mine`):** 테크니컬 헤어핀 & 지하 수정 동굴 업다운 코스 + 심연 성운 하늘 & 거대 발광 시안/골드/바이올렛 수정 군락·광산 레일·갱도 아치.
 
 ---
