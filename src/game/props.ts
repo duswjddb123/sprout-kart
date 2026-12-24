@@ -68,8 +68,8 @@ function bake(store: MeshStore, root: THREE.Object3D, geometry: THREE.BufferGeom
   const mesh = new THREE.InstancedMesh(keepGeo(store, geometry), keepMat(store, material), matrices.length);
   matrices.forEach((matrix, index) => mesh.setMatrixAt(index, matrix));
   mesh.instanceMatrix.needsUpdate = true;
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
   root.add(mesh);
   return mesh;
 }
@@ -705,9 +705,9 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
     keepMat(store, new THREE.MeshStandardMaterial({
       map: groundTex,
       color: theme === "village" ? 0x7be058 : theme === "desert" ? 0xe8b96a : theme === "space" ? 0x6a4032 : 0xdff4ff,
-      roughness: theme === "space" ? 0.9 : theme === "sea" ? 0.35 : 0.88,
-      metalness: theme === "space" ? 0.04 : theme === "sea" ? 0.14 : 0.02,
-      envMapIntensity: theme === "space" ? 0.8 : theme === "sea" ? 0.75 : 0.3,
+      roughness: theme === "space" ? 0.9 : theme === "sea" ? 0.48 : 0.88,
+      metalness: theme === "space" ? 0.04 : theme === "sea" ? 0.08 : 0.02,
+      envMapIntensity: theme === "space" ? 0.8 : theme === "sea" ? 0.28 : 0.3,
       transparent: false,
       opacity: 1,
       depthWrite: true,
@@ -716,7 +716,7 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
       polygonOffsetUnits: 1,
     })),
   );
-  ground.receiveShadow = true;
+  ground.receiveShadow = theme !== "sea";
   root.add(ground);
   const motions: ((time: number) => void)[] = [];
   if (theme === "sea") motions.push(addWater(store, root, width, waterY));
@@ -826,7 +826,8 @@ function addWater(store: MeshStore, root: THREE.Object3D, width: number, waterY 
   const uniforms = { uTime: { value: 0 } };
   const material = keepMat(store, new THREE.ShaderMaterial({
     uniforms,
-    transparent: true,
+    transparent: false,
+    depthWrite: true,
     vertexShader: `
       uniform float uTime;
       varying float vSpark;
@@ -862,12 +863,14 @@ function addWater(store: MeshStore, root: THREE.Object3D, width: number, waterY 
         col = mix(col, mix(magentaAurora, cyanIce, ribB * 0.5 + 0.5), band * 0.78);
         float glint = smoothstep(0.84, 0.99, vSpark);
         col += vec3(0.88, 0.96, 1.0) * glint * 0.55;
-        gl_FragColor = vec4(col, 0.93);
+        gl_FragColor = vec4(col, 1.0);
         #include <fog_fragment>
       }
     `,
   }));
-  const mesh = new THREE.Mesh(keepGeo(store, new THREE.PlaneGeometry(width * 0.94, width * 0.94, 56, 56)), material);
+  const mesh = new THREE.Mesh(keepGeo(store, new THREE.PlaneGeometry(width * 0.94, width * 0.94, 18, 18)), material);
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.y = waterY;
   root.add(mesh);
@@ -1097,15 +1100,14 @@ function addSeaSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, 
     emissive: 0x38d9ff,
     emissiveIntensity: 0.75,
   })), 12.5);
-  const glass = keepMat(store, new THREE.MeshPhysicalMaterial({
+  const glass = keepMat(store, new THREE.MeshStandardMaterial({
     color: 0xc6f4ff,
-    roughness: 0.06,
+    roughness: 0.18,
     metalness: 0.08,
-    transmission: 0.74,
-    thickness: 0.6,
-    transparent: true,
-    opacity: 0.48,
-    envMapIntensity: 1.1,
+    transparent: false,
+    opacity: 1,
+    emissive: 0x7ad7ef,
+    emissiveIntensity: 0.22,
   }));
   const span = frameAt(track, track.length * 0.58);
   const panel = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(track.def.roadHalfWidth * 2.2, 0.2, 22)), glass);

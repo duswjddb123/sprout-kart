@@ -31,7 +31,7 @@ function bake(store: MeshStore, root: THREE.Object3D, geometry: THREE.BufferGeom
   matrices.forEach((matrix, index) => mesh.setMatrixAt(index, matrix));
   mesh.instanceMatrix.needsUpdate = true;
   mesh.castShadow = false;
-  mesh.receiveShadow = true;
+  mesh.receiveShadow = false;
   root.add(mesh);
   return matrices.length;
 }
@@ -64,7 +64,7 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
   const counts: Record<string, number> = {};
   const movers: THREE.Object3D[] = [];
   const swirls: THREE.Object3D[] = [];
-  const fireflies: { points: THREE.Points; baseY: Float32Array }[] = [];
+  const fireflies: { points: THREE.Points; baseY: Float32Array; tick: number }[] = [];
 
   if (theme === "village") {
     // Village buildings, towers, arch gates, windmills, pines, and fences are assembled from modular Kenney GLBs in villageTheme.ts.
@@ -172,7 +172,7 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
       store,
       root,
       new THREE.ConeGeometry(1, 1, 6),
-      new THREE.MeshStandardMaterial({ color: 0x7ef2ff, emissive: 0x00c8ff, emissiveIntensity: 0.75, roughness: 0.16, metalness: 0.25 }),
+      new THREE.MeshStandardMaterial({ color: 0x7ef2ff, emissive: 0x00c8ff, emissiveIntensity: 0.55, roughness: 0.22, metalness: 0.12 }),
       glaciers,
     );
     counts.auroraPrisms = bake(
@@ -190,11 +190,11 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
     const iceArchMat = keepMat(store, new THREE.MeshStandardMaterial({
       color: 0x9bf6ff,
       emissive: 0x2cd8ff,
-      emissiveIntensity: 0.85,
-      transparent: true,
-      opacity: 0.72,
-      roughness: 0.12,
-      metalness: 0.2,
+      emissiveIntensity: 0.55,
+      transparent: false,
+      opacity: 1,
+      roughness: 0.22,
+      metalness: 0.08,
     }));
     const auroraTrimMat = keepMat(store, new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff5ec4).multiplyScalar(1.9) }));
     let iceArches = 0;
@@ -233,7 +233,7 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
       keepMat(store, new THREE.PointsMaterial({ color: 0xffb3ec, size: 0.34, transparent: true, opacity: 0.86, blending: THREE.AdditiveBlending, depthWrite: false })),
     );
     root.add(dustPts);
-    fireflies.push({ points: dustPts, baseY: dustBaseY });
+    fireflies.push({ points: dustPts, baseY: dustBaseY, tick: 0 });
   }
 
   if (theme === "mine") {
@@ -246,6 +246,8 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
       for (const mover of movers) mover.rotation.z = time * 0.85;
       for (const swirl of swirls) swirl.rotation.z = time * 1.4;
       for (const fly of fireflies) {
+        fly.tick += 1;
+        if (fly.tick % 3 !== 0) continue;
         const attr = fly.points.geometry.getAttribute("position") as THREE.BufferAttribute;
         for (let i = 0; i < attr.count; i += 1) {
           attr.setY(i, fly.baseY[i] + Math.sin(time * 2.1 + i * 0.7) * 0.35);

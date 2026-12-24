@@ -502,8 +502,22 @@ export function createTrackRuntime(def: TrackDef): TrackRuntime {
     restampSharedStartFinish(samples, length);
   }
   refreshSampleTangents(samples);
-  const liveCurve = curveFromSamples(samples);
+  let liveCurve = curveFromSamples(samples);
   length = liveCurve.getLength();
+  // overlap/smooth 이후 실제 호 길이가 바뀌어도 sample.s가 예전 길이에 묶이면
+  // 출발 그리드(s≈length)가 피니시 샘플로 투영된다. 아이스 4층 코스에서 특히 치명적이다.
+  samples.length = 0;
+  for (let i = 0; i < SAMPLE_COUNT; i += 1) {
+    samples.push(frameFromCurve(liveCurve, length, (i / SAMPLE_COUNT) * length));
+  }
+  refreshSampleTangents(samples);
+  liveCurve = curveFromSamples(samples);
+  length = liveCurve.getLength();
+  samples.length = 0;
+  for (let i = 0; i < SAMPLE_COUNT; i += 1) {
+    samples.push(frameFromCurve(liveCurve, length, (i / SAMPLE_COUNT) * length));
+  }
+  refreshSampleTangents(samples);
   const tunnel = tunnelSpan(samples, length);
   const crossings = findCrossings(samples, length, def.roadHalfWidth);
   const openings: WallOpening[] = [];
@@ -1119,16 +1133,17 @@ export function projectNear(track: TrackRuntime, x: number, z: number, hintS?: n
   const hint = hintS === undefined ? undefined : positiveMod(hintS, track.length);
   let best = 0;
   let bestScore = Infinity;
-  const scan = (from: number, to: number, useDeck: boolean): void => {
+  const yWeight = kartY === undefined ? 0 : 4.8;
+  const scan = (from: number, to: number, useDeck: boolean, backM: number, aheadM: number): void => {
     for (let i = from; i <= to; i += 1) {
       const sample = samples[(i + count) % count];
       if (useDeck && kartY !== undefined && Math.abs(sample.y - kartY) > TRACK_DECK_Y_TOLERANCE) continue;
       const dy = kartY === undefined ? 0 : sample.y - kartY;
-      const dist = (sample.x - x) ** 2 + dy * dy * 2.4 + (sample.z - z) ** 2;
+      const dist = (sample.x - x) ** 2 + dy * dy * yWeight + (sample.z - z) ** 2;
       const along = hint === undefined ? 0 : loopDelta(sample.s, hint, track.length);
-      if (hint !== undefined && (along < -14 || along > 36)) continue;
+      if (hint !== undefined && (along < -backM || along > aheadM)) continue;
       const heading = forwardX === undefined || forwardZ === undefined ? 0 : Math.max(0, -(forwardX * sample.tx + forwardZ * sample.tz)) * 28;
-      const score = dist + along * along * 0.12 + heading;
+      const score = dist + along * along * 0.18 + heading;
       if (score < bestScore) {
         bestScore = score;
         best = (i + count) % count;
@@ -1136,18 +1151,27 @@ export function projectNear(track: TrackRuntime, x: number, z: number, hintS?: n
     }
   };
   if (hint !== undefined) {
-    const hintIndex = Math.round((hint / track.length) * count);
-    const back = Math.max(4, Math.round((14 / track.length) * count));
-    const ahead = Math.max(8, Math.round((36 / track.length) * count));
-    scan(hintIndex - back, hintIndex + ahead, true);
-    if (!Number.isFinite(bestScore)) scan(hintIndex - back, hintIndex + ahead, false);
+    const hintIndex = Math.round((hint / track.length) * count) % count;
+    const tryWindow = (backM: number, aheadM: number): void => {
+      const back = Math.max(4, Math.round((backM / track.length) * count));
+      const ahead = Math.max(8, Math.round((aheadM / track.length) * count));
+      scan(hintIndex - back, hintIndex + ahead, true, backM, aheadM);
+      if (!Number.isFinite(bestScore)) scan(hintIndex - back, hintIndex + ahead, false, backM, aheadM);
+    };
+    tryWindow(16, 40);
+    if (!Number.isFinite(bestScore)) tryWindow(32, 80);
+    if (!Number.isFinite(bestScore)) tryWindow(64, 140);
+    if (!Number.isFinite(bestScore)) {
+      best = hintIndex;
+      bestScore = 0;
+    }
   } else {
     const nearby = gridFor(samples).nearby(x, z, 42);
     if (nearby.length > 0) {
       const consider = (sample: Frame, useDeck: boolean): void => {
         if (useDeck && kartY !== undefined && Math.abs(sample.y - kartY) > TRACK_DECK_Y_TOLERANCE) return;
         const dy = kartY === undefined ? 0 : sample.y - kartY;
-        const dist = (sample.x - x) ** 2 + dy * dy * 2.4 + (sample.z - z) ** 2;
+        const dist = (sample.x - x) ** 2 + dy * dy * yWeight + (sample.z - z) ** 2;
         const heading = forwardX === undefined || forwardZ === undefined ? 0 : Math.max(0, -(forwardX * sample.tx + forwardZ * sample.tz)) * 28;
         const score = dist + heading;
         if (score < bestScore) {
@@ -1161,8 +1185,8 @@ export function projectNear(track: TrackRuntime, x: number, z: number, hintS?: n
       }
     }
     if (!Number.isFinite(bestScore)) {
-      scan(0, count - 1, kartY !== undefined);
-      if (!Number.isFinite(bestScore)) scan(0, count - 1, false);
+      scan(0, count - 1, kartY !== undefined, track.length, track.length);
+      if (!Number.isFinite(bestScore)) scan(0, count - 1, false, track.length, track.length);
     }
   }
 

@@ -5,6 +5,7 @@ import {
   COLLISION_TEMP_SLOW_SEC,
   DRIFT,
   MAX_DRIFT_HOLD_SEC,
+  MAX_TRACK_SLOPE_DEG,
   LAND_BOOST_MUL,
   LAND_BOOST_SEC,
   CLOVER_AWAKEN_MUL,
@@ -970,9 +971,9 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
   const targetBlocked = (lat: number): boolean => {
     const tx = ahead.x + ahead.nx * lat;
     const tz = ahead.z + ahead.nz * lat;
-    return wallPenetration(track, tx, tz, ahead.y, KART_BODY_WIDTH * 1.1) > 0;
+    return wallPenetration(track, tx, tz, ahead.y, KART_BODY_WIDTH * 1.1, body.s) > 0;
   };
-  if (!pitNow && (targetBlocked(lane) || wallPenetration(track, ahead.x, ahead.z, ahead.y, KART_BODY_WIDTH * 1.1) > 0)) {
+  if (!pitNow && (targetBlocked(lane) || wallPenetration(track, ahead.x, ahead.z, ahead.y, KART_BODY_WIDTH * 1.1, body.s) > 0)) {
     lane = clamp(0, minLane, maxLane);
   }
   const blocked = karts.some((other) => {
@@ -1665,7 +1666,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     const corridorHit = clampDriveCorridor(body, track, body.s);
     const wall = solidHit ?? again ?? trackHit ?? corridorHit;
     if (wall && !body.flying) handleWallContact(body, wall.nx, wall.nz, track);
-    if (wallPenetration(track, body.x, body.z, body.y, body.radius) > 0.02) {
+    if (wallPenetration(track, body.x, body.z, body.y, body.radius, body.s) > 0.02) {
       resolveSolidWalls(body, prevX, prevZ, track, sub);
       clampDriveCorridor(body, track, body.s);
     }
@@ -1819,7 +1820,7 @@ function dividerNoseNormal(body: KartBody, track: TrackRuntime): { nx: number; n
 }
 
 function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackRuntime): void {
-  if (USE_BLACKHOLE_PIT_TUNNEL && pitTunnelTrigger(track, body.x, body.z) && !body.pitUsedThisLap) return;
+  if (USE_BLACKHOLE_PIT_TUNNEL && pitTunnelTrigger(track, body.x, body.z, body.s) && !body.pitUsedThisLap) return;
   body.wallHit = true;
   body.scrape = Math.max(body.scrape, 0.22);
   const noseDeflect = dividerNoseNormal(body, track);
@@ -1829,7 +1830,7 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
   const ix = rawNx / len;
   const iz = rawNz / len;
 
-  const pitHit = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z) : null;
+  const pitHit = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z, body.s, body.y) : null;
   const refTx = pitHit ? pitHit.sample.tx : frameAt(track, body.s).tx;
   const refTz = pitHit ? pitHit.sample.tz : frameAt(track, body.s).tz;
   const tangent = Math.atan2(refTx, refTz);
@@ -2104,7 +2105,7 @@ function clampDriveCorridor(body: KartBody, track: TrackRuntime, s: number): { n
   const proj = projectNear(track, body.x, body.z, s, body.y);
   const corridor = driveCorridor(track, proj.s);
   const margin = body.radius + Math.max(PIT_WALL_MARGIN, WALL_SAFE_INSET);
-  const pit = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z) : null;
+  const pit = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z, body.s, body.y) : null;
   const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
   const onPitSide = pit !== null || (corridor.lane !== null && proj.lateral * pitSide > track.def.roadHalfWidth - 0.8);
   if (body.pitUsedThisLap && corridor.lane && onPitSide) {
@@ -2192,7 +2193,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   }
   const leftCommitted = committed?.side === 1 || (committed?.side ?? 0) > 0;
   const rightCommitted = (committed?.side ?? 0) < 0;
-  const pitHitNow = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z) : null;
+  const pitHitNow = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z, body.s, body.y) : null;
   const corridorNow = driveCorridor(track, proj.s);
   const pitSideNow = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
   const onApproach = USE_BLACKHOLE_PIT_TUNNEL && (pitHitNow !== null || (corridorNow.lane !== null && proj.lateral * pitSideNow > half - 0.6));
@@ -2249,7 +2250,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
     wallContact = { nx: proj.frame.nx, nz: proj.frame.nz };
     proj = projectNear(track, body.x, body.z, body.s, body.y);
   }
-  const approach = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z) : null;
+  const approach = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z, body.s, body.y) : null;
   if (approach && approach.sample.s >= PIT_DIVIDER_START_AHEAD && (body.isPlayer || onApproach)) {
     const limitA = PIT_APPROACH_WIDTH * 0.5 - body.radius - 0.06;
     if (Math.abs(approach.lateral) > limitA) {
@@ -2283,7 +2284,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   }
 
   holdPitLane(body);
-  const pitY = pitSurfaceY(track, body.x, body.z);
+  const pitY = pitSurfaceY(track, body.x, body.z, body.s, body.y);
   const insideMain = Math.abs(proj.lateral) <= half + 0.35 && Math.abs(body.y - proj.frame.y) < 2.2;
   if (pitY !== null && !insideMain && body.committedPit === 0) {
     if (!body.isPlayer && !body.wantPit) {
@@ -2305,7 +2306,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
     }
     if (body.y < pitY) body.y = pitY;
     body.inPitLane = true;
-    const along = pitApproachHit(track, body.x, body.z);
+    const along = pitApproachHit(track, body.x, body.z, body.s, body.y);
     if (along) {
       const mouthS = along.lane.entryTrackT * track.length - along.lane.approachLength;
       const nextPitS = positiveMod(mouthS + along.sample.s, track.length);
@@ -2318,7 +2319,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
 
   proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
   if (Math.hypot(body.x - proj.frame.x, body.z - proj.frame.z) > half + PIT_APPROACH_WIDTH + 6) {
-    proj = projectNear(track, body.x, body.z, undefined, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
+    proj = projectNear(track, body.x, body.z, body.lastValidS, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
   }
   if (body.flying) {
     advanceProgress(body, track, prevS, proj.s, proj.frame.tx, proj.frame.tz, dt);
@@ -2342,8 +2343,12 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   const follow = 1 - Math.exp(-SUSPENSION_Y_LAMBDA * dt);
   body.y += (targetY - body.y) * follow;
   if (Math.abs(proj.lateral) <= track.def.roadHalfWidth + 0.2 && body.y < roadY - 0.35) body.y = roadY;
-  const pitFloor = pitSurfaceY(track, body.x, body.z);
+  const pitFloor = pitSurfaceY(track, body.x, body.z, body.s, body.y);
   if (pitFloor !== null && body.y < pitFloor) body.y = pitFloor;
+  if (!body.flying && body.airTime <= 0 && Math.abs(proj.lateral) <= track.def.roadHalfWidth + 0.45) {
+    if (Math.abs(body.y - roadY) > 1.15) body.y = roadY;
+    else if (body.y < roadY) body.y = roadY;
+  }
   if (ramp) {
     const along = (body.x - ramp.x) * ramp.tx + (body.z - ramp.z) * ramp.tz + ramp.length * 0.5;
     const slope = along < ramp.length * 0.58 ? ramp.height / (ramp.length * 0.58) : -ramp.height / (ramp.length * 0.42);
@@ -2355,6 +2360,8 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
     body.rampLatch = false;
     body.pitch += (Math.atan2(proj.frame.ty, 1) - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
   }
+  const maxPitch = (MAX_TRACK_SLOPE_DEG * Math.PI) / 180 + 0.06;
+  body.pitch = clamp(body.pitch, -maxPitch, maxPitch);
   const forward = Math.sin(body.yaw) * proj.frame.tx + Math.cos(body.yaw) * proj.frame.tz;
   if (Math.abs(proj.lateral) < track.def.roadHalfWidth - 0.8 && forward > 0.25 && Math.abs(body.y - roadY) < 1.4) {
     body.lastValidS = proj.s;
@@ -2427,15 +2434,15 @@ function findSafeRespawn(track: TrackRuntime, lastValidS: number, radius: number
   for (let dist = 10; dist <= 140; dist += 2) {
     const frame = frameAt(track, lastValidS + dist);
     if (nearestWallDistance(track, frame.x, frame.z, frame.y) < Math.max(radius, wallNeed)) continue;
-    if (wallPenetration(track, frame.x, frame.z, frame.y, Math.max(radius, wallNeed)) > 0) continue;
+    if (wallPenetration(track, frame.x, frame.z, frame.y, Math.max(radius, wallNeed), frame.s) > 0) continue;
     const leftX = frame.x + frame.nx * halfNeed;
     const leftZ = frame.z + frame.nz * halfNeed;
     const rightX = frame.x - frame.nx * halfNeed;
     const rightZ = frame.z - frame.nz * halfNeed;
     if (nearestWallDistance(track, leftX, leftZ, frame.y) < 0.55) continue;
     if (nearestWallDistance(track, rightX, rightZ, frame.y) < 0.55) continue;
-    if (wallPenetration(track, leftX, leftZ, frame.y, 0.35) > 0) continue;
-    if (wallPenetration(track, rightX, rightZ, frame.y, 0.35) > 0) continue;
+    if (wallPenetration(track, leftX, leftZ, frame.y, 0.35, frame.s) > 0) continue;
+    if (wallPenetration(track, rightX, rightZ, frame.y, 0.35, frame.s) > 0) continue;
     let leftClear = 20;
     let rightClear = 20;
     for (const seg of track.solidWalls.segments) {
@@ -2472,8 +2479,8 @@ export function tickUnstuck(body: KartBody, track: TrackRuntime, dt: number, ena
   }
   const moved = Math.hypot(body.x - body.unstuckMarkX, body.z - body.unstuckMarkZ);
   const progress = Math.abs(loopDelta(body.s, body.unstuckMarkT * track.length, track.length));
-  const inside = insideDriveBounds(track, body.x, body.z, body.y, body.radius);
-  const overlapped = !inside || wallPenetration(track, body.x, body.z, body.y, body.radius) > 0.18;
+  const inside = insideDriveBounds(track, body.x, body.z, body.y, body.radius, body.s);
+  const overlapped = !inside || wallPenetration(track, body.x, body.z, body.y, body.radius, body.s) > 0.18;
   const stalled = (moved < UNSTUCK_MOVE_EPS && body.speed < 3.2) || progress < 0.85;
   if (overlapped) body.unstuckOverlap += dt;
   else body.unstuckOverlap = 0;

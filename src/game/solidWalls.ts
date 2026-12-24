@@ -1414,15 +1414,15 @@ function wallBelongsToKart(track: TrackRuntime, body: KartBody, seg: SolidWallSe
   return true;
 }
 
-function ignoresPitWallOnMain(track: TrackRuntime, x: number, z: number, y: number, source: WallSource): boolean {
+function ignoresPitWallOnMain(track: TrackRuntime, x: number, z: number, y: number, source: WallSource, hintS?: number): boolean {
   if (source !== "pit-road" && source !== "mouth" && source !== "pit-hub") return false;
-  const proj = projectNear(track, x, z, undefined, y);
+  const proj = projectNear(track, x, z, hintS, y);
   return Math.abs(proj.lateral) <= track.def.roadHalfWidth + 0.15 && Math.abs(y - proj.frame.y) < 2.2;
 }
 
-function ignoresMainWallOnPit(track: TrackRuntime, x: number, z: number, y: number, source: WallSource): boolean {
+function ignoresMainWallOnPit(track: TrackRuntime, x: number, z: number, y: number, source: WallSource, hintS?: number): boolean {
   if (!USE_BLACKHOLE_PIT_TUNNEL || source !== "main") return false;
-  const proj = projectNear(track, x, z, undefined, y);
+  const proj = projectNear(track, x, z, hintS, y);
   const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
   if (proj.lateral * pitSide < track.def.roadHalfWidth - 1.8) return false;
   return track.pitLanes.some((lane) => {
@@ -1434,13 +1434,13 @@ function ignoresMainWallOnPit(track: TrackRuntime, x: number, z: number, y: numb
   });
 }
 
-export function wallPenetration(track: TrackRuntime, x: number, z: number, y: number, radius: number): number {
+export function wallPenetration(track: TrackRuntime, x: number, z: number, y: number, radius: number, hintS?: number): number {
   const world = track.solidWalls;
   let worst = 0;
   for (const seg of queryWalls(world, x, z, radius + 3)) {
-    if (ignoresPitWallOnMain(track, x, z, y, seg.source) || ignoresMainWallOnPit(track, x, z, y, seg.source)) continue;
+    if (ignoresPitWallOnMain(track, x, z, y, seg.source, hintS) || ignoresMainWallOnPit(track, x, z, y, seg.source, hintS)) continue;
     if (!pointOnLayer(y, seg)) continue;
-    const proj = projectNear(track, x, z, undefined, y);
+    const proj = projectNear(track, x, z, hintS, y);
     if (Math.abs(proj.frame.y - wallRoadY(seg)) > 2.4) continue;
     const closest = closestOnSegment(x, z, seg);
     const dist = Math.hypot(x - closest.x, z - closest.z);
@@ -1486,8 +1486,8 @@ function collectWallHits(body: KartBody, prevX: number, prevZ: number, track: Tr
   const probes = kartProbes(body);
   for (const seg of nearby) {
     if (!wallBelongsToKart(track, body, seg)) continue;
-    if ((ignoresPitWallOnMain(track, body.x, body.z, body.y, seg.source) && ignoresPitWallOnMain(track, prevX, prevZ, body.y, seg.source))
-      || (ignoresMainWallOnPit(track, body.x, body.z, body.y, seg.source) && ignoresMainWallOnPit(track, prevX, prevZ, body.y, seg.source))) continue;
+    if ((ignoresPitWallOnMain(track, body.x, body.z, body.y, seg.source, body.s) && ignoresPitWallOnMain(track, prevX, prevZ, body.y, seg.source, body.s))
+      || (ignoresMainWallOnPit(track, body.x, body.z, body.y, seg.source, body.s) && ignoresMainWallOnPit(track, prevX, prevZ, body.y, seg.source, body.s))) continue;
     const prevClosest = closestOnSegment(prevX, prevZ, seg);
     const prevSide = (prevX - prevClosest.x) * seg.nx + (prevZ - prevClosest.z) * seg.nz;
     const swept = segmentDistance(prevX, prevZ, body.x, body.z, seg.x1, seg.z1, seg.x2, seg.z2);

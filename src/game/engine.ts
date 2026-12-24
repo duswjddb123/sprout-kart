@@ -256,6 +256,12 @@ const _doveStart = new THREE.Vector3();
 const _doveMid = new THREE.Vector3();
 const _doveLerpA = new THREE.Vector3();
 const _doveLerpB = new THREE.Vector3();
+const _camOrigin = new THREE.Vector3();
+const _camDir = new THREE.Vector3();
+const _camRay = new THREE.Raycaster();
+const _fadeTarget = new THREE.Vector3();
+const _fadeDir = new THREE.Vector3();
+const _fadeRay = new THREE.Raycaster();
 
 interface PitBuffFx {
   root: THREE.Group;
@@ -1009,7 +1015,7 @@ class Game {
     if (!isPitCutscene(this.state) && !ultimateActive(this.player().body)) this.audio.setBgmDuck(false);
     this.updateHud();
     if (this.state === "FINISH" && this.ceremonyLeft <= 0 && !this.resultsShown) this.showResults();
-    this.bloom.strength = isPitLocked(this.state) ? 0 : 0.28;
+    this.bloom.strength = isPitLocked(this.state) ? 0 : this.trackId === "ice" && isMobileGpu() ? 0.14 : 0.28;
     const warp = USE_BLACKHOLE_PIT_TUNNEL && isPitExpress(this.state) && this.blackhole;
     if (warp && this.blackhole) this.renderer.render(this.blackhole.scene, this.blackhole.camera);
     else this.composer.render();
@@ -1273,7 +1279,7 @@ class Game {
     }
     const tireDropped = player.body.tireHealth < this.lastTireHealth - 0.4;
     this.tireFlashHeavy = tireDropped && (player.body.characterId === "tanuki" || this.lastTireHealth - player.body.tireHealth >= 9);
-    if (player.body.wallHit && tireDropped) {
+    if (player.body.wallHit && tireDropped && this.time >= this.wallHitBannerUntil) {
       this.wallHitBannerUntil = this.time + 1.1;
     }
     this.lastTireHealth = player.body.tireHealth;
@@ -1325,8 +1331,8 @@ class Game {
   private tryAiPitStop(body: KartBody): void {
     if (this.state !== "RACING" || this.countdown > 0 || body.finished) return;
     if (!body.wantPit || body.pitUsedThisLap) return;
-    const trigger = pitTunnelTrigger(this.runtime, body.x, body.z);
-    const approach = pitApproachHit(this.runtime, body.x, body.z);
+    const trigger = pitTunnelTrigger(this.runtime, body.x, body.z, body.s);
+    const approach = pitApproachHit(this.runtime, body.x, body.z, body.s, body.y);
     const nearMouth = Boolean(approach && approach.sample.s >= approach.lane.approachLength - 2.4);
     if (!trigger && !nearMouth) return;
     replaceTires(body);
@@ -1352,20 +1358,20 @@ class Game {
     const lane = detectPitGate(player, this.runtime, input);
     const crossed = kartCrossedGate(player, this.runtime);
     const proj = projectNear(this.runtime, player.x, player.z, player.s, player.y, Math.sin(player.yaw), Math.cos(player.yaw));
-    const onPit = pitSurfaceY(this.runtime, player.x, player.z) !== null && Math.abs(proj.lateral) > this.runtime.def.roadHalfWidth + 0.15;
+    const onPit = pitSurfaceY(this.runtime, player.x, player.z, player.s, player.y) !== null && Math.abs(proj.lateral) > this.runtime.def.roadHalfWidth + 0.15;
     if (pitUsedThisLap(player)) {
-      if (pitTunnelTrigger(this.runtime, player.x, player.z)) {
+      if (pitTunnelTrigger(this.runtime, player.x, player.z, player.s)) {
         this.pushToast("이번 랩 피트 완료!");
         returnKartToMain(player, this.runtime);
         return;
       }
-      if ((crossed || onPit || pitApproachHit(this.runtime, player.x, player.z)) && player.pitGateBlockTimer <= 0) {
+      if ((crossed || onPit || pitApproachHit(this.runtime, player.x, player.z, player.s, player.y)) && player.pitGateBlockTimer <= 0) {
         this.pushToast("이번 랩 피트 완료!");
         player.pitGateBlockTimer = 1.2;
       }
       return;
     }
-    const trigger = pitTunnelTrigger(this.runtime, player.x, player.z);
+    const trigger = pitTunnelTrigger(this.runtime, player.x, player.z, player.s);
     if (trigger) {
       this.startEnterVideo(trigger.id);
       return;
@@ -1374,7 +1380,7 @@ class Game {
       this.startEnterVideo(lane.id);
       return;
     }
-    if (pitApproachHit(this.runtime, player.x, player.z)) return;
+    if (pitApproachHit(this.runtime, player.x, player.z, player.s, player.y)) return;
   }
 
   private pitVideoSoundOn(): boolean {
@@ -1664,8 +1670,8 @@ class Game {
       this.syncBlob(racer);
       if (!parked) {
         racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + hitU * Math.PI * 2;
-        racer.visual.root.rotation.x = racer.visPitch;
-        racer.visual.root.rotation.z = racer.visRoll;
+        racer.visual.root.rotation.x = Math.max(-0.42, Math.min(0.42, racer.visPitch));
+        racer.visual.root.rotation.z = Math.max(-0.38, Math.min(0.38, racer.visRoll));
       }
       if ((racer.body.driftTierFlash === 1 || racer.body.driftTierFlash === 2 || racer.body.driftTierFlash === 3) && !racer.body.isPlayer) {
         this.drivingVfx.flashTier(racer.body.x, racer.body.y, racer.body.z, racer.body.driftTierFlash);
@@ -2168,12 +2174,14 @@ class Game {
     if (!this.view) return;
     const body = this.player().body;
     const origin = this.camera.position;
-    const target = new THREE.Vector3(body.x, body.y + 0.8, body.z);
-    const dir = target.clone().sub(origin);
-    const dist = dir.length();
-    dir.normalize();
-    const ray = new THREE.Raycaster(origin, dir, 0.2, Math.max(0.4, dist - 0.4));
-    const hits = ray.intersectObjects(this.view.occluders, false);
+    _fadeTarget.set(body.x, body.y + 0.8, body.z);
+    _fadeDir.copy(_fadeTarget).sub(origin);
+    const dist = _fadeDir.length();
+    _fadeDir.normalize();
+    _fadeRay.set(origin, _fadeDir);
+    _fadeRay.near = 0.2;
+    _fadeRay.far = Math.max(0.4, dist - 0.4);
+    const hits = _fadeRay.intersectObjects(this.view.occluders, false);
     const blocked = new Set(hits.map((hit) => hit.object));
     for (const mesh of this.view.occluders) {
       const material = mesh.material as THREE.MeshStandardMaterial;
@@ -5292,18 +5300,20 @@ class Game {
       this.camera.position.x = proj.frame.x + proj.frame.nx * lateral;
       this.camera.position.z = proj.frame.z + proj.frame.nz * lateral;
     }
-    const origin = new THREE.Vector3(body.x, body.y + 1.1, body.z);
-    const dir = this.camera.position.clone().sub(origin);
-    const dist = dir.length();
+    _camOrigin.set(body.x, body.y + 1.1, body.z);
+    _camDir.copy(this.camera.position).sub(_camOrigin);
+    const dist = _camDir.length();
     if (dist < 0.4 || !this.view) return;
-    dir.multiplyScalar(1 / dist);
-    const ray = new THREE.Raycaster(origin, dir, 0.2, dist);
-    const hits = ray.intersectObject(this.view.object, true);
+    _camDir.multiplyScalar(1 / dist);
+    _camRay.set(_camOrigin, _camDir);
+    _camRay.near = 0.2;
+    _camRay.far = dist;
+    const hits = _camRay.intersectObjects(this.view.occluders, false);
     for (const hit of hits) {
       const mesh = hit.object as THREE.Mesh;
       if (!mesh.isMesh || mesh.userData.driveSurface || mesh.userData.visualOnly || hit.distance < 0.8) continue;
       const pull = Math.max(0.8, hit.distance - CAMERA_WALL_CLEAR);
-      this.camera.position.copy(origin).addScaledVector(dir, pull);
+      this.camera.position.copy(_camOrigin).addScaledVector(_camDir, pull);
       break;
     }
   }
@@ -5329,7 +5339,7 @@ class Game {
         return;
       }
     }
-    if (body.pitExpressing || body.inPitLane || pitSurfaceY(this.runtime, body.x, body.z) !== null) {
+    if (body.pitExpressing || body.inPitLane || pitSurfaceY(this.runtime, body.x, body.z, body.s, body.y) !== null) {
       this.desired.y = Math.max(this.desired.y, body.y + 2.2);
       return;
     }

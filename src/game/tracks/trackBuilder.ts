@@ -299,25 +299,47 @@ function skirtGeometry(frames: Frame[], side: number, half: number, closed: bool
   return geometry;
 }
 
+const fencePillarDummy = new THREE.Object3D();
+
+function addInstancedFencePillars(store: Store, root: THREE.Group, post: THREE.Material, spots: { x: number; y: number; z: number }[]): void {
+  if (spots.length === 0) return;
+  const mesh = new THREE.InstancedMesh(geo(store, new THREE.BoxGeometry(0.28, SIDE_FENCE_HEIGHT + 0.12, 0.28)), post, spots.length);
+  spots.forEach((spot, index) => {
+    fencePillarDummy.position.set(spot.x, spot.y, spot.z);
+    fencePillarDummy.updateMatrix();
+    mesh.setMatrixAt(index, fencePillarDummy.matrix);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.userData.sideFence = true;
+  root.add(mesh);
+}
+
 function addSafetyBarrier(store: Store, root: THREE.Group, track: TrackRuntime, frames: Frame[], side: number, half: number, panel: THREE.Material, post: THREE.Material, occluders: THREE.Mesh[]): void {
   if (frames.length < 2) return;
   const panelMesh = new THREE.Mesh(geo(store, skirtlessBarrier(track, frames, side, half)), panel);
   panelMesh.userData.sideFence = true;
-  panelMesh.castShadow = true;
-  panelMesh.receiveShadow = true;
+  panelMesh.castShadow = false;
+  panelMesh.receiveShadow = false;
   root.add(panelMesh);
   occluders.push(panelMesh);
   const cap = new THREE.Mesh(geo(store, bandGeometry(frames, side * (half + 0.62), side * (half + 0.18), ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT, false, 1, 4)), post);
   cap.userData.sideFence = true;
+  cap.castShadow = false;
+  cap.receiveShadow = false;
   root.add(cap);
+  const spots: { x: number; y: number; z: number }[] = [];
   for (let i = 0; i < frames.length; i += 3) {
     const frame = frames[i];
     const lat = safeFenceLateral(track, frame, side > 0 ? 1 : -1, half + 0.4);
-    const pillar = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.28, SIDE_FENCE_HEIGHT + 0.12, 0.28)), post);
-    pillar.position.set(frame.x + frame.nx * side * lat, frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5, frame.z + frame.nz * side * lat);
-    pillar.userData.sideFence = true;
-    root.add(pillar);
+    spots.push({
+      x: frame.x + frame.nx * side * lat,
+      y: frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5,
+      z: frame.z + frame.nz * side * lat,
+    });
   }
+  addInstancedFencePillars(store, root, post, spots);
 }
 
 function skirtlessBarrier(track: TrackRuntime, frames: Frame[], side: number, half: number): THREE.BufferGeometry {
@@ -401,13 +423,12 @@ function addLaneSealFences(store: Store, root: THREE.Group, track: TrackRuntime,
       mesh.userData.sideFence = true;
       root.add(mesh);
       occluders.push(mesh);
+      const spots: { x: number; y: number; z: number }[] = [];
       for (let i = 0; i < points.length; i += 3) {
         const point = points[i];
-        const pillar = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.28, SIDE_FENCE_HEIGHT + 0.12, 0.28)), post);
-        pillar.position.set(point.x, point.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5, point.z);
-        pillar.userData.sideFence = true;
-        root.add(pillar);
+        spots.push({ x: point.x, y: point.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5, z: point.z });
       }
+      addInstancedFencePillars(store, root, post, spots);
       points.length = 0;
     };
     for (let i = 0; i < track.samples.length; i += 1) {
@@ -468,13 +489,12 @@ function addOpenBoundaryFences(store: Store, root: THREE.Group, track: TrackRunt
       mesh.userData.sideFence = true;
       root.add(mesh);
       occluders.push(mesh);
+      const spots: { x: number; y: number; z: number }[] = [];
       for (let i = 0; i < points.length; i += 3) {
         const point = points[i];
-        const pillar = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.28, SIDE_FENCE_HEIGHT + 0.12, 0.28)), post);
-        pillar.position.set(point.x, point.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5, point.z);
-        pillar.userData.sideFence = true;
-        root.add(pillar);
+        spots.push({ x: point.x, y: point.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5, z: point.z });
       }
+      addInstancedFencePillars(store, root, post, spots);
       points.length = 0;
     };
     for (let i = 0; i < track.samples.length; i += 1) {
@@ -520,7 +540,7 @@ function addCrossings(store: Store, root: THREE.Group, track: TrackRuntime, road
       for (const side of [-1, 1] as const) {
         const post = new THREE.Mesh(geo(store, new THREE.CylinderGeometry(0.45, 0.6, Math.max(2, deckY), 8)), pillar);
         post.position.set(frame.x + frame.nx * side * (track.def.roadHalfWidth + 3.2), deckY * 0.5, frame.z + frame.nz * side * (track.def.roadHalfWidth + 3.2));
-        post.castShadow = true;
+        post.castShadow = false;
         root.add(post);
       }
       const over = track.crossings.find((item) => item.kind === "over" && Math.hypot(item.x - mark.x, item.z - mark.z) < 28) ?? mark;
@@ -562,30 +582,55 @@ function addCrossings(store: Store, root: THREE.Group, track: TrackRuntime, road
 
 function addTunnelAndDeck(store: Store, root: THREE.Group, track: TrackRuntime): THREE.Mesh[] {
   const occluders: THREE.Mesh[] = [];
-  const glass = mat(store, new THREE.MeshStandardMaterial({ color: 0x9fe7ff, transparent: true, opacity: 0.28, roughness: 0.15, metalness: 0.1, side: THREE.DoubleSide }));
+  const glass = mat(store, new THREE.MeshStandardMaterial({ color: 0x9fe7ff, transparent: false, opacity: 1, roughness: 0.28, metalness: 0.06, emissive: 0x3aa0c8, emissiveIntensity: 0.18 }));
   const neon = mat(store, new THREE.MeshStandardMaterial({ color: 0x7cf0ff, emissive: 0x39d0ff, emissiveIntensity: 1.6, roughness: 0.3 }));
   const guide = mat(store, new THREE.MeshStandardMaterial({ color: 0xfff1a8, emissive: 0xffd56a, emissiveIntensity: 1.2 }));
   if (track.tunnel && track.def.id !== "mine") {
     const frames = rangeFrames(track, track.tunnel.t0, track.tunnel.t1);
-    for (let i = 0; i < frames.length; i += 3) {
+    const ringSpots: THREE.Matrix4[] = [];
+    const lampSpots: THREE.Matrix4[] = [];
+    const tunnelDummy = new THREE.Object3D();
+    for (let i = 0; i < frames.length; i += 6) {
       const frame = frames[i];
-      const arch = new THREE.Mesh(geo(store, new THREE.TorusGeometry(track.def.roadHalfWidth + 1.2, 0.28, 8, 18, Math.PI)), glass);
+      const yaw = Math.atan2(frame.tx, frame.tz);
+      const arch = new THREE.Mesh(geo(store, new THREE.TorusGeometry(track.def.roadHalfWidth + 1.2, 0.28, 6, 12, Math.PI)), glass);
+      arch.castShadow = false;
+      arch.receiveShadow = false;
       arch.position.set(frame.x, frame.y + 0.2, frame.z);
-      arch.rotation.y = Math.atan2(frame.tx, frame.tz);
+      arch.rotation.y = yaw;
       arch.rotation.z = Math.PI;
       root.add(arch);
       occluders.push(arch);
-      const ring = new THREE.Mesh(geo(store, new THREE.TorusGeometry(track.def.roadHalfWidth + 0.4, 0.08, 6, 16, Math.PI)), neon);
-      ring.position.set(frame.x, frame.y + 9, frame.z);
-      ring.rotation.y = arch.rotation.y;
-      ring.rotation.z = Math.PI;
-      root.add(ring);
+      tunnelDummy.position.set(frame.x, frame.y + 9, frame.z);
+      tunnelDummy.rotation.set(0, yaw, Math.PI);
+      tunnelDummy.updateMatrix();
+      ringSpots.push(tunnelDummy.matrix.clone());
       for (const side of [-1, 1] as const) {
-        const lamp = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.18, 0.08, 1.6)), guide);
-        lamp.position.set(frame.x + frame.nx * side * (track.def.roadHalfWidth - 0.6), frame.y + 0.08, frame.z + frame.nz * side * (track.def.roadHalfWidth - 0.6));
-        lamp.rotation.y = arch.rotation.y;
-        root.add(lamp);
+        tunnelDummy.position.set(
+          frame.x + frame.nx * side * (track.def.roadHalfWidth - 0.6),
+          frame.y + 0.08,
+          frame.z + frame.nz * side * (track.def.roadHalfWidth - 0.6),
+        );
+        tunnelDummy.rotation.set(0, yaw, 0);
+        tunnelDummy.updateMatrix();
+        lampSpots.push(tunnelDummy.matrix.clone());
       }
+    }
+    if (ringSpots.length > 0) {
+      const rings = new THREE.InstancedMesh(geo(store, new THREE.TorusGeometry(track.def.roadHalfWidth + 0.4, 0.08, 6, 16, Math.PI)), neon, ringSpots.length);
+      ringSpots.forEach((matrix, index) => rings.setMatrixAt(index, matrix));
+      rings.instanceMatrix.needsUpdate = true;
+      rings.castShadow = false;
+      rings.receiveShadow = false;
+      root.add(rings);
+    }
+    if (lampSpots.length > 0) {
+      const lamps = new THREE.InstancedMesh(geo(store, new THREE.BoxGeometry(0.18, 0.08, 1.6)), guide, lampSpots.length);
+      lampSpots.forEach((matrix, index) => lamps.setMatrixAt(index, matrix));
+      lamps.instanceMatrix.needsUpdate = true;
+      lamps.castShadow = false;
+      lamps.receiveShadow = false;
+      root.add(lamps);
     }
   }
   const overMarks = track.crossings.filter((item) => item.kind === "over");

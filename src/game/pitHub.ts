@@ -334,6 +334,8 @@ function chooseBranchT(
   const search = (t0: number, t1: number, exitMax: number, maxLocalTurn: number, minGap = minSafeGap, minCtr = 0.35): void => {
     for (let t = t0; t <= t1; t += 0.002) {
       if (t < 0.125 || t > 0.948 || !spaced(t, minGap)) continue;
+      const mouthS = t * track.length - (PIT_FORK_PREVIEW_M + PIT_FORK_LANE_M);
+      if (mouthS < 48) continue;
       const exitT = t + EXIT_GAP_METERS / track.length;
       if (exitT > exitMax) continue;
       if (unsafeBranch(track, t) || unsafeBranch(track, exitT)) continue;
@@ -763,19 +765,26 @@ export function driveCorridor(track: TrackRuntime, s: number): DriveCorridor {
   return base;
 }
 
-export function insideDriveBounds(track: TrackRuntime, x: number, z: number, y: number, radius: number): boolean {
-  const proj = projectNear(track, x, z, undefined, y);
+function approachSWindow(track: TrackRuntime, lane: PitLaneRoad, hintS: number): boolean {
+  const mouthS = lane.entryTrackT * track.length - lane.approachLength;
+  const ahead = loopDelta(hintS, mouthS, track.length);
+  return ahead >= -10 && ahead <= lane.approachLength + 10;
+}
+
+export function insideDriveBounds(track: TrackRuntime, x: number, z: number, y: number, radius: number, hintS?: number): boolean {
+  const proj = projectNear(track, x, z, hintS, y);
   const corridor = driveCorridor(track, proj.s);
   const margin = radius + PIT_WALL_MARGIN;
   if (proj.lateral <= corridor.leftWall - margin + 0.2 && proj.lateral >= -(corridor.rightWall - margin) - 0.2) {
     if (Math.abs(y - proj.frame.y) < 2.6) return true;
   }
-  const pit = pitApproachHit(track, x, z);
+  const pit = pitApproachHit(track, x, z, hintS, y);
   return pit !== null;
 }
 
-export function pitTunnelTrigger(track: TrackRuntime, x: number, z: number): PitLaneRoad | null {
+export function pitTunnelTrigger(track: TrackRuntime, x: number, z: number, hintS?: number): PitLaneRoad | null {
   for (const lane of track.pitLanes) {
+    if (hintS !== undefined && !approachSWindow(track, lane, hintS)) continue;
     const end = lane.approachSamples[lane.approachSamples.length - 1];
     if (!end) continue;
     const dx = x - end.x;
@@ -787,11 +796,13 @@ export function pitTunnelTrigger(track: TrackRuntime, x: number, z: number): Pit
   return null;
 }
 
-export function pitApproachHit(track: TrackRuntime, x: number, z: number): { lane: PitLaneRoad; sample: PitRoadSample; lateral: number } | null {
+export function pitApproachHit(track: TrackRuntime, x: number, z: number, hintS?: number, kartY?: number): { lane: PitLaneRoad; sample: PitRoadSample; lateral: number } | null {
   const half = PIT_APPROACH_WIDTH * 0.5;
   let best: { lane: PitLaneRoad; sample: PitRoadSample; lateral: number; dist: number } | null = null;
   for (const lane of track.pitLanes) {
+    if (hintS !== undefined && !approachSWindow(track, lane, hintS)) continue;
     for (const sample of lane.approachSamples) {
+      if (kartY !== undefined && Math.abs(sample.y - kartY) > 2.6) continue;
       const dx = x - sample.x;
       const dz = z - sample.z;
       const dist = Math.hypot(dx, dz);
@@ -801,7 +812,7 @@ export function pitApproachHit(track: TrackRuntime, x: number, z: number): { lan
     }
   }
   if (!best) return null;
-  const proj = projectNear(track, x, z);
+  const proj = projectNear(track, x, z, hintS, kartY);
   const side = best.lane.entrySide === "left" ? 1 : -1;
   const mouthS = best.lane.entryTrackT * track.length - best.lane.approachLength;
   const ahead = loopDelta(proj.s, mouthS, track.length);
@@ -1113,16 +1124,18 @@ function nearestRoad(samples: PitRoadSample[], x: number, z: number): { sample: 
   return { sample: best, lateral, dist };
 }
 
-export function pitSurfaceY(track: TrackRuntime, x: number, z: number): number | null {
+export function pitSurfaceY(track: TrackRuntime, x: number, z: number, hintS?: number, kartY?: number): number | null {
   const network = track.pitNetwork;
   if (!network) return null;
   const hubDist = Math.hypot(x - network.hub.center.x, z - network.hub.center.z);
   if (hubDist <= network.hub.radius + 1.2) return network.hub.groundY;
   if (USE_BLACKHOLE_PIT_TUNNEL) {
-    const hit = pitApproachHit(track, x, z);
+    const hit = pitApproachHit(track, x, z, hintS, kartY);
     if (hit) return hit.sample.y;
     for (const lane of track.pitLanes) {
+      if (hintS !== undefined && !approachSWindow(track, lane, hintS)) continue;
       const near = nearestRoad(lane.approachSamples, x, z);
+      if (kartY !== undefined && Math.abs(near.sample.y - kartY) > 2.6) continue;
       if (near.dist <= PIT_APPROACH_WIDTH * 0.5 + 1.6) return near.sample.y;
     }
     return null;
