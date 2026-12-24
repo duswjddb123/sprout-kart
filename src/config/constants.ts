@@ -173,6 +173,70 @@ export const ITEMS = [
 
 export type ItemId = (typeof ITEMS)[number]["id"];
 
+export type CloverRewardId =
+  | "hyper_turbo"
+  | "tire_patch"
+  | "gold_shield"
+  | "skill_overclock"
+  | "ult_pack"
+  | "clover_magnet"
+  | "rose_drop"
+  | "drift_overdrive"
+  | "tire_cool"
+  | "slipstream";
+
+export interface CloverRewardDef {
+  id: CloverRewardId;
+  name: string;
+  icon: string;
+  categoryTag: string;
+  shortHudDesc: string;
+  codexDesc: string;
+  accentColor: string;
+}
+
+/** 7클로버 보상 10종. 화면에는 중복 없는 2장만 제시한다. */
+export const CLOVER_REWARDS: readonly CloverRewardDef[] = [
+  { id: "hyper_turbo", name: "하이퍼 터보", icon: "⚡", categoryTag: "⚡가속", shortHudDesc: "3초 +30%", codexDesc: "3.0초 동안 속도 +30%. 황금·청록 배기 불꽃이 강해진다. 총 속도 배율 상한 1.65배.", accentColor: "#F5C542" },
+  { id: "tire_patch", name: "퀵 타이어 패치", icon: "🛞", categoryTag: "🛞타이어", shortHudDesc: "타이어 +35%", codexDesc: "즉시 타이어 체력 +35%(최대 100%). 15초 주기 마모 타이머를 0초로 리셋한다.", accentColor: "#5C626B" },
+  { id: "gold_shield", name: "행운의 황금 보호막", icon: "🛡️", categoryTag: "🛡️방어", shortHudDesc: "A·장미 1회 방어", codexDesc: "최대 6.0초 황금-에메랄드 보호막. A 일반 스킬 또는 빨간 장미 1회를 막고 파괴된다. Z 필살기는 관통한다.", accentColor: "#F5C542" },
+  { id: "skill_overclock", name: "스킬 오버클럭", icon: "⏱️", categoryTag: "⏱️스킬", shortHudDesc: "A 쿨 즉시 초기화", codexDesc: "A 고유 스킬 쿨타임을 즉시 0으로 만들고, 다음 1회 A 사용 시 쿨타임을 3.0초 단축한다.", accentColor: "#00E5FF" },
+  { id: "ult_pack", name: "필살기 에너지팩", icon: "🔥", categoryTag: "🔥필살기", shortHudDesc: "Z 게이지 +30%", codexDesc: "Z 필살기 게이지 +30%(최대 100%). 이미 Z 발동 중이거나 게이지가 100%면 2.5초 속도 +22%로 바뀐다.", accentColor: "#E74C3C" },
+  { id: "clover_magnet", name: "슈퍼 클로버 자석", icon: "🧲", categoryTag: "🧲수집", shortHudDesc: "4 KM 자동 수집", codexDesc: "5.0초 동안 반경 4 카트미터 안 클로버를 에메랄드 빛줄기로 끌어당겨 자동 수집한다.", accentColor: "#2ECC71" },
+  { id: "rose_drop", name: "가시 장미 3연 투하", icon: "🌹", categoryTag: "🌹함정", shortHudDesc: "뒤 장미 3개", codexDesc: "카트 뒤 2.2 카트미터에 1×1 카트미터 장미 3송이를 좌·중·우로 설치한다. 12초 후 사라지고 시전자는 0.8초 면역.", accentColor: "#E74C3C" },
+  { id: "drift_overdrive", name: "드리프트 오버드라이브", icon: "🌪️", categoryTag: "🌪️코너", shortHudDesc: "드리프트 0.4초", codexDesc: "7.0초 동안 드리프트 발동 시간이 0.7초에서 0.4초로 줄고, 드리프트 부스트에 속도 +12%가 더해진다.", accentColor: "#00E5FF" },
+  { id: "tire_cool", name: "타이어 냉각 코팅", icon: "❄️", categoryTag: "❄️내구", shortHudDesc: "마모·벽 피해 정지", codexDesc: "15.0초 동안 주기 마모와 벽 충돌 타이어 손실이 멈추고 순항 속도 +10%. 바퀴에 청백 냉각 링이 돈다.", accentColor: "#8FD3F4" },
+  { id: "slipstream", name: "추격 슬립스트림", icon: "💨", categoryTag: "💨역전", shortHudDesc: "추격 가속 + 벽 면역", codexDesc: "4.5초 동안 1등이 아니면 속도 +26%(전방 15m 라이벌 추격 시 최대 +34%), 1등이면 +18%. 유지 중 벽 충돌 -50% 감속을 1회 막는다.", accentColor: "#F1C40F" },
+];
+
+export const CLOVER_HYPER_SEC = 3;
+export const CLOVER_HYPER_MUL = 1.3;
+export const CLOVER_TIRE_PATCH = 35;
+export const CLOVER_SHIELD_SEC = 6;
+export const CLOVER_OVERCLOCK_CUT_SEC = 3;
+export const CLOVER_ULT_PACK = 30;
+export const CLOVER_ULT_FALLBACK_SEC = 2.5;
+export const CLOVER_ULT_FALLBACK_MUL = 1.22;
+export const CLOVER_MAGNET_SEC = 5;
+export const CLOVER_MAGNET_KM = 4;
+export const CLOVER_ROSE_DROP_BACK_KM = 2.2;
+export const CLOVER_ROSE_DROP_LIFE_SEC = 12;
+export const CLOVER_ROSE_DROP_IMMUNE_SEC = 0.8;
+export const CLOVER_DRIFT_OVERDRIVE_SEC = 7;
+export const CLOVER_DRIFT_OVERDRIVE_CHARGE_SEC = 0.4;
+export const CLOVER_DRIFT_OVERDRIVE_BONUS = 1.12;
+export const CLOVER_TIRE_COOL_SEC = 15;
+export const CLOVER_TIRE_COOL_CRUISE = 1.1;
+export const CLOVER_SLIPSTREAM_SEC = 4.5;
+export const CLOVER_SLIPSTREAM_CHASE = 1.26;
+export const CLOVER_SLIPSTREAM_CATCH = 1.34;
+export const CLOVER_SLIPSTREAM_LEAD = 1.18;
+export const CLOVER_SLIPSTREAM_RANGE_M = 15;
+
+export function getCloverReward(id: string): CloverRewardDef | undefined {
+  return CLOVER_REWARDS.find((item) => item.id === id);
+}
+
 export const CLOVER_RESPAWN_SEC = 0.5;
 export const CLOVER_DISAPPEAR_ON_PICKUP = true;
 export const CLOVER_SPAWN_MULTIPLIER = 1.5;

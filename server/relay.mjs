@@ -247,7 +247,7 @@ function readPose(msg, id) {
     finished: msg.finished,
     finishTime: msg.finishTime,
   };
-  if (finiteIn(msg.clover, 0, 7) && Number.isInteger(msg.clover)) pose.clover = msg.clover;
+  if (finiteIn(msg.clover, 0, 28) && Number.isInteger(msg.clover)) pose.clover = msg.clover;
   if (finiteIn(msg.badge, 1, 500) && (msg.badgeKind === "fast" || msg.badgeKind === "slow") && finiteIn(msg.badgeSeq, 0, 100000) && Number.isInteger(msg.badgeSeq)) {
     pose.badge = msg.badge;
     pose.badgeKind = msg.badgeKind;
@@ -257,6 +257,9 @@ function readPose(msg, id) {
   if (typeof msg.pitExitBuff === "boolean") pose.pitExitBuff = msg.pitExitBuff;
   if (typeof msg.brakeGuard === "boolean") pose.brakeGuard = msg.brakeGuard;
   if (typeof msg.bullUlt === "boolean") pose.bullUlt = msg.bullUlt;
+  if (typeof msg.goldShield === "boolean") pose.goldShield = msg.goldShield;
+  if (typeof msg.cloverMagnet === "boolean") pose.cloverMagnet = msg.cloverMagnet;
+  if (typeof msg.tireCool === "boolean") pose.tireCool = msg.tireCool;
   if (finiteIn(msg.ceremony, 0, 2)) pose.ceremony = msg.ceremony;
   if (finiteIn(msg.squashStun, 0, 3)) pose.squashStun = msg.squashStun;
   if (finiteIn(msg.squashAge, 0, 4)) pose.squashAge = msg.squashAge;
@@ -438,6 +441,23 @@ function onMessage(socket, raw) {
         duration,
         stolen,
         casterClover,
+      }), socket);
+      return;
+    }
+    if (msg.t === "rewardDrop") {
+      const s0 = clampFinite(msg.s0, -80, 4000);
+      const d0 = clampFinite(msg.d0, -20, 20);
+      const s1 = clampFinite(msg.s1, -80, 4000);
+      const d1 = clampFinite(msg.d1, -20, 20);
+      const s2 = clampFinite(msg.s2, -80, 4000);
+      const d2 = clampFinite(msg.d2, -20, 20);
+      if (s0 === null || d0 === null || s1 === null || d1 === null || s2 === null || d2 === null) return;
+      const id = poseOwnerId(peer, room, msg);
+      broadcast(room, JSON.stringify({
+        t: "rewardDrop",
+        id,
+        ownerId: id,
+        s0, d0, s1, d1, s2, d2,
       }), socket);
       return;
     }

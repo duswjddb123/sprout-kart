@@ -12,7 +12,11 @@ import {
   ITEM_CLEAR_M,
   ITEM_FOOTPRINT_M,
   ITEM_RADIUS_M,
+  CLOVER_MAGNET_KM,
+  CLOVER_ROSE_DROP_LIFE_SEC,
+  CLOVER_ROSE_DROP_IMMUNE_SEC,
   giftPickupReach,
+  kartMeters,
 } from "../config/constants";
 import { positiveMod } from "./math";
 import { frameAt, loopDelta, pitAt, pitBlocksGift, type TrackRuntime } from "./tracks/trackData";
@@ -38,24 +42,30 @@ interface Gift {
   restScale: number;
   active: boolean;
   respawn: number;
+  dropOwner: string;
+  dropLife: number;
+  dropImmune: number;
 }
 
 export interface PickupField {
   object: THREE.Group;
   update: (time: number, dt: number) => void;
   gather: (kartId: string, x: number, y: number, z: number, kartRadius: number, cloverBonus?: number) => RoadGift[];
-  listActive: () => { kind: RoadGift; x: number; z: number }[];
+  listActive: () => { kind: RoadGift; x: number; y: number; z: number }[];
   countActiveClovers: () => number;
   respawnClovers: () => void;
   spawnAssistClovers: (track: TrackRuntime, s: number, count: number) => void;
   expandTutorialClovers: () => void;
+  dropRewardRoses: (ownerId: string, spots: readonly { s: number; lateral: number }[]) => { s: number; lateral: number; x: number; y: number; z: number }[];
+  pullMagnetClovers: (x: number, z: number, dt: number) => void;
+  clearRewardDrops: () => void;
   reset: () => void;
   dispose: () => void;
 }
 
 /** Phase 3 슈퍼 클로버 자석이 켜질 때만 반경을 넓힌다. 기본은 0. */
-export function getCloverPickupBonusRadius(_kart: KartBody): number {
-  return 0;
+export function getCloverPickupBonusRadius(kart: KartBody): number {
+  return kart.cloverMagnetTimer > 0 ? kartMeters(CLOVER_MAGNET_KM) : 0;
 }
 
 function mulberry32(seed: number): () => number {
@@ -212,12 +222,26 @@ function placeTutorialGifts(root: THREE.Group, gifts: Gift[], track: TrackRuntim
 
 function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime): PickupField {
   const foundBuf: RoadGift[] = [];
-  const activeBuf: { kind: RoadGift; x: number; z: number }[] = [];
+  const activeBuf: { kind: RoadGift; x: number; y: number; z: number }[] = [];
   return {
     object: root,
     update(time, dt) {
       for (const gift of gifts) {
+        if (gift.dropLife > 0) {
+          gift.dropLife = Math.max(0, gift.dropLife - dt);
+          gift.dropImmune = Math.max(0, gift.dropImmune - dt);
+          if (gift.dropLife <= 0) {
+            gift.active = false;
+            gift.mesh.visible = false;
+            gift.floater.visible = false;
+            continue;
+          }
+        }
         if (!gift.active) {
+          if (gift.dropOwner) {
+            gift.mesh.visible = false;
+            continue;
+          }
           gift.respawn = Math.max(0, gift.respawn - dt);
           if (gift.respawn === 0) {
             gift.active = true;
@@ -246,8 +270,10 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
       foundBuf.length = 0;
       for (const gift of gifts) {
         const dist = Math.hypot(gift.x - x, gift.z - z);
-        const reach = gift.kind === "clover" ? giftPickupReach(kartRadius, cloverBonus) : giftPickupReach(kartRadius);
+        let reach = gift.kind === "clover" ? giftPickupReach(kartRadius, 0) : giftPickupReach(kartRadius);
+        if (gift.kind === "clover" && cloverBonus > 0) reach = Math.max(reach, cloverBonus);
         if (dist > reach || Math.abs(gift.baseY - y) >= 2.2) continue;
+        if (gift.kind === "rose" && gift.dropOwner === _kartId && gift.dropImmune > 0) continue;
         if (gift.kind === "clover") {
           if (!gift.active) continue;
           if (CLOVER_DISAPPEAR_ON_PICKUP) {
@@ -261,7 +287,8 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
         }
         if (!gift.active) continue;
         gift.active = false;
-        gift.respawn = ROSE_RESPAWN_SEC;
+        gift.respawn = gift.dropOwner ? 0 : ROSE_RESPAWN_SEC;
+        if (gift.dropOwner) gift.dropLife = 0;
         gift.floater.visible = false;
         gift.mesh.children[1].visible = false;
         foundBuf.push("rose");
@@ -272,9 +299,10 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
       let n = 0;
       for (const gift of gifts) {
         if (!gift.active) continue;
-        const slot = activeBuf[n] ?? (activeBuf[n] = { kind: gift.kind, x: gift.x, z: gift.z });
+        const slot = activeBuf[n] ?? (activeBuf[n] = { kind: gift.kind, x: gift.x, y: gift.baseY, z: gift.z });
         slot.kind = gift.kind;
         slot.x = gift.x;
+        slot.y = gift.baseY;
         slot.z = gift.z;
         n += 1;
       }
@@ -333,6 +361,66 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
         spawned += 1;
       }
     },
+    dropRewardRoses(ownerId, spots) {
+      const placed: { s: number; lateral: number; x: number; y: number; z: number }[] = [];
+      for (const spot of spots) {
+        const along = wrapS(track, spot.s);
+        const frame = frameAt(track, along);
+        const maxLat = Math.max(0.4, track.def.roadHalfWidth - ITEM_RADIUS_M - 0.08);
+        let lateral = Math.max(-maxLat, Math.min(maxLat, spot.lateral));
+        let x = frame.x + frame.nx * lateral;
+        let z = frame.z + frame.nz * lateral;
+        if (wallPenetration(track, x, z, frame.y, ITEM_RADIUS_M, along) > 0) {
+          lateral *= 0.45;
+          x = frame.x + frame.nx * lateral;
+          z = frame.z + frame.nz * lateral;
+        }
+        if (wallPenetration(track, x, z, frame.y, ITEM_RADIUS_M, along) > 0) {
+          lateral = 0;
+          x = frame.x;
+          z = frame.z;
+        }
+        const pooled = gifts.find((gift) => gift.dropOwner && !gift.active && gift.dropLife <= 0);
+        if (pooled) {
+          pooled.dropOwner = ownerId;
+          pooled.dropLife = CLOVER_ROSE_DROP_LIFE_SEC;
+          pooled.dropImmune = CLOVER_ROSE_DROP_IMMUNE_SEC;
+          relocateGift(pooled, track, along, lateral);
+        } else {
+          addGift(root, gifts, track, "rose", `drop-rose-${gifts.length}`, along, lateral);
+          const gift = gifts[gifts.length - 1];
+          gift.dropOwner = ownerId;
+          gift.dropLife = CLOVER_ROSE_DROP_LIFE_SEC;
+          gift.dropImmune = CLOVER_ROSE_DROP_IMMUNE_SEC;
+        }
+        placed.push({ s: along, lateral, x, y: frame.y, z });
+      }
+      return placed;
+    },
+    pullMagnetClovers(x, z, dt) {
+      const range = kartMeters(CLOVER_MAGNET_KM);
+      for (const gift of gifts) {
+        if (gift.kind !== "clover" || !gift.active) continue;
+        const dx = x - gift.x;
+        const dz = z - gift.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= 0.05 || dist > range) continue;
+        const step = Math.min(dist, 16 * dt);
+        gift.x += (dx / dist) * step;
+        gift.z += (dz / dist) * step;
+        seatGiftMesh(gift.mesh, gift.x, gift.baseY, gift.z);
+      }
+    },
+    clearRewardDrops() {
+      for (const gift of gifts) {
+        if (!gift.dropOwner) continue;
+        gift.active = false;
+        gift.dropLife = 0;
+        gift.dropImmune = 0;
+        gift.mesh.visible = false;
+        gift.floater.visible = false;
+      }
+    },
     expandTutorialClovers() {
       if (track.def.id !== "tutorial") return;
       const target = Math.round(7 * CLOVER_DENSITY_BOOST);
@@ -359,7 +447,7 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
     reset() {
       for (let i = gifts.length - 1; i >= 0; i -= 1) {
         const gift = gifts[i];
-        if (!gift.id.startsWith("tut-extra-")) continue;
+        if (!gift.id.startsWith("tut-extra-") && !gift.dropOwner) continue;
         gift.mesh.removeFromParent();
         gifts.splice(i, 1);
       }
@@ -521,6 +609,9 @@ function makeGift(id: string, kind: RoadGift, mesh: THREE.Group, x: number, z: n
     restScale: floater.scale.x,
     active: true,
     respawn: 0,
+    dropOwner: "",
+    dropLife: 0,
+    dropImmune: 0,
   };
 }
 

@@ -15,6 +15,7 @@ export interface DrivingVfxKart {
   speed: number;
   drifting: boolean;
   boosting: boolean;
+  hyper?: boolean;
   chargeTier: 0 | 1 | 2 | 3;
   local: boolean;
 }
@@ -341,7 +342,7 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
         void dt;
         return;
       }
-      const flameLen = kart.boosting ? Math.min(2.4, 0.7 + kart.speed * 0.035) * (lite ? VFX_LITE_SCALE + 0.35 : 1) : 0;
+      const flameLen = kart.boosting ? Math.min(kart.hyper ? 3.1 : 2.4, (kart.hyper ? 1.15 : 0.7) + kart.speed * 0.035) * (lite ? VFX_LITE_SCALE + 0.35 : 1) : 0;
       const pulse = 1 + Math.sin(performance.now() * 0.028) * 0.12;
       exhaustL.visible = kart.boosting;
       exhaustR.visible = kart.boosting;
@@ -352,8 +353,10 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
         exhaustR.rotation.y = kart.yaw;
         exhaustL.scale.set(pulse, flameLen, pulse);
         exhaustR.scale.set(pulse, flameLen, pulse);
-        (exhaustL.material as THREE.MeshBasicMaterial).opacity = 0.72;
-        (exhaustR.material as THREE.MeshBasicMaterial).opacity = 0.72;
+        (exhaustL.material as THREE.MeshBasicMaterial).color.setHex(kart.hyper ? 0xf5c542 : 0xff7a2a);
+        (exhaustR.material as THREE.MeshBasicMaterial).color.setHex(kart.hyper ? 0x00e5ff : 0xff7a2a);
+        (exhaustL.material as THREE.MeshBasicMaterial).opacity = kart.hyper ? 0.92 : 0.72;
+        (exhaustR.material as THREE.MeshBasicMaterial).opacity = kart.hyper ? 0.92 : 0.72;
       }
       void dt;
     },

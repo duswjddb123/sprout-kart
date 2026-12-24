@@ -97,6 +97,10 @@ import {
   GLOBAL_SPEED_SCALE,
   HUD_KMH_PER_MPS,
   MAX_TOTAL_SPEED_MULT,
+  CLOVER_DRIFT_OVERDRIVE_CHARGE_SEC,
+  CLOVER_DRIFT_OVERDRIVE_BONUS,
+  CLOVER_TIRE_COOL_CRUISE,
+  CLOVER_HYPER_MUL,
   BEAR_SLAB_BLEND_SEC,
   BULL_SQUASH_OUT_SEC,
   BULL_SQUASH_STUN_SEC,
@@ -325,6 +329,17 @@ export interface KartBody {
   ceremonyTimer: number;
   bullHitVictims: Set<string>;
   bullHuntLane: number | null;
+  goldShieldTimer: number;
+  goldShieldCharges: number;
+  cloverMagnetTimer: number;
+  tireCoolTimer: number;
+  driftOverdriveTimer: number;
+  slipstreamTimer: number;
+  slipstreamMul: number;
+  slipstreamWallImmune: boolean;
+  hyperTurboTimer: number;
+  skillOverclock: boolean;
+  roseDropImmuneTimer: number;
 }
 
 export interface SpeedFactors {
@@ -535,6 +550,17 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     ceremonyTimer: 0,
     bullHitVictims: new Set(),
     bullHuntLane: null,
+    goldShieldTimer: 0,
+    goldShieldCharges: 0,
+    cloverMagnetTimer: 0,
+    tireCoolTimer: 0,
+    driftOverdriveTimer: 0,
+    slipstreamTimer: 0,
+    slipstreamMul: 1,
+    slipstreamWallImmune: false,
+    hyperTurboTimer: 0,
+    skillOverclock: false,
+    roseDropImmuneTimer: 0,
   };
   syncBodyStats(body);
   return body;
@@ -675,6 +701,7 @@ export function resetRaceState(body: KartBody): void {
   body.ultimateMeteorsLeft = 0;
   body.ultimateStormWait = 0;
   body.ultimateFreezeCd = 0;
+  clearCloverRewardState(body);
   body.committedPit = 0;
   body.pitPhase = "none";
   body.pitStopsThisLap = 0;
@@ -896,6 +923,7 @@ export function replaceTires(body: KartBody): void {
 
 export function tickPeriodicTireWear(body: KartBody, dt: number): boolean {
   if (body.finished || body.asleep || body.tutorialDummy || dt <= 0) return false;
+  if (body.tireCoolTimer > 0) return false;
   body.tireWearTimer += dt;
   let dropped = false;
   while (body.tireWearTimer >= TIRE_PERIODIC_INTERVAL_SEC) {
@@ -1326,7 +1354,7 @@ export function applyCollisionPenalty(body: KartBody, source: "wall" | "vehicle"
     body.speedNotes.push({ kind: "slow", percent: slowPct });
   }
   if (source === "wall") {
-    loseCollisionTire(body, spec.wallTireDamage);
+    if (body.tireCoolTimer <= 0) loseCollisionTire(body, spec.wallTireDamage);
     return;
   }
   if (spec.kartTireDamage <= 0) return;
@@ -1350,7 +1378,7 @@ function releaseDriftCharge(body: KartBody, completed: boolean): void {
   body.driftChargeTier = 3;
   body.driftLatch = true;
   body.boostCooldown = DRIFT.retriggerCooldown;
-  const mul = DRIFT.boostMul;
+  const mul = DRIFT.boostMul * (body.driftOverdriveTimer > 0 ? CLOVER_DRIFT_OVERDRIVE_BONUS : 1);
   const duration = DRIFT.boostDuration;
   body.mode = "DRIFT_BOOST";
   body.boostTimer = duration;
@@ -1415,6 +1443,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.cloverGraceTimer > 0) body.cloverGraceTimer = Math.max(0, body.cloverGraceTimer - dt);
   if (body.itemBoostTimer > 0) body.itemBoostTimer = Math.max(0, body.itemBoostTimer - dt);
   else body.itemBoostFactor = 1;
+  tickCloverRewardTimers(body, dt);
   if (body.roseShield > 0) body.roseShield = Math.max(0, body.roseShield - dt);
   if (body.pitExitBuffTimer > 0) body.pitExitBuffTimer = Math.max(0, body.pitExitBuffTimer - dt);
   if (body.steerGuard > 0) body.steerGuard = Math.max(0, body.steerGuard - dt);
@@ -1462,18 +1491,19 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     } else {
       if (steer !== 0) body.steerVisual = steer;
       body.driftChargeTime += dt;
-      body.driftTimer = Math.max(0, DRIFT.duration - body.driftChargeTime);
+      const chargeNeed = driftChargeNeed(body);
+      body.driftTimer = Math.max(0, chargeNeed - body.driftChargeTime);
       const nextTier: 0 | 1 | 2 | 3 =
-        body.driftChargeTime >= DRIFT.duration
+        body.driftChargeTime >= chargeNeed
           ? 3
-          : body.driftChargeTime >= DRIFT.duration * 0.66
+          : body.driftChargeTime >= chargeNeed * 0.66
             ? 2
-            : body.driftChargeTime >= DRIFT.duration * 0.33
+            : body.driftChargeTime >= chargeNeed * 0.33
               ? 1
               : 0;
       if (nextTier > body.driftChargeTier) body.driftTierFlash = nextTier;
       body.driftChargeTier = nextTier;
-      if (body.driftChargeTime >= DRIFT.duration || body.driftChargeTime >= MAX_DRIFT_HOLD_SEC) {
+      if (body.driftChargeTime >= chargeNeed || body.driftChargeTime >= MAX_DRIFT_HOLD_SEC) {
         releaseDriftCharge(body, true);
       }
     }
@@ -1509,6 +1539,9 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   let target = flooredCruise * factors.mode * factors.steer * collision;
   if (brakingNow) target = brakeCurveSpeed(body);
   if (body.itemBoostTimer > 0) target *= body.itemBoostFactor;
+  if (body.hyperTurboTimer > 0) target *= CLOVER_HYPER_MUL;
+  if (body.tireCoolTimer > 0) target *= CLOVER_TIRE_COOL_CRUISE;
+  if (body.slipstreamTimer > 0) target *= body.slipstreamMul;
   if (body.kartChargeTimer > 0) target *= body.kartChargeMul;
   const slabBlend = Math.min(1, dt / Math.max(0.01, BEAR_SLAB_BLEND_SEC));
   body.slabSpeedMul += (body.slabSpeedTarget - body.slabSpeedMul) * slabBlend;
@@ -1591,8 +1624,8 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     if (!buffed && !ultSafe && body.roseShield <= 0) target *= COLLISION.bumpSlow;
   }
   if ((!buffed && !ultSafe && body.freezeTimer > 0) || body.spinTimer > 0) target = 0;
-  if (ultimateActive(body)) {
-    target *= body.ultimateSpeedMul;
+  if (ultimateActive(body)) target *= body.ultimateSpeedMul;
+  {
     const cap = DRIVE_SPEED * stats.speed * track.def.speedMul * skill * MAX_TOTAL_SPEED_MULT;
     if (target > cap) target = cap;
   }
@@ -2012,10 +2045,55 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
     const retained = prevSpeed * WALL_BOUNCE_RETAIN;
     body.speed = Math.min(prevSpeed, prevSpeed > minMps ? Math.max(minMps, retained) : retained);
     body.bumpTimer = Math.max(body.bumpTimer, COLLISION.bumpTime * 0.35);
-    body.wallBounceSlowTimer = WALL_BOUNCE_SLOW_SEC;
-    body.speedNotes.push({ kind: "slow", percent: 50, note: "벽 튕김 -50%" });
+    if (body.slipstreamWallImmune) {
+      body.slipstreamWallImmune = false;
+      body.speedNotes.push({ kind: "fast", percent: 0, note: "슬립스트림 벽 면역" });
+    } else {
+      body.wallBounceSlowTimer = WALL_BOUNCE_SLOW_SEC;
+      body.speedNotes.push({ kind: "slow", percent: 50, note: "벽 튕김 -50%" });
+    }
     armCollisionSlowImmunity(body);
   }
+}
+
+export function driftChargeNeed(body: KartBody): number {
+  return body.driftOverdriveTimer > 0 ? CLOVER_DRIFT_OVERDRIVE_CHARGE_SEC : DRIFT.duration;
+}
+
+export function consumeGoldShield(body: KartBody): boolean {
+  if (body.goldShieldTimer <= 0 || body.goldShieldCharges <= 0) return false;
+  body.goldShieldCharges = 0;
+  body.goldShieldTimer = 0;
+  return true;
+}
+
+export function clearCloverRewardState(body: KartBody): void {
+  body.goldShieldTimer = 0;
+  body.goldShieldCharges = 0;
+  body.cloverMagnetTimer = 0;
+  body.tireCoolTimer = 0;
+  body.driftOverdriveTimer = 0;
+  body.slipstreamTimer = 0;
+  body.slipstreamMul = 1;
+  body.slipstreamWallImmune = false;
+  body.hyperTurboTimer = 0;
+  body.skillOverclock = false;
+  body.roseDropImmuneTimer = 0;
+}
+
+export function tickCloverRewardTimers(body: KartBody, dt: number): void {
+  body.goldShieldTimer = Math.max(0, body.goldShieldTimer - dt);
+  if (body.goldShieldTimer <= 0) body.goldShieldCharges = 0;
+  body.cloverMagnetTimer = Math.max(0, body.cloverMagnetTimer - dt);
+  body.tireCoolTimer = Math.max(0, body.tireCoolTimer - dt);
+  body.driftOverdriveTimer = Math.max(0, body.driftOverdriveTimer - dt);
+  body.slipstreamTimer = Math.max(0, body.slipstreamTimer - dt);
+  if (body.slipstreamTimer <= 0) {
+    body.slipstreamMul = 1;
+    body.slipstreamWallImmune = false;
+  }
+  body.hyperTurboTimer = Math.max(0, body.hyperTurboTimer - dt);
+  body.roseDropImmuneTimer = Math.max(0, body.roseDropImmuneTimer - dt);
 }
 
 export function grantBoost(body: KartBody, factor: number, time: number): void {

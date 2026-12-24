@@ -5,10 +5,10 @@ import {
   BRAKE_GUARD_RULE,
   TIRE_PERIODIC_RULE,
   ULTIMATE_GUARDIAN_SEC,
+  CLOVER_REWARDS,
   getChampionGuide,
   type CharacterId,
 } from "../config/constants";
-import { ANIMAL_ITEMS } from "../game/animalItems";
 import { fillPortrait } from "../game/characters";
 import { el } from "./dom";
 
@@ -34,14 +34,6 @@ function passiveLine(id: CharacterId): string {
   const guide = getChampionGuide(id);
   return `${guide.traitTitle} · ${guide.traitDetail}`;
 }
-
-const ITEM_ICONS: Record<string, string> = {
-  WOLF_STOP: "🐺",
-  EAGLE_RUSH: "🦅",
-  FROG_SHIELD: "🐸",
-  ELEPHANT_QUAKE: "🐘",
-  MONKEY_TRICK: "🐵",
-};
 
 function skillRow(kind: "skill" | "ult" | "trait", label: string, title: string, detail: string): HTMLElement {
   const row = el("div", `codex-row is-${kind}`);
@@ -90,13 +82,14 @@ export function createCodexModal(parent: HTMLElement): CodexModal {
     champPane.append(block);
   }
 
-  itemPane.append(el("p", "codex-common", `클로버 7개를 모으면 A·Z와 별개로 아래 동물 보상 2개 중 1개를 고른다. 솔로에서는 공격형이 빠진다. ${TIRE_PERIODIC_RULE}.`));
-  for (const item of ANIMAL_ITEMS) {
+  itemPane.append(el("p", "codex-common", `클로버 7개를 모으면 A·Z와 별개로 아래 10종 중 서로 다른 2개가 뜨고, 그중 1개를 고른다. ${TIRE_PERIODIC_RULE}.`));
+  for (const item of CLOVER_REWARDS) {
     const row = el("article", "codex-item");
-    row.append(el("i", "codex-icon", ITEM_ICONS[item.id] ?? "🍀"));
+    row.style.setProperty("--champ", item.accentColor);
+    row.append(el("i", "codex-icon", item.icon));
     row.append(el("b", undefined, item.name));
-    row.append(el("span", undefined, item.detail));
-    row.append(el("em", undefined, item.attack ? "공격" : "보조"));
+    row.append(el("span", undefined, item.codexDesc));
+    row.append(el("em", undefined, item.categoryTag));
     itemPane.append(row);
   }
 

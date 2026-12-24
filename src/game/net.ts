@@ -25,6 +25,20 @@ export interface NetPose {
   squashStun?: number;
   squashAge?: number;
   squashRecover?: number;
+  goldShield?: boolean;
+  cloverMagnet?: boolean;
+  tireCool?: boolean;
+}
+
+export interface NetRewardDrop {
+  id: string;
+  ownerId: string;
+  s0: number;
+  d0: number;
+  s1: number;
+  d1: number;
+  s2: number;
+  d2: number;
 }
 
 export interface NetSkillCast {
@@ -92,6 +106,7 @@ interface Handlers {
   onUltimateCast: (cast: NetUltimateCast) => void;
   onUltMeteor: (shot: NetUltMeteor) => void;
   onUltTanuki: (cast: NetUltTanuki) => void;
+  onRewardDrop: (drop: NetRewardDrop) => void;
   onBye: (id: string) => void;
   onPeer: (peer: NetPeerInfo) => void;
   onPeers: (peers: NetPeerInfo[]) => void;
@@ -108,6 +123,7 @@ export interface RaceNet {
   sendUltimateCast: (cast: Omit<NetUltimateCast, "id"> & { id?: string }) => void;
   sendUltMeteor: (shot: Omit<NetUltMeteor, "id"> & { id?: string }) => void;
   sendUltTanuki: (cast: Omit<NetUltTanuki, "id"> & { id?: string }) => void;
+  sendRewardDrop: (drop: Omit<NetRewardDrop, "id"> & { id?: string }) => void;
   leaveRoom: () => void;
   close: () => void;
 }
@@ -155,7 +171,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
   socket?.addEventListener("close", fail);
   socket?.addEventListener("error", fail);
   socket?.addEventListener("message", (event) => {
-    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; index?: number; spawnAge?: number; fallSec?: number; targetId?: string; castS?: number; startS?: number; endS?: number; startTime?: number; duration?: number; stolen?: string; casterClover?: number; roster?: NetRosterSlot[]; peers?: NetPeerInfo[] };
+    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; index?: number; spawnAge?: number; fallSec?: number; targetId?: string; castS?: number; startS?: number; endS?: number; startTime?: number; duration?: number; stolen?: string; casterClover?: number; ownerId?: string; s0?: number; d0?: number; s1?: number; d1?: number; s2?: number; d2?: number; roster?: NetRosterSlot[]; peers?: NetPeerInfo[] };
     try {
       msg = JSON.parse(String(event.data)) as typeof msg;
     } catch {
@@ -236,6 +252,18 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
         casterClover: typeof msg.casterClover === "number" ? msg.casterClover : 0,
       });
     }
+    if (msg.t === "rewardDrop" && msg.id && typeof msg.s0 === "number") {
+      handlers.onRewardDrop({
+        id: msg.id,
+        ownerId: typeof msg.ownerId === "string" ? msg.ownerId : msg.id,
+        s0: msg.s0,
+        d0: typeof msg.d0 === "number" ? msg.d0 : 0,
+        s1: typeof msg.s1 === "number" ? msg.s1 : msg.s0,
+        d1: typeof msg.d1 === "number" ? msg.d1 : 0,
+        s2: typeof msg.s2 === "number" ? msg.s2 : msg.s0,
+        d2: typeof msg.d2 === "number" ? msg.d2 : 0,
+      });
+    }
     if (msg.t === "bye" && msg.id) handlers.onBye(msg.id);
   });
 
@@ -255,6 +283,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     sendUltimateCast: (cast) => send({ t: "ultimateCast", ...cast }),
     sendUltMeteor: (shot) => send({ t: "ultMeteor", ...shot }),
     sendUltTanuki: (cast) => send({ t: "ultTanuki", ...cast }),
+    sendRewardDrop: (drop) => send({ t: "rewardDrop", ...drop }),
     leaveRoom: () => send({ t: "leave" }),
     close: () => socket?.close(),
   };

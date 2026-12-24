@@ -69,6 +69,24 @@ import {
   ITEMS,
   JUMP,
   PICKUP,
+  CLOVER_HYPER_SEC,
+  CLOVER_TIRE_PATCH,
+  CLOVER_SHIELD_SEC,
+  CLOVER_OVERCLOCK_CUT_SEC,
+  CLOVER_ULT_PACK,
+  CLOVER_ULT_FALLBACK_SEC,
+  CLOVER_ULT_FALLBACK_MUL,
+  CLOVER_MAGNET_SEC,
+  CLOVER_ROSE_DROP_BACK_KM,
+  CLOVER_ROSE_DROP_IMMUNE_SEC,
+  CLOVER_DRIFT_OVERDRIVE_SEC,
+  CLOVER_TIRE_COOL_SEC,
+  CLOVER_SLIPSTREAM_SEC,
+  CLOVER_SLIPSTREAM_CHASE,
+  CLOVER_SLIPSTREAM_CATCH,
+  CLOVER_SLIPSTREAM_LEAD,
+  CLOVER_SLIPSTREAM_RANGE_M,
+  getCloverReward,
   PIT,
   RACE,
   TIMESTEP,
@@ -149,6 +167,8 @@ import {
   type KartVisual,
 } from "./characters";
 import { ANIMAL_ITEMS, createAnimalCastView, type AnimalCastView, type AnimalItemId } from "./animalItems";
+import { pickAiCloverReward, rollCloverOffer } from "./cloverRewards";
+import { createRewardVfx, type RewardVfx } from "../vfx/rewardVfx";
 import { createImpacts, createSkids, createSpeedLines, type ImpactField, type SkidField, type SpeedLines } from "./fx";
 import { createDrivingVfx, type DrivingVfx } from "../vfx/drivingVfx";
 import { createItemVfx, type ItemVfx } from "../vfx/itemVfx";
@@ -170,7 +190,7 @@ import {
 import { createPitAnimalShow, type PitAnimalShow } from "./pitCrewAnimals";
 import { createPitSwapShow, type PitSwapShow } from "./pitSwapShow";
 import { clamp, lerpAngle, wrapAngle } from "./math";
-import { connectRaceNet, type NetPeerInfo, type NetPose, type NetRosterSlot, type NetSkillCast, type NetUltMeteor, type NetUltTanuki, type NetUltimateCast, type RaceNet } from "./net";
+import { connectRaceNet, type NetPeerInfo, type NetPose, type NetRewardDrop, type NetRosterSlot, type NetSkillCast, type NetUltMeteor, type NetUltTanuki, type NetUltimateCast, type RaceNet } from "./net";
 import { createSkillVfx, type SkillVfx } from "./skillVfx";
 import { CameraShake } from "./cameraShake";
 import { clampSlabCenterD, kartOnBearSlab, slabIsActive, slabIsLive, slabSpeedTarget, spawnBearSlab, type BearSlab } from "./bearSlab";
@@ -222,6 +242,10 @@ import {
   grantBoost,
   grantCloverAwaken,
   grantPitExitBuff,
+  consumeGoldShield,
+  clearCloverRewardState,
+  driftChargeNeed,
+  healTirePercent,
   pitExitBuffActive,
   brakeGuarding,
   judgeStartPedal,
@@ -242,7 +266,6 @@ import {
   resetRaceState,
   resolveKartCollisions,
   resolveKartWalls,
-  shoveKart,
   speedFactors,
   stepKart,
   switchCharacter,
@@ -714,6 +737,7 @@ class Game {
   private speedLines: SpeedLines;
   private drivingVfx: DrivingVfx;
   private itemVfx: ItemVfx;
+  private rewardVfx: RewardVfx;
   private rouletteUntil = 0;
   private rouletteLockUntil = 0;
   private rouletteIcon = "";
@@ -777,6 +801,8 @@ class Game {
     this.skids = createSkids(this.scene);
     this.drivingVfx = createDrivingVfx(this.scene);
     this.itemVfx = createItemVfx(this.scene);
+    this.rewardVfx = createRewardVfx();
+    this.scene.add(this.rewardVfx.object);
     this.skillVfx = createSkillVfx(this.scene);
     this.bearSlabVfx = createBearSlabVfx(this.scene);
     this.hamsterMeteorVfx = createHamsterMeteorVfx(this.scene);
@@ -1210,6 +1236,7 @@ class Game {
       player.body.mode === "DRIFT_BOOST",
       Math.min(1, Math.abs(player.body.steerVisual) * 0.7 + player.body.speed / Math.max(1, engineMax) * 0.3),
     );
+    this.tickCloverRewards(dt);
     this.gatherGifts();
     this.tickUniqueSkills(dt);
     this.tickUltimates(dt);
@@ -1423,6 +1450,7 @@ class Game {
     this.player().body.ceremonyTimer = 0;
     this.clearUltimateStage();
     this.skillVfx.reset();
+    this.clearCloverRewards();
     this.pitCutscene.play("enter", this.pitVideoSoundOn());
     this.audio.setBgmDuck(true, 0.7);
     this.audio.warp();
@@ -1656,6 +1684,12 @@ class Game {
           refreshTireWear(racer.body, false, this.runtime);
         }
         if (typeof netPose.tireWearTimer === "number") racer.body.tireWearTimer = Math.max(0, netPose.tireWearTimer);
+        if (typeof netPose.goldShield === "boolean") {
+          racer.body.goldShieldTimer = netPose.goldShield ? Math.max(racer.body.goldShieldTimer, 0.25) : 0;
+          racer.body.goldShieldCharges = netPose.goldShield ? 1 : 0;
+        }
+        if (typeof netPose.cloverMagnet === "boolean") racer.body.cloverMagnetTimer = netPose.cloverMagnet ? Math.max(racer.body.cloverMagnetTimer, 0.25) : 0;
+        if (typeof netPose.tireCool === "boolean") racer.body.tireCoolTimer = netPose.tireCool ? Math.max(racer.body.tireCoolTimer, 0.25) : 0;
         if (typeof netPose.badgeSeq === "number" && netPose.badgeSeq !== this.remoteBadgeSeq.get(netPose.id) && typeof netPose.badge === "number" && (netPose.badgeKind === "fast" || netPose.badgeKind === "slow")) {
           this.remoteBadgeSeq.set(netPose.id, netPose.badgeSeq);
           this.overhead?.emit(netPose.id, netPose.badge, netPose.badgeKind, netPose.badgeKind === "fast" ? `+${netPose.badge}%↑` : undefined);
@@ -1722,7 +1756,8 @@ class Game {
           yaw: racer.body.yaw,
           speed: racer.body.speed,
           drifting: racer.body.mode === "DRIFTING" || Math.abs(racer.body.iceSlideYaw) > 0.16,
-          boosting: boostingNow,
+          boosting: boostingNow || racer.body.hyperTurboTimer > 0,
+          hyper: racer.body.hyperTurboTimer > 0,
           chargeTier: racer.body.driftChargeTier,
           local: racer.body.isPlayer,
         },
@@ -1799,6 +1834,7 @@ class Game {
     const dummyRacer = this.racers.find((racer) => racer.body.tutorialDummy && !racer.body.asleep);
     this.tutorialProps?.updateDummy(dummyRacer?.body ?? null, dummyRacer?.body.cloverCount ?? 0, this.time);
     this.pickups?.update(this.time, dt);
+    this.syncRewardVfx();
     this.updateLamps();
     const player = this.player();
     this.sun.position.set(player.body.x + 16, player.body.y + 28, player.body.z + 8);
@@ -2105,7 +2141,7 @@ class Game {
       hot: body.speed / Math.max(1, DRIVE_SPEED * getCharacter(body.characterId).speed) >= 1.02 || boosting,
       cloverText: `클로버 ${this.clovers}/${PICKUP.goal}`,
       clovers: this.clovers,
-      driftGauge: Math.max(0, Math.min(1, body.driftChargeTime / DRIFT.duration)),
+      driftGauge: Math.max(0, Math.min(1, body.driftChargeTime / Math.max(0.01, driftChargeNeed(body)))),
       boostGauge: Math.max(body.mode === "DRIFT_BOOST" ? 0.7 : 0, body.itemBoostTimer > 0 ? 1 : 0, boosting ? 0.85 : 0),
       tireText: `${tire.tireConditionPercent}%`,
       tireRatio: tire.tireConditionPercent,
@@ -2321,6 +2357,7 @@ class Game {
     this.pendingOffers = 0;
     this.offerOpen = false;
     this.pickups?.reset();
+    this.clearCloverRewards();
     this.lobby.show(false);
     this.layoutGrid();
     this.state = "RACING";
@@ -2440,6 +2477,7 @@ class Game {
     this.controls.reset();
     this.drivingVfx.reset();
     this.itemVfx.reset();
+    this.clearCloverRewards();
     this.leaveOnlineRoom();
     this.pendingRoster = [];
     if (this.trackId === "tutorial") {
@@ -2473,6 +2511,7 @@ class Game {
       onUltimateCast: (cast) => this.applyRemoteUltimate(cast),
       onUltMeteor: (shot) => this.applyRemoteUltMeteor(shot),
       onUltTanuki: (cast) => this.applyRemoteUltTanuki(cast),
+      onRewardDrop: (drop) => this.applyRemoteRewardDrop(drop),
       onBye: (id) => {
         this.remoteHumans.delete(id);
         this.removeRemote(id);
@@ -2533,6 +2572,7 @@ class Game {
     this.clearUltimateStage();
     this.skillVfx.reset();
     this.clearAnimalCast();
+    this.clearCloverRewards();
     const state = this.pitChoiceState();
     this.softLockLeft = state.softLock ? SOFTLOCK_LEAVE_SEC : 0;
     this.pitUi.openChoices(state);
@@ -2683,6 +2723,16 @@ class Game {
     if (event.code === "KeyZ") {
       event.preventDefault();
       this.triggerUltimateSkill();
+      return;
+    }
+    if (this.offerOpen && (event.code === "Digit1" || event.code === "Numpad1")) {
+      event.preventDefault();
+      this.itemPick.pickIndex(0);
+      return;
+    }
+    if (this.offerOpen && (event.code === "Digit2" || event.code === "Numpad2")) {
+      event.preventDefault();
+      this.itemPick.pickIndex(1);
     }
   };
 
@@ -2807,7 +2857,9 @@ class Game {
     if (caster.finished || caster.asleep || squashLocked(caster)) return false;
     const spec = getUniqueSkill(caster.characterId);
     const target = this.findSkillTarget(caster);
-    this.skillCd.set(caster.id, spec.cooldown);
+    const overclockCut = caster.skillOverclock ? CLOVER_OVERCLOCK_CUT_SEC : 0;
+    caster.skillOverclock = false;
+    this.skillCd.set(caster.id, Math.max(0, spec.cooldown - overclockCut));
     this.ultHitCharge.set(caster.id, 0);
     if (caster.isPlayer) this.skillBurstSeq += 1;
     this.resolveSkillCast({
@@ -2957,6 +3009,7 @@ class Game {
       if (localPlayer) this.showSkillHitBadge([], 1, Math.round((1 - factor) * 100));
       return;
     }
+    if (this.tryGoldShieldBlock(target)) return;
     if (!applySkillSlow(target, factor, time)) return;
     this.skillVfx.playHit({ kind, targetId: target.id, x: target.x, y: target.y, z: target.z });
     this.reactSkillHit(target);
@@ -3368,6 +3421,10 @@ class Game {
         if (bolt.kind !== "bull") bolt.maxDist = 0;
         continue;
       }
+      if (this.tryGoldShieldBlock(racer.body)) {
+        if (bolt.kind !== "bull") bolt.maxDist = 0;
+        continue;
+      }
       if (remoteGhost) {
         this.skillVfx.playHit({ kind: bolt.kind, targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
         this.reactSkillHit(racer.body);
@@ -3581,6 +3638,7 @@ class Game {
     while (caster.cloverCount >= PICKUP.goal) {
       caster.cloverCount -= PICKUP.goal;
       this.triggerAwaken(racer);
+      this.autoPickAiReward(racer);
     }
   }
 
@@ -4170,6 +4228,7 @@ class Game {
     this.clearAnimalCast();
     this.itemPick.close();
     this.offerOpen = false;
+    this.clearCloverRewards();
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     const player = this.player().body;
     for (const racer of this.racers) clearKartCharge(racer.body);
@@ -4253,22 +4312,26 @@ class Game {
           this.itemVfx.burst(racer.body.x, racer.body.y, racer.body.z, "clover");
           grantCloverGrace(racer.body);
           if (racer.body.characterId === "tanuki") this.itemVfx.cloverTrail(racer.body.x, racer.body.y, racer.body.z, racer.body.yaw);
-          const before = racer.body.isPlayer ? this.clovers : racer.body.cloverCount;
-          racer.body.cloverCount = Math.min(PICKUP.goal, racer.body.cloverCount + 1);
           if (!racer.body.isPlayer) {
-            if (before < PICKUP.goal && racer.body.cloverCount >= PICKUP.goal) this.triggerAwaken(racer);
+            racer.body.cloverCount += 1;
+            while (racer.body.cloverCount >= PICKUP.goal) {
+              racer.body.cloverCount -= PICKUP.goal;
+              this.triggerAwaken(racer);
+              this.autoPickAiReward(racer);
+            }
             continue;
           }
           this.clovers += 1;
+          racer.body.cloverCount = this.clovers;
           this.cloverGot += 1;
           this.audio.clover(this.clovers);
-          if (this.clovers >= PICKUP.goal) {
+          while (this.clovers >= PICKUP.goal) {
+            this.clovers -= PICKUP.goal;
+            racer.body.cloverCount = this.clovers;
             this.audio.cloverAwaken();
             this.triggerAwaken(racer);
-            this.clovers = 0;
-            racer.body.cloverCount = 0;
             this.openOffer();
-            this.pushToast("클로버 7개! 각성 +25%");
+            this.pushToast("클로버 7개! 보상 2장 중 1장을 고르세요");
           }
           continue;
         }
@@ -4277,6 +4340,7 @@ class Game {
           if (racer.body.isPlayer) this.pushToast(pitExitBuffActive(racer.body) || ultimateInvuln(racer.body) ? "무적!" : "꽃방패!");
           continue;
         }
+        if (this.tryGoldShieldBlock(racer.body)) continue;
         this.itemVfx.roseBurst(racer.body.x, racer.body.y, racer.body.z);
         this.triggerHit(racer, false);
         if (racer.body.isPlayer) this.audio.roseHit();
@@ -4311,37 +4375,7 @@ class Game {
     this.tutorialItemChosen = true;
     this.tutorialLesson?.onItemChosen();
     this.heldItemUntil = this.time + 2.2;
-    if (this.isAnimalItem(id)) {
-      this.queueAnimal(id);
-      if (this.pendingOffers > 0) {
-        this.pendingOffers -= 1;
-        this.itemPick.show(this.rollOffer());
-        return;
-      }
-      this.offerOpen = false;
-      this.itemPick.close();
-      return;
-    }
-    const body = this.player().body;
-    let note: string | null = null;
-    if (id === "gust") grantBoost(body, PICKUP.gust, PICKUP.gustTime);
-    else if (id === "dash") grantBoost(body, PICKUP.dash, PICKUP.dashTime);
-    else if (id === "shield") body.roseShield = PICKUP.shieldTime;
-    else if (id === "bumper") body.bumperTimer = PICKUP.bumperTime;
-    else if (id === "tires") replaceTires(body);
-    else if (id === "grip") body.steerGuard = PICKUP.gripTime;
-    else if (id === "snare") note = this.snareAhead(body);
-    else if (id === "freeze") note = this.freezeLeader(body);
-    else if (id === "bloom") note = this.bloomAround(body);
-    else note = this.mistRivals(body);
-    if (id === "snare" || id === "freeze" || id === "bloom" || id === "mist") {
-      this.itemVfx.shockRing(body.x, body.y, body.z, 0xff6b4a);
-      this.audio.itemCast();
-    } else {
-      this.itemVfx.shockRing(body.x, body.y, body.z, 0x7dffb0);
-    }
-    const name = ITEMS.find((item) => item.id === id)?.name ?? id;
-    this.pushToast(note ?? name);
+    this.applyCloverReward(this.player(), id);
     if (this.pendingOffers > 0) {
       this.pendingOffers -= 1;
       this.itemPick.show(this.rollOffer());
@@ -4388,18 +4422,6 @@ class Game {
     const next = this.service.pendingId ?? body.characterId;
     const from = this.service.fromId ?? body.characterId;
     this.pitSwap.sync(this.service.time, x, y, z, yaw, from, next);
-  }
-
-  private isAnimalItem(id: string): id is AnimalItemId {
-    return ANIMAL_ITEMS.some((item) => item.id === id);
-  }
-
-  private queueAnimal(id: AnimalItemId): void {
-    if (this.animalCast) {
-      this.queuedAnimal = id;
-      return;
-    }
-    this.startAnimal(id);
   }
 
   private startAnimal(id: AnimalItemId): void {
@@ -4520,9 +4542,10 @@ class Game {
   }
 
   private beginRoulette(id: string): void {
+    const reward = getCloverReward(id);
     const animal = ANIMAL_ITEMS.find((item) => item.id === id);
     const classic = ITEMS.find((item) => item.id === id);
-    this.rouletteIcon = animal?.name ?? classic?.name ?? id;
+    this.rouletteIcon = reward?.name ?? animal?.name ?? classic?.name ?? id;
     this.rouletteUntil = this.time + ITEM_ROULETTE_SEC;
     this.rouletteLockUntil = this.rouletteUntil + 0.28;
     this.nextRouletteTick = this.time;
@@ -4588,72 +4611,182 @@ class Game {
     return this.racers.map((racer) => racer.body).filter((body) => !body.asleep && !body.tutorialDummy && !body.finished);
   }
 
-  private snareAhead(body: KartBody): string | null {
-    const ranked = this.racingKarts().sort((a, b) => b.travel - a.travel);
-    const index = ranked.findIndex((racer) => racer === body);
-    const ahead = index > 0 ? ranked[index - 1] : null;
-    if (!ahead) return "앞에 카트가 없어요";
-    if (!applySlow(ahead, PICKUP.snare, PICKUP.snareTime)) return "꽃방패에 막혔어요";
-    this.itemVfx.lockOn(ahead.id, ahead.x, ahead.y, ahead.z);
-    this.hitBody(ahead);
-    return null;
+  private rewardContext(body: KartBody): { tireHealth: number; ultimateGauge: number; ultimateActive: boolean; rank: number; solo: boolean } {
+    const ranked = this.rankedRacers();
+    const rank = Math.max(1, ranked.findIndex((racer) => racer.body.id === body.id) + 1);
+    return {
+      tireHealth: body.tireHealth,
+      ultimateGauge: body.ultimateGauge,
+      ultimateActive: body.ultimateTimer > 0,
+      rank,
+      solo: ranked.length <= 1,
+    };
   }
 
-  private freezeLeader(body: KartBody): string | null {
-    const ranked = this.racingKarts().sort((a, b) => b.travel - a.travel);
-    const target = ranked[0] === body ? ranked[1] : ranked[0];
-    if (!target) return "멈출 카트가 없어요";
-    if (!applyFreeze(target, PICKUP.freezeTime)) return "꽃방패에 막혔어요";
-    this.itemVfx.lockOn(target.id, target.x, target.y, target.z);
-    this.hitBody(target);
-    return null;
+  private rollOffer(): [{ id: string; name: string; detail: string; icon: string; categoryTag: string; accentColor: string }, { id: string; name: string; detail: string; icon: string; categoryTag: string; accentColor: string }] {
+    const [first, second] = rollCloverOffer(this.rewardContext(this.player().body));
+    const card = (item: typeof first) => ({
+      id: item.id,
+      name: item.name,
+      detail: item.shortHudDesc,
+      icon: item.icon,
+      categoryTag: item.categoryTag,
+      accentColor: item.accentColor,
+    });
+    return [card(first), card(second)];
   }
 
-  private bloomAround(body: KartBody): string | null {
-    let hit = 0;
-    for (const other of this.racingKarts()) {
-      if (other === body) continue;
-      const dx = other.x - body.x;
-      const dz = other.z - body.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist > PICKUP.bloomRadius || dist < 0.001) continue;
-      const shoved = shoveKart(other, dx / dist, dz / dist);
-      const slowed = applySlow(other, PICKUP.bloom, PICKUP.bloomTime);
-      if (shoved || slowed) {
-        hit += 1;
-        this.hitBody(other);
+  private autoPickAiReward(racer: Racer): void {
+    if (racer.body.isPlayer || racer.body.tutorialDummy) return;
+    const offer = rollCloverOffer(this.rewardContext(racer.body));
+    const pick = pickAiCloverReward(offer, this.rewardContext(racer.body));
+    this.applyCloverReward(racer, pick.id);
+  }
+
+  private tryGoldShieldBlock(target: KartBody): boolean {
+    if (!consumeGoldShield(target)) return false;
+    // SFX_HOOK: reward_shield_block
+    this.itemVfx.shockRing(target.x, target.y, target.z, 0xf5c542);
+    if (target.isPlayer) this.pushToast("🛡️ SHIELD BLOCK!");
+    return true;
+  }
+
+  private applyCloverReward(racer: Racer, id: string): void {
+    const spec = getCloverReward(id);
+    if (!spec) return;
+    const body = racer.body;
+    // SFX_HOOK: reward_pick
+    if (id === "hyper_turbo") {
+      body.hyperTurboTimer = Math.max(body.hyperTurboTimer, CLOVER_HYPER_SEC);
+    } else if (id === "tire_patch") {
+      healTirePercent(body, CLOVER_TIRE_PATCH / 100);
+      body.tireWearTimer = 0;
+    } else if (id === "gold_shield") {
+      body.goldShieldTimer = CLOVER_SHIELD_SEC;
+      body.goldShieldCharges = 1;
+    } else if (id === "skill_overclock") {
+      this.skillCd.set(body.id, 0);
+      body.skillOverclock = true;
+    } else if (id === "ult_pack") {
+      if (body.ultimateTimer > 0 || body.ultimateGauge >= 100) {
+        grantBoost(body, CLOVER_ULT_FALLBACK_MUL, CLOVER_ULT_FALLBACK_SEC);
+      } else {
+        addUltimateCharge(body, CLOVER_ULT_PACK);
+      }
+    } else if (id === "clover_magnet") {
+      body.cloverMagnetTimer = CLOVER_MAGNET_SEC;
+    } else if (id === "rose_drop") {
+      this.dropRewardRoses(body);
+    } else if (id === "drift_overdrive") {
+      body.driftOverdriveTimer = CLOVER_DRIFT_OVERDRIVE_SEC;
+    } else if (id === "tire_cool") {
+      body.tireCoolTimer = CLOVER_TIRE_COOL_SEC;
+    } else if (id === "slipstream") {
+      body.slipstreamTimer = CLOVER_SLIPSTREAM_SEC;
+      body.slipstreamWallImmune = true;
+      this.refreshSlipstreamMul(body);
+    }
+    this.itemVfx.shockRing(body.x, body.y, body.z, Number.parseInt(spec.accentColor.slice(1), 16) || 0x2ecc71);
+    if (body.isPlayer) this.pushToast(`${spec.icon} ${spec.name} · ${spec.shortHudDesc}`);
+  }
+
+  private dropRewardRoses(body: KartBody): void {
+    if (!this.pickups) return;
+    const back = body.s - kartMeters(CLOVER_ROSE_DROP_BACK_KM);
+    const half = Math.min(this.runtime.def.roadHalfWidth * 0.42, kartMeters(1.15));
+    const placed = this.pickups.dropRewardRoses(body.id, [
+      { s: back, lateral: -half },
+      { s: back, lateral: 0 },
+      { s: back, lateral: half },
+    ]);
+    body.roseDropImmuneTimer = CLOVER_ROSE_DROP_IMMUNE_SEC;
+    // SFX_HOOK: reward_rose_drop
+    if (!this.roomCode || placed.length < 3) return;
+    if (!(body.isPlayer || (this.roomHost && body.id.startsWith("ai-")))) return;
+    this.net?.sendRewardDrop({
+      id: body.isPlayer ? undefined : body.id,
+      ownerId: this.netKartId(body),
+      s0: placed[0]?.s ?? back,
+      d0: placed[0]?.lateral ?? -half,
+      s1: placed[1]?.s ?? back,
+      d1: placed[1]?.lateral ?? 0,
+      s2: placed[2]?.s ?? back,
+      d2: placed[2]?.lateral ?? half,
+    });
+  }
+
+  private applyRemoteRewardDrop(drop: NetRewardDrop): void {
+    if (!this.pickups) return;
+    if (drop.ownerId === this.netSelfId || drop.id === this.netSelfId) return;
+    const owner = this.kartByNetId(drop.ownerId) ?? this.kartByNetId(drop.id);
+    this.pickups.dropRewardRoses(owner?.id ?? drop.ownerId, [
+      { s: drop.s0, lateral: drop.d0 },
+      { s: drop.s1, lateral: drop.d1 },
+      { s: drop.s2, lateral: drop.d2 },
+    ]);
+  }
+
+  private refreshSlipstreamMul(body: KartBody): void {
+    if (body.slipstreamTimer <= 0) {
+      body.slipstreamMul = 1;
+      return;
+    }
+    const ranked = this.rankedRacers();
+    const rank = ranked.findIndex((racer) => racer.body.id === body.id) + 1;
+    if (rank <= 1) {
+      body.slipstreamMul = CLOVER_SLIPSTREAM_LEAD;
+      return;
+    }
+    let chasing = false;
+    for (const rival of ranked) {
+      if (rival.body.id === body.id) continue;
+      const ahead = loopDelta(rival.body.s, body.s, this.runtime.length);
+      if (ahead > 0 && ahead <= CLOVER_SLIPSTREAM_RANGE_M) {
+        chasing = true;
+        break;
       }
     }
-    return hit === 0 ? "주변에 카트가 없어요" : null;
+    body.slipstreamMul = chasing ? CLOVER_SLIPSTREAM_CATCH : CLOVER_SLIPSTREAM_CHASE;
   }
 
-  private mistRivals(body: KartBody): string | null {
-    let hit = 0;
-    for (const other of this.racingKarts()) {
-      if (other === body) continue;
-      if (applySlow(other, PICKUP.mist, PICKUP.mistTime)) {
-        hit += 1;
-        this.hitBody(other);
+  private tickCloverRewards(dt: number): void {
+    if (!this.pickups || this.state !== "RACING") return;
+    for (const racer of this.racers) {
+      if (racer.body.asleep || racer.body.finished) continue;
+      if (this.isNetDriven(racer.body)) {
+        racer.body.goldShieldTimer = Math.max(0, racer.body.goldShieldTimer - dt);
+        racer.body.cloverMagnetTimer = Math.max(0, racer.body.cloverMagnetTimer - dt);
+        racer.body.tireCoolTimer = Math.max(0, racer.body.tireCoolTimer - dt);
+        if (racer.body.goldShieldTimer <= 0) racer.body.goldShieldCharges = 0;
+      } else {
+        this.refreshSlipstreamMul(racer.body);
+      }
+      if (racer.body.cloverMagnetTimer > 0 && !this.isNetDriven(racer.body)) {
+        this.pickups.pullMagnetClovers(racer.body.x, racer.body.z, dt);
+        // SFX_HOOK: reward_magnet
       }
     }
-    return hit === 0 ? "안개가 막혔어요" : null;
   }
 
-  private rollOffer(): [{ id: string; name: string; detail: string }, { id: string; name: string; detail: string }] {
-    const rivals = this.racingKarts().filter((body) => !body.isPlayer);
-    const pool = rivals.length > 0 ? ANIMAL_ITEMS : ANIMAL_ITEMS.filter((item) => !item.attack);
-    const first = pool[Math.floor(Math.random() * pool.length)] ?? ANIMAL_ITEMS[1];
-    let second = pool[Math.floor(Math.random() * pool.length)] ?? ANIMAL_ITEMS[2];
-    let guard = 0;
-    while (second.id === first.id && guard < 6) {
-      second = pool[Math.floor(Math.random() * pool.length)] ?? ANIMAL_ITEMS[2];
-      guard += 1;
+  private readonly rewardBodies: KartBody[] = [];
+  private readonly rewardClovers: { x: number; y: number; z: number }[] = [];
+
+  private syncRewardVfx(): void {
+    this.rewardBodies.length = 0;
+    this.rewardClovers.length = 0;
+    for (const racer of this.racers) this.rewardBodies.push(racer.body);
+    const gifts = this.pickups?.listActive() ?? [];
+    for (const gift of gifts) {
+      if (gift.kind !== "clover") continue;
+      this.rewardClovers.push(gift);
     }
-    if (second.id === first.id) {
-      const other = ANIMAL_ITEMS.find((item) => item.id !== first.id && (rivals.length > 0 || !item.attack)) ?? first;
-      second = other;
-    }
-    return [first, second];
+    this.rewardVfx.sync(this.rewardBodies, this.rewardClovers, this.time);
+  }
+
+  private clearCloverRewards(): void {
+    for (const racer of this.racers) clearCloverRewardState(racer.body);
+    this.pickups?.clearRewardDrops();
+    this.rewardVfx.reset();
   }
 
   private rebuildTrack(): void {
@@ -4972,6 +5105,9 @@ class Game {
       pitExitBuff: pitExitBuffActive(body),
       brakeGuard: brakeGuarding(body),
       bullUlt: ultimateInvuln(body),
+      goldShield: body.goldShieldTimer > 0 && body.goldShieldCharges > 0,
+      cloverMagnet: body.cloverMagnetTimer > 0,
+      tireCool: body.tireCoolTimer > 0,
       ceremony: body.ceremonyTimer,
       squashStun: body.squashStunTimer,
       squashAge: body.squashAge,
@@ -5001,6 +5137,9 @@ class Game {
         pitExitBuff: pitExitBuffActive(racer.body),
         brakeGuard: brakeGuarding(racer.body),
         bullUlt: ultimateInvuln(racer.body),
+        goldShield: racer.body.goldShieldTimer > 0 && racer.body.goldShieldCharges > 0,
+        cloverMagnet: racer.body.cloverMagnetTimer > 0,
+        tireCool: racer.body.tireCoolTimer > 0,
         ceremony: racer.body.ceremonyTimer,
         squashStun: racer.body.squashStunTimer,
         squashAge: racer.body.squashAge,
