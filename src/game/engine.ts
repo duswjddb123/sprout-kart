@@ -1282,7 +1282,9 @@ class Game {
         this.lapBannerSeq += 1;
       }
     }
-    if (player.body.kartHit && player.body.kartChargeTimer <= 0) this.pushToast("BUMP -10%");
+    if (player.body.kartHit && player.body.kartChargeTimer <= 0 && !getCharacter(player.body.characterId).kartCollisionSlowImmune) {
+      this.pushToast("BUMP -10%");
+    }
     if (player.body.driftStarted) this.pushToast("DRIFT -20%");
     if (player.body.driftTierFlash === 1 || player.body.driftTierFlash === 2 || player.body.driftTierFlash === 3) {
       this.drivingVfx.flashTier(player.body.x, player.body.y, player.body.z, player.body.driftTierFlash);
@@ -2055,7 +2057,7 @@ class Game {
       speedTag = "+30%";
       speedTone = "fast";
     } else if (body.kartChargeTimer > 0) {
-      speedTag = `▲ +${Math.round((getCharacter(body.characterId).kartChargeMul - 1) * 100)}%`;
+      speedTag = `🐂 돌파 가속! +${Math.round((getCharacter(body.characterId).kartChargeMul - 1) * 100)}%`;
       speedTone = "fast";
     } else if (body.cloverGraceTimer > 0) {
       speedTag = "▲ +8%";
@@ -2085,7 +2087,7 @@ class Game {
     } else if (latestNote && !(pitExitBuffActive(body) && latestNote.kind === "fast") && latestNote.note !== "타이어 -10%") {
       let text = latestNote.note
         ?? (latestNote.kind === "fast" ? `▲ 속도 +${latestNote.percent}%` : `▼ 속도 -${latestNote.percent}%`);
-      if (!text.startsWith("▲") && !text.startsWith("▼")) {
+      if (!text.startsWith("▲") && !text.startsWith("▼") && !text.startsWith("🐂")) {
         text = `${latestNote.kind === "fast" ? "▲" : "▼"} ${text}`;
       }
       if (text !== this.speedDeltaHold || this.time >= this.speedDeltaUntil) {
@@ -2700,11 +2702,12 @@ class Game {
       if (!racer.body.kartChargeStarted) continue;
       racer.body.kartChargeStarted = false;
       this.drivingVfx.burstChargeSparks(racer.body.x, racer.body.y, racer.body.z, racer.body.yaw);
-      this.drivingVfx.shockwave(racer.body.x, racer.body.y, racer.body.z, racer.body.yaw, 0xff9f1c);
+      this.drivingVfx.shockwave(racer.body.x, racer.body.y, racer.body.z, racer.body.yaw, 0xff2a2a);
+      this.drivingVfx.shockwave(racer.body.x, racer.body.y, racer.body.z, racer.body.yaw, 0xf5c542);
       if (!racer.body.isPlayer) continue;
-      this.pushToast("돌진 가속 +15%!");
-      this.showTech("돌진 가속 +15%!", "gold");
-      // SFX hook: local bull charge sting can attach here later.
+      this.pushToast("🐂 돌파 가속! +30%");
+      this.showTech("🐂 돌파 가속! +30%", "gold");
+      // SFX_HOOK: passive_bull_ram_boost
     }
   }
 

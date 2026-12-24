@@ -405,7 +405,7 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
         spark.vx = fx * (2.4 + (i % 3) * 0.7) + lx * side * (1.4 + (i % 2));
         spark.vy = 1.15 + (i % 3) * 0.28;
         spark.vz = fz * (2.4 + (i % 3) * 0.7) + lz * side * (1.4 + (i % 2));
-        (spark.mesh.material as THREE.MeshBasicMaterial).color.setHex(i % 2 === 0 ? 0xff9f1c : 0xffd36a);
+        (spark.mesh.material as THREE.MeshBasicMaterial).color.setHex(i % 2 === 0 ? 0xff2a2a : 0xf5c542);
         sparkDir.set(spark.vx, 0.25, spark.vz).normalize();
         spark.mesh.quaternion.setFromUnitVectors(sparkForward, sparkDir);
       }

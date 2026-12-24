@@ -1,4 +1,4 @@
-import { CHARACTERS, type CharacterId } from "../config/constants";
+import { CHARACTERS, characterBaseKmh, type CharacterId } from "../config/constants";
 import { fillPortrait } from "../game/characters";
 import { el } from "./dom";
 
@@ -63,7 +63,7 @@ export function createPitUi(handlers: {
     fillPortrait(portrait, character.id);
     const meta = el("span", "pit-char-meta");
     const badge = el("i", "used-badge hidden", "사용 완료");
-    const stats = el("small", "pit-char-stats", `속도 ${Math.round(character.speed * 100)} · 가속 ${Math.round(character.accel * 100)} · 코너 ${Math.round(character.corner * 100)}`);
+    const stats = el("small", "pit-char-stats", `${character.speedGrade} · ${Math.round(characterBaseKmh(character.id))} km/h · 가속 ${Math.round(character.accel * 100)} · 코너 ${Math.round(character.corner * 100)}`);
     meta.append(el("strong", undefined, character.name), badge, el("em", undefined, ROLE[character.id]), stats);
     button.append(portrait, meta);
     button.addEventListener("click", () => handlers.onCharacter(character.id));

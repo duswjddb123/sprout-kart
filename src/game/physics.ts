@@ -1310,6 +1310,10 @@ function collisionSlowImmune(body: KartBody): boolean {
   return pitExitBuffActive(body) || body.collisionSlowImmunityTimer > 0 || ultimateInvuln(body);
 }
 
+function kartCollisionSlowImmune(body: KartBody): boolean {
+  return getCharacter(body.characterId).kartCollisionSlowImmune || collisionSlowImmune(body);
+}
+
 function armCollisionSlowImmunity(body: KartBody): void {
   if (body.collisionSlowImmunityTimer <= 0) body.collisionSlowImmunityTimer = COLLISION_SLOW_IMMUNITY_SEC;
 }
@@ -1339,14 +1343,14 @@ export function grantKartChargePassive(body: KartBody): void {
   body.kartChargeCooldown = spec.kartChargeCooldownSec;
   body.kartChargeStarted = true;
   const bonus = Math.round((spec.kartChargeMul - 1) * 100);
-  body.speedNotes.push({ kind: "fast", percent: bonus, note: `돌진 가속 +${bonus}%!` });
-  // SFX hook: bull kart-charge whoosh can attach here later.
+  body.speedNotes.push({ kind: "fast", percent: bonus, note: `🐂 돌파 가속! +${bonus}%` });
+  // SFX_HOOK: passive_bull_ram_boost
 }
 
 export function applyCollisionPenalty(body: KartBody, source: "wall" | "vehicle" = "vehicle"): void {
   if (collisionInvulnerable(body, source)) return;
   const spec = getCharacter(body.characterId);
-  const skipSlow = collisionSlowImmune(body);
+  const skipSlow = source === "wall" ? collisionSlowImmune(body) : kartCollisionSlowImmune(body);
   if (source !== "wall" && !skipSlow && body.tempCollisionSlowTimer <= 0) {
     if (STACK_TEMP_COLLISION_SLOW) body.tempCollisionSlowTimer += COLLISION_TEMP_SLOW_SEC;
     else body.tempCollisionSlowTimer = COLLISION_TEMP_SLOW_SEC;
@@ -1895,10 +1899,12 @@ export function resolveKartCollisions(
       b.z += nz * overlap * (invB / inv);
       if (ghost) continue;
       if ((a.kartCollisionCooldowns.get(b.id) ?? 0) > 0 || (b.kartCollisionCooldowns.get(a.id) ?? 0) > 0) continue;
-      const slowA = !kinA && !guardA && !collisionSlowImmune(a);
-      const slowB = !kinB && !guardB && !collisionSlowImmune(b);
+      const slowA = !kinA && !guardA && !kartCollisionSlowImmune(a);
+      const slowB = !kinB && !guardB && !kartCollisionSlowImmune(b);
       if (slowA) knock(a, -nx, -nz, b.mass);
+      else if (!kinA && getCharacter(a.characterId).kartCollisionSlowImmune) a.kartHit = true;
       if (slowB) knock(b, nx, nz, a.mass);
+      else if (!kinB && getCharacter(b.characterId).kartCollisionSlowImmune) b.kartHit = true;
       a.kartCollisionCooldowns.set(b.id, KART_COLLISION_COOLDOWN_SEC);
       b.kartCollisionCooldowns.set(a.id, KART_COLLISION_COOLDOWN_SEC);
       if (!kinA) grantKartChargePassive(a);

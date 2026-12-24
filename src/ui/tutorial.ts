@@ -221,7 +221,7 @@ export function createTutorial(): TutorialController {
       lobbyHint.append(el("span", "tut-lobby-btn", "⌂ 로비로"));
       visual.append(pit, lobbyHint);
       copy.append(
-        bullet(`타이어는 실주행 ${TIRE_PERIODIC_INTERVAL_SEC}초마다 ${TIRE_PERIODIC_LOSS}%씩 줄고, 0%면 기본속도의 ${Math.round(TIRE_SPEED_FLOOR_RATIO * 100)}%까지 내려가요.`),
+        bullet(`타이어는 실주행 ${TIRE_PERIODIC_INTERVAL_SEC}초마다 ${TIRE_PERIODIC_LOSS}%씩 줄고, 0%면 각 캐릭터 기본속도의 ${Math.round(TIRE_SPEED_FLOOR_RATIO * 100)}%까지 내려가요.`),
         bullet(`벽·카트 충돌 뒤에는 ${COLLISION_SLOW_IMMUNITY_SEC}초 동안 속도감소 면역.`),
         bullet(`피트 ${PIT_TIRE_SWAP_DURATION_SEC}초 정비: 타이어 100%, A 쿨타임 초기화, Z 게이지 유지.`),
         bullet(`탈출 후 ${PIT_EXIT_BUFF_DURATION}초 무적 + 속도 +${pitBoostPct}%.`),

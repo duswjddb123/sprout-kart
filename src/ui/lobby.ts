@@ -1,4 +1,4 @@
-import { CHARACTERS, TRACKS, getCharacter, type CharacterId, type TrackId } from "../config/constants";
+import { CHARACTERS, TRACKS, characterBaseKmh, getCharacter, type CharacterId, type TrackId } from "../config/constants";
 import { fillPortrait } from "../game/characters";
 import type { RaceAudio } from "../game/audio";
 import { createAudioControls } from "./audioControls";
@@ -143,7 +143,7 @@ export function createLobby(handlers: {
     button.dataset.testid = `char-pick-${character.id}`;
     const pickPortrait = el("div", "portrait portrait-pick");
     fillPortrait(pickPortrait, character.id);
-    button.append(pickPortrait, el("strong", undefined, `${character.name} #${character.number}`), el("span", undefined, character.concept));
+    button.append(pickPortrait, el("strong", undefined, `${character.name} #${character.number}`), el("span", undefined, `${character.speedGrade} · ${Math.round(characterBaseKmh(character.id))} km/h`), el("span", undefined, character.concept));
     button.addEventListener("click", () => {
       applyCharacter(character.id, true);
       closeCharacterModal();
@@ -194,11 +194,14 @@ export function createLobby(handlers: {
     const character = getCharacter(CHARACTERS[charIndex].id);
     fillPortrait(portrait, character.id);
     charTitle.textContent = `${character.name} #${character.number}`;
-    charRole.textContent = character.concept;
+    charRole.textContent = `${character.speedGrade} · ${Math.round(characterBaseKmh(character.id))} km/h · ${character.concept}`;
     charCard.dataset.testid = `char-${character.id}`;
     charIndexLabel.textContent = `${charIndex + 1} / ${CHARACTERS.length}`;
+    const speedMin = Math.min(...CHARACTERS.map((item) => item.speed));
+    const speedMax = Math.max(...CHARACTERS.map((item) => item.speed));
+    const speedSpan = Math.max(0.001, speedMax - speedMin);
     statList.replaceChildren(
-      statRow("속도", (character.speed - 0.84) / 0.38),
+      statRow("속도", 0.18 + ((character.speed - speedMin) / speedSpan) * 0.82),
       statRow("몸빵", (character.mass - 0.55) / 1.45),
       statRow("코너", (character.corner - 0.78) / 0.5),
       statRow("타이어", (0.14 - character.tireDecay) / 0.1),

@@ -428,9 +428,12 @@ export const TANUKI_CLOVER_BOOST_MUL = 1.08;
 export const TANUKI_ROSE_RELIEF = 0.3;
 export const BULL_WALL_TIRE_DAMAGE = 6;
 export const BULL_KART_TIRE_DAMAGE = 0;
-export const BULL_KART_CHARGE_MUL = 1.15;
+export const BULL_KART_CHARGE_MUL = 1.3;
 export const BULL_KART_CHARGE_SEC = 2;
-export const BULL_KART_CHARGE_COOLDOWN_SEC = 0.75;
+export const BULL_KART_CHARGE_COOLDOWN_SEC = 0.25;
+/** 리밸런스 전 뿔황소 기본속도. 이번 보정은 이 값의 ×1.15만 적용한다. */
+export const BULL_BASE_SPEED_BEFORE = 0.88;
+export const STANDARD_REF_SPEED = 0.94;
 export const MIN_TIRE_SPEED_FLOOR = 0.35;
 export const WALL_COLLISION_COOLDOWN_SEC = 1.6;
 export const COLLISION_SLOW_IMMUNITY_SEC = 2.5;
@@ -586,10 +589,14 @@ export interface CharacterDef {
   concept: string;
   scale: number;
   speed: number;
+  /** 로비·도감용 속도 등급. */
+  speedGrade: "최고속" | "민첩" | "밸런스" | "돌파형";
   accel: number;
   corner: number;
   mass: number;
   collisionResist: number;
+  /** 다른 카트와 부딪혀도 속도 감속을 받지 않으면 true. 뿔황소만 해당. */
+  kartCollisionSlowImmune: boolean;
   /** 벽 충돌 1회 타이어 손실(%). 벽 타이어 쿨다운 1.6초는 공통. */
   wallTireDamage: number;
   /** 카트 충돌 1회 타이어 손실(%). */
@@ -616,13 +623,15 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "bear",
     name: "새싹곰",
     number: "01",
-    concept: "올라운더 · 벽·카트 충돌 타이어 -5% · 빙하 장판으로 지형 장악",
+    concept: "밸런스 · 올라운더 · 벽·카트 충돌 타이어 -5% · 빙하 장판으로 지형 장악",
     scale: 1,
-    speed: 0.94,
+    speed: STANDARD_REF_SPEED,
+    speedGrade: "밸런스",
     accel: 0.96,
     corner: 0.96,
     mass: 1.2,
     collisionResist: 1.25,
+    kartCollisionSlowImmune: false,
     wallTireDamage: WALL_COLLISION_TIRE_DAMAGE,
     kartTireDamage: VEHICLE_COLLISION_TIRE_DAMAGE,
     kartTireCooldownSec: COLLISION_TIRE_DAMAGE_COOLDOWN_SEC,
@@ -638,13 +647,15 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "hamster",
     name: "도토리햄",
     number: "02",
-    concept: "벽·카트 충돌 타이어 -10%. 최단 13초 화력",
+    concept: "최고속 · 벽·카트 충돌 타이어 -10%. 최단 13초 화력",
     scale: 0.86,
     speed: 1.18,
+    speedGrade: "최고속",
     accel: 1.24,
     corner: 1.05,
     mass: 0.64,
     collisionResist: 0.7,
+    kartCollisionSlowImmune: false,
     wallTireDamage: HAMSTER_WALL_TIRE_DAMAGE,
     kartTireDamage: HAMSTER_KART_TIRE_DAMAGE,
     kartTireCooldownSec: COLLISION_TIRE_DAMAGE_COOLDOWN_SEC,
@@ -660,13 +671,15 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "bull",
     name: "뿔황소",
     number: "03",
-    concept: "벽 충돌 타이어 -6%. 카트 충돌 시 타이어 무피해, 2초 +15% 가속",
+    concept: "돌파형 · 벽 충돌 타이어 -6%. 카트 충돌 감속 없음, 타이어 무피해, 2초 +30% 가속",
     scale: 1.05,
-    speed: 0.88,
+    speed: BULL_BASE_SPEED_BEFORE * 1.15,
+    speedGrade: "돌파형",
     accel: 0.82,
     corner: 0.84,
     mass: 1.9,
     collisionResist: 1.85,
+    kartCollisionSlowImmune: true,
     wallTireDamage: BULL_WALL_TIRE_DAMAGE,
     kartTireDamage: BULL_KART_TIRE_DAMAGE,
     kartTireCooldownSec: KART_COLLISION_COOLDOWN_SEC,
@@ -682,13 +695,15 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "tanuki",
     name: "클로버너구리",
     number: "04",
-    concept: "행운의 잎사귀 질주 · 클로버 +8% 0.8초 · 장미 감속 30% 경감",
+    concept: "민첩 · 행운의 잎사귀 질주 · 클로버 +8% 0.8초 · 장미 감속 30% 경감",
     scale: 1,
     speed: 1.02,
+    speedGrade: "민첩",
     accel: 1.06,
     corner: 1.22,
     mass: 0.9,
     collisionResist: 0.95,
+    kartCollisionSlowImmune: false,
     wallTireDamage: WALL_COLLISION_TIRE_DAMAGE,
     kartTireDamage: VEHICLE_COLLISION_TIRE_DAMAGE,
     kartTireCooldownSec: COLLISION_TIRE_DAMAGE_COOLDOWN_SEC,
@@ -772,6 +787,14 @@ export function getCharacter(id: CharacterId): CharacterDef {
   const found = CHARACTERS.find((c) => c.id === id);
   if (!found) throw new Error(`unknown character: ${id}`);
   return found;
+}
+
+export function characterBaseKmh(id: CharacterId, trackSpeedMul = 1): number {
+  return DRIVE_SPEED * getCharacter(id).speed * trackSpeedMul * HUD_KMH_PER_MPS;
+}
+
+export function characterTireFloorKmh(id: CharacterId, trackSpeedMul = 1): number {
+  return characterBaseKmh(id, trackSpeedMul) * TIRE_SPEED_FLOOR_RATIO;
 }
 
 export function getTrack(id: TrackId): TrackDef {
@@ -1022,7 +1045,7 @@ export const BRAKE_GUARD_RULE = "브레이크를 밟으면 감속과 동시에 A
 export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
   {
     id: "bear",
-    role: "올라운더 · 지형 장악",
+    role: "밸런스 · 올라운더 · 지형 장악",
     skillTitle: UNIQUE_SKILLS.bear.name,
     skillDetail: `쿨 ${UNIQUE_SKILLS.bear.cooldown}초 · 전방 ${UNIQUE_SKILLS.bear.range}m 푸른 얼음 창 · ${UNIQUE_SKILLS.bear.slowSec}초 속도 -${Math.round((1 - UNIQUE_SKILLS.bear.slowFactor) * 100)}% · 타이어 피해 0%`,
     skillPractice: `A는 ${UNIQUE_SKILLS.bear.name}! 전방 ${UNIQUE_SKILLS.bear.range}m 얼음 창으로 더미를 맞히면 ${UNIQUE_SKILLS.bear.slowSec}초 동안 느려져.`,
@@ -1034,7 +1057,7 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
   },
   {
     id: "hamster",
-    role: "최단 쿨 화력",
+    role: "최고속 · 최단 쿨 화력",
     skillTitle: UNIQUE_SKILLS.hamster.name,
     skillDetail: `쿨 ${UNIQUE_SKILLS.hamster.cooldown}초 · ${UNIQUE_SKILLS.hamster.shots ?? 3}연사 · 발당 ${UNIQUE_SKILLS.hamster.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.hamster.slowFactor) * 100)}% (2발 ${UNIQUE_SKILLS.hamster.extraSlowSec}초 -${Math.round((1 - (UNIQUE_SKILLS.hamster.extraSlowFactor ?? UNIQUE_SKILLS.hamster.slowFactor)) * 100)}%) · 1위면 후방 · 타이어 피해 0%`,
     skillPractice: `A는 ${UNIQUE_SKILLS.hamster.name}! 황금 도토리 ${UNIQUE_SKILLS.hamster.shots ?? 3}발을 쏴. 1위면 뒤로 나가니까 뒤쪽 더미를 맞춰 봐.`,
@@ -1046,7 +1069,7 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
   },
   {
     id: "bull",
-    role: "근접 몸싸움",
+    role: "돌파형 · 근접 몸싸움",
     skillTitle: UNIQUE_SKILLS.bull.name,
     skillDetail: `쿨 ${UNIQUE_SKILLS.bull.cooldown}초 · 반경 ${UNIQUE_SKILLS.bull.radius ?? UNIQUE_SKILLS.bull.range}m 충격파 · ${UNIQUE_SKILLS.bull.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.bull.slowFactor) * 100)}% · 밀침 ×${UNIQUE_SKILLS.bull.shoveMul ?? 1.2} · 타이어 피해 0%`,
     skillPractice: `A는 ${UNIQUE_SKILLS.bull.name}! 반경 ${UNIQUE_SKILLS.bull.radius ?? UNIQUE_SKILLS.bull.range}m 충격파로 더미를 밀어내며 맞춰 봐.`,
@@ -1054,11 +1077,11 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
     ultDetail: `${BULL_ULT_SEC}초 · 속도 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}% · CC 면역 · 충돌 시 상대를 Y축 ${BULL_SQUASH_HEIGHT_KM} 카트미터로 ${BULL_SQUASH_STUN_SEC}초 압착 · 두 손 세레모니 · BRAKE 방어 불가(관통)`,
     ultPractice: `Z는 ${ULTIMATES.bull.name}! ${BULL_ULT_SEC}초 동안 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}%로 달리고, 부딪히면 상대를 ${BULL_SQUASH_STUN_SEC}초 납작하게 만들어. BRAKE로 막을 수 없어!`,
     traitTitle: "뿔 돌진",
-    traitDetail: `벽 충돌 타이어 -${BULL_WALL_TIRE_DAMAGE}% · 카트 충돌 타이어 ${BULL_KART_TIRE_DAMAGE}% · ${BULL_KART_CHARGE_SEC}초 속도 +${Math.round((BULL_KART_CHARGE_MUL - 1) * 100)}%`,
+    traitDetail: `벽 충돌 타이어 -${BULL_WALL_TIRE_DAMAGE}% · 카트 충돌 감속 없음 · 카트 충돌 타이어 ${BULL_KART_TIRE_DAMAGE}% · ${BULL_KART_CHARGE_SEC}초 속도 +${Math.round((BULL_KART_CHARGE_MUL - 1) * 100)}%`,
   },
   {
     id: "tanuki",
-    role: "수집 · 기교",
+    role: "민첩 · 수집 · 기교",
     skillTitle: UNIQUE_SKILLS.tanuki.name,
     skillDetail: `쿨 ${UNIQUE_SKILLS.tanuki.cooldown}초 · ${UNIQUE_SKILLS.tanuki.flySec ?? 0.8}초 추적 미니 토네이도 · ${UNIQUE_SKILLS.tanuki.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.tanuki.slowFactor) * 100)}% · 잎사귀 ${UNIQUE_SKILLS.tanuki.leafSec ?? 2}초 · 타이어 피해 0%`,
     skillPractice: `A는 ${UNIQUE_SKILLS.tanuki.name}! 앞 순위를 ${UNIQUE_SKILLS.tanuki.flySec ?? 0.8}초 쫓는 초록 회오리로 더미를 감싸 봐.`,

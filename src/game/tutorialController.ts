@@ -208,7 +208,10 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     const copy = LESSONS[lesson];
     if (phase === "intro") {
       if (lesson === 5 && step5 === "ult") return getChampionGuide(host.characterId()).ultPractice;
-      if (lesson === 5) return getChampionGuide(host.characterId()).skillPractice;
+      if (lesson === 5) {
+        const guide = getChampionGuide(host.characterId());
+        return `${guide.skillPractice} ${guide.traitTitle}: ${guide.traitDetail}`;
+      }
       return copy.intro;
     }
     if (phase === "triggerPrompt") return copy.prompt ?? copy.active;
@@ -222,7 +225,10 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     if (lesson === 4 && step4 === "rule") {
       return `완벽해! ${BRAKE_GUARD_RULE}`;
     }
-    if (lesson === 5 && step5 === "skill") return getChampionGuide(host.characterId()).skillPractice;
+    if (lesson === 5 && step5 === "skill") {
+      const guide = getChampionGuide(host.characterId());
+      return `${guide.skillPractice} ${guide.traitTitle}: ${guide.traitDetail}`;
+    }
     if (lesson === 5 && step5 === "ult") return getChampionGuide(host.characterId()).ultPractice;
     if (lesson === 5 && step5 === "codex") return "도감을 확인하면 다음으로 넘어가.";
     if (lesson === 6 && host.inPitFlow()) return "정비가 끝나면 황금 무적과 함께 트랙으로 돌아가!";

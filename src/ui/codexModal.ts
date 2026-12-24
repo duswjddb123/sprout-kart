@@ -4,8 +4,11 @@ import {
   KART_BODY_WIDTH,
   BRAKE_GUARD_RULE,
   TIRE_PERIODIC_RULE,
+  TIRE_SPEED_FLOOR_RATIO,
   ULTIMATE_GUARDIAN_SEC,
   CLOVER_REWARDS,
+  characterBaseKmh,
+  characterTireFloorKmh,
   getChampionGuide,
   type CharacterId,
 } from "../config/constants";
@@ -64,7 +67,7 @@ export function createCodexModal(parent: HTMLElement): CodexModal {
   const itemPane = el("div", "codex-pane hidden");
 
   const common = el("p", "codex-common");
-  common.textContent = `공통: 수호령 ${ULTIMATE_GUARDIAN_SEC}초(A와 동일) 직후 화면 가장자리 보라색 기운. ${BRAKE_GUARD_RULE} ${TIRE_PERIODIC_RULE}. 타이어 0%면 기본속도의 57%까지 내려간다. 카트 폭 ${KART_BODY_WIDTH}m = 1 카트미터.`;
+  common.textContent = `공통: 수호령 ${ULTIMATE_GUARDIAN_SEC}초(A와 동일) 직후 화면 가장자리 보라색 기운. ${BRAKE_GUARD_RULE} ${TIRE_PERIODIC_RULE}. 타이어 0%면 각 캐릭터 기본속도의 ${Math.round(TIRE_SPEED_FLOOR_RATIO * 100)}%까지 내려간다. 카트 폭 ${KART_BODY_WIDTH}m = 1 카트미터.`;
   champPane.append(common);
 
   for (const champ of CHARACTERS) {
@@ -74,11 +77,12 @@ export function createCodexModal(parent: HTMLElement): CodexModal {
     const title = el("div", "codex-champ-head");
     const portrait = el("div", "portrait portrait-sm codex-portrait");
     fillPortrait(portrait, champ.id);
-    title.append(portrait, el("i", "codex-badge", champ.number), el("h3", undefined, champ.name), el("em", undefined, guide.role));
+    title.append(portrait, el("i", "codex-badge", champ.number), el("h3", undefined, champ.name), el("em", undefined, `${champ.speedGrade} · ${Math.round(characterBaseKmh(champ.id))} km/h · ${guide.role}`));
     block.append(title);
     block.append(skillRow("skill", "A 일반스킬", guide.skillTitle, guide.skillDetail));
     block.append(skillRow("ult", "Z 필살기", guide.ultTitle, guide.ultDetail));
     block.append(skillRow("trait", "고유 특성", guide.traitTitle, guide.traitDetail));
+    block.append(skillRow("trait", "기본속도", `${champ.speedGrade} ${Math.round(characterBaseKmh(champ.id))} km/h`, `타이어 0% 하한 ${Math.round(characterTireFloorKmh(champ.id))} km/h · 배율 ${champ.speed.toFixed(3)}`));
     champPane.append(block);
   }
 
