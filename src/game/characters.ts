@@ -53,9 +53,17 @@ export interface KartVisual {
   prevMode: DriveMode;
   unscaledHeightM: number;
   unscaledMinY: number;
+  sway: THREE.Object3D[];
+  steerWheel: THREE.Object3D | null;
+  torso: THREE.Group | null;
 }
 
 const imageCache = new Map<CharacterId, Promise<HTMLImageElement | null>>();
+const sharedGeos = new Map<string, THREE.BufferGeometry>();
+const faceTexCache = new Map<CharacterId, THREE.CanvasTexture>();
+let sharedTread: THREE.CanvasTexture | null = null;
+let sharedSpoke: THREE.CanvasTexture | null = null;
+let sharedShadowTex: THREE.CanvasTexture | null = null;
 
 export function loadCharacterImage(id: CharacterId): Promise<HTMLImageElement | null> {
   const cached = imageCache.get(id);
@@ -121,29 +129,6 @@ export function fillPortrait(el: HTMLElement, id: CharacterId): void {
   el.appendChild(img);
 }
 
-function contactShadow(store: Bag): THREE.Mesh {
-  const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    const gradient = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
-    gradient.addColorStop(0, "rgba(42, 28, 18, 0.72)");
-    gradient.addColorStop(0.55, "rgba(42, 28, 18, 0.28)");
-    gradient.addColorStop(1, "rgba(42, 28, 18, 0)");
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 128, 128);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  const material = mat(store, new THREE.MeshBasicMaterial({ map: texture, color: 0x3a2418, transparent: true, depthWrite: false }));
-  const shadow = new THREE.Mesh(geo(store, new THREE.CircleGeometry(1.15, 20)), material);
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.04;
-  shadow.renderOrder = 2;
-  shadow.userData.ignoreBounds = true;
-  return shadow;
-}
-
 function bag(): Bag {
   return { geos: [], mats: [], textures: [] };
 }
@@ -158,57 +143,42 @@ function mat<T extends THREE.Material>(store: Bag, material: T): T {
   return material;
 }
 
-function paint(store: Bag, color: number, roughness = 0.9): THREE.MeshStandardMaterial {
-  return mat(store, new THREE.MeshStandardMaterial({ color, roughness, metalness: 0, envMapIntensity: 0.25, transparent: false, opacity: 1, depthWrite: true }));
+function sharedGeo<T extends THREE.BufferGeometry>(key: string, make: () => T): T {
+  const hit = sharedGeos.get(key);
+  if (hit) return hit as T;
+  const created = make();
+  sharedGeos.set(key, created);
+  return created;
 }
 
-function coat(store: Bag, color: number): THREE.MeshPhysicalMaterial {
-  return mat(
-    store,
-    new THREE.MeshPhysicalMaterial({
-      color,
-      roughness: 0.28,
-      metalness: 0.14,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.18,
-      envMapIntensity: 0.9,
-      transparent: false,
-      opacity: 1,
-      depthWrite: true,
-    }),
-  );
+function satin(store: Bag, color: number, roughness = 0.72, metalness = 0.04): THREE.MeshStandardMaterial {
+  return mat(store, new THREE.MeshStandardMaterial({
+    color,
+    roughness,
+    metalness,
+    envMapIntensity: 0.28,
+    transparent: false,
+    opacity: 1,
+    depthWrite: true,
+  }));
 }
 
-function shine(store: Bag, color: number): THREE.MeshStandardMaterial {
-  return mat(store, new THREE.MeshStandardMaterial({ color, roughness: 0.18, metalness: 0.42, envMapIntensity: 1, transparent: false, opacity: 1, depthWrite: true }));
+function paintKart(store: Bag, color: number): THREE.MeshStandardMaterial {
+  return satin(store, color, 0.58, 0.08);
 }
 
 function metal(store: Bag, color: number): THREE.MeshStandardMaterial {
-  return mat(store, new THREE.MeshStandardMaterial({ color, roughness: 0.28, metalness: 0.82, envMapIntensity: 1, transparent: false, opacity: 1, depthWrite: true }));
+  return mat(store, new THREE.MeshStandardMaterial({ color, roughness: 0.34, metalness: 0.72, envMapIntensity: 0.7 }));
 }
 
-function box(
-  store: Bag,
-  parent: THREE.Object3D,
-  w: number,
-  h: number,
-  d: number,
-  color: number,
-  x: number,
-  y: number,
-  z: number,
-): THREE.Mesh {
-  const mesh = new THREE.Mesh(geo(store, new THREE.BoxGeometry(w, h, d)), paint(store, color));
-  mesh.position.set(x, y, z);
-  parent.add(mesh);
-  return mesh;
+function glow(store: Bag, color: number, emissive: number, intensity: number): THREE.MeshStandardMaterial {
+  return mat(store, new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity: intensity, roughness: 0.42, metalness: 0.04 }));
 }
 
-function sphere(
-  store: Bag,
+function addMesh(
   parent: THREE.Object3D,
-  r: number,
-  color: number,
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
   x: number,
   y: number,
   z: number,
@@ -216,30 +186,28 @@ function sphere(
   sy = 1,
   sz = 1,
 ): THREE.Mesh {
-  const mesh = new THREE.Mesh(geo(store, new THREE.SphereGeometry(r, 8, 6)), paint(store, color));
+  const mesh = new THREE.Mesh(geometry, material);
   mesh.position.set(x, y, z);
   mesh.scale.set(sx, sy, sz);
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
   parent.add(mesh);
   return mesh;
 }
 
-function cone(
-  store: Bag,
-  parent: THREE.Object3D,
-  r: number,
-  h: number,
-  color: number,
-  x: number,
-  y: number,
-  z: number,
-): THREE.Mesh {
-  const mesh = new THREE.Mesh(geo(store, new THREE.ConeGeometry(r, h, 6)), paint(store, color));
-  mesh.position.set(x, y, z);
-  parent.add(mesh);
-  return mesh;
+function ball(store: Bag, parent: THREE.Object3D, r: number, color: number, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, segs = 12): THREE.Mesh {
+  return addMesh(parent, sharedGeo(`sph:${r}:${segs}`, () => new THREE.SphereGeometry(r, segs, Math.max(6, segs - 2))), satin(store, color), x, y, z, sx, sy, sz);
 }
 
-function canvasTex(store: Bag, width: number, height: number, draw: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+function cyl(store: Bag, parent: THREE.Object3D, rt: number, rb: number, h: number, color: number, x: number, y: number, z: number, segs = 10): THREE.Mesh {
+  return addMesh(parent, sharedGeo(`cyl:${rt}:${rb}:${h}:${segs}`, () => new THREE.CylinderGeometry(rt, rb, h, segs)), satin(store, color), x, y, z);
+}
+
+function box(store: Bag, parent: THREE.Object3D, w: number, h: number, d: number, color: number, x: number, y: number, z: number): THREE.Mesh {
+  return addMesh(parent, sharedGeo(`box:${w}:${h}:${d}`, () => new THREE.BoxGeometry(w, h, d)), satin(store, color), x, y, z);
+}
+
+function canvasTex(width: number, height: number, draw: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -247,72 +215,197 @@ function canvasTex(store: Bag, width: number, height: number, draw: (ctx: Canvas
   if (ctx) draw(ctx);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  store.textures.push(texture);
+  texture.anisotropy = 4;
   return texture;
 }
 
-function treadMap(store: Bag): THREE.CanvasTexture {
-  return canvasTex(store, 128, 64, (ctx) => {
-    ctx.fillStyle = "#1a1c20";
+function treadMap(): THREE.CanvasTexture {
+  if (sharedTread) return sharedTread;
+  sharedTread = canvasTex(128, 64, (ctx) => {
+    ctx.fillStyle = "#1c1f24";
     ctx.fillRect(0, 0, 128, 64);
-    ctx.fillStyle = "#3a3e46";
-    for (let i = 0; i < 8; i += 1) ctx.fillRect(4 + i * 16, 6, 8, 52);
-    ctx.fillStyle = "#111";
-    for (let i = 0; i < 8; i += 1) ctx.fillRect(10 + i * 16, 8, 3, 48);
+    ctx.fillStyle = "#3d434c";
+    for (let i = 0; i < 10; i += 1) ctx.fillRect(3 + i * 13, 5, 7, 54);
+    ctx.fillStyle = "#101216";
+    for (let i = 0; i < 10; i += 1) ctx.fillRect(8 + i * 13, 8, 2, 48);
   });
+  return sharedTread;
 }
 
-function spokeMap(store: Bag): THREE.CanvasTexture {
-  return canvasTex(store, 128, 128, (ctx) => {
-    ctx.fillStyle = "#c5ccd4";
+function spokeMap(): THREE.CanvasTexture {
+  if (sharedSpoke) return sharedSpoke;
+  sharedSpoke = canvasTex(128, 128, (ctx) => {
+    ctx.fillStyle = "#d7dee6";
     ctx.fillRect(0, 0, 128, 128);
-    ctx.strokeStyle = "#6d767f";
-    ctx.lineWidth = 6;
+    ctx.strokeStyle = "#7b858f";
+    ctx.lineWidth = 7;
     ctx.beginPath();
-    for (let i = 0; i < 6; i += 1) {
-      const a = (i / 6) * Math.PI * 2;
+    for (let i = 0; i < 5; i += 1) {
+      const a = (i / 5) * Math.PI * 2;
       ctx.moveTo(64, 64);
-      ctx.lineTo(64 + Math.cos(a) * 58, 64 + Math.sin(a) * 58);
+      ctx.lineTo(64 + Math.cos(a) * 56, 64 + Math.sin(a) * 56);
     }
     ctx.stroke();
-    ctx.fillStyle = "#f4f7fb";
+    ctx.fillStyle = "#f7fbff";
     ctx.beginPath();
-    ctx.arc(64, 64, 16, 0, Math.PI * 2);
+    ctx.arc(64, 64, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f0c14a";
+    ctx.beginPath();
+    ctx.arc(64, 64, 8, 0, Math.PI * 2);
     ctx.fill();
   });
+  return sharedSpoke;
 }
 
-function decalMap(store: Bag, stripe: string, number: string): THREE.CanvasTexture {
-  return canvasTex(store, 256, 128, (ctx) => {
-    ctx.clearRect(0, 0, 256, 128);
-    ctx.fillStyle = stripe;
-    ctx.fillRect(108, 0, 40, 128);
-    ctx.fillStyle = "rgba(255,255,255,0.85)";
-    ctx.fillRect(118, 0, 8, 128);
-    ctx.fillRect(130, 0, 8, 128);
-    ctx.fillStyle = "#1b2430";
-    ctx.font = "800 54px Nunito, Arial";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(number, 128, 64);
+function drawEye(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, wink: boolean): void {
+  if (wink) {
+    ctx.strokeStyle = "#3a2a22";
+    ctx.lineWidth = 10 * scale;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(x, y + 4, 22 * scale, 0.15, Math.PI - 0.15);
+    ctx.stroke();
+    return;
+  }
+  ctx.fillStyle = "#fffdf8";
+  ctx.beginPath();
+  ctx.ellipse(x, y, 28 * scale, 34 * scale, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#5a3a28";
+  ctx.beginPath();
+  ctx.ellipse(x, y + 2, 16 * scale, 20 * scale, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#1b1410";
+  ctx.beginPath();
+  ctx.ellipse(x, y + 3, 9 * scale, 12 * scale, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(x - 7 * scale, y - 8 * scale, 6 * scale, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x + 6 * scale, y + 6 * scale, 3 * scale, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function faceTexture(id: CharacterId): THREE.CanvasTexture {
+  const cached = faceTexCache.get(id);
+  if (cached) return cached;
+  const texture = canvasTex(512, 512, (ctx) => {
+    ctx.clearRect(0, 0, 512, 512);
+    const face = id === "bear" ? "#fff6ea" : id === "hamster" ? "#ffe7b8" : id === "bull" ? "#f0c097" : "#f4e0cc";
+    ctx.fillStyle = face;
+    ctx.beginPath();
+    ctx.ellipse(256, 268, 168, 156, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (id === "tanuki") {
+      ctx.fillStyle = "#4a3428";
+      ctx.beginPath();
+      ctx.ellipse(176, 214, 62, 48, -0.18, 0, Math.PI * 2);
+      ctx.ellipse(336, 214, 62, 48, 0.18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#f7efe4";
+      ctx.beginPath();
+      ctx.ellipse(176, 176, 28, 12, -0.2, 0, Math.PI * 2);
+      ctx.ellipse(336, 176, 28, 12, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "rgba(255, 138, 150, 0.55)";
+    ctx.beginPath();
+    ctx.ellipse(148, 292, 34, 20, 0, 0, Math.PI * 2);
+    ctx.ellipse(364, 292, 34, 20, 0, 0, Math.PI * 2);
+    ctx.fill();
+    drawEye(ctx, 186, 214, 1.05, false);
+    drawEye(ctx, 326, 214, 1.05, false);
+    ctx.fillStyle = id === "bull" ? "#e8a090" : id === "bear" ? "#3a2a22" : "#c46b62";
+    ctx.beginPath();
+    ctx.ellipse(256, 286, id === "bull" ? 28 : 16, id === "bull" ? 20 : 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (id === "bull") {
+      ctx.strokeStyle = "#f0c14a";
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.arc(256, 318, 18, 0.15, Math.PI - 0.15);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = "#5a3428";
+    ctx.lineWidth = 8;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(256, 318, 36, 0.2, Math.PI - 0.2);
+    ctx.stroke();
+    ctx.fillStyle = "#ff8aa0";
+    ctx.beginPath();
+    ctx.ellipse(256, 348, 16, 10, 0, 0, Math.PI);
+    ctx.fill();
+    if (id === "hamster") {
+      ctx.strokeStyle = "#d7b07a";
+      ctx.lineWidth = 3;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(256 + side * 70, 300);
+        ctx.lineTo(256 + side * 150, 286);
+        ctx.moveTo(256 + side * 70, 312);
+        ctx.lineTo(256 + side * 154, 318);
+        ctx.stroke();
+      }
+    }
+    if (id === "tanuki") {
+      ctx.strokeStyle = "#6a4a38";
+      ctx.lineWidth = 3;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(256 + side * 48, 292);
+        ctx.lineTo(256 + side * 150, 278);
+        ctx.moveTo(256 + side * 48, 308);
+        ctx.lineTo(256 + side * 152, 322);
+        ctx.stroke();
+      }
+    }
   });
+  faceTexCache.set(id, texture);
+  return texture;
 }
 
-function roundPlate(width: number, height: number, radius: number): THREE.Shape {
-  const shape = new THREE.Shape();
-  const x = -width / 2;
-  const y = -height / 2;
-  shape.moveTo(x + radius, y);
-  shape.lineTo(x + width - radius, y);
-  shape.absarc(x + width - radius, y + radius, radius, -Math.PI / 2, 0, false);
-  shape.lineTo(x + width, y + height - radius);
-  shape.absarc(x + width - radius, y + height - radius, radius, 0, Math.PI / 2, false);
-  shape.lineTo(x + radius, y + height);
-  shape.absarc(x + radius, y + height - radius, radius, Math.PI / 2, Math.PI, false);
-  shape.lineTo(x, y + radius);
-  shape.absarc(x + radius, y + radius, radius, Math.PI, Math.PI * 1.5, false);
-  return shape;
+function addFacePlate(store: Bag, head: THREE.Group, id: CharacterId, y: number, z: number, scale: number): void {
+  const material = mat(store, new THREE.MeshStandardMaterial({
+    map: faceTexture(id),
+    transparent: true,
+    roughness: 0.7,
+    metalness: 0.02,
+    depthWrite: false,
+  }));
+  const plate = addMesh(head, sharedGeo("face-plate", () => new THREE.PlaneGeometry(0.52, 0.52)), material, 0, y, z);
+  plate.scale.setScalar(scale);
+  plate.renderOrder = 2;
+  const eyeWhite = satin(store, 0xfffdf8, 0.45, 0.02);
+  const pupil = satin(store, 0x2b211c, 0.4, 0.02);
+  const shine = glow(store, 0xffffff, 0xffffff, 0.55);
+  for (const x of [-0.075, 0.075]) {
+    addMesh(head, sharedGeo("eye-white", () => new THREE.SphereGeometry(0.042, 8, 6)), eyeWhite, x, y + 0.035, z + 0.012, 1, 1.15, 0.55);
+    addMesh(head, sharedGeo("eye-pupil", () => new THREE.SphereGeometry(0.022, 8, 6)), pupil, x, y + 0.03, z + 0.028, 1, 1.1, 0.5);
+    addMesh(head, sharedGeo("eye-catch", () => new THREE.SphereGeometry(0.01, 6, 5)), shine, x - 0.012, y + 0.048, z + 0.038);
+  }
+}
+
+function contactShadow(store: Bag, parent: THREE.Object3D): THREE.Mesh {
+  if (!sharedShadowTex) {
+    sharedShadowTex = canvasTex(128, 128, (ctx) => {
+      const gradient = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+      gradient.addColorStop(0, "rgba(42, 28, 18, 0.72)");
+      gradient.addColorStop(0.55, "rgba(42, 28, 18, 0.28)");
+      gradient.addColorStop(1, "rgba(42, 28, 18, 0)");
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 128, 128);
+    });
+  }
+  const material = mat(store, new THREE.MeshBasicMaterial({ map: sharedShadowTex, color: 0x3a2418, transparent: true, depthWrite: false }));
+  const shadow = addMesh(parent, sharedGeo("shadow", () => new THREE.CircleGeometry(1.15, 20)), material, 0, 0.04, 0);
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.renderOrder = 2;
+  shadow.userData.ignoreBounds = true;
+  return shadow;
 }
 
 function addWheel(store: Bag, parent: THREE.Object3D, x: number, z: number, wide: boolean): { pivot: THREE.Group; spin: THREE.Group; ring: THREE.MeshStandardMaterial } {
@@ -321,84 +414,87 @@ function addWheel(store: Bag, parent: THREE.Object3D, x: number, z: number, wide
   parent.add(pivot);
   const spin = new THREE.Group();
   pivot.add(spin);
-  const width = wide ? 0.3 : 0.2;
-  const tireMat = mat(store, new THREE.MeshStandardMaterial({ map: treadMap(store), color: 0x22262c, roughness: 0.85, metalness: 0.02 }));
-  const tire = new THREE.Mesh(geo(store, new THREE.CylinderGeometry(0.32, 0.32, width, 16)), tireMat);
+  const width = wide ? 0.3 : 0.22;
+  const tireMat = mat(store, new THREE.MeshStandardMaterial({ map: treadMap(), color: 0x22262c, roughness: 0.86, metalness: 0.02 }));
+  const tire = addMesh(spin, sharedGeo(`tire:${width}`, () => new THREE.CylinderGeometry(0.32, 0.32, width, 16)), tireMat, 0, 0, 0);
   tire.rotation.z = Math.PI / 2;
-  spin.add(tire);
-  const rimMat = mat(store, new THREE.MeshStandardMaterial({ map: spokeMap(store), color: 0xd5dde6, metalness: 0.8, roughness: 0.25, envMapIntensity: 0.9 }));
-  const hub = new THREE.Mesh(geo(store, new THREE.CylinderGeometry(0.16, 0.16, width + 0.03, 12)), rimMat);
+  const rimMat = mat(store, new THREE.MeshStandardMaterial({ map: spokeMap(), color: 0xd5dde6, metalness: 0.7, roughness: 0.32, envMapIntensity: 0.7 }));
+  const hub = addMesh(spin, sharedGeo(`hub:${width}`, () => new THREE.CylinderGeometry(0.17, 0.17, width + 0.03, 12)), rimMat, 0, 0, 0);
   hub.rotation.z = Math.PI / 2;
-  spin.add(hub);
-  const ringMat = mat(store, new THREE.MeshStandardMaterial({ color: 0x49c07a, emissive: 0x49c07a, emissiveIntensity: 0.45, roughness: 0.35 }));
-  const ring = new THREE.Mesh(geo(store, new THREE.TorusGeometry(0.32, 0.025, 6, 16)), ringMat);
+  const cap = addMesh(spin, sharedGeo("hubcap", () => new THREE.CylinderGeometry(0.07, 0.07, width + 0.05, 10)), metal(store, 0xf0c14a), 0, 0, 0);
+  cap.rotation.z = Math.PI / 2;
+  const ringMat = mat(store, new THREE.MeshStandardMaterial({ color: 0x49c07a, emissive: 0x49c07a, emissiveIntensity: 0.45, roughness: 0.4 }));
+  const ring = addMesh(spin, sharedGeo("tire-ring", () => new THREE.TorusGeometry(0.32, 0.022, 6, 16)), ringMat, 0, 0, 0);
   ring.rotation.y = Math.PI / 2;
   ring.userData.role = "tire-ring";
-  spin.add(ring);
   return { pivot, spin, ring: ringMat };
 }
 
-function addSportBody(
-  store: Bag,
-  tilt: THREE.Group,
-  look: { paint: number; stripe: string; number: string; wing: number; wide?: boolean; sleek?: boolean; boosters?: boolean },
-): { fl: THREE.Group; fr: THREE.Group; spins: THREE.Object3D[] } {
-  const points = [
-    new THREE.Vector2(0.1, -0.82),
-    new THREE.Vector2(0.38, -0.72),
-    new THREE.Vector2(0.55, -0.28),
-    new THREE.Vector2(0.58, 0.08),
-    new THREE.Vector2(0.4, 0.3),
-    new THREE.Vector2(0.16, 0.38),
-  ];
-  const shellGeo = geo(store, new THREE.LatheGeometry(points, 22));
-  shellGeo.rotateX(Math.PI / 2);
-  const shell = new THREE.Mesh(shellGeo, coat(store, look.paint));
-  shell.scale.set(look.wide ? 1.16 : look.sleek ? 0.92 : 1, 0.78, look.sleek ? 1.16 : 1.05);
-  shell.position.y = 0.48;
-  tilt.add(shell);
-  const bumperGeo = geo(store, new THREE.ExtrudeGeometry(roundPlate(look.wide ? 1.15 : 0.96, 0.28, 0.1), { depth: 0.18, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 2 }));
-  const bumper = new THREE.Mesh(bumperGeo, coat(store, look.paint));
-  bumper.rotation.x = Math.PI / 2;
-  bumper.position.set(0, 0.36, 0.78);
-  tilt.add(bumper);
-  if (look.wide) {
-    const guard = new THREE.Mesh(geo(store, new THREE.TorusGeometry(0.22, 0.05, 6, 10, Math.PI)), metal(store, 0xd4a24a));
-    guard.position.set(0, 0.4, 0.92);
-    tilt.add(guard);
+interface KartLook {
+  paint: number;
+  cream: number;
+  wing: number;
+  accent: number;
+  number: string;
+  wide?: boolean;
+  sleek?: boolean;
+}
+
+function addArcadeKart(store: Bag, tilt: THREE.Group, look: KartLook): { fl: THREE.Group; fr: THREE.Group; spins: THREE.Object3D[]; steerWheel: THREE.Group } {
+  const body = paintKart(store, look.paint);
+  const cream = paintKart(store, look.cream);
+  const wingMat = paintKart(store, look.wing);
+  const pan = addMesh(tilt, sharedGeo("pan", () => new THREE.BoxGeometry(0.92, 0.16, 1.42)), body, 0, 0.28, 0.02);
+  pan.scale.x = look.wide ? 1.12 : look.sleek ? 0.94 : 1;
+  addMesh(tilt, sharedGeo("nose", () => new THREE.SphereGeometry(0.34, 12, 8)), body, 0, 0.4, 0.72, look.wide ? 1.35 : 1.15, 0.62, 0.9);
+  addMesh(tilt, sharedGeo("bumper", () => new THREE.TorusGeometry(0.34, 0.055, 6, 14, Math.PI)), cream, 0, 0.34, 0.92).rotation.x = Math.PI / 2;
+  addMesh(tilt, sharedGeo("hood", () => new THREE.SphereGeometry(0.28, 12, 8)), cream, 0, 0.5, 0.42, 1.15, 0.42, 1.05);
+  const emblem = addMesh(tilt, sharedGeo("emblem", () => new THREE.CircleGeometry(0.11, 12)), glow(store, look.accent, look.accent, 0.18), 0, 0.58, 0.62);
+  emblem.rotation.x = -0.85;
+  for (const x of [-0.34, 0.34]) {
+    addMesh(tilt, sharedGeo("pod", () => new THREE.BoxGeometry(0.18, 0.16, 0.72)), body, x * (look.wide ? 1.15 : 1), 0.36, 0.02);
   }
-  const lampMat = mat(store, new THREE.MeshPhysicalMaterial({ color: 0xf7fbff, roughness: 0.05, transmission: 0, thickness: 0.2, transparent: false, opacity: 1, depthWrite: true, emissive: 0xd7ecff, emissiveIntensity: 0.35 }));
+  const seat = addMesh(tilt, sharedGeo("seat", () => new THREE.BoxGeometry(0.42, 0.1, 0.38)), satin(store, 0x2c333c, 0.78, 0.04), 0, 0.5, -0.08);
+  seat.rotation.x = 0.08;
+  addMesh(tilt, sharedGeo("backrest", () => new THREE.BoxGeometry(0.46, 0.42, 0.1)), satin(store, 0x343c46, 0.76, 0.04), 0, 0.74, -0.3);
+  addMesh(tilt, sharedGeo("back-trim", () => new THREE.BoxGeometry(0.5, 0.08, 0.12)), cream, 0, 0.96, -0.3);
+  const column = cyl(store, tilt, 0.025, 0.03, 0.28, 0x4a5560, 0, 0.62, 0.22, 8);
+  column.rotation.x = 0.7;
+  const steerWheel = new THREE.Group();
+  steerWheel.position.set(0, 0.74, 0.3);
+  steerWheel.rotation.x = -0.7;
+  tilt.add(steerWheel);
+  addMesh(steerWheel, sharedGeo("wheel-rim", () => new THREE.TorusGeometry(0.13, 0.018, 6, 16)), satin(store, 0x2a3138, 0.55, 0.12), 0, 0, 0);
+  addMesh(steerWheel, sharedGeo("wheel-hub", () => new THREE.CylinderGeometry(0.03, 0.03, 0.04, 8)), metal(store, 0xd5dde6), 0, 0, 0).rotation.x = Math.PI / 2;
+  const lampMat = glow(store, 0xf7fbff, 0xd7ecff, 0.35);
   for (const x of [-0.24, 0.24]) {
-    const bulb = new THREE.Mesh(geo(store, new THREE.SphereGeometry(0.09, 12, 8)), lampMat);
-    bulb.position.set(x, 0.42, 0.9);
-    bulb.scale.z = 0.7;
-    tilt.add(bulb);
+    addMesh(tilt, sharedGeo("lamp", () => new THREE.SphereGeometry(0.08, 10, 8)), lampMat, x, 0.42, 0.9, 1, 1, 0.7);
   }
-  const pipeGeo = geo(store, new THREE.CylinderGeometry(look.boosters ? 0.09 : 0.055, look.boosters ? 0.11 : 0.07, look.boosters ? 0.42 : 0.28, 10));
-  pipeGeo.rotateX(Math.PI / 2);
+  const pipeGeo = sharedGeo("pipe", () => {
+    const geometry = new THREE.CylinderGeometry(0.055, 0.07, 0.3, 10);
+    geometry.rotateX(Math.PI / 2);
+    return geometry;
+  });
   for (const x of [-0.22, 0.22]) {
-    const pipe = new THREE.Mesh(pipeGeo, metal(store, 0xb7c0c8));
-    pipe.position.set(x, 0.34, look.sleek ? -1.02 : -0.9);
-    tilt.add(pipe);
+    addMesh(tilt, pipeGeo, metal(store, 0xb7c0c8), x, 0.34, -0.92);
+    addMesh(tilt, sharedGeo("pipe-tip", () => new THREE.CylinderGeometry(0.062, 0.062, 0.05, 10)), metal(store, 0x8f99a3), x, 0.34, -1.08).rotation.x = Math.PI / 2;
   }
-  const wingGeo = geo(store, new THREE.ExtrudeGeometry(roundPlate(look.wide ? 1.2 : 0.92, 0.16, 0.06), { depth: 0.08, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 2 }));
-  const wing = new THREE.Mesh(wingGeo, coat(store, look.wing));
-  wing.position.set(0, 0.98, -0.78);
-  wing.rotation.x = -0.42;
-  wing.scale.x = look.wide ? 1.15 : 1.2;
-  tilt.add(wing);
-  const decal = decalMap(store, look.stripe, look.number);
-  const sticker = new THREE.Mesh(
-    geo(store, new THREE.PlaneGeometry(0.7, 0.36)),
-    mat(store, new THREE.MeshStandardMaterial({ map: decal, transparent: true, roughness: 0.35, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })),
-  );
-  sticker.position.set(0, 0.72, 0.18);
-  sticker.rotation.x = -0.7;
-  tilt.add(sticker);
-  const wingSticker = sticker.clone();
-  wingSticker.position.set(0, 0.84, -0.62);
-  wingSticker.rotation.x = -0.4;
-  tilt.add(wingSticker);
+  const wing = addMesh(tilt, sharedGeo("wing", () => new THREE.BoxGeometry(look.wide ? 1.18 : 0.96, 0.07, 0.22)), wingMat, 0, 1.0, -0.78);
+  wing.rotation.x = -0.38;
+  addMesh(tilt, sharedGeo("wing-post-l", () => new THREE.BoxGeometry(0.05, 0.22, 0.05)), wingMat, -0.28, 0.88, -0.7);
+  addMesh(tilt, sharedGeo("wing-post-r", () => new THREE.BoxGeometry(0.05, 0.22, 0.05)), wingMat, 0.28, 0.88, -0.7);
+  const numberTex = canvasTex(128, 64, (ctx) => {
+    ctx.fillStyle = "#fff8ee";
+    ctx.fillRect(0, 0, 128, 64);
+    ctx.fillStyle = "#1b2430";
+    ctx.font = "800 42px Nunito, Arial";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(look.number, 64, 34);
+  });
+  store.textures.push(numberTex);
+  const plate = addMesh(tilt, sharedGeo("num-plate", () => new THREE.PlaneGeometry(0.28, 0.16)), mat(store, new THREE.MeshStandardMaterial({ map: numberTex, roughness: 0.68, metalness: 0.03 })), 0, 0.7, 0.5);
+  plate.rotation.x = -0.7;
   const track = look.wide ? 0.62 : 0.52;
   const fl = addWheel(store, tilt, -track, 0.58, !!look.wide);
   const fr = addWheel(store, tilt, track, 0.58, !!look.wide);
@@ -408,54 +504,30 @@ function addSportBody(
   flames.userData.role = "flames";
   const flameMat = mat(store, new THREE.MeshStandardMaterial({ color: 0xfff6d0, emissive: 0xfff1a8, emissiveIntensity: 3.2, roughness: 0.3, transparent: true, opacity: 0.92, depthWrite: false }));
   for (const x of [-0.22, 0.22]) {
-    const flame = new THREE.Mesh(geo(store, new THREE.SphereGeometry(0.12, 8, 6)), flameMat);
-    flame.position.set(x, 0.34, -1.05);
-    flame.scale.set(1, 1, 2.4);
-    flames.add(flame);
+    const flame = addMesh(flames, sharedGeo("flame", () => new THREE.SphereGeometry(0.12, 8, 6)), flameMat, x, 0.34, -1.12, 1, 1, 2.4);
+    flame.userData.ignoreBounds = true;
   }
   flames.visible = false;
   tilt.add(flames);
-  return { fl: fl.pivot, fr: fr.pivot, spins: [fl.spin, fr.spin, rl.spin, rr.spin] };
+  return { fl: fl.pivot, fr: fr.pivot, spins: [fl.spin, fr.spin, rl.spin, rr.spin], steerWheel };
 }
 
-function addSprout(store: Bag, parent: THREE.Object3D, y: number): void {
-  const stem = new THREE.Mesh(geo(store, new THREE.CylinderGeometry(0.025, 0.03, 0.16, 5)), paint(store, 0x3f9d45));
-  stem.position.set(0, y, 0);
-  parent.add(stem);
-  const leafL = sphere(store, parent, 0.07, 0x67c85a, -0.06, y + 0.08, 0.02, 1.3, 0.45, 0.8);
-  leafL.rotation.z = 0.6;
-  const leafR = sphere(store, parent, 0.07, 0x7ed56a, 0.06, y + 0.07, 0.01, 1.2, 0.4, 0.75);
-  leafR.rotation.z = -0.5;
-}
-
-function addFace(store: Bag, head: THREE.Object3D, skin: number, wink: boolean): void {
-  sphere(store, head, 0.22, skin, 0, -0.02, 0.12, 1, 0.92, 0.72);
-  const eyeWhite = shine(store, 0xfffdf8);
-  const pupil = shine(store, 0x2b211c);
-  const leftEye = new THREE.Mesh(geo(store, new THREE.SphereGeometry(0.045, 8, 6)), eyeWhite);
-  leftEye.position.set(-0.08, 0.04, 0.28);
-  head.add(leftEye);
-  const leftPupil = new THREE.Mesh(geo(store, new THREE.SphereGeometry(0.022, 6, 5)), pupil);
-  leftPupil.position.set(-0.08, 0.03, 0.318);
-  head.add(leftPupil);
-  if (wink) {
-    box(store, head, 0.09, 0.018, 0.02, 0x2b211c, 0.08, 0.045, 0.3);
-  } else {
-    const rightEye = new THREE.Mesh(geo(store, new THREE.SphereGeometry(0.045, 8, 6)), eyeWhite);
-    rightEye.position.set(0.08, 0.04, 0.28);
-    head.add(rightEye);
-    const rightPupil = new THREE.Mesh(geo(store, new THREE.SphereGeometry(0.022, 6, 5)), pupil);
-    rightPupil.position.set(0.08, 0.03, 0.318);
-    head.add(rightPupil);
-  }
-  sphere(store, head, 0.035, 0xff8aa3, -0.14, -0.04, 0.24, 1, 0.65, 0.5);
-  sphere(store, head, 0.035, 0xff8aa3, 0.14, -0.04, 0.24, 1, 0.65, 0.5);
+function addSprout(store: Bag, parent: THREE.Object3D, y: number): THREE.Group {
+  const sprout = new THREE.Group();
+  sprout.position.set(0, y, 0);
+  parent.add(sprout);
+  cyl(store, sprout, 0.022, 0.028, 0.16, 0x3f9d45, 0, 0.08, 0, 6);
+  const leafL = ball(store, sprout, 0.08, 0x67c85a, -0.07, 0.16, 0.02, 1.35, 0.42, 0.8, 8);
+  leafL.rotation.z = 0.65;
+  const leafR = ball(store, sprout, 0.08, 0x7ed56a, 0.07, 0.15, 0.01, 1.25, 0.4, 0.75, 8);
+  leafR.rotation.z = -0.55;
+  return sprout;
 }
 
 function addScarfTails(store: Bag, scarf: THREE.Group, color: number, stripe: number): void {
-  box(store, scarf, 0.36, 0.1, 0.12, color, 0, 0.02, 0.02);
-  box(store, scarf, 0.1, 0.28, 0.08, color, -0.16, -0.16, -0.08);
-  box(store, scarf, 0.1, 0.24, 0.08, color, 0.16, -0.14, -0.1);
+  box(store, scarf, 0.38, 0.1, 0.12, color, 0, 0.02, 0.02);
+  box(store, scarf, 0.1, 0.3, 0.08, color, -0.16, -0.16, -0.08);
+  box(store, scarf, 0.1, 0.26, 0.08, color, 0.16, -0.14, -0.1);
   box(store, scarf, 0.1, 0.06, 0.085, stripe, -0.16, -0.08, -0.08);
   box(store, scarf, 0.1, 0.05, 0.085, stripe, 0.16, -0.06, -0.1);
 }
@@ -464,38 +536,34 @@ function pointCloud(store: Bag, parent: THREE.Object3D, count: number, color: nu
   const positions = new Float32Array(count * 3);
   const geometry = geo(store, new THREE.BufferGeometry());
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  const material = mat(
-    store,
-    new THREE.PointsMaterial({
-      color,
-      size,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-    }),
-  );
+  const material = mat(store, new THREE.PointsMaterial({ color, size, transparent: true, opacity, depthWrite: false }));
   const points = new THREE.Points(geometry, material);
   points.visible = false;
   points.frustumCulled = false;
+  points.castShadow = false;
   parent.add(points);
   const parts: Particle[] = [];
   for (let i = 0; i < count; i += 1) parts.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0 });
   return { points, parts };
 }
 
-function raiseArm(store: Bag, parent: THREE.Group, side: number, bull = false): THREE.Group {
+function raiseArm(store: Bag, parent: THREE.Group, side: number, fur: number, paw: number, bull = false): THREE.Group {
   const arm = new THREE.Group();
   if (bull) {
     arm.position.set(side * 0.54, 0.92, 0.04);
-    sphere(store, arm, 0.11, 0xc68642, 0, 0, 0, 1.05, 0.92, 1);
-    box(store, arm, 0.18, 0.42, 0.18, 0xc68642, 0, -0.22, 0.01);
-    box(store, arm, 0.16, 0.28, 0.16, 0xb57438, 0, -0.52, 0.04);
-    sphere(store, arm, 0.13, 0xf0c097, 0, -0.7, 0.06, 1.05, 0.92, 1.1);
+    ball(store, arm, 0.12, fur, 0, 0, 0, 1.08, 0.95, 1, 10);
+    cyl(store, arm, 0.09, 0.1, 0.4, fur, 0, -0.22, 0.01, 8);
+    cyl(store, arm, 0.08, 0.09, 0.26, fur, 0, -0.52, 0.04, 8);
+    ball(store, arm, 0.13, paw, 0, -0.7, 0.06, 1.08, 0.92, 1.12, 10);
     arm.rotation.z = side * 0.42;
     arm.rotation.x = 0.18;
   } else {
-    arm.position.set(side * 0.48, 0.8, 0.02);
-    box(store, arm, 0.12, 0.36, 0.12, 0xffe0c4, 0, -0.16, 0);
+    arm.position.set(side * 0.42, 0.78, 0.08);
+    ball(store, arm, 0.08, fur, 0, 0, 0, 1, 1, 1, 8);
+    cyl(store, arm, 0.055, 0.06, 0.28, fur, 0, -0.16, 0.02, 8);
+    ball(store, arm, 0.07, paw, 0, -0.32, 0.08, 1.05, 0.9, 1.1, 8);
+    arm.rotation.x = 0.55;
+    arm.rotation.z = side * 0.18;
   }
   parent.add(arm);
   return arm;
@@ -559,7 +627,22 @@ export function bullCeremonyRaise(age: number, duration = 0.85): number {
   return 1 - u * u * (3 - 2 * u);
 }
 
-function finishRig(store: Bag, id: CharacterId, root: THREE.Group, tilt: THREE.Group, head: THREE.Group, scarf: THREE.Group, wheelFL: THREE.Group, wheelFR: THREE.Group, spins: THREE.Object3D[]): KartVisual {
+function finishRig(
+  store: Bag,
+  id: CharacterId,
+  root: THREE.Group,
+  tilt: THREE.Group,
+  head: THREE.Group,
+  scarf: THREE.Group,
+  wheelFL: THREE.Group,
+  wheelFR: THREE.Group,
+  spins: THREE.Object3D[],
+  steerWheel: THREE.Object3D | null,
+  sway: THREE.Object3D[],
+  torso: THREE.Group | null,
+  armFur: number,
+  armPaw: number,
+): KartVisual {
   const sparks = pointCloud(store, tilt, 36, 0xffe7a0, 0.42, 0.95);
   const smoke = pointCloud(store, tilt, 28, 0xd5dde6, 0.7, 0.45);
   const boostLight = new THREE.PointLight(0xffd27a, 0, 5, 2);
@@ -568,42 +651,22 @@ function finishRig(store: Bag, id: CharacterId, root: THREE.Group, tilt: THREE.G
   const headLight = new THREE.PointLight(0xd7ecff, 0, 16, 2);
   headLight.position.set(0, 0.55, 1.15);
   tilt.add(headLight);
-  const bulbMat = mat(
-    store,
-    new THREE.MeshStandardMaterial({ color: 0xf4fbff, emissive: 0xf7fbff, emissiveIntensity: 3.2, roughness: 0.25 }),
-  );
-  const bulbGeo = geo(store, new THREE.SphereGeometry(0.07, 8, 6));
-  const headBulbs = [-0.28, 0.28].map((x) => {
-    const bulb = new THREE.Mesh(bulbGeo, bulbMat);
-    bulb.position.set(x, 0.42, 1.05);
-    bulb.castShadow = false;
-    tilt.add(bulb);
-    return bulb;
-  });
+  const bulbMat = glow(store, 0xf4fbff, 0xf7fbff, 3.2);
+  const bulbGeo = sharedGeo("head-bulb", () => new THREE.SphereGeometry(0.07, 8, 6));
+  const headBulbs = [-0.28, 0.28].map((x) => addMesh(tilt, bulbGeo, bulbMat, x, 0.42, 1.05));
   root.rotation.order = "YXZ";
-  const plateMat = mat(
-    store,
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.62,
-      metalness: 0.02,
-    }),
-  );
-  const plate = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(0.5, 0.5)), plateMat);
-  plate.position.set(0, 0.4, -1.05);
+  const plateMat = satin(store, 0xffffff, 0.62, 0.02);
+  const plate = addMesh(tilt, sharedGeo("portrait-plate", () => new THREE.PlaneGeometry(0.5, 0.5)), plateMat, 0, 0.4, -1.05);
   plate.rotation.y = Math.PI;
   plate.rotation.x = -0.42;
-  tilt.add(plate);
   root.scale.setScalar(getCharacter(id).scale);
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
-    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
     if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
-    mesh.castShadow = (mesh.geometry.boundingSphere?.radius ?? 0) > 0.18;
   });
-  sparks.points.castShadow = false;
-  smoke.points.castShadow = false;
   const rings: THREE.MeshStandardMaterial[] = [];
   let flames: THREE.Object3D = new THREE.Group();
   tilt.traverse((obj) => {
@@ -611,37 +674,23 @@ function finishRig(store: Bag, id: CharacterId, root: THREE.Group, tilt: THREE.G
     if (mesh.userData.role === "tire-ring") rings.push(mesh.material as THREE.MeshStandardMaterial);
     if (mesh.userData.role === "flames") flames = mesh;
   });
-  const shock = new THREE.Mesh(
-    geo(store, new THREE.TorusGeometry(0.45, 0.05, 6, 18)),
-    mat(store, new THREE.MeshBasicMaterial({ color: 0xfff4c8, transparent: true, opacity: 0, depthWrite: false })),
-  );
+  const shock = addMesh(tilt, sharedGeo("shock", () => new THREE.TorusGeometry(0.45, 0.05, 6, 18)), mat(store, new THREE.MeshBasicMaterial({ color: 0xfff4c8, transparent: true, opacity: 0, depthWrite: false })), 0, 0.08, 0);
   shock.rotation.x = Math.PI / 2;
-  shock.position.y = 0.08;
   shock.visible = false;
-  tilt.add(shock);
-  const halo = new THREE.Mesh(
-    geo(store, new THREE.TorusGeometry(0.55, 0.035, 6, 16)),
-    mat(store, new THREE.MeshBasicMaterial({ color: 0xfff1a8, transparent: true, opacity: 0, depthWrite: false })),
-  );
-  halo.position.set(0, 1.35, 0);
+  const halo = addMesh(tilt, sharedGeo("halo", () => new THREE.TorusGeometry(0.55, 0.035, 6, 16)), mat(store, new THREE.MeshBasicMaterial({ color: 0xfff1a8, transparent: true, opacity: 0, depthWrite: false })), 0, 1.35, 0);
   halo.visible = false;
-  tilt.add(halo);
-  const gliderMat = mat(store, new THREE.MeshStandardMaterial({ color: 0xf4fbff, roughness: 0.35, metalness: 0.05, side: THREE.DoubleSide }));
-  const gliderGeo = geo(store, new THREE.PlaneGeometry(1.7, 0.72));
-  const gliderL = new THREE.Mesh(gliderGeo, gliderMat);
-  const gliderR = new THREE.Mesh(gliderGeo, gliderMat);
-  gliderL.position.set(-1.15, 0.92, -0.05);
-  gliderR.position.set(1.15, 0.92, -0.05);
+  const gliderMat = satin(store, 0xf4fbff, 0.4, 0.04);
+  const gliderGeo = sharedGeo("glider", () => new THREE.PlaneGeometry(1.7, 0.72));
+  const gliderL = addMesh(tilt, gliderGeo, gliderMat, -1.15, 0.92, -0.05);
+  const gliderR = addMesh(tilt, gliderGeo, gliderMat, 1.15, 0.92, -0.05);
   gliderL.rotation.z = 0.18;
   gliderR.rotation.z = -0.18;
   gliderL.visible = false;
   gliderR.visible = false;
-  tilt.add(gliderL);
-  tilt.add(gliderR);
   const bull = id === "bull";
   const armParent = bull ? root : tilt;
-  const armL = raiseArm(store, armParent, -1, bull);
-  const armR = raiseArm(store, armParent, 1, bull);
+  const armL = raiseArm(store, armParent, -1, armFur, armPaw, bull);
+  const armR = raiseArm(store, armParent, 1, armFur, armPaw, bull);
   const shoulder = driverShoulderOffsets(id, head.position.y);
   const visual: KartVisual = {
     id,
@@ -678,6 +727,9 @@ function finishRig(store: Bag, id: CharacterId, root: THREE.Group, tilt: THREE.G
     prevMode: "NORMAL",
     unscaledHeightM: 1.53,
     unscaledMinY: 0,
+    sway,
+    steerWheel,
+    torso,
   };
   applyPortrait(visual, null);
   measureKartBounds(visual);
@@ -693,112 +745,173 @@ export function driverShoulderOffsets(id: CharacterId, headY: number): { left: T
   };
 }
 
-function emptyRig(): { store: Bag; root: THREE.Group; tilt: THREE.Group; head: THREE.Group; scarf: THREE.Group } {
+function emptyRig(): { store: Bag; root: THREE.Group; tilt: THREE.Group; head: THREE.Group; scarf: THREE.Group; torso: THREE.Group } {
   const store = bag();
   const root = new THREE.Group();
   const tilt = new THREE.Group();
-  root.add(contactShadow(store));
+  contactShadow(store, root);
   root.add(tilt);
+  const torso = new THREE.Group();
   const head = new THREE.Group();
   const scarf = new THREE.Group();
-  tilt.add(head);
+  tilt.add(torso);
+  torso.add(head);
   tilt.add(scarf);
-  return { store, root, tilt, head, scarf };
+  return { store, root, tilt, head, scarf, torso };
 }
 
-function buildBear(store: Bag, tilt: THREE.Group, head: THREE.Group, scarf: THREE.Group): { fl: THREE.Group; fr: THREE.Group; spins: THREE.Object3D[] } {
-  const wheels = addSportBody(store, tilt, { paint: 0x7ec8f2, stripe: "#fff3d8", number: "01", wing: 0x4ea2db });
-  const star = new THREE.Mesh(geo(store, new THREE.OctahedronGeometry(0.1, 0)), shine(store, 0xffd24a));
-  star.position.set(0.34, 0.7, 0.25);
-  tilt.add(star);
-  head.position.set(0, 1.02, -0.02);
-  sphere(store, head, 0.34, 0x79c7f2, 0, 0, 0, 1.05, 0.96, 1);
-  sphere(store, head, 0.12, 0x79c7f2, -0.24, 0.24, 0, 1, 1, 0.7);
-  sphere(store, head, 0.12, 0x79c7f2, 0.24, 0.24, 0, 1, 1, 0.7);
-  sphere(store, head, 0.06, 0xffb7c8, -0.24, 0.22, 0.04, 1, 1, 0.5);
-  sphere(store, head, 0.06, 0xffb7c8, 0.24, 0.22, 0.04, 1, 1, 0.5);
-  addSprout(store, head, 0.36);
-  const pin = new THREE.Mesh(geo(store, new THREE.OctahedronGeometry(0.06, 0)), shine(store, 0xffd24a));
-  pin.position.set(0.22, 0.18, 0.12);
-  head.add(pin);
-  addFace(store, head, 0xfff6ea, false);
-  scarf.position.set(0, 0.78, -0.08);
+function buildBear(store: Bag, tilt: THREE.Group, head: THREE.Group, scarf: THREE.Group, torso: THREE.Group): { wheels: ReturnType<typeof addArcadeKart>; sway: THREE.Object3D[] } {
+  const wheels = addArcadeKart(store, tilt, { paint: 0x5eb7ef, cream: 0xfff3d8, wing: 0x4ea2db, accent: 0xffd24a, number: "01" });
+  addMesh(tilt, sharedGeo("sprout-fin", () => new THREE.ConeGeometry(0.08, 0.16, 6)), satin(store, 0x67c85a), 0, 1.12, -0.78);
+  torso.position.set(0, 0.62, -0.04);
+  ball(store, torso, 0.2, 0x5eb7ef, 0, 0.12, 0.02, 1.15, 1.05, 0.95, 12);
+  ball(store, torso, 0.16, 0xfff6ea, 0, 0.08, 0.1, 1.05, 0.9, 0.7, 10);
+  head.position.set(0, 0.42, 0.02);
+  ball(store, head, 0.36, 0x79c7f2, 0, 0.02, -0.02, 1.08, 1.0, 1.02, 14);
+  ball(store, head, 0.26, 0xfff6ea, 0, -0.02, 0.16, 1.05, 0.95, 0.72, 12);
+  ball(store, head, 0.13, 0xfff6ea, 0, -0.08, 0.28, 1.15, 0.85, 0.9, 10);
+  const earL = ball(store, head, 0.12, 0x79c7f2, -0.26, 0.26, -0.02, 1, 1, 0.7, 10);
+  const earR = ball(store, head, 0.12, 0x79c7f2, 0.26, 0.26, -0.02, 1, 1, 0.7, 10);
+  ball(store, head, 0.06, 0xffc2d0, -0.26, 0.25, 0.04, 1, 1, 0.45, 8);
+  ball(store, head, 0.06, 0xffc2d0, 0.26, 0.25, 0.04, 1, 1, 0.45, 8);
+  addFacePlate(store, head, "bear", -0.01, 0.34, 0.92);
+  const sprout = addSprout(store, head, 0.38);
+  const star = addMesh(head, sharedGeo("star", () => new THREE.OctahedronGeometry(0.055, 0)), glow(store, 0xffd24a, 0xffd24a, 0.25), 0.24, 0.18, 0.12);
+  const tail = ball(store, torso, 0.09, 0x79c7f2, 0, 0.02, -0.22, 1, 0.9, 1, 8);
+  scarf.position.set(0, 0.78, -0.02);
   addScarfTails(store, scarf, 0xffd56a, 0xfff7df);
-  return wheels;
+  return { wheels, sway: [earL, earR, sprout, tail, star] };
 }
 
-function buildHamster(store: Bag, tilt: THREE.Group, head: THREE.Group, scarf: THREE.Group): { fl: THREE.Group; fr: THREE.Group; spins: THREE.Object3D[] } {
-  const wheels = addSportBody(store, tilt, { paint: 0x3ec6c3, stripe: "#f15b5b", number: "02", wing: 0xf2c14d, sleek: true, boosters: true });
-  head.position.set(0, 1.0, 0);
-  sphere(store, head, 0.3, 0xf6c56e, 0, -0.02, 0.02);
-  sphere(store, head, 0.11, 0xe0a84a, -0.22, 0.16, 0, 0.7, 1, 0.55);
-  sphere(store, head, 0.11, 0xe0a84a, 0.22, 0.16, 0, 0.7, 1, 0.55);
-  sphere(store, head, 0.2, 0x3ec6c3, 0, 0.12, -0.02, 1.05, 0.72, 1);
-  addSprout(store, head, 0.34);
-  addFace(store, head, 0xffe1b0, true);
-  scarf.position.set(0, 0.76, -0.06);
+function buildHamster(store: Bag, tilt: THREE.Group, head: THREE.Group, scarf: THREE.Group, torso: THREE.Group): { wheels: ReturnType<typeof addArcadeKart>; sway: THREE.Object3D[] } {
+  const wheels = addArcadeKart(store, tilt, { paint: 0x2eb8c9, cream: 0xf2c14d, wing: 0xf2c14d, accent: 0xc68642, number: "02", sleek: true });
+  addMesh(tilt, sharedGeo("acorn-wing", () => new THREE.SphereGeometry(0.08, 8, 6)), satin(store, 0xc68642), 0, 1.1, -0.78, 1.1, 0.7, 0.8);
+  torso.position.set(0, 0.6, -0.02);
+  ball(store, torso, 0.2, 0xf6c56e, 0, 0.1, 0.02, 1.2, 1.05, 1, 12);
+  ball(store, torso, 0.14, 0xffe7b8, 0, 0.06, 0.12, 1.1, 0.9, 0.7, 10);
+  head.position.set(0, 0.4, 0.02);
+  ball(store, head, 0.32, 0xf6c56e, 0, 0, 0, 1.12, 1.0, 1.02, 14);
+  ball(store, head, 0.16, 0xffe1b0, -0.2, -0.06, 0.12, 1.15, 1.05, 0.9, 10);
+  ball(store, head, 0.16, 0xffe1b0, 0.2, -0.06, 0.12, 1.15, 1.05, 0.9, 10);
+  ball(store, head, 0.12, 0xffe7b8, 0, -0.08, 0.24, 1.1, 0.85, 0.85, 10);
+  const earL = ball(store, head, 0.09, 0xe0a84a, -0.2, 0.22, -0.02, 0.75, 1.05, 0.5, 8);
+  const earR = ball(store, head, 0.09, 0xe0a84a, 0.2, 0.22, -0.02, 0.75, 1.05, 0.5, 8);
+  ball(store, head, 0.045, 0xffc2b0, -0.2, 0.21, 0.02, 0.7, 1, 0.4, 8);
+  ball(store, head, 0.045, 0xffc2b0, 0.2, 0.21, 0.02, 0.7, 1, 0.4, 8);
+  const beanie = ball(store, head, 0.28, 0x3ec6c3, 0, 0.16, -0.02, 1.12, 0.7, 1.05, 12);
+  for (let i = 0; i < 5; i += 1) {
+    const ridge = addMesh(head, sharedGeo("beanie-ridge", () => new THREE.TorusGeometry(0.2, 0.012, 5, 12, Math.PI)), satin(store, 0x2aa8a6, 0.7, 0.03), 0, 0.2, -0.02);
+    ridge.rotation.x = Math.PI / 2;
+    ridge.rotation.z = (i / 5) * Math.PI;
+    ridge.scale.setScalar(0.85 + i * 0.04);
+  }
+  const stem = cyl(store, head, 0.02, 0.025, 0.08, 0x8d5a32, 0, 0.4, -0.02, 6);
+  addSprout(store, head, 0.42);
+  addFacePlate(store, head, "hamster", -0.02, 0.32, 0.9);
+  const tail = ball(store, torso, 0.07, 0xf0c090, 0, 0.0, -0.22, 1, 0.9, 1, 8);
+  scarf.position.set(0, 0.76, -0.02);
   addScarfTails(store, scarf, 0xf15b5b, 0xffd0c8);
-  sphere(store, tilt, 0.1, 0xc68642, 0.28, 0.72, -0.48);
-  sphere(store, tilt, 0.07, 0x8d5a32, 0.28, 0.8, -0.48, 1.1, 0.6, 1);
-  return wheels;
+  return { wheels, sway: [earL, earR, beanie, stem, tail] };
 }
 
-function buildBull(store: Bag, tilt: THREE.Group, head: THREE.Group, scarf: THREE.Group): { fl: THREE.Group; fr: THREE.Group; spins: THREE.Object3D[] } {
-  const wheels = addSportBody(store, tilt, { paint: 0xe8832a, stripe: "#f3e2c4", number: "03", wing: 0x8d4e16, wide: true });
-  head.position.set(0, 1.04, 0.02);
-  sphere(store, head, 0.3, 0xc68642, 0, 0, 0, 1.05, 0.95, 0.95);
-  sphere(store, head, 0.16, 0xa86b34, 0, 0.16, -0.06, 1.1, 0.7, 0.9);
-  cone(store, head, 0.07, 0.28, 0xf3e2c4, -0.16, 0.32, 0.02).rotation.z = 0.45;
-  cone(store, head, 0.07, 0.28, 0xf3e2c4, 0.16, 0.32, 0.02).rotation.z = -0.45;
-  sphere(store, head, 0.1, 0xf2b199, 0, -0.04, 0.24, 1.1, 0.8, 0.8);
-  box(store, head, 0.12, 0.05, 0.02, 0xfff8ef, 0.08, -0.02, 0.32);
-  box(store, head, 0.05, 0.012, 0.012, 0xe07a8a, 0.08, -0.02, 0.332);
-  addFace(store, head, 0xf0c097, true);
-  box(store, tilt, 0.46, 0.28, 0.2, 0xd7a15e, 0, 0.78, 0.08);
-  box(store, tilt, 0.16, 0.16, 0.16, 0x4d79b8, -0.1, 0.62, 0.16);
-  box(store, tilt, 0.16, 0.16, 0.16, 0x4d79b8, 0.1, 0.62, 0.16);
-  scarf.position.set(0, 0.8, -0.02);
+function buildBull(store: Bag, tilt: THREE.Group, head: THREE.Group, scarf: THREE.Group, torso: THREE.Group): { wheels: ReturnType<typeof addArcadeKart>; sway: THREE.Object3D[] } {
+  const wheels = addArcadeKart(store, tilt, { paint: 0xe8832a, cream: 0xf3e2c4, wing: 0xc4451d, accent: 0xf3e2c4, number: "03", wide: true });
+  addMesh(tilt, sharedGeo("flame-fin", () => new THREE.ConeGeometry(0.1, 0.2, 5)), satin(store, 0xff6a2a), -0.22, 1.12, -0.78).rotation.z = 0.4;
+  addMesh(tilt, sharedGeo("flame-fin", () => new THREE.ConeGeometry(0.1, 0.2, 5)), satin(store, 0xff6a2a), 0.22, 1.12, -0.78).rotation.z = -0.4;
+  torso.position.set(0, 0.64, -0.02);
+  ball(store, torso, 0.24, 0xc68642, 0, 0.12, 0.02, 1.2, 1.05, 1, 12);
+  box(store, torso, 0.42, 0.22, 0.22, 0xd7a15e, 0, 0.1, 0.08);
+  ball(store, torso, 0.16, 0xf3e2c4, 0, 0.22, 0.04, 1.3, 0.55, 0.8, 10);
+  head.position.set(0, 0.44, 0.04);
+  ball(store, head, 0.32, 0xc68642, 0, 0, 0, 1.08, 0.98, 0.98, 14);
+  ball(store, head, 0.18, 0xa86b34, 0, 0.16, -0.04, 1.15, 0.7, 0.9, 10);
+  const mane = ball(store, head, 0.16, 0x8d4a28, 0, 0.2, -0.12, 1.2, 0.7, 0.8, 10);
+  const hornL = addMesh(head, sharedGeo("horn", () => new THREE.ConeGeometry(0.055, 0.34, 8)), satin(store, 0xf3e2c4, 0.55, 0.08), -0.18, 0.34, 0.02);
+  const hornR = addMesh(head, sharedGeo("horn", () => new THREE.ConeGeometry(0.055, 0.34, 8)), satin(store, 0xf3e2c4, 0.55, 0.08), 0.18, 0.34, 0.02);
+  hornL.rotation.z = 0.55;
+  hornR.rotation.z = -0.55;
+  hornL.rotation.x = -0.2;
+  hornR.rotation.x = -0.2;
+  const earL = ball(store, head, 0.1, 0xc68642, -0.28, 0.1, -0.02, 0.7, 1.15, 0.45, 8);
+  const earR = ball(store, head, 0.1, 0xc68642, 0.28, 0.1, -0.02, 0.7, 1.15, 0.45, 8);
+  ball(store, head, 0.14, 0xf2b199, 0, -0.06, 0.24, 1.15, 0.85, 0.85, 10);
+  addMesh(head, sharedGeo("nose-ring", () => new THREE.TorusGeometry(0.045, 0.01, 6, 12)), metal(store, 0xf0c14a), 0, -0.12, 0.32);
+  addFacePlate(store, head, "bull", -0.01, 0.32, 0.95);
+  const tail = new THREE.Group();
+  tail.position.set(0, 0.7, -0.55);
+  tilt.add(tail);
+  cyl(store, tail, 0.025, 0.03, 0.28, 0xc68642, 0, 0, -0.12, 6).rotation.x = 1.1;
+  ball(store, tail, 0.06, 0xd94b4b, 0, -0.04, -0.28, 1, 0.8, 1.1, 8);
+  scarf.position.set(0, 0.82, -0.02);
   addScarfTails(store, scarf, 0xd94b4b, 0xffe1a8);
-  return wheels;
+  return { wheels, sway: [earL, earR, mane, tail] };
 }
 
-function buildTanuki(store: Bag, tilt: THREE.Group, head: THREE.Group, scarf: THREE.Group): { fl: THREE.Group; fr: THREE.Group; spins: THREE.Object3D[] } {
-  const wheels = addSportBody(store, tilt, { paint: 0xe6c39a, stripe: "#5cbf6a", number: "04", wing: 0x6fbf55 });
-  const clover = new THREE.Mesh(geo(store, new THREE.CircleGeometry(0.1, 8)), shine(store, 0x5cbf6a));
-  clover.position.set(0, 0.66, 0.78);
-  tilt.add(clover);
-  head.position.set(0, 1.0, -0.02);
-  sphere(store, head, 0.32, 0xe6c39a, 0, 0, 0, 1.04, 0.96, 1);
-  sphere(store, head, 0.1, 0xc9a27a, -0.22, 0.2, 0, 0.75, 1, 0.5);
-  sphere(store, head, 0.1, 0xc9a27a, 0.22, 0.2, 0, 0.75, 1, 0.5);
-  sphere(store, head, 0.1, 0x8d6a52, -0.1, 0.02, 0.22, 1, 0.7, 0.45);
-  sphere(store, head, 0.1, 0x8d6a52, 0.1, 0.02, 0.22, 1, 0.7, 0.45);
-  addSprout(store, head, 0.34);
-  const pin = new THREE.Mesh(geo(store, new THREE.OctahedronGeometry(0.055, 0)), shine(store, 0xffd24a));
-  pin.position.set(0.2, 0.16, 0.1);
-  head.add(pin);
-  addFace(store, head, 0xf0d7c2, false);
-  scarf.position.set(0, 0.76, -0.06);
+function buildTanuki(store: Bag, tilt: THREE.Group, head: THREE.Group, scarf: THREE.Group, torso: THREE.Group): { wheels: ReturnType<typeof addArcadeKart>; sway: THREE.Object3D[] } {
+  const wheels = addArcadeKart(store, tilt, { paint: 0xc4894f, cream: 0xf0d7c2, wing: 0x5cbf6a, accent: 0x5cbf6a, number: "04" });
+  addMesh(tilt, sharedGeo("leaf-fin", () => new THREE.SphereGeometry(0.09, 8, 6)), satin(store, 0x5cbf6a), 0, 1.1, -0.78, 1.4, 0.35, 0.8);
+  torso.position.set(0, 0.6, -0.02);
+  ball(store, torso, 0.2, 0xe6c39a, 0, 0.1, 0.02, 1.15, 1.02, 0.98, 12);
+  ball(store, torso, 0.14, 0xf4e0cc, 0, 0.06, 0.12, 1.05, 0.88, 0.7, 10);
+  head.position.set(0, 0.42, 0.02);
+  ball(store, head, 0.33, 0xc9a27a, 0, 0.02, -0.02, 1.06, 0.98, 1, 14);
+  ball(store, head, 0.24, 0xf0d7c2, 0, -0.02, 0.16, 1.05, 0.95, 0.7, 12);
+  ball(store, head, 0.12, 0xf4e0cc, 0, -0.08, 0.26, 1.1, 0.85, 0.85, 10);
+  const earL = addMesh(head, sharedGeo("tanuki-ear", () => new THREE.ConeGeometry(0.09, 0.18, 7)), satin(store, 0xc9a27a), -0.2, 0.3, -0.02);
+  const earR = addMesh(head, sharedGeo("tanuki-ear", () => new THREE.ConeGeometry(0.09, 0.18, 7)), satin(store, 0xc9a27a), 0.2, 0.3, -0.02);
+  addMesh(head, sharedGeo("tanuki-ear-in", () => new THREE.ConeGeometry(0.045, 0.1, 6)), satin(store, 0xf0d7c2), -0.2, 0.28, 0.02);
+  addMesh(head, sharedGeo("tanuki-ear-in", () => new THREE.ConeGeometry(0.045, 0.1, 6)), satin(store, 0xf0d7c2), 0.2, 0.28, 0.02);
+  ball(store, head, 0.09, 0x4a3428, -0.1, 0.04, 0.24, 1.05, 0.72, 0.42, 8);
+  ball(store, head, 0.09, 0x4a3428, 0.1, 0.04, 0.24, 1.05, 0.72, 0.42, 8);
+  addFacePlate(store, head, "tanuki", -0.01, 0.33, 0.95);
+  const star = addMesh(head, sharedGeo("star", () => new THREE.OctahedronGeometry(0.05, 0)), glow(store, 0xffd24a, 0xffd24a, 0.25), 0.22, 0.18, 0.1);
+  const clover = new THREE.Group();
+  clover.position.set(0, 0.02, 0.2);
+  scarf.add(clover);
+  for (let i = 0; i < 4; i += 1) {
+    const leaf = ball(store, clover, 0.035, 0x5cbf6a, Math.cos((i / 4) * Math.PI * 2) * 0.04, Math.sin((i / 4) * Math.PI * 2) * 0.04, 0, 1, 1, 0.45, 8);
+    leaf.rotation.z = (i / 4) * Math.PI * 2;
+  }
+  const tail = new THREE.Group();
+  tail.position.set(0, 0.62, -0.58);
+  tilt.add(tail);
+  ball(store, tail, 0.12, 0x8d6a52, 0, 0.04, -0.08, 0.9, 0.85, 1.15, 10);
+  ball(store, tail, 0.11, 0xf0d7c2, 0, 0.02, -0.24, 0.9, 0.8, 1.05, 10);
+  ball(store, tail, 0.1, 0x6b4a32, 0, 0.0, -0.38, 0.85, 0.75, 1, 10);
+  ball(store, tail, 0.08, 0xf0d7c2, 0, -0.02, -0.5, 0.8, 0.7, 0.9, 8);
+  scarf.position.set(0, 0.76, -0.02);
   addScarfTails(store, scarf, 0x7eb6e8, 0xfff4ea);
-  sphere(store, scarf, 0.05, 0xd7ecff, -0.16, -0.3, -0.08);
-  sphere(store, scarf, 0.05, 0xd7ecff, 0.16, -0.26, -0.1);
-  sphere(store, tilt, 0.1, 0x8d6a52, 0, 0.7, -0.62, 0.8, 0.8, 1.3);
-  sphere(store, tilt, 0.09, 0xf0d7c2, 0, 0.66, -0.78, 0.85, 0.75, 1);
-  sphere(store, tilt, 0.08, 0x6b4a32, 0, 0.62, -0.92, 0.8, 0.7, 1);
-  return wheels;
+  return { wheels, sway: [earL, earR, tail, star, clover] };
 }
 
 export function createCharacterKart(id: CharacterId): KartVisual {
   const rig = emptyRig();
   const built =
     id === "bear"
-      ? buildBear(rig.store, rig.tilt, rig.head, rig.scarf)
+      ? buildBear(rig.store, rig.tilt, rig.head, rig.scarf, rig.torso)
       : id === "hamster"
-        ? buildHamster(rig.store, rig.tilt, rig.head, rig.scarf)
+        ? buildHamster(rig.store, rig.tilt, rig.head, rig.scarf, rig.torso)
         : id === "bull"
-          ? buildBull(rig.store, rig.tilt, rig.head, rig.scarf)
-          : buildTanuki(rig.store, rig.tilt, rig.head, rig.scarf);
-  const visual = finishRig(rig.store, id, rig.root, rig.tilt, rig.head, rig.scarf, built.fl, built.fr, built.spins);
+          ? buildBull(rig.store, rig.tilt, rig.head, rig.scarf, rig.torso)
+          : buildTanuki(rig.store, rig.tilt, rig.head, rig.scarf, rig.torso);
+  const fur = id === "bull" ? 0xc68642 : id === "hamster" ? 0xf6c56e : id === "tanuki" ? 0xe6c39a : 0xfff6ea;
+  const paw = id === "bull" ? 0xf0c097 : id === "hamster" ? 0xffe1b0 : 0xfff6ea;
+  const visual = finishRig(
+    rig.store,
+    id,
+    rig.root,
+    rig.tilt,
+    rig.head,
+    rig.scarf,
+    built.wheels.fl,
+    built.wheels.fr,
+    built.wheels.spins,
+    built.wheels.steerWheel,
+    built.sway,
+    rig.torso,
+    fur,
+    paw,
+  );
   mountExternalModel(visual);
   return visual;
 }
@@ -819,8 +932,8 @@ function mountExternalModel(visual: KartVisual): void {
       model.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (mesh.isMesh) {
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
         }
         const name = obj.name.toLowerCase();
         if (name.includes("wheelfl")) visual.wheelFL = obj as THREE.Group;
@@ -858,7 +971,9 @@ export function disposeKartVisual(visual: KartVisual): void {
   for (const geometry of visual.bag.geos) geometry.dispose();
   for (const material of visual.bag.mats) {
     const mapped = material as THREE.MeshBasicMaterial;
-    mapped.map?.dispose();
+    if (mapped.map && mapped.map !== sharedTread && mapped.map !== sharedSpoke && mapped.map !== sharedShadowTex && mapped.map !== faceTexCache.get(visual.id)) {
+      mapped.map.dispose();
+    }
     material.dispose();
   }
 }
@@ -948,13 +1063,20 @@ export function updateKartVisual(
   const shake = Math.sin(time * 16) * (bullArms ? 0.22 : 0.18) * poseCheer;
   visual.armL.rotation.z = -restZ - poseCheer * raiseZ + shake;
   visual.armR.rotation.z = restZ + poseCheer * raiseZ + Math.sin(time * 16 + 1) * (bullArms ? 0.22 : 0.18) * poseCheer;
-  visual.armL.rotation.x = bullArms ? 0.18 - ceremony * 0.55 : 0;
-  visual.armR.rotation.x = bullArms ? 0.18 - ceremony * 0.55 : 0;
-  visual.armL.rotation.y = bullArms ? ceremony * 0.18 : 0;
-  visual.armR.rotation.y = bullArms ? -ceremony * 0.18 : 0;
+  visual.armL.rotation.x = bullArms ? 0.18 - ceremony * 0.55 : 0.55 + steer * 0.12;
+  visual.armR.rotation.x = bullArms ? 0.18 - ceremony * 0.55 : 0.55 - steer * 0.12;
+  visual.armL.rotation.y = bullArms ? ceremony * 0.18 : steer * 0.2;
+  visual.armR.rotation.y = bullArms ? -ceremony * 0.18 : steer * 0.2;
   visual.lean += (-steer * 0.48 - visual.lean) * Math.min(1, dt * 7);
   visual.head.rotation.z = visual.lean + Math.sin(time * 19) * 0.28 * poseCheer + Math.sin(time * 26) * wobble * 0.8;
   visual.head.rotation.x = boosting ? -0.18 : jumped ? 0.16 + Math.sin(time * 10) * 0.08 : overtake ? 0.12 : 0;
+  if (visual.torso) visual.torso.rotation.z = visual.lean * 0.55;
+  if (visual.steerWheel) visual.steerWheel.rotation.z = -steer * 0.85;
+  for (let i = 0; i < visual.sway.length; i += 1) {
+    const part = visual.sway[i];
+    part.rotation.z = Math.sin(time * 7.5 + i) * 0.08 + visual.lean * 0.15;
+    part.rotation.y = Math.sin(time * 5.2 + i * 0.7) * (visual.id === "tanuki" && i === 2 ? 0.28 : 0.06);
+  }
   visual.scarf.rotation.z = visual.lean * 0.8 + (drifting ? 0.12 : 0.04);
   visual.scarf.rotation.x = 0.12 + Math.abs(steer) * 0.12;
   visual.wheelFL.rotation.y = steer * 0.55;
