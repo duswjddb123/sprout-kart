@@ -83,6 +83,7 @@ export interface HudModel {
   ultBanner: string;
   ultChargeText: string;
   ultChargeSeq: number;
+  ultGuardFlashSeq: number;
   ultSpeedlines: boolean;
   ultAura: number;
   rearView: boolean;
@@ -147,6 +148,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   const ultPop = el("span", "ult-charge-pop hidden");
   ultWrap.append(ultLabel, ultBar, ultGaugePct, ultPop);
   let lastUltChargeSeq = 0;
+  let lastUltGuardFlashSeq = 0;
   const ultBanner = el("div", "ult-banner hidden");
   ultBanner.dataset.testid = "ult-banner";
   const ultSpeedlines = el("div", "ult-speedlines-overlay hidden");
@@ -579,6 +581,12 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       ultGaugePct.textContent = model.ultReady ? "READY" : `${ultPctValue}%`;
       ultWrap.classList.toggle("is-ready", model.ultReady);
       ultWrap.classList.toggle("is-active", model.ultActive);
+      if (model.ultGuardFlashSeq !== lastUltGuardFlashSeq) {
+        lastUltGuardFlashSeq = model.ultGuardFlashSeq;
+        ultWrap.classList.remove("is-guard-flash");
+        void ultWrap.offsetWidth;
+        ultWrap.classList.add("is-guard-flash");
+      }
       ultWrap.classList.toggle("hidden", model.hideDriveHud);
       ultBtn.style.setProperty("--ult-cd", String(ultPctValue / 100));
       ultPct.textContent = `${ultPctValue}%`;

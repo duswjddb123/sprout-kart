@@ -6,9 +6,11 @@ import {
   PIT_EXIT_SPEED_BONUS,
   PIT_TIRE_SWAP_DURATION_SEC,
   STEER,
-  TIRE_WEAR_MIN_SPEED_KMH,
+  TIRE_SPEED_FLOOR_RATIO,
   TIRE_PERIODIC_INTERVAL_SEC,
+  BRAKE_GUARD_RULE,
   TIRE_PERIODIC_LOSS,
+  GUARD_ULT_CHARGE,
   TOTAL_RACERS,
   UNIQUE_SKILLS,
   ULTIMATE_CHARGE,
@@ -219,7 +221,7 @@ export function createTutorial(): TutorialController {
       lobbyHint.append(el("span", "tut-lobby-btn", "⌂ 로비로"));
       visual.append(pit, lobbyHint);
       copy.append(
-        bullet(`타이어는 실주행 ${TIRE_PERIODIC_INTERVAL_SEC}초마다 ${TIRE_PERIODIC_LOSS}%씩 줄고, 최저 ${TIRE_WEAR_MIN_SPEED_KMH} km/h까지 내려가요.`),
+        bullet(`타이어는 실주행 ${TIRE_PERIODIC_INTERVAL_SEC}초마다 ${TIRE_PERIODIC_LOSS}%씩 줄고, 0%면 기본속도의 ${Math.round(TIRE_SPEED_FLOOR_RATIO * 100)}%까지 내려가요.`),
         bullet(`벽·카트 충돌 뒤에는 ${COLLISION_SLOW_IMMUNITY_SEC}초 동안 속도감소 면역.`),
         bullet(`피트 ${PIT_TIRE_SWAP_DURATION_SEC}초 정비: 타이어 100%, A 쿨타임 초기화, Z 게이지 유지.`),
         bullet(`탈출 후 ${PIT_EXIT_BUFF_DURATION}초 무적 + 속도 +${pitBoostPct}%.`),
@@ -255,7 +257,8 @@ export function createTutorial(): TutorialController {
     copy.append(
       bullet(`A 스킬(PC Q/E, 좌회전 A와 별개): 클로버 없이 ${skillCdText} 쿨타임 견제. 타이어 피해 0%.`),
       bullet("Z 필살기: 하단 ⚡ 필살기 게이지 바가 100%일 때 발동."),
-      bullet(`충전: 드리프트 부스트 +${ULTIMATE_CHARGE.driftBoost}, 클로버 +${ULTIMATE_CHARGE.clover}, 스킬 명중 +${ULTIMATE_CHARGE.skillHit}.`),
+      bullet(`충전: 드리프트 부스트 +${ULTIMATE_CHARGE.driftBoost}, 클로버 +${ULTIMATE_CHARGE.clover}, 스킬 명중 +${ULTIMATE_CHARGE.skillHit}, 가드 성공 +${GUARD_ULT_CHARGE}.`),
+      bullet(BRAKE_GUARD_RULE),
     );
   };
 

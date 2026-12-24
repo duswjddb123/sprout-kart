@@ -2,6 +2,7 @@ import {
   CHARACTERS,
   CHAMPION_GUIDE,
   KART_BODY_WIDTH,
+  BRAKE_GUARD_RULE,
   TIRE_PERIODIC_RULE,
   ULTIMATE_GUARDIAN_SEC,
   getChampionGuide,
@@ -71,7 +72,7 @@ export function createCodexModal(parent: HTMLElement): CodexModal {
   const itemPane = el("div", "codex-pane hidden");
 
   const common = el("p", "codex-common");
-  common.textContent = `공통: 수호령 ${ULTIMATE_GUARDIAN_SEC}초(A와 동일) 직후 화면 가장자리 보라색 기운. BRAKE 방어는 A 일반 스킬만 막고, Z 필살기는 관통한다. ${TIRE_PERIODIC_RULE}. 카트 폭 ${KART_BODY_WIDTH}m = 1 카트미터.`;
+  common.textContent = `공통: 수호령 ${ULTIMATE_GUARDIAN_SEC}초(A와 동일) 직후 화면 가장자리 보라색 기운. ${BRAKE_GUARD_RULE} ${TIRE_PERIODIC_RULE}. 타이어 0%면 기본속도의 57%까지 내려간다. 카트 폭 ${KART_BODY_WIDTH}m = 1 카트미터.`;
   champPane.append(common);
 
   for (const champ of CHARACTERS) {

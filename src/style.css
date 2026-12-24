@@ -1554,6 +1554,17 @@ button, input { font-family: inherit; }
 .ult-gauge-wrap.is-ready .ult-gauge-bar {
   animation: ult-ready 0.7s ease-in-out infinite;
 }
+.ult-gauge-wrap.is-guard-flash {
+  animation: ult-guard-flash 0.42s ease-out;
+}
+.ult-gauge-wrap.is-guard-flash .ult-gauge-bar i {
+  background: linear-gradient(90deg, #7c3aed, #f5c542);
+}
+@keyframes ult-guard-flash {
+  0% { box-shadow: 0 0 0 0 rgba(245, 197, 66, 0.0); border-color: rgba(168, 85, 247, 0.95); }
+  35% { box-shadow: 0 0 16px 3px rgba(245, 197, 66, 0.72); border-color: #f5c542; }
+  100% { box-shadow: 0 0 0 0 rgba(124, 58, 237, 0.0); border-color: rgba(255, 255, 255, 0.35); }
+}
 .ult-charge-pop {
   position: absolute;
   right: 4px;

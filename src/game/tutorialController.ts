@@ -1,4 +1,4 @@
-import { DRIFT, TIRE_PERIODIC_RULE, getChampionGuide, type CharacterId } from "../config/constants";
+import { BRAKE_GUARD_RULE, DRIFT, TIRE_PERIODIC_RULE, getChampionGuide, type CharacterId } from "../config/constants";
 import type { DriveInput, KartBody } from "./physics";
 import type { PickupField } from "./pickups";
 import type { TrackRuntime } from "./tracks/trackData";
@@ -108,7 +108,7 @@ const LESSONS: Record<1 | 2 | 3 | 4 | 5 | 6 | 7, LessonCopy> = {
     banner: "STEP 4 · 후방 & 가드",
     intro: "뒤에 훈련 드론이 있어. 👁 후방을 누른 채 0.5초만 확인해 봐!",
     active: "후방 버튼을 누른 채로 드론을 바라보자.",
-    prompt: "빨간 빔이다! BRAKE를 밟아 A 공격을 막아!",
+    prompt: `빨간 빔이다! ${BRAKE_GUARD_RULE}`,
   },
   5: {
     banner: "STEP 5 · A 스킬 & Z 필살기",
@@ -117,7 +117,7 @@ const LESSONS: Record<1 | 2 | 3 | 4 | 5 | 6 | 7, LessonCopy> = {
   },
   6: {
     banner: "STEP 6 · 피트스톱",
-    intro: `${TIRE_PERIODIC_RULE}, 타이어 15% 손실마다 속도 -10%, 벽에 튕기면 1초 -50% 감속! 타이어가 닳았을 땐 피트스톱으로 한 방에 역전해!`,
+    intro: `${TIRE_PERIODIC_RULE}, 타이어가 닳을수록 기본속도의 57%까지 줄고, 벽에 튕기면 1초 -50% 감속! 타이어가 닳았을 땐 피트스톱으로 한 방에 역전해!`,
     active: "하늘색 피트 입구로 들어가 타이어를 고치고 탈출해!",
   },
   7: {
@@ -218,9 +218,9 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     if (lesson === 3 && driftIndex === 1 && phase === "active") {
       return "좋아! 다음 하늘색 코너에서도 한 번 더 드리프트해 보자.";
     }
-    if (lesson === 4 && step4 === "guard") return "드론이 빨간 빔으로 조준하면 BRAKE로 막아!";
+    if (lesson === 4 && step4 === "guard") return BRAKE_GUARD_RULE;
     if (lesson === 4 && step4 === "rule") {
-      return "완벽해! BRAKE 방어는 A 일반 스킬만 막을 수 있고, 상대의 Z 필살기는 못 막으니(관통) 조심해!";
+      return `완벽해! ${BRAKE_GUARD_RULE}`;
     }
     if (lesson === 5 && step5 === "skill") return getChampionGuide(host.characterId()).skillPractice;
     if (lesson === 5 && step5 === "ult") return getChampionGuide(host.characterId()).ultPractice;

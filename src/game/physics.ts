@@ -48,9 +48,11 @@ import {
   WALL_BOUNCE_SLOW_MUL,
   WALL_YAW_MAX_DEG,
   TIRE_WEAR_STEP_PERCENT,
-  TIRE_WEAR_DECAY_RATE,
-  TIRE_WEAR_MIN_SPEED_KMH,
   TIRE_WEAR_MAX_STEPS,
+  TIRE_SPEED_FLOOR_RATIO,
+  BRAKE_RAMP_SEC,
+  BRAKE_REMAIN_RATIO,
+  BRAKE_MIN_KMH,
   TIRE_PERIODIC_INTERVAL_SEC,
   TIRE_PERIODIC_LOSS,
   TANUKI_CLOVER_BOOST_SEC,
@@ -62,6 +64,7 @@ import {
   AI_LOOKAHEAD_MIN_M,
   AI_LOOKAHEAD_MAX_M,
   AI_CORNER_CURVE_RAD,
+  AI_DRIFT_YAW_COMP,
   AI_PIT_TIRE_PCT,
   AI_PIT_DECAY_STEPS,
   AI_GUARD_CHANCE_MIN,
@@ -278,6 +281,10 @@ export interface KartBody {
   wallBounceTimer: number;
   wallBounceSlowTimer: number;
   isBrakeGuarding: boolean;
+  brakeHeld: boolean;
+  brakeHoldTime: number;
+  brakeEntrySpeed: number;
+  guardChargeIds: Set<string>;
   aiSpeedMul: number;
   tutorialDummy: boolean;
   aiGuardHold: number;
@@ -484,6 +491,10 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     wallBounceTimer: 0,
     wallBounceSlowTimer: 0,
     isBrakeGuarding: false,
+    brakeHeld: false,
+    brakeHoldTime: 0,
+    brakeEntrySpeed: 0,
+    guardChargeIds: new Set(),
     aiSpeedMul: 1,
     tutorialDummy: false,
     aiGuardHold: 0,
@@ -628,6 +639,10 @@ export function resetRaceState(body: KartBody): void {
   body.wallBounceTimer = 0;
   body.wallBounceSlowTimer = 0;
   body.isBrakeGuarding = false;
+  body.brakeHeld = false;
+  body.brakeHoldTime = 0;
+  body.brakeEntrySpeed = 0;
+  body.guardChargeIds.clear();
   body.slabSpeedMul = 1;
   body.slabSpeedTarget = 1;
   body.slabSlowing = false;
@@ -783,30 +798,50 @@ export function tireWearStepsOf(health: number): number {
   return Math.min(TIRE_WEAR_MAX_STEPS, Math.floor(tireLoss / TIRE_WEAR_STEP_PERCENT));
 }
 
+export function tireWearMultiplierOfHealth(health: number): number {
+  const ratio = Math.max(0, Math.min(100, health)) / 100;
+  return TIRE_SPEED_FLOOR_RATIO + (1 - TIRE_SPEED_FLOOR_RATIO) * ratio;
+}
+
 export function tireWearMultiplierOf(steps: number): number {
-  return Math.pow(1 - TIRE_WEAR_DECAY_RATE, Math.max(0, steps));
+  const health = Math.max(0, 100 - Math.max(0, steps) * TIRE_WEAR_STEP_PERCENT);
+  return tireWearMultiplierOfHealth(health);
 }
 
-export function cruiseFloorMps(): number {
-  return TIRE_WEAR_MIN_SPEED_KMH / HUD_KMH_PER_MPS;
+export function kartBaseSpeedMps(body: KartBody, track?: TrackRuntime): number {
+  const stats = getCharacter(body.characterId);
+  const skill = body.isPlayer
+    ? 1
+    : Math.max(AI_BASE_SPEED_MULT_MIN, Math.min(AI_BASE_SPEED_MULT_MAX, body.aiSpeedMul || AI_BASE_SPEED_MULT_MIN));
+  const trackMul = track?.def.speedMul ?? 1;
+  return DRIVE_SPEED * stats.speed * trackMul * skill;
 }
 
-export function refreshTireWear(body: KartBody, announce = true): void {
+export function cruiseFloorMps(body: KartBody, track?: TrackRuntime): number {
+  return kartBaseSpeedMps(body, track) * TIRE_SPEED_FLOOR_RATIO;
+}
+
+export function cruiseFloorKmh(body: KartBody, track?: TrackRuntime): number {
+  return cruiseFloorMps(body, track) * HUD_KMH_PER_MPS;
+}
+
+export function refreshTireWear(body: KartBody, announce = true, track?: TrackRuntime): void {
   const steps = tireWearStepsOf(body.tireHealth);
-  const mul = tireWearMultiplierOf(steps);
+  const mul = tireWearMultiplierOfHealth(body.tireHealth);
+  const prevMul = body.tireWearMultiplier;
   body.tireWearSteps = steps;
   body.tireWearMultiplier = mul;
-  if (!announce || steps <= body.prevTireWearSteps) {
-    if (steps < body.prevTireWearSteps) body.prevTireWearSteps = steps;
+  if (!announce || mul >= prevMul - 1e-6) {
+    if (mul > prevMul + 1e-6) body.prevTireWearSteps = steps;
     return;
   }
-  const stats = getCharacter(body.characterId);
-  const cruiseKmh = DRIVE_SPEED * stats.speed * safeDecayMultiplier(body) * mul * HUD_KMH_PER_MPS;
+  const cruiseKmh = kartBaseSpeedMps(body, track) * safeDecayMultiplier(body) * mul * HUD_KMH_PER_MPS;
+  const floorKmh = cruiseFloorKmh(body, track);
   const cumulative = Math.round((1 - mul) * 1000) / 10;
-  if (cruiseKmh <= TIRE_WEAR_MIN_SPEED_KMH + 0.05) {
-    body.speedNotes.push({ kind: "slow", percent: cumulative, note: "▼ 최저속도 95km/h 도달 · 피트 교체 추천!" });
+  if (body.tireHealth <= 0 || cruiseKmh <= floorKmh + 0.05) {
+    body.speedNotes.push({ kind: "slow", percent: cumulative, note: `▼ 최저속도 ${Math.round(floorKmh)}km/h 도달 · 피트 교체 추천!` });
   } else {
-    body.speedNotes.push({ kind: "slow", percent: 10, note: "▼ 타이어 마모! 속도 -10%" });
+    body.speedNotes.push({ kind: "slow", percent: Math.max(1, Math.round((prevMul - mul) * 1000) / 10), note: "▼ 타이어 마모! 속도 감소" });
   }
   body.prevTireWearSteps = steps;
 }
@@ -828,7 +863,7 @@ export function resetSpeedDecay(body: KartBody): void {
   body.tireWearMultiplier = 1;
 }
 
-/** 시간 감속과 타이어 마모 복리 배율을 함께 반영한다. */
+/** 시간 감속과 타이어 마모 배율을 함께 반영한다. */
 export function syncTireSpeedFromHealth(body: KartBody): void {
   refreshTireWear(body);
   const ratio = safeDecayMultiplier(body) * body.tireWearMultiplier;
@@ -1329,12 +1364,19 @@ export function judgeStartPedal(holdSec: number): "normal" | "boost" | "stun" {
   return "stun";
 }
 
+export function brakeCurveSpeed(body: KartBody): number {
+  const minBrake = BRAKE_MIN_KMH / HUD_KMH_PER_MPS;
+  const targetBrake = Math.min(body.brakeEntrySpeed, Math.max(minBrake, body.brakeEntrySpeed * BRAKE_REMAIN_RATIO));
+  const u = Math.min(1, body.brakeHoldTime / BRAKE_RAMP_SEC);
+  return body.brakeEntrySpeed + (targetBrake - body.brakeEntrySpeed) * u;
+}
+
 export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime, dt: number): void {
   if (body.asleep) return;
   if (body.pitExpressing) return;
   body.preStepX = body.x;
   body.preStepZ = body.z;
-  refreshTireWear(body);
+  refreshTireWear(body, true, track);
   body.tempCollisionSlowTimer = Math.max(0, body.tempCollisionSlowTimer - dt);
   body.wallCollisionCooldown = Math.max(0, body.wallCollisionCooldown - dt);
   body.wallReboundCooldown = Math.max(0, body.wallReboundCooldown - dt);
@@ -1352,6 +1394,20 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   }
   if (body.startStunTimer > 0 || squashLocked(body)) input = { left: false, right: false, brake: false, drift: false };
   body.isBrakeGuarding = Boolean(input.brake) && !squashLocked(body);
+  const brakingNow = body.isBrakeGuarding && body.mode !== "DRIFTING";
+  if (brakingNow) {
+    if (!body.brakeHeld) {
+      body.brakeHeld = true;
+      body.brakeHoldTime = 0;
+      body.brakeEntrySpeed = Math.max(0, body.speed);
+    } else {
+      body.brakeHoldTime += dt;
+    }
+  } else {
+    body.brakeHeld = false;
+    body.brakeHoldTime = 0;
+    body.brakeEntrySpeed = 0;
+  }
   body.wallBounceSlowTimer = Math.max(0, body.wallBounceSlowTimer - dt);
   if (body.roseTimer > 0) body.roseTimer = Math.max(0, body.roseTimer - dt);
   if (body.cloverGraceTimer > 0) body.cloverGraceTimer = Math.max(0, body.cloverGraceTimer - dt);
@@ -1385,7 +1441,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   const driftHeld = Boolean(input.drift);
   if (!driftHeld) body.driftLatch = false;
 
-  // 좌/우 + DRIFT 동시 입력 시 드리프트 개시 (1.4초 -20% 유지 시 2.0초 +25% 부스트, 중도 해제 시 즉시 해제).
+  // 좌/우 + DRIFT 동시 입력 시 드리프트 개시 (0.7초 -20% 유지 시 2.0초 +25% 부스트, 중도 해제 시 즉시 해제).
   if (steer !== 0 && driftHeld && !body.driftLatch && body.boostCooldown <= 0 && body.mode !== "DRIFTING") {
     body.mode = "DRIFTING";
     body.driftTimer = DRIFT.duration;
@@ -1446,10 +1502,10 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     : Math.max(AI_BASE_SPEED_MULT_MIN, Math.min(AI_BASE_SPEED_MULT_MAX, body.aiSpeedMul || AI_BASE_SPEED_MULT_MIN));
   const cruise =
     DRIVE_SPEED * stats.speed * track.def.speedMul * skill * safeDecayMultiplier(body) * body.tireWearMultiplier;
-  const flooredCruise = Math.max(cruiseFloorMps(), cruise);
+  const flooredCruise = Math.max(cruiseFloorMps(body, track), cruise);
   const collision = body.tempCollisionSlowTimer > 0 ? COLLISION_TEMP_SLOW_MULT : 1;
   let target = flooredCruise * factors.mode * factors.steer * collision;
-  if (input.brake && body.mode !== "DRIFTING") target *= SPEED.brakeRatio;
+  if (brakingNow) target = brakeCurveSpeed(body);
   if (body.itemBoostTimer > 0) target *= body.itemBoostFactor;
   if (body.kartChargeTimer > 0) target *= body.kartChargeMul;
   const slabBlend = Math.min(1, dt / Math.max(0.01, BEAR_SLAB_BLEND_SEC));
@@ -1560,7 +1616,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     body.startStunTimer <= 0 &&
     !body.slabSlowing
   ) {
-    target = Math.max(target, cruiseFloorMps());
+    target = Math.max(target, cruiseFloorMps(body, track));
   }
   if (body.slabSlowing && !input.brake) {
     const slabFloor = BEAR_SLAB_MIN_KMH / HUD_KMH_PER_MPS;
@@ -1576,9 +1632,15 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.freezeTimer > 0 || squashLocked(body)) body.speed = 0;
   if (!Number.isFinite(target) || target < 0) target = DRIVE_SPEED * SPEED_DECAY_FLOOR;
   if (!Number.isFinite(body.speed) || body.speed < 0) body.speed = 0;
-  const rate = body.speed < target ? SPEED.accel * stats.accel : SPEED.brakeDecel;
-  const diff = target - body.speed;
-  body.speed = clamp(body.speed + clamp(diff, -rate * dt, rate * dt), 0, DRIVE_SPEED * 2.3);
+  if (brakingNow) {
+    const curve = brakeCurveSpeed(body);
+    target = Math.min(target, curve);
+    body.speed = Math.min(body.speed, target);
+  } else {
+    const rate = body.speed < target ? SPEED.accel * stats.accel : SPEED.brakeDecel;
+    const diff = target - body.speed;
+    body.speed = clamp(body.speed + clamp(diff, -rate * dt, rate * dt), 0, DRIVE_SPEED * 2.3);
+  }
   if (wallBounceSlow && !input.brake) {
     const bounceFloor = WALL_BOUNCE_MIN_KMH / HUD_KMH_PER_MPS;
     if (body.speed < bounceFloor) body.speed = bounceFloor;
@@ -1596,7 +1658,10 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   const speedScale = clamp(0.7 + body.speed / (DRIVE_SPEED * 1.5), 0.6, 1.2);
   let yawRate = steer * STEER.rate * stats.corner * track.def.steerMul * speedScale;
   if (isIce) yawRate *= body.isPlayer ? 1.12 : 1.03;
-  if (body.mode === "DRIFTING") yawRate *= isIce ? DRIFT.steerMultiplier * 1.08 : DRIFT.steerMultiplier;
+  if (body.mode === "DRIFTING") {
+    yawRate *= isIce ? DRIFT.steerMultiplier * 1.08 : DRIFT.steerMultiplier;
+    if (!body.isPlayer) yawRate *= AI_DRIFT_YAW_COMP;
+  }
   if (body.spinTimer > 0) {
     body.yaw = wrapAngle(body.yaw + dt * 5.5);
   } else if (body.slipTimer > 0) {
@@ -2518,7 +2583,7 @@ function findSafeRespawn(track: TrackRuntime, lastValidS: number, radius: number
 
 export function tickUnstuck(body: KartBody, track: TrackRuntime, dt: number, enabled: boolean): boolean {
   if (body.unstuckImmune > 0) body.unstuckImmune = Math.max(0, body.unstuckImmune - dt);
-  if (!enabled || body.startStunTimer > 0 || squashLocked(body) || body.pitExpressing || body.pitStopping || body.finished) {
+  if (!enabled || body.startStunTimer > 0 || squashLocked(body) || body.pitExpressing || body.pitStopping || body.finished || body.isBrakeGuarding || body.brakeHeld) {
     body.unstuckHold = 0;
     body.unstuckOverlap = 0;
     body.unstuckMarkT = body.s / track.length;

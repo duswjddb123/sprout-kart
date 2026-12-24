@@ -63,7 +63,7 @@ import {
   MONKEY_TIRE_LOSS,
   SOFTLOCK_LEAVE_SEC,
   DRIVE_SPEED,
-  TIRE_WEAR_MIN_SPEED_KMH,
+  GUARD_ULT_CHARGE,
   PIT_TUNNEL_SIDE,
   WOLF_STUN_SEC,
   ITEMS,
@@ -231,6 +231,7 @@ import {
   tickUnstuck,
   replaceTires,
   refreshTireWear,
+  cruiseFloorKmh,
   tickPeriodicTireWear,
   grantCloverGrace,
   roseSlowTimeOf,
@@ -603,6 +604,8 @@ class Game {
   private ultChargeText = "";
   private ultChargeUntil = 0;
   private ultChargeSeq = 0;
+  private ultGuardFlashSeq = 0;
+  private tutorialDroneShotSeq = 0;
   private readonly ultHitCharge = new Map<string, number>();
   private ultAiReadyAt = 0;
   private ultShakeUntil = 0;
@@ -1153,7 +1156,7 @@ class Game {
       stepKart(racer.body, input, this.runtime, dt);
       if (racer.body.tutorialDummy) this.holdTutorialDummy(racer.body);
       if (!racer.body.isPlayer && !racer.body.tutorialDummy) this.tryAiPitStop(racer.body);
-      const canUnstuck = this.state === "RACING" && this.countdown <= 0 && !pitting && !expressing && racer.body.startStunTimer <= 0;
+      const canUnstuck = this.state === "RACING" && this.countdown <= 0 && !pitting && !expressing && racer.body.startStunTimer <= 0 && !racer.body.isBrakeGuarding;
       if (tickUnstuck(racer.body, this.runtime, dt, canUnstuck)) {
         this.autopilot.noteUnstuck(racer.body, this.runtime);
         if (racer.body.isPlayer) this.pushToast("코스 자동 복귀!");
@@ -1650,7 +1653,7 @@ class Game {
         if (typeof netPose.clover === "number") racer.body.cloverCount = netPose.clover;
         if (typeof netPose.tireHealth === "number") {
           racer.body.tireHealth = Math.max(0, Math.min(100, netPose.tireHealth));
-          refreshTireWear(racer.body);
+          refreshTireWear(racer.body, false, this.runtime);
         }
         if (typeof netPose.tireWearTimer === "number") racer.body.tireWearTimer = Math.max(0, netPose.tireWearTimer);
         if (typeof netPose.badgeSeq === "number" && netPose.badgeSeq !== this.remoteBadgeSeq.get(netPose.id) && typeof netPose.badge === "number" && (netPose.badgeKind === "fast" || netPose.badgeKind === "slow")) {
@@ -2002,11 +2005,12 @@ class Game {
     const kmh = Math.round(body.speed * HUD_KMH_PER_MPS);
     const expressing = isPitExpress(this.state);
     const boosting = body.mode === "DRIFT_BOOST" || body.itemBoostTimer > 0 || body.pitBoostElapsed > 0 || body.pitMergeBoostElapsed > 0 || body.stairBoostTimer > 0 || body.kartChargeTimer > 0 || body.cloverGraceTimer > 0 || expressing;
+    const floorKmh = cruiseFloorKmh(body, this.runtime);
     const cruiseKmh = Math.max(
-      TIRE_WEAR_MIN_SPEED_KMH,
+      floorKmh,
       DRIVE_SPEED * getCharacter(body.characterId).speed * this.runtime.def.speedMul * body.timeDecayMultiplier * body.tireWearMultiplier * HUD_KMH_PER_MPS,
     );
-    const atFloor = cruiseKmh <= TIRE_WEAR_MIN_SPEED_KMH + 0.05 && (body.tireWearSteps > 0 || body.decaySteps > 0);
+    const atFloor = cruiseKmh <= floorKmh + 0.05 && (body.tireHealth < 99.5 || body.decaySteps > 0);
     const wearPct = Math.round((1 - body.tireWearMultiplier) * 1000) / 10;
     const timePct = Math.round(body.decaySteps * 7);
     let speedTag = "";
@@ -2024,7 +2028,7 @@ class Game {
       speedTag = body.mode === "DRIFT_BOOST" ? `▲ +${Math.round((DRIFT.boostMul - 1) * 100)}%` : "▲ UP";
       speedTone = "fast";
     } else if (atFloor) {
-      speedTag = "▼ MIN 95";
+      speedTag = `▼ MIN ${Math.round(floorKmh)}`;
       speedTone = "min";
     } else if (wearPct > 0 || timePct > 0) {
       speedTag = `▼ -${Math.round((wearPct + timePct) * 10) / 10}%`;
@@ -2058,9 +2062,9 @@ class Game {
     const speedDeltaText = this.time < this.speedDeltaUntil ? this.speedDeltaHold : "";
     const speedDeltaKind = speedDeltaText.length > 0 ? this.speedDeltaHoldKind : "";
     const tireHintText = tire.tireConditionPercent <= 0
-      ? "타이어 0% · 최저속도 95km/h · 피트 교체 필수!"
+      ? `타이어 0% · 최저속도 ${Math.round(floorKmh)}km/h · 피트 교체 필수!`
       : atFloor
-        ? "▼ 최저속도 95km/h 도달 · 피트 교체 추천!"
+        ? `▼ 최저속도 ${Math.round(floorKmh)}km/h 도달 · 피트 교체 추천!`
         : "피트 교체 추천!";
     let countdown = "";
     if (this.state === "RACING" && this.countdown > 0) countdown = String(Math.max(1, Math.ceil(this.countdown - 1e-4)));
@@ -2172,6 +2176,7 @@ class Game {
       ultBanner: ultimateActive(body) ? `각성! ${getUltimate(body.characterId).name}` : "",
       ultChargeText: this.time < this.ultChargeUntil ? this.ultChargeText : "",
       ultChargeSeq: this.ultChargeSeq,
+      ultGuardFlashSeq: this.ultGuardFlashSeq,
       ultSpeedlines: ultimateActive(body) && this.state === "RACING",
       ultAura: this.state === "RACING" ? this.ultAura : 0,
       rearView: this.rearViewActive(),
@@ -2908,10 +2913,28 @@ class Game {
     return body.roseShield > 0 || pitExitBuffActive(body) || ultimateInvuln(body) || squashLocked(body);
   }
 
-  private noteBrakeGuard(target: KartBody, ownerId: string): void {
+  private grantGuardCharge(target: KartBody, shotId: string): number {
+    if (this.isNetDriven(target) || target.guardChargeIds.has(shotId)) return 0;
+    target.guardChargeIds.add(shotId);
+    if (target.guardChargeIds.size > 48) {
+      const oldest = target.guardChargeIds.values().next().value;
+      if (oldest) target.guardChargeIds.delete(oldest);
+    }
+    const gained = addUltimateCharge(target, GUARD_ULT_CHARGE);
+    if (gained > 0 && target.isPlayer) {
+      this.ultChargeText = `+${Math.round(gained)}%`;
+      this.ultChargeUntil = this.time + 0.7;
+      this.ultChargeSeq += 1;
+      this.ultGuardFlashSeq += 1;
+    }
+    return gained;
+  }
+
+  private noteBrakeGuard(target: KartBody, ownerId: string, shotId: string): void {
     this.skillVfx.playHit({ kind: "guard", targetId: target.id, x: target.x, y: target.y, z: target.z });
+    const gained = this.grantGuardCharge(target, shotId);
     if (target.isPlayer) {
-      this.skillHitText = "🛡️ GUARD! 스킬 방어";
+      this.skillHitText = gained > 0 ? "🛡️ GUARD! +20% ⚡" : "🛡️ GUARD! 스킬 방어";
       this.skillHitUntil = this.time + BRAKE_GUARD_BADGE_SEC;
       this.skillHitSeq += 1;
       return;
@@ -2923,9 +2946,9 @@ class Game {
     }
   }
 
-  private applySkillHit(ownerId: string, localPlayer: boolean, target: KartBody, kind: CharacterId, factor: number, time: number): void {
+  private applySkillHit(ownerId: string, localPlayer: boolean, target: KartBody, kind: CharacterId, factor: number, time: number, shotId: string): void {
     if (brakeGuarding(target)) {
-      this.noteBrakeGuard(target, ownerId);
+      this.noteBrakeGuard(target, ownerId, shotId);
       return;
     }
     if (target.tutorialDummy) this.tutorialDummyHit = true;
@@ -3314,6 +3337,7 @@ class Game {
   }
 
   private resolveSkillBoltHits(bolt: {
+    id: string;
     kind: CharacterId;
     ownerId: string;
     x: number;
@@ -3334,7 +3358,7 @@ class Game {
       bolt.hit.add(racer.body.id);
       const remoteGhost = this.isNetDriven(racer.body);
       if (brakeGuarding(racer.body)) {
-        this.noteBrakeGuard(racer.body, bolt.ownerId);
+        this.noteBrakeGuard(racer.body, bolt.ownerId, bolt.id);
         if (bolt.kind !== "bull") bolt.maxDist = 0;
         continue;
       }
@@ -3367,7 +3391,7 @@ class Game {
         const rz = racer.body.z - bolt.z;
         applySkillShove(racer.body, rx, rz, spec.shoveMul ?? 1.2);
       }
-      this.applySkillHit(bolt.ownerId, ownerLocal, racer.body, bolt.kind, spec.slowFactor, spec.slowSec);
+      this.applySkillHit(bolt.ownerId, ownerLocal, racer.body, bolt.kind, spec.slowFactor, spec.slowSec, bolt.id);
       if (bolt.kind === "tanuki" && racer.body.isPlayer && !brakeGuarding(racer.body) && !this.skillBlocked(racer.body)) {
         this.leafUntil = this.time + (spec.leafSec ?? 2);
       }
@@ -5002,7 +5026,7 @@ class Game {
       body.yaw = pose.yaw;
       if (typeof pose.tireHealth === "number") {
         body.tireHealth = Math.max(0, Math.min(100, pose.tireHealth));
-        refreshTireWear(body);
+        refreshTireWear(body, false, this.runtime);
       }
       if (typeof pose.tireWearTimer === "number") body.tireWearTimer = Math.max(0, pose.tireWearTimer);
       racer = { body, visual, visY: pose.y, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() };
@@ -5094,12 +5118,15 @@ class Game {
       skillHitText: () => (this.time < this.skillHitUntil ? this.skillHitText : ""),
       characterId: () => this.player().body.characterId,
       showDrone: (on) => this.tutorialProps?.showDrone(on),
-      fireDrone: () => this.tutorialProps?.lockAndFire(),
+      fireDrone: () => {
+        this.tutorialDroneShotSeq += 1;
+        this.tutorialProps?.lockAndFire();
+      },
       droneBusy: () => this.tutorialProps?.droneBusy() ?? false,
       consumeDroneHit: () => {
         const hit = this.tutorialProps?.consumeHit() ?? null;
         if (!hit) return null;
-        if (hit.guarded) this.noteBrakeGuard(this.player().body, "tutorial-drone");
+        if (hit.guarded) this.noteBrakeGuard(this.player().body, "tutorial-drone", `drone-${this.tutorialDroneShotSeq}`);
         else applySlow(this.player().body, 0.88, 0.8);
         return hit;
       },
@@ -5132,7 +5159,7 @@ class Game {
         body.tireWearPulse = false;
         body.pitUsedThisLap = false;
         body.pitStopsThisLap = 0;
-        refreshTireWear(body, true);
+        refreshTireWear(body, true, this.runtime);
         this.lastTireHealth = body.tireHealth;
       },
       pitForkS: () => this.tutorialPitForkS(),

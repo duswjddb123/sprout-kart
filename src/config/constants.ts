@@ -27,6 +27,11 @@ export const SPEED = {
   brakeDecel: 52,
   brakeRatio: 0.3,
 } as const;
+/** BRAKE 0.5초 동안 진입 속도의 70%를 줄여 30%까지 내린다. 최저 35 km/h. */
+export const BRAKE_RAMP_SEC = 0.5;
+export const BRAKE_REMAIN_RATIO = 0.3;
+export const BRAKE_MIN_KMH = 35;
+export const GUARD_ULT_CHARGE = 20;
 /** 주행 속도의 유일한 기준. TRACK_LENGTH는 코스 길이 유지를 위해 SPEED.base를 그대로 쓴다. */
 export const DRIVE_SPEED = SPEED.base * GLOBAL_SPEED_SCALE;
 
@@ -51,11 +56,12 @@ export const STEER = {
   penaltyLerp: 8,
 } as const;
 
-export const DRIFT_CHARGE_SEC = 1.4;
+export const DRIFT_CHARGE_SEC = 0.7;
 export const DRIFT_BOOST_SEC = 2.0;
-export const DRIFT_ANGLE_SCALE = 0.65;
+/** 직전 적용 배율 0.65에 0.60을 곱한 현재 드리프트 각도 배율. */
+export const DRIFT_ANGLE_SCALE = 0.65 * 0.6;
 
-/** 드리프트 1.4초(0.80배) 유지 시 → 부스트 2.0초(1.25배). 각도 배율은 기존 수치의 65%. */
+/** 드리프트 0.7초(0.80배) 유지 시 → 부스트 2.0초(1.25배). 각도 배율은 직전 적용값의 60%. */
 export const DRIFT = {
   duration: DRIFT_CHARGE_SEC,
   slowBase: 0.8,
@@ -68,14 +74,14 @@ export const DRIFT = {
 } as const;
 
 /** 드리프트 감속 강제 종료. 드리프트/조향이 풀리거나 이 시간을 넘기면 즉시 해제한다. */
-export const MAX_DRIFT_HOLD_SEC = 1.45;
+export const MAX_DRIFT_HOLD_SEC = 0.75;
 
 /** 드리프트 유지 시간 기반 3단계 차지. 해제 시 티어별 미니 터보. */
 export const DRIFT_CHARGE = {
-  tier1: 0.55,
-  tier2: 1.25,
-  tier3: 2.1,
-  maxHold: 2.25,
+  tier1: DRIFT_CHARGE_SEC * 0.33,
+  tier2: DRIFT_CHARGE_SEC * 0.66,
+  tier3: DRIFT_CHARGE_SEC,
+  maxHold: MAX_DRIFT_HOLD_SEC,
   turbo1Mul: 1.18,
   turbo1Sec: 0.65,
   turbo2Mul: 1.28,
@@ -93,7 +99,7 @@ export const BOOST_FOV_ADD_DEG = 12;
 export const BOOST_FOV_LAMBDA = 8;
 export const WILLY_PITCH_DEG = 5;
 export const VISUAL_ROLL_STEER_DEG = 8;
-export const VISUAL_ROLL_DRIFT_DEG = 12 * 0.65;
+export const VISUAL_ROLL_DRIFT_DEG = 12 * DRIFT_ANGLE_SCALE;
 export const VFX_LITE_SCALE = 0.4;
 export const SKID_SEGMENT_MAX = 240;
 export const SHOCKWAVE_SEC = 0.28;
@@ -355,7 +361,8 @@ export const WALL_COLLISION_COOLDOWN_SEC = 1.6;
 export const COLLISION_SLOW_IMMUNITY_SEC = 2.5;
 export const TIRE_WEAR_STEP_PERCENT = 15;
 export const TIRE_WEAR_DECAY_RATE = 0.1;
-export const TIRE_WEAR_MIN_SPEED_KMH = 95;
+/** 타이어 0%일 때 순항 속도 하한 = 카트 기본속도 × 0.57. */
+export const TIRE_SPEED_FLOOR_RATIO = 0.57;
 export const TIRE_WEAR_MAX_STEPS = 6;
 /** 실주행 15초마다 타이어 체력에서 빼는 고정값(%). 곱셈 금지. */
 export const TIRE_PERIODIC_INTERVAL_SEC = 15;
@@ -475,7 +482,9 @@ export const AI_BASE_SPEED_MULT_MAX = 1.05;
 export const AI_SLOT_SPEED_MULTS = [1.0, 1.025, 1.05] as const;
 export const AI_LOOKAHEAD_MIN_M = 18;
 export const AI_LOOKAHEAD_MAX_M = 30;
-export const AI_CORNER_CURVE_RAD = 0.26;
+export const AI_CORNER_CURVE_RAD = 0.2;
+/** 드리프트 각도 60% 완화 뒤 AI만 코너를 놓치지 않게 선회를 보정한다. */
+export const AI_DRIFT_YAW_COMP = 1.22;
 export const AI_PIT_TIRE_PCT = 55;
 export const AI_PIT_DECAY_STEPS = 2;
 export const AI_SKILL_FIRE_CHANCE = 0.8;
@@ -483,8 +492,8 @@ export const AI_GUARD_CHANCE_MIN = 0.25;
 export const AI_GUARD_CHANCE_MAX = 0.35;
 export const AI_GUARD_RANGE_MIN_M = 10;
 export const AI_GUARD_RANGE_MAX_M = 14;
-export const AI_GUARD_HOLD_MIN_SEC = 0.4;
-export const AI_GUARD_HOLD_MAX_SEC = 0.6;
+export const AI_GUARD_HOLD_MIN_SEC = 0.5;
+export const AI_GUARD_HOLD_MAX_SEC = 0.7;
 export const AI_ROSE_LOOK_M = 22;
 export const AI_CLOVER_LOOK_M = 20;
 export const AI_PRACTICE_SPEED_MULT = 0.72;
@@ -933,6 +942,7 @@ export interface ChampionGuide {
 }
 
 export const TIRE_PERIODIC_RULE = `실주행 ${TIRE_PERIODIC_INTERVAL_SEC}초마다 타이어 -${TIRE_PERIODIC_LOSS}%`;
+export const BRAKE_GUARD_RULE = "브레이크를 밟으면 감속과 동시에 A 스킬을 방어하고, 막아내면 필살기 게이지가 +20% 차올라! (Z 필살기는 관통 주의!)";
 
 export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
   {
