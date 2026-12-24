@@ -180,7 +180,7 @@ import { createHamsterMeteorVfx, type HamsterMeteorVfx } from "../vfx/hamsterMet
 import { createBullHornVfx, type BullHornVfx } from "../vfx/bullHornVfx";
 import { applyTanukiPull, kartInTornado, separateTornadoKarts, spawnTanukiTornado, tornadoLive, tornadoWorld, type TanukiTornado } from "./tanukiTornado";
 import { createTanukiTornadoVfx, type TanukiPullView, type TanukiStealFx, type TanukiTornadoVfx } from "../vfx/tanukiTornadoVfx";
-import { buildPickups, type PickupField } from "./pickups";
+import { buildPickups, getCloverPickupBonusRadius, type PickupField } from "./pickups";
 import { createTutorialGuides, type TutorialGuideSystem } from "./tutorialGuides";
 import { createTutorialController, type TutorialLessonController } from "./tutorialController";
 import { createTutorialOverlay, type TutorialOverlay } from "../ui/tutorialOverlay";
@@ -4247,7 +4247,7 @@ class Game {
     const racers = this.racers.filter((racer) => !racer.body.asleep && !racer.body.tutorialDummy && !racer.body.finished && racer.body.x < 4000);
     const ordered = [...racers.filter((racer) => racer.body.isPlayer), ...racers.filter((racer) => !racer.body.isPlayer)];
     for (const racer of ordered) {
-      for (const kind of this.pickups.gather(racer.body.id, racer.body.x, racer.body.y, racer.body.z, 3.4)) {
+      for (const kind of this.pickups.gather(racer.body.id, racer.body.x, racer.body.y, racer.body.z, racer.body.radius, getCloverPickupBonusRadius(racer.body))) {
         if (kind === "clover") {
           this.chargeUltimate(racer.body, ULTIMATE_CHARGE.clover);
           this.itemVfx.burst(racer.body.x, racer.body.y, racer.body.z, "clover");

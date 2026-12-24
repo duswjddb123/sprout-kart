@@ -176,7 +176,12 @@ export type ItemId = (typeof ITEMS)[number]["id"];
 export const CLOVER_RESPAWN_SEC = 0.5;
 export const CLOVER_DISAPPEAR_ON_PICKUP = true;
 export const CLOVER_SPAWN_MULTIPLIER = 1.5;
+/** 직전 실측 클로버 수에 한 번 더 곱하는 이번 증량 배율. */
+export const CLOVER_DENSITY_BOOST = 1.5;
 export const ROSE_COUNT_MULTIPLIER = 1.5;
+/** 트랙 장미·클로버 시각/판정 한 변. 1 카트미터. */
+export const ITEM_FOOTPRINT_KM = 1;
+export const ITEM_CLEAR_KM = 1.5;
 export const ROSE_RESPAWN_SEC = 2.0;
 export const PITS_PER_LAP = 4;
 export const PIT_COUNT = 4;
@@ -197,6 +202,12 @@ export const KART_BODY_LENGTH = 2.24;
 export const KART_METER_M = KART_BODY_WIDTH;
 export function kartMeters(n: number): number {
   return n * KART_METER_M;
+}
+export const ITEM_FOOTPRINT_M = kartMeters(ITEM_FOOTPRINT_KM);
+export const ITEM_RADIUS_M = ITEM_FOOTPRINT_M * 0.5;
+export const ITEM_CLEAR_M = kartMeters(ITEM_CLEAR_KM);
+export function giftPickupReach(kartRadius: number, bonus = 0): number {
+  return ITEM_RADIUS_M + Math.max(0, kartRadius) + Math.max(0, bonus);
 }
 export const ROAD_CLEAR_GAP = KART_BODY_WIDTH * 3;
 export const MIN_PASS_WIDTH = KART_BODY_WIDTH * 2.6;

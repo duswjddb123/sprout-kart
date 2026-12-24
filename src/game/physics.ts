@@ -15,6 +15,7 @@ import {
   COURSE_MIN_CLEAR,
   KART_BODY_LENGTH,
   KART_BODY_WIDTH,
+  giftPickupReach,
   SPEED_DECAY_FLOOR,
   SPEED_DECAY_INTERVAL_SEC,
   SPEED_DECAY_MAX_STEPS,
@@ -1036,16 +1037,17 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
   const lx = fz;
   const lz = -fx;
   if (!pitNow && sense.gifts) {
+    const reach = giftPickupReach(body.radius);
     for (const gift of sense.gifts) {
       const dx = gift.x - body.x;
       const dz = gift.z - body.z;
       const aheadDist = dx * fx + dz * fz;
       const giftLat = dx * lx + dz * lz;
       if (aheadDist < 2.2) continue;
-      if (gift.kind === "rose" && aheadDist <= AI_ROSE_LOOK_M && Math.abs(giftLat - proj.lateral) < 2.3) {
+      if (gift.kind === "rose" && aheadDist <= AI_ROSE_LOOK_M && Math.abs(giftLat - proj.lateral) < reach) {
         const dodge = giftLat >= proj.lateral ? -2.5 : 2.5;
         lane = clamp(lane + dodge, minLane, maxLane);
-      } else if (gift.kind === "clover" && aheadDist <= AI_CLOVER_LOOK_M && Math.abs(giftLat - lane) < 2.6) {
+      } else if (gift.kind === "clover" && aheadDist <= AI_CLOVER_LOOK_M && Math.abs(giftLat - lane) < reach) {
         lane = clamp(lane * 0.35 + giftLat * 0.65, minLane, maxLane);
       }
     }

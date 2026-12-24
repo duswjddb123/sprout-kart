@@ -300,6 +300,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       host.setCloverOfferOpen(true);
       host.setLapOpen(true);
       host.resetLapRun();
+      host.pickups.expandTutorialClovers();
     }
     host.overlay.showBanner(LESSONS[next].banner);
     playTutorialSfx("dialog");
