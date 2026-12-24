@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { ROAD_SURFACE_LIFT, START_LINE_S } from "../../config/constants";
-import { loadGltf, snapModelToGround, type LoadedModel } from "../assetLoader";
+import { KART_METER_M, ROAD_SURFACE_LIFT, START_LINE_S } from "../../config/constants";
+import { loadGltf, loadTexture, snapModelToGround, type LoadedModel } from "../assetLoader";
 import { pitSurfaceY } from "../pitHub";
 import type { MeshStore } from "../props";
 import { gridFor } from "../sampleGrid";
@@ -9,11 +9,14 @@ import { decorOutsideWalls } from "../solidWalls";
 import { frameAt, tInRange, type Frame, type TrackRuntime } from "./trackData";
 
 /**
- * Curated 18 modular Kenney GLB pieces from `public/assets/models/village/`
- * (181,940 B total GLBs + 8,534 B shared `Textures/colormap.png` = 190,474 B ≈ 186.0 KiB).
+ * Kenney Retro Fantasy Kit pieces from `public/assets/models/village/`.
+ * Filenames match the folder 1:1, including hyphenated Kenney names.
  */
 export const VILLAGE_GLB_MANIFEST = {
+  straight: "models/village/straight.glb",
   straightWide: "models/village/straight-wide.glb",
+  straightHole: "models/village/straight-hole.glb",
+  curveWide: "models/village/curve-wide.glb",
   endSquare: "models/village/end-square.glb",
   endRounded: "models/village/end-rounded.glb",
   endHoleRounded: "models/village/end-hole-rounded.glb",
@@ -22,16 +25,28 @@ export const VILLAGE_GLB_MANIFEST = {
   slantSolidB: "models/village/slant-solid-b.glb",
   slantSolidD: "models/village/slant-solid-d.glb",
   slantSolidLongA: "models/village/slant-solid-long-a.glb",
+  rampLongSolidA: "models/village/ramp-long-solid-a.glb",
   supportFourBottom: "models/village/support-four-bottom.glb",
   supportFourMiddle: "models/village/support-four-middle.glb",
   supportFourTop: "models/village/support-four-top.glb",
   supportTwoBottom: "models/village/support-two-bottom.glb",
+  supportTwoMiddle: "models/village/support-two-middle.glb",
+  supportTwoTop: "models/village/support-two-top.glb",
+  banner: "models/village/banner.glb",
   bannerHigh: "models/village/banner-high.glb",
+  bannerDouble: "models/village/banner-double.glb",
   bannerHangingDouble: "models/village/banner-hanging-double-high.glb",
   fanStandingFour: "models/village/fan-standing-four.glb",
+  tree: "models/village/tree.glb",
+  treeTall: "models/village/tree-tall.glb",
   treeLarge: "models/village/tree-large.glb",
   treeTallLarge: "models/village/tree-tall-large.glb",
 } as const;
+
+const VILLAGE_COLORMAP_PATH = "models/village/Textures/colormap.png";
+/** Kenney modules are ~1m; 3.35x sits in the requested 2.5–4.5 band and matches kart/track scale. */
+const MODULE_SCALE = 3.35;
+const HOUSE_SCALE = 1.08;
 
 /** Outer fence outer face sits at `roadHalfWidth + 0.62m`; enforce `>= +3.0m` clearance beyond it for every placed bounding edge. */
 const OUTER_FENCE_OFFSET_M = 0.62;
@@ -266,7 +281,7 @@ class PrefabBuilder {
     this.mtx.compose(this.pos, this.quat, this.scl);
 
     for (const item of piece.geometries) {
-      if (options.skipNode && item.name === options.skipNode) continue;
+      if (options.skipNode && (item.name === options.skipNode || item.name.startsWith(`${options.skipNode}_`))) continue;
       const painted = paintPieceGeometry(item.geometry, primary, options.secondary);
       const combined = this.mtx.clone().multiply(item.localMatrix);
       painted.applyMatrix4(combined);
@@ -278,7 +293,8 @@ class PrefabBuilder {
     const merged = mergeGeometries(this.parts, false);
     for (const part of this.parts) part.dispose();
     this.parts.length = 0;
-    const geometry = merged ?? new THREE.BoxGeometry(1, 1, 1);
+    if (!merged) throw new Error("village prefab merge failed");
+    const geometry = merged;
     geometry.computeBoundingBox();
     const box = (geometry.boundingBox ?? new THREE.Box3()).clone();
     if (groundSnap && Number.isFinite(box.min.y) && Math.abs(box.min.y) > 1e-5) {
@@ -683,6 +699,71 @@ function assembleArchGateSpan(pieces: Record<PieceKey, RawPiece>, spanWidth: num
   return b.build(true);
 }
 
+/** Castle curtain wall: two stacked wide modules + corner posts + Kenney banner, scaled from ~1m kit pieces. */
+function assembleCastleWall(pieces: Record<PieceKey, RawPiece>): PrefabSpec {
+  const b = new PrefabBuilder();
+  const s = MODULE_SCALE;
+  const moduleH = pieces.straightWide.size.y * s;
+  b.add(pieces.straightWide, SWATCH.ashStone, { y: 0, sx: s, sy: s, sz: s });
+  b.add(pieces.straight, SWATCH.cutLimestone, { y: moduleH - 0.02, sx: s * 1.02, sy: s, sz: s * 0.92 });
+  const halfLen = pieces.straightWide.size.x * s * 0.48;
+  for (const side of [-1, 1] as const) {
+    b.add(pieces.supportFourBottom, SWATCH.deepAshStone, {
+      x: side * halfLen,
+      y: 0,
+      sx: s * 0.92,
+      sy: s * 2.15,
+      sz: s * 0.92,
+    });
+    b.add(pieces.supportFourTop, SWATCH.ashStone, {
+      x: side * halfLen,
+      y: moduleH * 2.05,
+      sx: s * 0.78,
+      sy: s * 0.72,
+      sz: s * 0.78,
+    });
+  }
+  b.add(pieces.banner, SWATCH.crimsonBrick, {
+    x: 0,
+    y: moduleH * 0.72,
+    z: pieces.straightWide.size.z * s * 0.52,
+    sx: s * 1.15,
+    sy: s * 1.55,
+    sz: s,
+    secondary: SWATCH.sunGold,
+  });
+  b.add(pieces.curveWide, SWATCH.cutLimestone, {
+    y: moduleH * 1.92,
+    sx: s * 0.62,
+    sy: s * 0.55,
+    sz: s * 0.62,
+  });
+  return b.build(true);
+}
+
+/** Roadside stone bridge / ramp cluster kept outside the racing lane. */
+function assembleRoadsideBridge(pieces: Record<PieceKey, RawPiece>): PrefabSpec {
+  const b = new PrefabBuilder();
+  const s = MODULE_SCALE;
+  b.add(pieces.rampLongSolidA, SWATCH.ashStone, { y: 0, sx: s, sy: s, sz: s });
+  b.add(pieces.straightHole, SWATCH.cutLimestone, {
+    y: pieces.rampLongSolidA.size.y * s * 0.92,
+    sx: s * 1.05,
+    sy: s * 0.85,
+    sz: s,
+  });
+  b.add(pieces.bannerDouble, SWATCH.royalCobalt, {
+    x: 0,
+    y: pieces.rampLongSolidA.size.y * s * 0.55,
+    z: pieces.rampLongSolidA.size.z * s * 0.42,
+    sx: s,
+    sy: s * 1.2,
+    sz: s,
+    secondary: SWATCH.sunGold,
+  });
+  return b.build(true);
+}
+
 /** Prefab 4b — Roadside Wooden Windmill House + Timber Scaffolding & Crate Cluster (fan rotor animated separately). */
 function assembleWindmillAndScaffoldCluster(pieces: Record<PieceKey, RawPiece>): {
   spec: PrefabSpec;
@@ -825,6 +906,12 @@ function sampleFootprintGround(
   return { minY, maxY, centerY };
 }
 
+async function loadVillagePiece(path: string): Promise<LoadedModel> {
+  const first = await loadGltf(path);
+  if (!first.fromFallback) return first;
+  return loadGltf(path);
+}
+
 export function buildVillageTheme(
   _store: MeshStore,
   root: THREE.Group,
@@ -856,23 +943,35 @@ export function buildVillageTheme(
     inst.castShadow = false;
     inst.receiveShadow = false;
     inst.userData.visualOnly = true;
+    inst.computeBoundingSphere();
+    inst.computeBoundingBox();
     group.add(inst);
     return inst;
   };
 
   const ready = (async (): Promise<VillagePlacementAudit | null> => {
+    try {
     const entries = await Promise.all(
       (Object.keys(VILLAGE_GLB_MANIFEST) as PieceKey[]).map(async (key) => {
-        const loaded = await loadGltf(VILLAGE_GLB_MANIFEST[key]);
+        const loaded = await loadVillagePiece(VILLAGE_GLB_MANIFEST[key]);
         return [key, loaded] as const;
       }),
     );
     if (!alive.current) return null;
 
     const loadedMap = Object.fromEntries(entries) as Record<PieceKey, LoadedModel>;
-    if (Object.values(loadedMap).some((m) => m.fromFallback)) return null;
+    const failed = (Object.keys(loadedMap) as PieceKey[]).filter((key) => loadedMap[key].fromFallback);
+    if (failed.length > 0) {
+      console.info(`[village-theme] missing ${failed.map((key) => VILLAGE_GLB_MANIFEST[key]).join(",")}`);
+      return null;
+    }
 
-    const paletteTex = extractSharedPaletteTexture(loadedMap);
+    const paletteFromGltf = extractSharedPaletteTexture(loadedMap);
+    const paletteTex = paletteFromGltf ?? (await loadTexture(VILLAGE_COLORMAP_PATH, false));
+    paletteTex.colorSpace = THREE.SRGBColorSpace;
+    paletteTex.magFilter = THREE.NearestFilter;
+    paletteTex.minFilter = THREE.NearestFilter;
+    paletteTex.needsUpdate = true;
     const sharedMat = new THREE.MeshStandardMaterial({
       map: paletteTex,
       roughness: 0.74,
@@ -886,7 +985,7 @@ export function buildVillageTheme(
       (Object.keys(loadedMap) as PieceKey[]).map((key) => [key, extractRawPiece(loadedMap[key])]),
     ) as Record<PieceKey, RawPiece>;
 
-    // Assemble the 5 modular prefabs (all Box3-snapped to min.y === 0)
+    // Assemble the modular prefabs (all Box3-snapped to min.y === 0)
     const cottagePrefab = assembleStoneCottage(pieces);
     const manorPrefab = assembleTimberManor(pieces);
     const watchtowerPrefab = assembleCitadelWatchtower(pieces);
@@ -895,24 +994,31 @@ export function buildVillageTheme(
     const gateLat = half + OUTER_FENCE_OFFSET_M + MIN_FENCE_CLEAR_M + gateTowerPrefab.footprintRadius + 0.35;
     const gateSpanPrefab = assembleArchGateSpan(pieces, gateLat * 2 - 0.6);
     const windmillBundle = assembleWindmillAndScaffoldCluster(pieces);
+    const castleWallPrefab = assembleCastleWall(pieces);
+    const roadsideBridgePrefab = assembleRoadsideBridge(pieces);
     ownedGeos.push(windmillBundle.rotorGeometry);
 
     // Prepare pine & fence instanced geometries (bushy tree-large + tall alpine tree-tall-large)
-    const pineEmeraldGeo = paintPineGeometry(pieces.treeLarge.geometries[0].geometry, SWATCH.meadowEmerald, SWATCH.oakTimber);
+    const pineEmeraldSource = pieces.treeLarge.geometries[0] ?? pieces.tree.geometries[0];
+    const pineDeepSource = pieces.treeTallLarge.geometries[0] ?? pieces.treeTall.geometries[0];
+    if (!pineEmeraldSource || !pineDeepSource) return null;
+    const pineEmeraldGeo = paintPineGeometry(pineEmeraldSource.geometry, SWATCH.meadowEmerald, SWATCH.oakTimber);
     pineEmeraldGeo.computeBoundingBox();
     if (pineEmeraldGeo.boundingBox) pineEmeraldGeo.translate(0, -pineEmeraldGeo.boundingBox.min.y, 0);
 
-    const pineDeepGeo = paintPineGeometry(pieces.treeTallLarge.geometries[0].geometry, SWATCH.pineGreen, SWATCH.darkOak);
+    const pineDeepGeo = paintPineGeometry(pineDeepSource.geometry, SWATCH.pineGreen, SWATCH.darkOak);
     pineDeepGeo.computeBoundingBox();
     if (pineDeepGeo.boundingBox) pineDeepGeo.translate(0, -pineDeepGeo.boundingBox.min.y, 0);
 
     const fenceRailBuilder = new PrefabBuilder();
-    fenceRailBuilder.add(pieces.supportTwoBottom, SWATCH.oakTimber, { sx: 3.4, sy: 2.3, sz: 1.8 });
-    fenceRailBuilder.add(pieces.straightWide, SWATCH.ashStone, { y: 0, sx: 2.05, sy: 0.72, sz: 0.58 });
+    fenceRailBuilder.add(pieces.supportTwoBottom, SWATCH.oakTimber, { sx: MODULE_SCALE, sy: MODULE_SCALE * 0.85, sz: MODULE_SCALE * 0.7 });
+    fenceRailBuilder.add(pieces.supportTwoMiddle, SWATCH.oakTimber, { y: pieces.supportTwoBottom.size.y * MODULE_SCALE * 0.82, sx: MODULE_SCALE, sy: MODULE_SCALE * 0.8, sz: MODULE_SCALE * 0.7 });
+    fenceRailBuilder.add(pieces.straightWide, SWATCH.ashStone, { y: 0, sx: MODULE_SCALE * 0.72, sy: MODULE_SCALE * 0.28, sz: MODULE_SCALE * 0.22 });
     const fenceRailPrefab = fenceRailBuilder.build(true);
 
     const fencePostBuilder = new PrefabBuilder();
-    fencePostBuilder.add(pieces.endRounded, SWATCH.cutLimestone, { sx: 0.95, sy: 2.85, sz: 0.95 });
+    fencePostBuilder.add(pieces.endRounded, SWATCH.cutLimestone, { sx: 2.6, sy: 3.15, sz: 2.6 });
+    fencePostBuilder.add(pieces.supportTwoTop, SWATCH.ashStone, { y: pieces.endRounded.size.y * 3.05, sx: 2.55, sy: 2.5, sz: 2.55 });
     const fencePostPrefab = fencePostBuilder.build(true);
 
     const sampleGrid = gridFor(track.samples);
@@ -1005,6 +1111,8 @@ export function buildVillageTheme(
     const windmillMatrices: THREE.Matrix4[] = [];
     const fenceRailMatrices: THREE.Matrix4[] = [];
     const fencePostMatrices: THREE.Matrix4[] = [];
+    const castleWallMatrices: THREE.Matrix4[] = [];
+    const roadsideBridgeMatrices: THREE.Matrix4[] = [];
     const pineEmeraldMatrices: THREE.Matrix4[] = [];
     const pineDeepMatrices: THREE.Matrix4[] = [];
 
@@ -1078,11 +1186,11 @@ export function buildVillageTheme(
 
     // 3. Roadside Windmill & Wooden Scaffolding / Crate Clusters (live rotating windmill blades!)
     const windmillSpots: [number, 1 | -1, number][] = [
-      [0.22, -1, half + 14.2],
-      [0.35, 1, half + 14.6],
-      [0.525, 1, half + 14.4],
-      [0.675, -1, half + 14.5],
-      [0.735, -1, half + 14.0],
+      [0.22, -1, half + 18.4],
+      [0.35, 1, half + 18.8],
+      [0.525, 1, half + 18.6],
+      [0.675, -1, half + 18.7],
+      [0.735, -1, half + 18.2],
     ];
     for (const [frac, side, lat] of windmillSpots) {
       if (lite && windmillMatrices.length >= 3) break;
@@ -1112,15 +1220,33 @@ export function buildVillageTheme(
         if ((houseIdx + (side > 0 ? 0 : 1)) % 3 === 2) continue;
         const isManor = houseIdx % 3 === 1;
         const prefab = isManor ? manorPrefab : cottagePrefab;
-        const lat = half + 13.4 + (houseIdx % 3) * 3.1;
+        const lat = half + 16.8 + (houseIdx % 3) * 3.1;
         const yawJitter = (((houseIdx * 37) % 9) - 4) * 0.035;
         const placed = tryPlaceGroundPrefab(s + (side > 0 ? 0 : 11), side, lat, yawJitter, prefab, 1.1, true, 1.6);
         houseIdx += 1;
         if (!placed) continue;
-        const scale = 0.94 + (houseIdx % 3) * 0.05;
+        const scale = HOUSE_SCALE + (houseIdx % 3) * 0.04;
         const mtx = stampMatrix(placed.x, placed.y, placed.z, placed.yaw, scale, scale, scale);
         if (isManor) manorMatrices.push(mtx);
         else cottageMatrices.push(mtx);
+      }
+    }
+
+    // 4b. Castle curtain walls + roadside bridges on both shoulders, kept outside the racing lane and pit divider.
+    const wallStep = lite ? 16 : 7.2;
+    const wallLat = half + 11.6;
+    for (let s = 32; s < track.length - 32; s += wallStep) {
+      for (const side of [1, -1] as const) {
+        const placed = tryPlaceGroundPrefab(s + (side > 0 ? 0 : 3.4), side, wallLat, 0, castleWallPrefab, 1.2, true, 0.85);
+        if (!placed) continue;
+        castleWallMatrices.push(stampMatrix(placed.x, placed.y, placed.z, placed.yaw));
+      }
+    }
+    for (const frac of [0.29, 0.57, 0.83]) {
+      for (const side of [1, -1] as const) {
+        const placed = tryPlaceGroundPrefab(frac * track.length, side, half + 19.4, 0, roadsideBridgePrefab, 1.35, false, 1.8);
+        if (!placed) continue;
+        roadsideBridgeMatrices.push(stampMatrix(placed.x, placed.y, placed.z, placed.yaw));
       }
     }
 
@@ -1177,9 +1303,9 @@ export function buildVillageTheme(
       for (const side of [1, -1] as const) {
         for (const row of [0, 1] as const) {
           if (lite && row === 1 && treeIdx % 2 === 1) continue;
-          const scale = (row === 0 ? 2.55 : 3.25) + ((treeIdx * 17) % 5) * 0.22;
+          const scale = (row === 0 ? 3.15 : 3.85) + ((treeIdx * 17) % 5) * 0.18;
           const treeRadius = 0.52 * scale;
-          const baseLat = row === 0 ? half + 10.6 + ((treeIdx * 7) % 4) * 2.2 : half + 23.5 + ((treeIdx * 11) % 6) * 3.2;
+          const baseLat = row === 0 ? half + 22.4 + ((treeIdx * 7) % 4) * 2.2 : half + 28.5 + ((treeIdx * 11) % 6) * 3.2;
           const cross = turnCrossAt(track, s);
           const insideSign = cross > 0 ? -1 : 1;
           const lat = Math.abs(cross) > 0.1 && side === insideSign ? baseLat + 5.5 : baseLat;
@@ -1226,6 +1352,8 @@ export function buildVillageTheme(
     bakeInstances(windmillBundle.spec.geometry, sharedMat, windmillMatrices, "village-windmills-scaffolds");
     bakeInstances(cottagePrefab.geometry, sharedMat, cottageMatrices, "village-stone-cottages");
     bakeInstances(manorPrefab.geometry, sharedMat, manorMatrices, "village-timber-manors");
+    bakeInstances(castleWallPrefab.geometry, sharedMat, castleWallMatrices, "village-castle-walls");
+    bakeInstances(roadsideBridgePrefab.geometry, sharedMat, roadsideBridgeMatrices, "village-roadside-bridges");
     bakeInstances(fenceRailPrefab.geometry, sharedMat, fenceRailMatrices, "village-perimeter-fences");
     bakeInstances(fencePostPrefab.geometry, sharedMat, fencePostMatrices, "village-perimeter-posts");
     bakeInstances(pineEmeraldGeo, sharedMat, pineEmeraldMatrices, "village-pines-emerald");
@@ -1238,8 +1366,12 @@ export function buildVillageTheme(
         citadelWatchtowers: watchtowerMatrices.length,
         stoneArchGates: gateSpanMatrices.length,
         windmillScaffoldClusters: windmillMatrices.length,
+        castleWalls: castleWallMatrices.length,
+        roadsideBridges: roadsideBridgeMatrices.length,
         perimeterFenceSegments: fenceRailMatrices.length + fencePostMatrices.length,
         pineTrees: pineEmeraldMatrices.length + pineDeepMatrices.length,
+        moduleScale: MODULE_SCALE,
+        kartMeterM: KART_METER_M,
       },
       minWallEdgeClearanceM: Number(minWallEdgeClearanceM.toFixed(2)),
       minArchClearanceM: Number((Number.isFinite(minArchClearanceM) ? minArchClearanceM : ARCH_MIN_CLEARANCE_M).toFixed(2)),
@@ -1248,6 +1380,10 @@ export function buildVillageTheme(
     };
     console.info(`[village-theme] ${JSON.stringify(audit)}`);
     return audit;
+    } catch (error) {
+      console.info(`[village-theme] assemble failed ${error instanceof Error ? error.message : "unknown"}`);
+      return null;
+    }
   })();
 
   return {
@@ -1263,11 +1399,16 @@ export function buildVillageTheme(
       alive.current = false;
       // Detach before TrackView traverses root so shared gltfCache colormap texture is never disposed!
       group.removeFromParent();
+      group.traverse((obj) => {
+        const inst = obj as THREE.InstancedMesh;
+        if (inst.isInstancedMesh) inst.dispose();
+      });
       for (const geometry of ownedGeos) geometry.dispose();
       for (const material of ownedMats) material.dispose();
       ownedGeos.length = 0;
       ownedMats.length = 0;
       rotors.length = 0;
+      group.clear();
     },
   };
 }

@@ -112,7 +112,11 @@ export function loadGltf(path: string): Promise<LoadedModel> {
         resolve({ scene, fromFallback: false });
       },
       undefined,
-      () => resolve(fallbackModel()),
+      () => {
+        gltfCache.delete(url);
+        console.info(`[gltf] load failed ${url}`);
+        resolve(fallbackModel());
+      },
     );
   });
   gltfCache.set(url, pending);

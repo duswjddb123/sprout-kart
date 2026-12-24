@@ -68,23 +68,7 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
 
   if (theme === "village") {
     // Village buildings, towers, arch gates, windmills, pines, and fences are assembled from modular Kenney GLBs in villageTheme.ts.
-    const archL = seat(track, 72, 1, 13);
-    const archR = seat(track, 72, -1, 13);
-    if (archL) {
-      const post = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(0.7, 6.4, 0.7)), keepMat(store, new THREE.MeshStandardMaterial({ color: 0xd94a38, roughness: 0.55 })));
-      post.position.set(archL.x, archL.y + 3.2, archL.z);
-      post.castShadow = false;
-      post.receiveShadow = false;
-      root.add(post);
-    }
-    if (archR) {
-      const post = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(0.7, 6.4, 0.7)), keepMat(store, new THREE.MeshStandardMaterial({ color: 0xd94a38, roughness: 0.55 })));
-      post.position.set(archR.x, archR.y + 3.2, archR.z);
-      post.castShadow = false;
-      post.receiveShadow = false;
-      root.add(post);
-    }
-    counts.startArchPosts = (archL ? 1 : 0) + (archR ? 1 : 0);
+    counts.villageKenney = 1;
   }
 
   if (theme === "desert") {
