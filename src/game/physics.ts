@@ -1343,16 +1343,16 @@ function loseCollisionTire(body: KartBody, amount: number): void {
   syncTireSpeedFromHealth(body);
 }
 
-/** 뿔황소 카트 충돌 가속. 무적 중에도 발동하며, 재충돌 시 지속시간만 갱신한다. */
+/** 뿔황소 카트 충돌 가속. 2초 가속 종료 뒤 2초 쿨타임. 쿨 중에도 감속·타이어 패시브는 유지. */
 export function grantKartChargePassive(body: KartBody): void {
   const spec = getCharacter(body.characterId);
   if (spec.kartChargeSec <= 0 || spec.kartChargeMul <= 1) return;
   if (body.asleep || body.finished) return;
   if (body.collisionPenaltyLocked || body.startStunTimer > 0 || body.unstuckImmune > 0) return;
-  if (body.kartChargeCooldown > 0) return;
+  if (body.kartChargeTimer > 0 || body.kartChargeCooldown > 0) return;
   body.kartChargeTimer = spec.kartChargeSec;
   body.kartChargeMul = spec.kartChargeMul;
-  body.kartChargeCooldown = spec.kartChargeCooldownSec;
+  body.kartChargeCooldown = 0;
   body.kartChargeStarted = true;
   const bonus = Math.round((spec.kartChargeMul - 1) * 100);
   body.speedNotes.push({ kind: "fast", percent: bonus, note: `🐂 돌파 가속! +${bonus}%` });
@@ -1430,9 +1430,17 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     body.collisionSlowImmunityTimer = Math.max(0, body.collisionSlowImmunityTimer - dt);
   }
   body.collisionTireCooldown = Math.max(0, body.collisionTireCooldown - dt);
-  body.kartChargeCooldown = Math.max(0, body.kartChargeCooldown - dt);
-  if (body.kartChargeTimer > 0) body.kartChargeTimer = Math.max(0, body.kartChargeTimer - dt);
-  else body.kartChargeMul = 1;
+  if (body.kartChargeTimer > 0) {
+    body.kartChargeTimer = Math.max(0, body.kartChargeTimer - dt);
+    if (body.kartChargeTimer <= 0) {
+      body.kartChargeMul = 1;
+      const chargeCd = getCharacter(body.characterId).kartChargeCooldownSec;
+      if (chargeCd > 0) body.kartChargeCooldown = chargeCd;
+    }
+  } else {
+    body.kartChargeMul = 1;
+    body.kartChargeCooldown = Math.max(0, body.kartChargeCooldown - dt);
+  }
   for (const [id, left] of body.kartCollisionCooldowns) {
     const next = left - dt;
     if (next <= 0) body.kartCollisionCooldowns.delete(id);

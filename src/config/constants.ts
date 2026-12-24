@@ -426,7 +426,7 @@ export const BULL_WALL_TIRE_DAMAGE = 6;
 export const BULL_KART_TIRE_DAMAGE = 0;
 export const BULL_KART_CHARGE_MUL = 1.3;
 export const BULL_KART_CHARGE_SEC = 2;
-export const BULL_KART_CHARGE_COOLDOWN_SEC = 0.25;
+export const BULL_KART_CHARGE_COOLDOWN_SEC = 2;
 /** 리밸런스 전 뿔황소 기본속도. 이번 보정은 이 값의 ×1.15만 적용한다. */
 export const BULL_BASE_SPEED_BEFORE = 0.88;
 export const STANDARD_REF_SPEED = 0.94;
@@ -862,7 +862,7 @@ export function championSelectBlurb(id: CharacterId): string {
   if (id === "bear") return `${kmh} km/h · 15초 타이어 -${wear}% 최고 지구력 · A 얼음 창 ${UNIQUE_SKILLS.bear.cooldown}초 · Z 4×20 빙하 장판`;
   if (id === "tanuki") return `${kmh} km/h · 15초 타이어 -${wear}% · 클로버 ${TANUKI_CLOVER_GOAL_COUNT}개 보상 · 밟기 ${TANUKI_CLOVER_BOOST_SEC}초 +${Math.round((TANUKI_CLOVER_BOOST_MUL - 1) * 100)}%(쿨 ${TANUKI_CLOVER_BOOST_COOLDOWN_SEC}초) · 장미 -${Math.round(TANUKI_ROSE_RELIEF * 100)}%`;
   if (id === "hamster") return `${kmh} km/h · 15초 타이어 -${wear}% · 벽·카트 충돌 타이어 -${HAMSTER_WALL_TIRE_DAMAGE}% · A 도토리 3연사 ${UNIQUE_SKILLS.hamster.cooldown}초 · Z 5초 유성 폭격`;
-  return `${kmh} km/h · 15초 타이어 -${wear}% · 카트 충돌 감속 없음·타이어 무손실·${BULL_KART_CHARGE_SEC}초 +${Math.round((BULL_KART_CHARGE_MUL - 1) * 100)}% · 벽 -${BULL_WALL_TIRE_DAMAGE}%`;
+  return `${kmh} km/h · 15초 타이어 -${wear}% · 카트 충돌 감속 없음·타이어 무손실·${BULL_KART_CHARGE_SEC}초 +${Math.round((BULL_KART_CHARGE_MUL - 1) * 100)}% (쿨타임 ${BULL_KART_CHARGE_COOLDOWN_SEC}초) · 벽 -${BULL_WALL_TIRE_DAMAGE}%`;
 }
 
 export const CLOVER_REWARD_RULE = `클로버 ${CLOVER_GOAL_COUNT}개(클로버너구리는 ${TANUKI_CLOVER_GOAL_COUNT}개)를 모으면 A·Z와 별개로 10종 중 서로 다른 2개가 뜨고, 그중 1개를 고른다`;
@@ -1148,7 +1148,7 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
     ultDetail: `${BULL_ULT_SEC}초 · 속도 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}% · CC 면역 · 충돌 시 상대를 Y축 ${BULL_SQUASH_HEIGHT_KM} 카트미터로 ${BULL_SQUASH_STUN_SEC}초 압착 · 두 손 세레모니 · BRAKE 방어 불가(관통)`,
     ultPractice: `Z는 ${ULTIMATES.bull.name}! ${BULL_ULT_SEC}초 동안 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}%로 달리고, 부딪히면 상대를 ${BULL_SQUASH_STUN_SEC}초 납작하게 만들어. BRAKE로 막을 수 없어!`,
     traitTitle: "뿔 돌진",
-    traitDetail: `15초 타이어 -${TIRE_WEAR_PER_15S_BY_CHAR.bull}% · 벽 충돌 타이어 -${BULL_WALL_TIRE_DAMAGE}% · 카트 충돌 감속 없음 · 카트 충돌 타이어 ${BULL_KART_TIRE_DAMAGE}% · ${BULL_KART_CHARGE_SEC}초 속도 +${Math.round((BULL_KART_CHARGE_MUL - 1) * 100)}%`,
+    traitDetail: `15초 타이어 -${TIRE_WEAR_PER_15S_BY_CHAR.bull}% · 벽 충돌 타이어 -${BULL_WALL_TIRE_DAMAGE}% · 카트 충돌 감속 없음 · 카트 충돌 타이어 ${BULL_KART_TIRE_DAMAGE}% · 카트 충돌 시 ${BULL_KART_CHARGE_SEC}초간 +${Math.round((BULL_KART_CHARGE_MUL - 1) * 100)}% 가속 (쿨타임 ${BULL_KART_CHARGE_COOLDOWN_SEC}초)`,
   },
   {
     id: "tanuki",

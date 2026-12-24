@@ -151,13 +151,15 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   roulette.dataset.testid = "item-roulette";
   const rouletteIcon = el("strong");
   roulette.append(rouletteIcon);
-  const ranks = el("ol", "rank-board");
-  ranks.dataset.testid = "rank-board";
   const rankBadge = el("div", "rank-place-badge hidden");
   rankBadge.dataset.testid = "rank-place-badge";
+  const rankPlace = el("b", "rank-place-num", "1");
+  const rankTotal = el("span", "rank-place-total", "/ 8위");
+  rankBadge.append(rankPlace, rankTotal);
+  let lastRankPlace = 0;
   const damage = el("div", "damage-badge hidden");
   damage.dataset.testid = "hud-damage";
-  left.append(roulette, rankBadge, ranks, damage);
+  left.append(roulette, rankBadge, damage);
 
   const existingUlt = document.getElementById("ult-gauge-wrap");
   const ultWrap = existingUlt ?? el("div", "ult-gauge-wrap");
@@ -698,30 +700,23 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       roseVignette.classList.toggle("hidden", !model.roseVignette);
       splash.classList.toggle("hidden", !model.splash);
       awakenGlow.classList.toggle("hidden", !model.awakenGlow);
-      const compact = model.ranks.length > 5 && (window.innerHeight <= 500 || window.innerWidth <= 719);
       const me = model.ranks.find((row) => row.me);
-      const shown = compact && me
-        ? model.ranks.filter((row) => row.place <= 3 || Math.abs(row.place - me.place) <= 1)
-        : model.ranks;
-      rankBadge.textContent = me ? `${me.place} / ${model.ranks.length}위` : "";
-      rankBadge.classList.toggle("hidden", !compact || !me);
-      ranks.classList.toggle("is-compact", compact);
-      while (ranks.childElementCount > shown.length) ranks.lastElementChild?.remove();
-      for (let i = 0; i < shown.length; i += 1) {
-        const row = shown[i];
-        let item = ranks.children[i] as HTMLLIElement | undefined;
-        if (!item) {
-          item = el("li", "rank-row") as HTMLLIElement;
-          item.append(el("b"), el("i"), el("span"));
-          ranks.append(item);
+      const showRank = Boolean(me) && model.visible && !model.hideDriveHud;
+      rankBadge.classList.toggle("hidden", !showRank);
+      if (me && showRank) {
+        if (rankPlace.textContent !== `${me.place}`) rankPlace.textContent = `${me.place}`;
+        const totalText = `/ ${model.ranks.length}위`;
+        if (rankTotal.textContent !== totalText) rankTotal.textContent = totalText;
+        rankBadge.classList.toggle("is-p1", me.place === 1);
+        rankBadge.classList.toggle("is-p2", me.place === 2);
+        rankBadge.classList.toggle("is-p3", me.place === 3);
+        rankBadge.classList.toggle("is-pack", me.place >= 4);
+        if (lastRankPlace > 0 && lastRankPlace !== me.place) {
+          rankBadge.classList.remove("is-pop");
+          void rankBadge.offsetWidth;
+          rankBadge.classList.add("is-pop");
         }
-        item.className = row.me ? "rank-row is-me" : "rank-row";
-        const place = item.children[0] as HTMLElement;
-        const dot = item.children[1] as HTMLElement;
-        const name = item.children[2] as HTMLElement;
-        if (place.textContent !== `${row.place}`) place.textContent = `${row.place}`;
-        if (dot.style.background !== row.accent) dot.style.background = row.accent;
-        if (name.textContent !== row.name) name.textContent = row.name;
+        lastRankPlace = me.place;
       }
       finalLap.classList.toggle("hidden", !model.finalLap);
       lapBadge.classList.toggle("is-last-lap", model.lapBadgePulse);

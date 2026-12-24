@@ -1666,8 +1666,10 @@ class Game {
       if (oldTire < 0.995) player.speedNotes.push({ kind: "fast", percent: Math.round((1 / oldTire - 1) * 100), note: "▲ 속도 회복" });
       this.tireSwapUsed[player.characterId] = true;
       this.skillCd.set(player.id, 0);
+      clearKartCharge(player);
     } else {
       resetPitSpeedDecay(player);
+      clearKartCharge(player);
     }
     this.pitStops += 1;
     this.player().body.pitStopsThisLap += 1;
@@ -2746,8 +2748,10 @@ class Game {
   private syncOverhead(): void {
     if (!this.overhead) return;
     const show = this.state === "RACING" || this.state === "PIT_MENU" || this.state === "PIT_ENTRY_EXPRESS" || this.state === "PIT_EXIT_EXPRESS" || this.state === "PIT_TIRE_ANIM" || this.state === "PIT_CHAR_ANIM";
-    const karts = this.racers
-      .filter((racer) => !racer.body.asleep)
+    const visible = this.racers.filter((racer) => !racer.body.asleep);
+    const dup = this.characterDuplicateMap(visible);
+    const shortName: Record<CharacterId, string> = { bear: "곰", hamster: "햄", bull: "소", tanuki: "구리" };
+    const karts = visible
       .map((racer) => ({
         id: racer.body.id,
         x: racer.body.isPlayer && this.blackhole && isPitExpress(this.state) ? racer.visual.root.getWorldPosition(this.look).x : racer.body.x,
@@ -2757,7 +2761,7 @@ class Game {
         clovers: racer.body.isPlayer ? this.clovers : racer.body.cloverCount,
         cloverGoal: getCloverRewardThreshold(racer.body.characterId),
         player: racer.body.isPlayer,
-        tag: `#${racer.body.slotIndex + 1}`,
+        tag: dup.get(racer.body.characterId) ? `${shortName[racer.body.characterId]}#${racer.body.slotIndex + 1}` : `#${racer.body.slotIndex + 1}`,
         tagColor: slotPointColor(racer.body.slotIndex),
       }));
     this.overhead.sync(karts, this.camera, this.stage.clientWidth, this.stage.clientHeight, show);
@@ -5074,10 +5078,11 @@ class Game {
   }
 
   private spawnSoloField(): void {
+    const aiChars = pickAiCharacters(this.playerId, RACE_TOTAL_RACERS - 1, false);
     for (let slot = 0; slot < RACE_TOTAL_RACERS; slot += 1) {
       const player = slot === RACE_TOTAL_RACERS - 1;
       const id = soloKartId(slot);
-      const character = player ? this.playerId : RACE_ROSTER[slot % RACE_ROSTER.length];
+      const character = player ? this.playerId : aiChars[slot] ?? RACE_ROSTER[slot % RACE_ROSTER.length];
       const body = createKartBody(id, character, player, slot);
       const visual = createCharacterKart(character);
       this.scene.add(visual.root);

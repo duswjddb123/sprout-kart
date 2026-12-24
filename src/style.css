@@ -1273,7 +1273,7 @@ button, input { font-family: inherit; }
   100% { transform: scale(1); }
 }
 .modal-card h2 { margin: 0; font-size: 28px; }
-.result-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: min(42dvh, 320px); overflow: auto; }
+.result-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: min(52dvh, 380px); overflow: auto; -webkit-overflow-scrolling: touch; }
 .result-row {
   display: grid;
   grid-template-columns: 36px 1fr auto;
@@ -1596,13 +1596,38 @@ button, input { font-family: inherit; }
 }
 .rank-place-badge {
   align-self: start;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(10, 16, 24, 0.62);
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 4px 10px 5px;
+  border-radius: 14px;
+  background: rgba(10, 16, 24, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.28);
-  color: #ffe08a;
-  font-size: 11px;
+  color: #e0f2fe;
   font-weight: 800;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  transform-origin: left center;
+}
+.rank-place-num {
+  font-size: 28px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.rank-place-total {
+  font-size: 12px;
+  opacity: 0.92;
+  font-variant-numeric: tabular-nums;
+}
+.rank-place-badge.is-p1 { color: #facc15; text-shadow: 0 0 10px rgba(250, 204, 21, 0.55); }
+.rank-place-badge.is-p2 { color: #e2e8f0; }
+.rank-place-badge.is-p3 { color: #f59e0b; }
+.rank-place-badge.is-pack { color: #e0f2fe; }
+.rank-place-badge.is-pop { animation: rank-place-pop 0.28s ease-out; }
+@keyframes rank-place-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.16); }
+  100% { transform: scale(1); }
 }
 .rank-board {
   list-style: none;
@@ -2243,8 +2268,8 @@ button, input { font-family: inherit; }
 .podium-bronze .result-pos { background: #c9844a; color: #2a1608; }
 
 @media (orientation: portrait) {
-  .hud-left { max-height: calc(124px + env(safe-area-inset-top)); }
-  .rank-board.is-compact { max-height: 96px; }
+  .hud-left { max-height: calc(88px + env(safe-area-inset-top)); }
+  .rank-place-num { font-size: 24px; }
   .race-dash { bottom: calc(108px + env(safe-area-inset-bottom)); width: clamp(248px, 72vw, 340px); height: clamp(112px, 34vw, 148px); }
   .ult-gauge-wrap { bottom: calc(228px + env(safe-area-inset-bottom)); width: min(248px, 70vw); }
   .rear-btn { top: calc(132px + env(safe-area-inset-top)); }
@@ -2252,9 +2277,9 @@ button, input { font-family: inherit; }
 }
 @media (orientation: landscape) and (max-height: 430px) {
   .hud-left { max-width: 132px; }
-  .rank-board { min-width: 104px; padding: 4px; max-height: 108px; }
-  .rank-row { font-size: 10px; }
-  .rank-place-badge { font-size: 10px; padding: 1px 6px; }
+  .rank-place-badge { padding: 2px 8px 3px; }
+  .rank-place-num { font-size: 22px; }
+  .rank-place-total { font-size: 11px; }
   .race-dash { bottom: max(4px, env(safe-area-inset-bottom)); width: clamp(236px, 42vw, 320px); height: 112px; }
   .ult-gauge-wrap { bottom: calc(118px + env(safe-area-inset-bottom)); width: min(240px, 52vw); }
   .cockpit-tire, .cockpit-ult { bottom: 6%; }
