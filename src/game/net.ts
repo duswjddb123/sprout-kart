@@ -90,12 +90,15 @@ export interface NetRosterSlot {
   ai: boolean;
   travel: number;
   lat: number;
+  slotIndex: number;
 }
 
 export interface NetPeerInfo {
   id: string;
   character: CharacterId;
   host: boolean;
+  ready?: boolean;
+  slotIndex?: number;
 }
 
 interface Handlers {
@@ -104,6 +107,7 @@ interface Handlers {
   onTrack: (id: TrackId) => void;
   onStart: (id: TrackId, roster: NetRosterSlot[]) => void;
   onPose: (pose: NetPose) => void;
+  onSnap: (karts: NetPose[]) => void;
   onSkillCast: (cast: NetSkillCast) => void;
   onUltimateCast: (cast: NetUltimateCast) => void;
   onUltMeteor: (shot: NetUltMeteor) => void;
@@ -120,7 +124,9 @@ export interface RaceNet {
   sendTrack: (id: TrackId) => void;
   sendStart: (id: TrackId, roster: NetRosterSlot[]) => void;
   sendChar: (character: CharacterId) => void;
+  sendReady: (ready: boolean) => void;
   sendPose: (pose: Omit<NetPose, "id"> & { id?: string }) => void;
+  sendSnap: (karts: Array<Omit<NetPose, "id"> & { id: string }>) => void;
   sendSkillCast: (cast: Omit<NetSkillCast, "id"> & { id?: string }) => void;
   sendUltimateCast: (cast: Omit<NetUltimateCast, "id"> & { id?: string }) => void;
   sendUltMeteor: (shot: Omit<NetUltMeteor, "id"> & { id?: string }) => void;
@@ -173,7 +179,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
   socket?.addEventListener("close", fail);
   socket?.addEventListener("error", fail);
   socket?.addEventListener("message", (event) => {
-    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; index?: number; spawnAge?: number; fallSec?: number; targetId?: string; castS?: number; startS?: number; endS?: number; startTime?: number; duration?: number; stolen?: string; casterClover?: number; ownerId?: string; s0?: number; d0?: number; s1?: number; d1?: number; s2?: number; d2?: number; roster?: NetRosterSlot[]; peers?: NetPeerInfo[] };
+    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; index?: number; spawnAge?: number; fallSec?: number; targetId?: string; castS?: number; startS?: number; endS?: number; startTime?: number; duration?: number; stolen?: string; casterClover?: number; ownerId?: string; s0?: number; d0?: number; s1?: number; d1?: number; s2?: number; d2?: number; roster?: NetRosterSlot[]; peers?: NetPeerInfo[]; karts?: NetPose[] };
     try {
       msg = JSON.parse(String(event.data)) as typeof msg;
     } catch {
@@ -199,7 +205,17 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
       return;
     }
     if (msg.t === "peers" && Array.isArray(msg.peers)) {
-      handlers.onPeers(msg.peers.filter((peer) => peer && typeof peer.id === "string"));
+      handlers.onPeers(msg.peers.flatMap((peer) => {
+        if (!peer || typeof peer.id !== "string") return [];
+        const character = peer.character === "hamster" || peer.character === "bull" || peer.character === "tanuki" ? peer.character : "bear";
+        return [{
+          id: peer.id,
+          character,
+          host: Boolean(peer.host),
+          ready: Boolean(peer.ready),
+          slotIndex: Number.isInteger(peer.slotIndex) ? peer.slotIndex : 0,
+        }];
+      }));
       return;
     }
     if (msg.t === "char" && typeof msg.id === "string" && msg.character) {
@@ -209,6 +225,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     if (msg.t === "track" && msg.track) handlers.onTrack(msg.track);
     if (msg.t === "start" && msg.track) handlers.onStart(msg.track, Array.isArray(msg.roster) ? msg.roster : []);
     if (msg.t === "pose" && msg.id) handlers.onPose(msg as unknown as NetPose);
+    if (msg.t === "snap" && Array.isArray(msg.karts)) handlers.onSnap(msg.karts.filter((kart) => kart && typeof kart.id === "string"));
     if (msg.t === "skillCast" && msg.id && msg.character) {
       handlers.onSkillCast({
         id: msg.id,
@@ -280,7 +297,9 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     sendTrack: (id) => send({ t: "track", track: id }),
     sendStart: (id, roster) => send({ t: "start", track: id, roster }),
     sendChar: (character) => send({ t: "char", character }),
+    sendReady: (ready) => send({ t: "ready", ready }),
     sendPose: (pose) => send({ t: "pose", ...pose }),
+    sendSnap: (karts) => send({ t: "snap", karts }),
     sendSkillCast: (cast) => send({ t: "skillCast", ...cast }),
     sendUltimateCast: (cast) => send({ t: "ultimateCast", ...cast }),
     sendUltMeteor: (shot) => send({ t: "ultMeteor", ...shot }),

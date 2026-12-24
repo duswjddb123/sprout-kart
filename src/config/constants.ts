@@ -516,8 +516,8 @@ export const SPEED_LINES_IMPACT_SEC = 0.32;
 export const CHECKPOINT_FRACTIONS = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875] as const;
 /** 싱글 레이스 총 인원. 캐릭터 종수(4)와 분리한다. */
 export const RACE_TOTAL_RACERS = 8;
-/** Phase 2 전까지 온라인 방은 기존 4인 필드를 유지한다. */
-export const ONLINE_FIELD_RACERS = 4;
+/** 온라인 방도 인간 + 방장 AI로 항상 8인 필드를 채운다. */
+export const ONLINE_FIELD_RACERS = 8;
 export const TOTAL_RACERS = RACE_TOTAL_RACERS;
 export const LOCAL_KART_ID = "local";
 export const GRID_ROW_SPACING_M = kartMeters(2.6);
@@ -536,8 +536,11 @@ export const SLOT_POINT_COLORS = [
   "#2DD4BF",
   "#FB7185",
 ] as const;
-export function raceFieldSize(online: boolean): number {
-  return online ? ONLINE_FIELD_RACERS : RACE_TOTAL_RACERS;
+export function raceFieldSize(_online = false): number {
+  return RACE_TOTAL_RACERS;
+}
+export function onlineAiId(index: number): string {
+  return `ai-${Math.max(0, Math.min(7, Math.floor(index)))}`;
 }
 export function slotPointColor(slotIndex: number): string {
   return SLOT_POINT_COLORS[((slotIndex % SLOT_POINT_COLORS.length) + SLOT_POINT_COLORS.length) % SLOT_POINT_COLORS.length];

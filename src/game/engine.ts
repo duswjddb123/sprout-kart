@@ -133,6 +133,7 @@ import {
   raceFieldSize,
   slotPointColor,
   soloKartId,
+  onlineAiId,
   START_PACK_SOFT_SEC,
   CAM_LOOK_FORWARD,
   CAM_LOOK_LIFT,
@@ -610,6 +611,9 @@ class Game {
   private roomHost = false;
   private roomHostId = "";
   private readonly remoteHumans = new Map<string, CharacterId>();
+  private readonly lobbyPeers = new Map<string, NetPeerInfo>();
+  private readonly departedIds = new Set<string>();
+  private localReady = false;
   private pendingRoster: NetRosterSlot[] = [];
   private poseAcc = 0;
   private poseBadgeSeq = 0;
@@ -905,6 +909,12 @@ class Game {
       onStart: () => this.startRace(),
       onCreateRoom: () => this.net?.createRoom(),
       onJoinRoom: (code) => this.net?.joinRoom(code),
+      onReady: () => {
+        if (!this.roomCode) return;
+        this.localReady = !this.localReady;
+        this.net?.sendReady(this.localReady);
+        this.refreshLobbyRoom();
+      },
       onGhostToggle: () => this.toggleGhost(),
       onTutorial: () => this.startSoloTutorial(),
       onCodex: () => this.tutorialCodex?.open(null),
@@ -1402,7 +1412,7 @@ class Game {
   }
 
   private assignAiSpeedSlots(): void {
-    const ais = this.racers.filter((racer) => !racer.body.isPlayer && !racer.body.tutorialDummy && !racer.body.asleep && racer.body.x < 4000 && !this.isRemoteBody(racer.body));
+    const ais = this.racers.filter((racer) => !racer.body.isPlayer && !racer.body.tutorialDummy && !racer.body.asleep && racer.body.x < 4000 && !this.isNetDriven(racer.body));
     ais.forEach((racer, index) => {
       racer.body.aiSpeedMul = AI_SLOT_SPEED_MULTS[index % AI_SLOT_SPEED_MULTS.length];
     });
@@ -1699,10 +1709,10 @@ class Game {
             racer.body.ultimateSpeedMul = 1;
           }
         }
-        if (typeof netPose.ceremony === "number") racer.body.ceremonyTimer = netPose.ceremony;
-        if (typeof netPose.squashStun === "number") racer.body.squashStunTimer = netPose.squashStun;
-        if (typeof netPose.squashAge === "number") racer.body.squashAge = netPose.squashAge;
-        if (typeof netPose.squashRecover === "number") racer.body.squashRecover = netPose.squashRecover;
+        racer.body.ceremonyTimer = typeof netPose.ceremony === "number" ? netPose.ceremony : 0;
+        racer.body.squashStunTimer = typeof netPose.squashStun === "number" ? netPose.squashStun : 0;
+        racer.body.squashAge = typeof netPose.squashAge === "number" ? netPose.squashAge : 0;
+        racer.body.squashRecover = typeof netPose.squashRecover === "number" ? netPose.squashRecover : 0;
         if ((netPose.squashStun ?? 0) > 0) {
           racer.body.squashLockX = netPose.x;
           racer.body.squashLockZ = netPose.z;
@@ -2351,6 +2361,7 @@ class Game {
     if (this.state !== "MENU" || id === this.playerId) return;
     this.playerId = id;
     if (this.roomCode) this.net?.sendChar(id);
+    this.refreshLobbyRoom();
     this.layoutGrid();
     this.snapCam = true;
   }
@@ -2561,19 +2572,17 @@ class Game {
         this.startRace(true);
       },
       onPose: (pose) => this.applyPose(pose),
+      onSnap: (karts) => {
+        for (const pose of karts) this.applyPose(pose);
+      },
       onSkillCast: (cast) => this.applyRemoteSkill(cast),
       onUltimateCast: (cast) => this.applyRemoteUltimate(cast),
       onUltMeteor: (shot) => this.applyRemoteUltMeteor(shot),
       onUltTanuki: (cast) => this.applyRemoteUltTanuki(cast),
       onRewardDrop: (drop) => this.applyRemoteRewardDrop(drop),
-      onBye: (id) => {
-        this.remoteHumans.delete(id);
-        this.removeRemote(id);
-      },
+      onBye: (id) => this.handlePeerLeave(id),
       onPeer: (peer) => this.notePeer(peer),
-      onPeers: (list) => {
-        for (const peer of list) this.notePeer(peer);
-      },
+      onPeers: (list) => this.syncPeers(list),
     });
   }
 
@@ -2588,6 +2597,9 @@ class Game {
     this.roomHost = false;
     this.roomHostId = "";
     this.remoteHumans.clear();
+    this.lobbyPeers.clear();
+    this.departedIds.clear();
+    this.localReady = false;
     this.pendingRoster = [];
     this.netSelfId = "";
     this.clearOnlineAi();
@@ -2598,6 +2610,7 @@ class Game {
     }
     this.bindNet();
     this.lobby.setOnline("연결됨");
+    this.lobby.setRoom(null);
   }
 
   private enterPit(): void {
@@ -2938,7 +2951,7 @@ class Game {
       yaw: caster.yaw,
       targetId: target?.id ?? "",
     }, caster.isPlayer);
-    if (this.roomCode && (caster.isPlayer || (this.roomHost && caster.id.startsWith("ai-")))) {
+    if (this.roomCode && (caster.isPlayer || this.hostDrives(caster.id))) {
       const netTarget = target ? (target.isPlayer ? this.netSelfId : target.id) : "";
       this.net?.sendSkillCast({
         id: caster.isPlayer ? undefined : caster.id,
@@ -2954,7 +2967,7 @@ class Game {
   }
 
   private applyRemoteSkill(cast: NetSkillCast): void {
-    if (cast.id === this.player().body.id) return;
+    if (cast.id === this.player().body.id || cast.id === this.netSelfId) return;
     this.resolveSkillCast(cast, false);
   }
 
@@ -3262,7 +3275,7 @@ class Game {
       s: proj.s,
       d: proj.lateral,
     }, localPlayer);
-    if (this.roomCode && (localPlayer || (this.roomHost && caster.id.startsWith("ai-")))) {
+    if (this.roomCode && (localPlayer || this.hostDrives(caster.id))) {
       this.net?.sendUltimateCast({
         id: localPlayer ? undefined : caster.id,
         character: caster.characterId,
@@ -3278,7 +3291,7 @@ class Game {
   }
 
   private applyRemoteUltimate(cast: NetUltimateCast): void {
-    if (cast.id === this.player().body.id) return;
+    if (cast.id === this.player().body.id || cast.id === this.netSelfId) return;
     const racer = this.racers.find((item) => item.body.id === cast.id);
     if (racer) {
       racer.body.characterId = cast.character;
@@ -3637,7 +3650,7 @@ class Game {
     if (!owner) return false;
     if (!this.roomCode) return !this.isNetDriven(owner);
     if (owner.isPlayer) return true;
-    return this.roomHost && ownerId.startsWith("ai-");
+    return this.hostDrives(ownerId);
   }
 
   private startHamsterBarrage(ownerId: string): void {
@@ -4363,7 +4376,7 @@ class Game {
       return b.body.travel - a.body.travel;
     });
     const rows: ResultRow[] = ranked.map((racer, index) => {
-      const ai = !racer.body.isPlayer;
+      const ai = !racer.body.isPlayer && (!this.roomCode || racer.body.id.startsWith("ai-") || racer.body.id.startsWith("kart-") || this.departedIds.has(racer.body.id));
       const remain = Math.max(0, this.runtime.def.laps - racer.body.lapsCompleted);
       const pace = Math.max(8, racer.body.speed);
       const estimate = this.raceTime + (remain * this.runtime.length) / pace;
@@ -4783,7 +4796,7 @@ class Game {
     body.roseDropImmuneTimer = CLOVER_ROSE_DROP_IMMUNE_SEC;
     // SFX_HOOK: reward_rose_drop
     if (!this.roomCode || placed.length < 3) return;
-    if (!(body.isPlayer || (this.roomHost && body.id.startsWith("ai-")))) return;
+    if (!(body.isPlayer || this.hostDrives(body.id))) return;
     this.net?.sendRewardDrop({
       id: body.isPlayer ? undefined : body.id,
       ownerId: this.netKartId(body),
@@ -4931,16 +4944,86 @@ class Game {
     return body.id.startsWith("p") || body.id.startsWith("ai-");
   }
 
+  private hostDrives(id: string): boolean {
+    return this.roomHost && (id.startsWith("ai-") || this.departedIds.has(id));
+  }
+
   private isNetDriven(body: KartBody): boolean {
     if (!this.roomCode || body.isPlayer) return false;
+    if (this.departedIds.has(body.id)) return !this.roomHost;
     if (body.id.startsWith("p")) return true;
     return body.id.startsWith("ai-") && !this.roomHost;
+  }
+
+  private handlePeerLeave(id: string): void {
+    this.remoteHumans.delete(id);
+    this.lobbyPeers.delete(id);
+    if (this.state !== "MENU" && this.state !== "FINISH") {
+      this.departedIds.add(id);
+      this.netTargets.delete(id);
+      const racer = this.racers.find((item) => item.body.id === id);
+      if (racer) {
+        racer.body.isPlayer = false;
+        racer.body.asleep = false;
+      }
+      this.refreshLobbyRoom();
+      return;
+    }
+    this.removeRemote(id);
+    this.refreshLobbyRoom();
+  }
+
+  private syncPeers(list: NetPeerInfo[]): void {
+    const seen = new Set<string>();
+    for (const peer of list) {
+      if (!peer.id) continue;
+      seen.add(peer.id);
+      this.lobbyPeers.set(peer.id, peer);
+      if (peer.host) this.roomHostId = peer.id;
+      if (peer.id === this.netSelfId) {
+        this.roomHost = peer.host;
+        continue;
+      }
+      this.notePeer(peer);
+    }
+    for (const id of [...this.lobbyPeers.keys()]) {
+      if (!seen.has(id) && id !== this.netSelfId) {
+        this.lobbyPeers.delete(id);
+        this.remoteHumans.delete(id);
+      }
+    }
+    this.refreshLobbyRoom();
+  }
+
+  private refreshLobbyRoom(): void {
+    if (!this.roomCode) {
+      this.lobby.setRoom(null);
+      return;
+    }
+    const peers = [...this.lobbyPeers.values()];
+    if (!peers.some((peer) => peer.id === this.netSelfId)) {
+      peers.push({
+        id: this.netSelfId,
+        character: this.playerId,
+        host: this.roomHost,
+        ready: this.localReady,
+        slotIndex: peers.length,
+      });
+    }
+    this.lobby.setRoom({
+      code: this.roomCode,
+      host: this.roomHost,
+      selfId: this.netSelfId,
+      peers,
+    });
   }
 
   private notePeer(peer: NetPeerInfo): void {
     if (!peer.id || peer.id === this.netSelfId) return;
     this.remoteHumans.set(peer.id, peer.character);
+    this.lobbyPeers.set(peer.id, peer);
     if (peer.host) this.roomHostId = peer.id;
+    this.refreshLobbyRoom();
   }
 
   private clearOnlineAi(): void {
@@ -5040,30 +5123,24 @@ class Game {
         ai: false,
         travel: 0,
         lat: 0,
+        slotIndex: 0,
       }];
     }
     const humans = this.roomCode ? this.onlineHumans() : [{ id: LOCAL_KART_ID, character: this.playerId }];
-    const used = new Set<CharacterId>();
-    const resolved = humans.map((human) => {
-      let character = human.character;
-      if (this.roomCode && used.has(character)) character = RACE_ROSTER.find((id) => !used.has(id)) ?? character;
-      used.add(character);
-      return { ...human, character };
-    });
+    const resolved = humans.map((human) => ({ ...human }));
     const field = this.raceFieldSize();
-    const aiChars = this.roomCode
-      ? RACE_ROSTER.filter((id) => !used.has(id)).slice(0, Math.max(0, field - resolved.length))
-      : pickAiCharacters(this.playerId, Math.max(0, field - resolved.length), false);
+    const aiChars = pickAiCharacters(this.playerId, Math.max(0, field - resolved.length), false);
     const plan = gridPlan(resolved.length, field);
     const slots: NetRosterSlot[] = [];
     aiChars.forEach((character, index) => {
       const slot = plan.ai[index] ?? { row: 0, lane: 0 };
       slots.push({
-        id: this.roomCode ? `ai-${character}` : soloKartId(index),
+        id: this.roomCode ? onlineAiId(index) : soloKartId(index),
         character,
         ai: true,
         travel: startGridTravel(slot.row),
         lat: startGridLateral(slot.lane, half, slot.row),
+        slotIndex: slots.length,
       });
     });
     resolved.forEach((human, index) => {
@@ -5074,6 +5151,7 @@ class Game {
         ai: false,
         travel: startGridTravel(slot.row),
         lat: startGridLateral(slot.lane, half, slot.row),
+        slotIndex: slots.length,
       });
     });
     return slots;
@@ -5110,42 +5188,44 @@ class Game {
         syncBodyStats(racer.body);
         this.rebuildVisual(racer);
       }
-      racer.body.slotIndex = roster.indexOf(slot);
+      racer.body.slotIndex = slot.slotIndex;
       racer.body.asleep = false;
       racer.visual.root.visible = true;
       racer.blob.visible = true;
       placeKart(racer.body, this.runtime, slot.travel, slot.lat);
     }
-    if (this.roomCode) {
-      this.clearOnlineAi();
-      for (const slot of roster.filter((item) => item.ai)) {
-        const racer = this.ensureAiRacer(slot.id, slot.character);
-        racer.body.slotIndex = roster.indexOf(slot);
-        racer.body.asleep = false;
-        racer.body.isPlayer = false;
-        racer.visual.root.visible = true;
-        racer.blob.visible = true;
-        placeKart(racer.body, this.runtime, slot.travel, slot.lat);
-        if (!this.roomHost) {
-          this.netTargets.set(slot.id, {
-            id: slot.id,
-            character: slot.character,
-            x: racer.body.x,
-            y: racer.body.y,
-            z: racer.body.z,
-            yaw: racer.body.yaw,
-            speed: 0,
-            lap: 0,
-            finished: false,
-            finishTime: 0,
-          });
-        }
+    if (this.roomCode) this.clearOnlineAi();
+    const localIds = new Set([this.netSelfId, LOCAL_KART_ID].filter(Boolean));
+    for (const slot of roster) {
+      if (!slot.ai && localIds.has(slot.id)) continue;
+      const racer = this.ensureAiRacer(slot.id, slot.character);
+      racer.body.slotIndex = slot.slotIndex;
+      racer.body.asleep = false;
+      racer.body.isPlayer = false;
+      racer.visual.root.visible = true;
+      racer.blob.visible = true;
+      placeKart(racer.body, this.runtime, slot.travel, slot.lat);
+      if (this.roomCode && !this.roomHost && (slot.ai || this.departedIds.has(slot.id))) {
+        this.netTargets.set(slot.id, {
+          id: slot.id,
+          character: slot.character,
+          x: racer.body.x,
+          y: racer.body.y,
+          z: racer.body.z,
+          yaw: racer.body.yaw,
+          speed: 0,
+          lap: 0,
+          finished: false,
+          finishTime: 0,
+        });
+      } else if (!slot.ai) {
+        this.netTargets.delete(slot.id);
       }
     }
     const player = this.player();
     const slot = localSlot ?? roster.find((item) => !item.ai);
     if (slot) {
-      player.body.slotIndex = roster.indexOf(slot);
+      player.body.slotIndex = slot.slotIndex;
       if (player.body.characterId !== slot.character) {
         player.body.characterId = slot.character;
         syncBodyStats(player.body);
@@ -5157,12 +5237,6 @@ class Game {
     player.body.pitGraceId = 1;
     player.visual.root.visible = true;
     player.blob.visible = true;
-    for (const remote of roster.filter((item) => !item.ai && item.id !== this.netSelfId && item.id !== LOCAL_KART_ID && item.id !== this.playerId)) {
-      const racer = this.racers.find((item) => item.body.id === remote.id);
-      if (!racer) continue;
-      racer.body.slotIndex = roster.indexOf(remote);
-      placeKart(racer.body, this.runtime, remote.travel, remote.lat);
-    }
     this.assignAiSpeedSlots();
   }
 
@@ -5187,10 +5261,11 @@ class Game {
     this.lobby.setOnline(host ? `방 ${code} · 초대 링크를 복사했어요` : `방 ${code} · 호스트를 기다려요`);
     if (becameHost && this.state !== "MENU") {
       for (const racer of this.racers) {
-        if (racer.body.id.startsWith("ai-")) this.netTargets.delete(racer.body.id);
+        if (racer.body.id.startsWith("ai-") || this.departedIds.has(racer.body.id)) this.netTargets.delete(racer.body.id);
       }
       this.lobby.setOnline(`방 ${code} · 방장 권한을 이어받았어요`);
     }
+    this.refreshLobbyRoom();
     if (this.state === "MENU") this.layoutGrid();
   }
 
@@ -5211,74 +5286,56 @@ class Game {
     const poseX = warp && from && to ? from.x + (to.x - from.x) * u : body.x;
     const poseY = warp && from && to ? from.y + (to.y - from.y) * u : body.y;
     const poseZ = warp && from && to ? from.z + (to.z - from.z) * u : body.z;
-    this.net?.sendPose({
+    this.net?.sendPose(this.packPose(body, poseX, poseY, poseZ, this.clovers, isPitLocked(this.state) || isPitCutscene(this.state)));
+    if (!this.roomHost) return;
+    const karts: Array<Omit<NetPose, "id"> & { id: string }> = [];
+    for (const racer of this.racers) {
+      const hostDriven = racer.body.id.startsWith("ai-") || this.departedIds.has(racer.body.id);
+      if (!hostDriven || racer.body.asleep) continue;
+      karts.push({ id: racer.body.id, ...this.packPose(racer.body, racer.body.x, racer.body.y, racer.body.z, racer.body.cloverCount, false) });
+    }
+    if (karts.length > 0) this.net?.sendSnap(karts);
+  }
+
+  private packPose(body: KartBody, x: number, y: number, z: number, clover: number, inPit: boolean): Omit<NetPose, "id"> {
+    const q2 = (value: number): number => Math.round(value * 100) / 100;
+    const q3 = (value: number): number => Math.round(value * 1000) / 1000;
+    return {
       character: body.characterId,
-      x: Math.max(-20000, Math.min(20000, poseX)),
-      y: Math.max(-500, Math.min(500, poseY)),
-      z: Math.max(-20000, Math.min(20000, poseZ)),
-      yaw: Math.max(-1000, Math.min(1000, body.yaw)),
-      speed: Math.max(-50, Math.min(400, body.speed)),
+      x: q2(Math.max(-20000, Math.min(20000, x))),
+      y: q2(Math.max(-500, Math.min(500, y))),
+      z: q2(Math.max(-20000, Math.min(20000, z))),
+      yaw: q3(Math.max(-1000, Math.min(1000, body.yaw))),
+      speed: q2(Math.max(-50, Math.min(400, body.speed))),
       lap: body.lapsCompleted,
       finished: body.finished,
-      finishTime: body.finishTime,
-      clover: this.clovers,
-      tireHealth: body.tireHealth,
-      tireWearTimer: body.tireWearTimer,
-      cloverGrace: body.cloverGraceTimer,
-      cloverGraceCd: body.cloverGraceCooldown,
-      inPit: isPitLocked(this.state) || isPitCutscene(this.state),
+      finishTime: q2(body.finishTime),
+      clover,
+      tireHealth: q2(body.tireHealth),
+      tireWearTimer: q2(body.tireWearTimer),
+      cloverGrace: q2(body.cloverGraceTimer),
+      cloverGraceCd: q2(body.cloverGraceCooldown),
+      inPit,
       pitExitBuff: pitExitBuffActive(body),
       brakeGuard: brakeGuarding(body),
       bullUlt: ultimateInvuln(body),
       goldShield: body.goldShieldTimer > 0 && body.goldShieldCharges > 0,
       cloverMagnet: body.cloverMagnetTimer > 0,
       tireCool: body.tireCoolTimer > 0,
-      ceremony: body.ceremonyTimer,
-      squashStun: body.squashStunTimer,
-      squashAge: body.squashAge,
-      squashRecover: body.squashRecover,
-      badge: this.poseBadge?.percent,
-      badgeKind: this.poseBadge?.kind,
-      badgeSeq: this.poseBadge?.seq,
-    });
-    if (!this.roomHost) return;
-    for (const racer of this.racers) {
-      if (!racer.body.id.startsWith("ai-") || racer.body.asleep) continue;
-      this.net?.sendPose({
-        id: racer.body.id,
-        character: racer.body.characterId,
-        x: Math.max(-20000, Math.min(20000, racer.body.x)),
-        y: Math.max(-500, Math.min(500, racer.body.y)),
-        z: Math.max(-20000, Math.min(20000, racer.body.z)),
-        yaw: Math.max(-1000, Math.min(1000, racer.body.yaw)),
-        speed: Math.max(-50, Math.min(400, racer.body.speed)),
-        lap: racer.body.lapsCompleted,
-        finished: racer.body.finished,
-        finishTime: racer.body.finishTime,
-        clover: racer.body.cloverCount,
-        tireHealth: racer.body.tireHealth,
-        tireWearTimer: racer.body.tireWearTimer,
-        cloverGrace: racer.body.cloverGraceTimer,
-        cloverGraceCd: racer.body.cloverGraceCooldown,
-        inPit: false,
-        pitExitBuff: pitExitBuffActive(racer.body),
-        brakeGuard: brakeGuarding(racer.body),
-        bullUlt: ultimateInvuln(racer.body),
-        goldShield: racer.body.goldShieldTimer > 0 && racer.body.goldShieldCharges > 0,
-        cloverMagnet: racer.body.cloverMagnetTimer > 0,
-        tireCool: racer.body.tireCoolTimer > 0,
-        ceremony: racer.body.ceremonyTimer,
-        squashStun: racer.body.squashStunTimer,
-        squashAge: racer.body.squashAge,
-        squashRecover: racer.body.squashRecover,
-      });
-    }
+      ceremony: body.ceremonyTimer > 0 ? q2(body.ceremonyTimer) : undefined,
+      squashStun: body.squashStunTimer > 0 ? q2(body.squashStunTimer) : undefined,
+      squashAge: body.squashAge > 0 ? q2(body.squashAge) : undefined,
+      squashRecover: body.squashRecover > 0 ? q2(body.squashRecover) : undefined,
+      badge: body.isPlayer ? this.poseBadge?.percent : undefined,
+      badgeKind: body.isPlayer ? this.poseBadge?.kind : undefined,
+      badgeSeq: body.isPlayer ? this.poseBadge?.seq : undefined,
+    };
   }
 
   private applyPose(pose: NetPose): void {
     if (pose.id === this.netSelfId) return;
-    if (pose.id.startsWith("ai-") && this.roomHost) return;
-    if (!pose.id.startsWith("ai-")) this.remoteHumans.set(pose.id, pose.character);
+    if (this.roomHost && (pose.id.startsWith("ai-") || this.departedIds.has(pose.id))) return;
+    if (!pose.id.startsWith("ai-") && !this.departedIds.has(pose.id)) this.remoteHumans.set(pose.id, pose.character);
     this.netTargets.set(pose.id, pose);
     let racer = this.racers.find((item) => item.body.id === pose.id);
     if (!racer) {
@@ -5724,7 +5781,7 @@ class Game {
       });
     const dup = this.characterDuplicateMap(field);
     return field.map((racer, index) => {
-      const ai = !racer.body.isPlayer && (!this.roomCode || racer.body.id.startsWith("ai-") || racer.body.id.startsWith("kart-"));
+      const ai = !racer.body.isPlayer && (!this.roomCode || racer.body.id.startsWith("ai-") || racer.body.id.startsWith("kart-") || this.departedIds.has(racer.body.id));
       return {
         place: index + 1,
         name: racerLabel(racer.body.characterId, racer.body.slotIndex, ai, dup.get(racer.body.characterId) === true),

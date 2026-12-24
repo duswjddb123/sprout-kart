@@ -4,11 +4,11 @@ const MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const ROOM_CODE = /^[A-Z0-9]{4}$/;
 const TRACKS = new Set(["village", "forest", "ice", "mine"]);
 const CHARACTERS = new Set(["bear", "hamster", "bull", "tanuki"]);
-const MAX_ROOM_MEMBERS = 4;
-const MAX_CONNECTIONS = 50;
-const MAX_CONNECTIONS_PER_IP = 8;
-const RATE_PER_SEC = 90;
-const RATE_BURST = 120;
+const MAX_ROOM_MEMBERS = 8;
+const MAX_CONNECTIONS = 80;
+const MAX_CONNECTIONS_PER_IP = 16;
+const RATE_PER_SEC = 180;
+const RATE_BURST = 240;
 const RATE_STRIKES = 8;
 const rooms = new Map();
 const peers = new Map();
@@ -158,6 +158,7 @@ function drop(socket) {
     rooms.delete(peer.code);
     return;
   }
+  if (room.racing) room.ghosts.set(peer.id, peer.character ?? "bear");
   if (room.hostId === peer.id) {
     const nextSocket = room.members.values().next().value;
     const nextPeer = peers.get(nextSocket);
@@ -166,6 +167,7 @@ function drop(socket) {
       sendJson(nextSocket, { t: "room", code: peer.code, host: true, self: nextPeer.id });
     }
   }
+  broadcast(room, JSON.stringify({ t: "peers", peers: peerList(room) }));
 }
 
 function finiteIn(value, min, max) {
@@ -186,24 +188,53 @@ function readChar(value) {
 }
 
 function readAiId(value) {
-  return typeof value === "string" && /^ai-(bear|hamster|bull|tanuki)$/.test(value) ? value : null;
+  return typeof value === "string" && /^ai-[0-7]$/.test(value) ? value : null;
+}
+
+function readKartId(value) {
+  if (typeof value !== "string") return "";
+  const id = value.slice(0, 24);
+  return /^[a-zA-Z0-9_-]+$/.test(id) ? id : "";
 }
 
 function readRoster(value) {
-  if (!Array.isArray(value) || value.length !== 4) return null;
+  if (!Array.isArray(value) || value.length !== 8) return null;
   const roster = [];
   const ids = new Set();
+  const slots = new Set();
   for (const slot of value) {
     if (!slot || typeof slot !== "object") return null;
-    const id = typeof slot.id === "string" ? slot.id.slice(0, 24) : "";
+    const id = readKartId(slot.id);
     const character = readChar(slot.character);
     const travel = clampFinite(slot.travel, -40, 80);
     const lat = clampFinite(slot.lat, -12, 12);
+    const slotIndex = Number.isInteger(slot.slotIndex) ? slot.slotIndex : roster.length;
     if (!id || !character || travel === null || lat === null || ids.has(id)) return null;
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex > 7 || slots.has(slotIndex)) return null;
     ids.add(id);
-    roster.push({ id, character, ai: Boolean(slot.ai), travel, lat });
+    slots.add(slotIndex);
+    roster.push({
+      id,
+      character,
+      ai: Boolean(slot.ai),
+      travel: round2(travel),
+      lat: round2(lat),
+      slotIndex,
+    });
   }
   return roster;
+}
+
+function nextSlot(room) {
+  const used = new Set();
+  for (const member of room.members) {
+    const peer = peers.get(member);
+    if (peer && Number.isInteger(peer.slotIndex)) used.add(peer.slotIndex);
+  }
+  for (let i = 0; i < MAX_ROOM_MEMBERS; i += 1) {
+    if (!used.has(i)) return i;
+  }
+  return 0;
 }
 
 function peerList(room) {
@@ -211,8 +242,15 @@ function peerList(room) {
   for (const member of room.members) {
     const peer = peers.get(member);
     if (!peer) continue;
-    list.push({ id: peer.id, character: peer.character ?? "bear", host: room.hostId === peer.id });
+    list.push({
+      id: peer.id,
+      character: peer.character ?? "bear",
+      host: room.hostId === peer.id,
+      ready: Boolean(peer.ready),
+      slotIndex: Number.isInteger(peer.slotIndex) ? peer.slotIndex : 0,
+    });
   }
+  list.sort((a, b) => a.slotIndex - b.slotIndex);
   return list;
 }
 
@@ -220,8 +258,18 @@ function poseOwnerId(peer, room, msg) {
   if (room.hostId === peer.id) {
     const aiId = readAiId(msg.id);
     if (aiId) return aiId;
+    const ghostId = readKartId(msg.id);
+    if (ghostId && room.ghosts.has(ghostId)) return ghostId;
   }
   return peer.id;
+}
+
+function round2(value) {
+  return Math.round(value * 100) / 100;
+}
+
+function round3(value) {
+  return Math.round(value * 1000) / 1000;
 }
 
 function readPose(msg, id) {
@@ -238,16 +286,20 @@ function readPose(msg, id) {
     t: "pose",
     id,
     character: msg.character,
-    x,
-    y,
-    z,
-    yaw,
-    speed,
+    x: round2(x),
+    y: round2(y),
+    z: round2(z),
+    yaw: round3(yaw),
+    speed: round2(speed),
     lap: msg.lap,
     finished: msg.finished,
-    finishTime: msg.finishTime,
+    finishTime: round2(msg.finishTime),
   };
   if (finiteIn(msg.clover, 0, 28) && Number.isInteger(msg.clover)) pose.clover = msg.clover;
+  if (finiteIn(msg.tireHealth, 0, 100)) pose.tireHealth = round2(msg.tireHealth);
+  if (finiteIn(msg.tireWearTimer, 0, 20)) pose.tireWearTimer = round2(msg.tireWearTimer);
+  if (finiteIn(msg.cloverGrace, 0, 4)) pose.cloverGrace = round2(msg.cloverGrace);
+  if (finiteIn(msg.cloverGraceCd, 0, 4)) pose.cloverGraceCd = round2(msg.cloverGraceCd);
   if (finiteIn(msg.badge, 1, 500) && (msg.badgeKind === "fast" || msg.badgeKind === "slow") && finiteIn(msg.badgeSeq, 0, 100000) && Number.isInteger(msg.badgeSeq)) {
     pose.badge = msg.badge;
     pose.badgeKind = msg.badgeKind;
@@ -297,9 +349,9 @@ function onMessage(socket, raw) {
       if (existing) return;
       const code = makeCode();
       const id = `p${Math.random().toString(36).slice(2, 8)}`;
-      const room = { members: new Set([socket]), hostId: id };
+      const room = { members: new Set([socket]), hostId: id, racing: false, ghosts: new Map() };
       rooms.set(code, room);
-      peers.set(socket, { id, code, character: "bear", windowStart: Date.now(), count: 1, strikes: 0 });
+      peers.set(socket, { id, code, character: "bear", ready: false, slotIndex: 0, windowStart: Date.now(), count: 1, strikes: 0 });
       sendJson(socket, { t: "room", code, host: true, self: id });
       sendJson(socket, { t: "peers", peers: peerList(room) });
       return;
@@ -320,12 +372,17 @@ function onMessage(socket, raw) {
         sendJson(socket, { t: "error", message: "방이 가득 찼어요" });
         return;
       }
+      if (room.racing) {
+        sendJson(socket, { t: "error", message: "이미 레이스가 시작된 방이에요" });
+        return;
+      }
       const id = `p${Math.random().toString(36).slice(2, 8)}`;
+      const slotIndex = nextSlot(room);
       room.members.add(socket);
-      peers.set(socket, { id, code, character: "bear", windowStart: Date.now(), count: 1, strikes: 0 });
+      peers.set(socket, { id, code, character: "bear", ready: false, slotIndex, windowStart: Date.now(), count: 1, strikes: 0 });
       sendJson(socket, { t: "room", code, host: false, self: id });
       sendJson(socket, { t: "peers", peers: peerList(room) });
-      broadcast(room, JSON.stringify({ t: "peer", id, character: "bear", host: false }), socket);
+      broadcast(room, JSON.stringify({ t: "peers", peers: peerList(room) }), socket);
       return;
     }
     const peer = peers.get(socket);
@@ -334,13 +391,23 @@ function onMessage(socket, raw) {
     if (!room) return;
     if (msg.t === "leave") {
       drop(socket);
+      try {
+        socket.end();
+      } catch {
+        socket.destroy();
+      }
       return;
     }
     if (msg.t === "char") {
       const character = readChar(msg.character);
       if (!character) return;
       peer.character = character;
-      broadcast(room, JSON.stringify({ t: "char", id: peer.id, character, host: room.hostId === peer.id }), socket);
+      broadcast(room, JSON.stringify({ t: "peers", peers: peerList(room) }));
+      return;
+    }
+    if (msg.t === "ready") {
+      peer.ready = Boolean(msg.ready);
+      broadcast(room, JSON.stringify({ t: "peers", peers: peerList(room) }));
       return;
     }
     if (msg.t === "track" || msg.t === "start") {
@@ -350,6 +417,8 @@ function onMessage(socket, raw) {
       if (msg.t === "start") {
         const roster = readRoster(msg.roster);
         if (!roster) return;
+        room.racing = true;
+        room.ghosts.clear();
         broadcast(room, JSON.stringify({ t: "start", track, id: peer.id, roster }), socket);
         return;
       }
@@ -360,6 +429,20 @@ function onMessage(socket, raw) {
       const pose = readPose(msg, poseOwnerId(peer, room, msg));
       if (!pose) return;
       broadcast(room, JSON.stringify(pose), socket);
+      return;
+    }
+    if (msg.t === "snap") {
+      if (room.hostId !== peer.id || !Array.isArray(msg.karts) || msg.karts.length > 8) return;
+      const karts = [];
+      for (const item of msg.karts) {
+        if (!item || typeof item !== "object") continue;
+        const pose = readPose(item, poseOwnerId(peer, room, item));
+        if (!pose) continue;
+        const { t: _ignored, ...kart } = pose;
+        karts.push(kart);
+      }
+      if (karts.length === 0) return;
+      broadcast(room, JSON.stringify({ t: "snap", karts }), socket);
       return;
     }
     if (msg.t === "skillCast") {

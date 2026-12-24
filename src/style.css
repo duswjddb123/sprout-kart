@@ -781,10 +781,91 @@ button, input { font-family: inherit; }
   border: 0;
   border-radius: 12px;
   padding: 8px 10px;
+  min-height: 44px;
   background: #fff;
   box-shadow: 0 4px 0 #c5dceb;
   cursor: pointer;
   font: inherit;
+}
+.room-btn.is-ready {
+  background: linear-gradient(#d9fbe4, #b7f0c8);
+  box-shadow: 0 3px 0 #6fbf86;
+}
+.room-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 0 0 2px rgba(197, 220, 235, 0.9);
+}
+.room-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.room-head strong { font-size: 13px; }
+.room-slot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.room-slot {
+  display: grid;
+  grid-template-columns: 18px 36px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 6px;
+  align-items: center;
+  min-height: 48px;
+  padding: 4px 6px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 0 #d5e6f2;
+}
+.room-slot-index {
+  grid-row: 1 / span 2;
+  font-style: normal;
+  font-size: 11px;
+  color: #7d6458;
+  text-align: center;
+}
+.room-slot-icon {
+  grid-row: 1 / span 2;
+  width: 36px;
+  height: 36px;
+  max-height: 36px;
+}
+.room-slot strong,
+.room-slot span {
+  grid-column: 3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-slot strong { font-size: 12px; }
+.room-slot span { font-size: 11px; color: #7d6458; }
+.room-slot.is-empty {
+  grid-template-columns: 18px minmax(0, 1fr);
+  background: #f4f8fb;
+  color: #5b7384;
+}
+.room-slot-ai {
+  grid-column: 2;
+  font-size: 12px;
+  font-weight: 700;
+}
+.room-tally {
+  margin: 0;
+  font-size: 12px;
+  color: #3c2a22;
+}
+.char-count {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #3c6f8f;
 }
 .track-meta { display: flex; flex-direction: column; }
 .track-meta span { font-size: 11px; color: #7d6458; }
@@ -3220,6 +3301,8 @@ body.tutorial-run .item-sheet { z-index: 72; }
   touch-action: manipulation;
 }
 @media (max-width: 430px) {
+  .room-slot { min-height: 46px; }
+  .room-slot-grid { gap: 5px; }
   .codex-card { width: min(560px, calc(100vw - 16px)); }
   .codex-champ-head { flex-wrap: wrap; }
   .codex-champ-head em { margin-left: 0; white-space: normal; }
@@ -3229,6 +3312,9 @@ body.tutorial-run .item-sheet { z-index: 72; }
   .codex-confirm { min-height: 44px; position: sticky; bottom: 0; }
 }
 @media (orientation: landscape) and (max-height: 430px) {
+  .room-slot-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .room-slot { min-height: 40px; padding: 3px 4px; }
+  .room-slot-icon { width: 28px; height: 28px; max-height: 28px; }
   .codex-card { max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); padding: 8px; }
   .codex-row span, .codex-item span, .codex-common { font-size: 12px; }
   .codex-champ-head em { font-size: 11px; }

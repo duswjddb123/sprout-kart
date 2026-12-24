@@ -1,4 +1,5 @@
-import { CHARACTERS, TRACKS, championSelectBlurb, characterBaseKmh, getCharacter, type CharacterId, type TrackId } from "../config/constants";
+import { CHARACTERS, RACE_TOTAL_RACERS, TRACKS, championSelectBlurb, characterBaseKmh, getCharacter, type CharacterId, type TrackId } from "../config/constants";
+import type { NetPeerInfo } from "../game/net";
 import { fillPortrait } from "../game/characters";
 import type { RaceAudio } from "../game/audio";
 import { createAudioControls } from "./audioControls";
@@ -9,6 +10,7 @@ export interface LobbyController {
   setSelection: (characterId: CharacterId, trackId: TrackId) => void;
   setOnline: (text: string) => void;
   setGhost: (on: boolean) => void;
+  setRoom: (room: { code: string; host: boolean; selfId: string; peers: NetPeerInfo[] } | null) => void;
   show: (on: boolean) => void;
 }
 
@@ -18,6 +20,7 @@ export function createLobby(handlers: {
   onStart: () => void;
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
+  onReady: () => void;
   onGhostToggle: () => void;
   onTutorial: () => void;
   onCodex: () => void;
@@ -112,8 +115,21 @@ export function createLobby(handlers: {
   joinRow.append(codeInput, join);
   const onlineBar = el("div", "online-bar");
   onlineBar.append(online, create, joinRow);
+  const roomPanel = el("div", "room-panel hidden");
+  roomPanel.dataset.testid = "room-panel";
+  const roomHead = el("div", "room-head");
+  const roomTitle = el("strong", undefined, "대기실");
+  const readyBtn = el("button", "room-btn", "준비");
+  readyBtn.type = "button";
+  readyBtn.dataset.testid = "room-ready";
+  readyBtn.addEventListener("click", () => handlers.onReady());
+  roomHead.append(roomTitle, readyBtn);
+  const slotGrid = el("div", "room-slot-grid");
+  slotGrid.dataset.testid = "room-slots";
+  const charTally = el("p", "room-tally");
+  roomPanel.append(roomHead, slotGrid, charTally);
 
-  body.append(trackHead, trackCarousel, charHead, charCarousel, el("h2", "panel-label", "같이 달리기"), onlineBar);
+  body.append(trackHead, trackCarousel, charHead, charCarousel, el("h2", "panel-label", "같이 달리기"), onlineBar, roomPanel);
 
   const start = el("button", "start-btn start-race", "START RACE!");
   start.type = "button";
@@ -230,6 +246,57 @@ export function createLobby(handlers: {
     },
     setOnline(text) {
       online.textContent = text;
+    },
+    setRoom(room) {
+      roomPanel.classList.toggle("hidden", !room);
+      if (!room) {
+        slotGrid.replaceChildren();
+        charTally.textContent = "";
+        return;
+      }
+      roomTitle.textContent = `대기실 ${room.code} · ${room.peers.length}/${RACE_TOTAL_RACERS}`;
+      const me = room.peers.find((peer) => peer.id === room.selfId);
+      readyBtn.textContent = me?.ready ? "준비 완료" : "준비";
+      readyBtn.classList.toggle("is-ready", Boolean(me?.ready));
+      const bySlot = new Map<number, NetPeerInfo>();
+      for (const peer of room.peers) {
+        const slot = Number.isInteger(peer.slotIndex) ? Math.max(0, Math.min(RACE_TOTAL_RACERS - 1, peer.slotIndex ?? 0)) : bySlot.size;
+        if (!bySlot.has(slot)) bySlot.set(slot, peer);
+      }
+      slotGrid.replaceChildren();
+      for (let i = 0; i < RACE_TOTAL_RACERS; i += 1) {
+        const peer = bySlot.get(i);
+        const card = el("div", peer ? "room-slot" : "room-slot is-empty");
+        card.append(el("em", "room-slot-index", `${i + 1}`));
+        if (!peer) {
+          card.append(el("span", "room-slot-ai", "AI 자동 합류"));
+          slotGrid.append(card);
+          continue;
+        }
+        const stats = getCharacter(peer.character);
+        const icon = el("div", "portrait room-slot-icon");
+        fillPortrait(icon, peer.character);
+        const name = el("strong", undefined, peer.id === room.selfId ? "나" : `친구 ${peer.id.slice(-4)}`);
+        const meta = el("span", undefined, `${stats.name}${peer.host ? " · 👑 방장" : ""}${peer.ready ? " · READY" : " · 대기"}`);
+        card.append(icon, name, meta);
+        slotGrid.append(card);
+      }
+      const counts = CHARACTERS.map((character) => {
+        const n = room.peers.filter((peer) => peer.character === character.id).length;
+        return n > 0 ? `${character.name} ${n}` : "";
+      }).filter(Boolean);
+      charTally.textContent = counts.length > 0 ? `선택 ${counts.join(" · ")} · 같은 캐릭터 중복 가능` : "같은 캐릭터 중복 선택 가능";
+      for (const [key, button] of charPickButtons) {
+        const n = room.peers.filter((peer) => peer.character === key).length;
+        button.disabled = false;
+        button.classList.remove("is-taken");
+        let badge = button.querySelector(".char-count");
+        if (!badge) {
+          badge = el("span", "char-count");
+          button.append(badge);
+        }
+        badge.textContent = n > 0 ? `${n}명 선택` : "선택 가능";
+      }
     },
     setGhost(on) {
       ghostToggle.textContent = on ? "고스트(내 최고기록) 표시 ON" : "고스트(내 최고기록) 표시 OFF";
