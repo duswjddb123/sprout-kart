@@ -354,11 +354,6 @@ export const BRAKE_GUARD_SPARK_SEC = 0.35;
 export const BRAKE_GUARD_BADGE_SEC = 1;
 export const WALL_BOUNCE_LATERAL_MAX = 4.2;
 export const WALL_YAW_MAX_DEG = 35;
-export const SPEED_DECAY_INTERVAL_SEC = 20;
-export const SPEED_DECAY_STEP = 0.07;
-export const SPEED_DECAY_MAX = 0.63;
-export const SPEED_DECAY_MAX_STEPS = 9;
-export const SPEED_DECAY_FLOOR = 0.37;
 export const SUSPENSION_Y_LAMBDA = 16;
 export const SUSPENSION_PITCH_LAMBDA = 11;
 export const SUSPENSION_ROLL_LAMBDA = 12;
@@ -441,10 +436,21 @@ export const TIRE_WEAR_STEP_PERCENT = 15;
 export const TIRE_WEAR_DECAY_RATE = 0.1;
 /** 타이어 0%일 때 순항 속도 하한 = 카트 기본속도 × 0.57. */
 export const TIRE_SPEED_FLOOR_RATIO = 0.57;
+/** 타이어 100%→0%에서 속도 배율이 1.00→0.57로 내려가는 폭. */
+export const TIRE_SPEED_WEAR_SPAN = 1 - TIRE_SPEED_FLOOR_RATIO;
 export const TIRE_WEAR_MAX_STEPS = 6;
-/** 실주행 15초마다 타이어 체력에서 빼는 고정값(%). 곱셈 금지. */
+/** 실주행 15초마다 타이어 체력에서 빼는 주기(초). */
 export const TIRE_PERIODIC_INTERVAL_SEC = 15;
-export const TIRE_PERIODIC_LOSS = 8;
+/** 캐릭터별 15초 주기 타이어 차감량(%). 뺄셈만 사용한다. */
+export const TIRE_WEAR_PER_15S_BY_CHAR = {
+  bear: 6,
+  tanuki: 8,
+  hamster: 9,
+  bull: 11,
+} as const;
+export function tireWearPer15s(id: CharacterId): number {
+  return TIRE_WEAR_PER_15S_BY_CHAR[id];
+}
 export const KART_COLLISION_COOLDOWN_SEC = 1;
 export const STACK_TEMP_COLLISION_SLOW = false;
 export const CHASE_CAM_LOCK_HEADING = true;
@@ -526,13 +532,13 @@ export const SHORTCUT_HALF_WIDTH = Math.max(6.4, COURSE_MIN_CLEAR * 0.5);
 export const OVERPASS_DECK_Y = 7.2;
 
 export const TIRE = {
-  interval: SPEED_DECAY_INTERVAL_SEC,
-  /** 속도 감소는 캐릭터와 무관하게 20초마다 7%씩 적용한다. 타이어 체력은 15초마다 8% 뺄셈. */
-  baseDecay: SPEED_DECAY_STEP,
+  interval: TIRE_PERIODIC_INTERVAL_SEC,
+  /** 표준 마모(너구리) 기준. 실제 차감은 TIRE_WEAR_PER_15S_BY_CHAR를 쓴다. */
+  baseDecay: TIRE_WEAR_PER_15S_BY_CHAR.tanuki / 100,
   /** 감소 순간이 끊기지 않도록 이 시간 동안 이전 배율에서 새 배율로 잇는다. */
   blend: 0.8,
-  /** 노피트여도 완전히 멈추지 않는 바닥. */
-  minTireSpeedMultiplier: SPEED_DECAY_FLOOR,
+  /** 타이어 0% 순항 하한. */
+  minTireSpeedMultiplier: TIRE_SPEED_FLOOR_RATIO,
 } as const;
 
 export const PIT = {
@@ -564,7 +570,6 @@ export const AI_CORNER_CURVE_RAD = 0.2;
 /** 드리프트 각도 60% 완화 뒤 AI만 코너를 놓치지 않게 선회를 보정한다. */
 export const AI_DRIFT_YAW_COMP = 1.22;
 export const AI_PIT_TIRE_PCT = 55;
-export const AI_PIT_DECAY_STEPS = 2;
 export const AI_SKILL_FIRE_CHANCE = 0.8;
 export const AI_GUARD_CHANCE_MIN = 0.25;
 export const AI_GUARD_CHANCE_MAX = 0.35;
@@ -609,7 +614,7 @@ export interface CharacterDef {
   kartChargeSec: number;
   /** 카트 충돌 가속 재판정 쿨다운(초). */
   kartChargeCooldownSec: number;
-  /** 15초마다 최대 속도에 곱해 빠지는 비율. 곰은 기본 10%보다 25% 완화된 7.5%. */
+  /** 15초마다 빠지는 타이어 체력 비율. TIRE_WEAR_PER_15S_BY_CHAR / 100. */
   tireDecay: number;
   /** DRIFT.slowBase(0.80)에 곱하는 패시브. 1이면 20% 감속. */
   driftSlowRatio: number;
@@ -638,7 +643,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     kartChargeMul: 1,
     kartChargeSec: 0,
     kartChargeCooldownSec: 0,
-    tireDecay: 0.05,
+    tireDecay: TIRE_WEAR_PER_15S_BY_CHAR.bear / 100,
     driftSlowRatio: 1,
     boostMax: 1.22,
     accent: "#5eb7ef",
@@ -662,7 +667,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     kartChargeMul: 1,
     kartChargeSec: 0,
     kartChargeCooldownSec: 0,
-    tireDecay: 0.13,
+    tireDecay: TIRE_WEAR_PER_15S_BY_CHAR.hamster / 100,
     driftSlowRatio: 1,
     boostMax: 1.4,
     accent: "#2eb8c9",
@@ -686,7 +691,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     kartChargeMul: BULL_KART_CHARGE_MUL,
     kartChargeSec: BULL_KART_CHARGE_SEC,
     kartChargeCooldownSec: BULL_KART_CHARGE_COOLDOWN_SEC,
-    tireDecay: TIRE.baseDecay,
+    tireDecay: TIRE_WEAR_PER_15S_BY_CHAR.bull / 100,
     driftSlowRatio: 1,
     boostMax: 1.18,
     accent: "#e8832a",
@@ -710,7 +715,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     kartChargeMul: 1,
     kartChargeSec: 0,
     kartChargeCooldownSec: 0,
-    tireDecay: TIRE.baseDecay,
+    tireDecay: TIRE_WEAR_PER_15S_BY_CHAR.tanuki / 100,
     driftSlowRatio: 1,
     boostMax: 1.25,
     accent: "#c4894f",
@@ -1039,7 +1044,7 @@ export interface ChampionGuide {
   traitDetail: string;
 }
 
-export const TIRE_PERIODIC_RULE = `실주행 ${TIRE_PERIODIC_INTERVAL_SEC}초마다 타이어 -${TIRE_PERIODIC_LOSS}%`;
+export const TIRE_PERIODIC_RULE = `실주행 ${TIRE_PERIODIC_INTERVAL_SEC}초마다 타이어 차감: 새싹곰 -${TIRE_WEAR_PER_15S_BY_CHAR.bear}% · 클로버너구리 -${TIRE_WEAR_PER_15S_BY_CHAR.tanuki}% · 도토리햄 -${TIRE_WEAR_PER_15S_BY_CHAR.hamster}% · 뿔황소 -${TIRE_WEAR_PER_15S_BY_CHAR.bull}%`;
 export const BRAKE_GUARD_RULE = "브레이크를 밟으면 감속과 동시에 A 스킬을 방어하고, 막아내면 필살기 게이지가 +20% 차올라! (Z 필살기는 관통 주의!)";
 
 export const CHAMPION_GUIDE: readonly ChampionGuide[] = [

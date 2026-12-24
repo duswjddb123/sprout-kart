@@ -48,7 +48,7 @@ import {
   ANIMAL_ITEM_CAST_DURATION_SEC,
   CAMERA,
   CHARACTERS,
-  TIRE_PERIODIC_LOSS,
+  tireWearPer15s,
   ELEPHANT_MAX_TARGETS,
   ELEPHANT_SLOW_MULT,
   ELEPHANT_SLOW_SEC,
@@ -1189,7 +1189,7 @@ class Game {
       }
       if (this.periodicTireWearEnabled() && !racer.body.pitStopping && !racer.body.pitExpressing && !racer.body.inPitLane) {
         if (tickPeriodicTireWear(racer.body, dt) && racer.body.isPlayer) {
-          this.decayBanner = `타이어 마모 -${TIRE_PERIODIC_LOSS}%`;
+          this.decayBanner = `타이어 마모 -${tireWearPer15s(racer.body.characterId)}%`;
           this.decayBannerUntil = this.time + 1.4;
           this.tireWearPulseUntil = this.time + 0.5;
         }
@@ -1322,15 +1322,8 @@ class Game {
       player.body.pitFlybyAnnounce = false;
       this.pushToast("이번 랩 피트 완료 — 통과!");
     }
-    if (player.body.speedDecayStarted) {
-      const cumulative = Math.round(player.body.decaySteps * 7);
-      this.decayBanner = player.body.decaySteps <= 1
-        ? "▼ 속도 -7% (20초 경과!)"
-        : `▼ 속도 -7% (20초 경과!) · 누적 -${cumulative}%`;
-      this.decayBannerUntil = this.time + 1.8;
-    }
     const tireDropped = player.body.tireHealth < this.lastTireHealth - 0.4;
-    this.tireFlashHeavy = tireDropped && (player.body.characterId === "hamster" || this.lastTireHealth - player.body.tireHealth >= 9);
+    this.tireFlashHeavy = tireDropped && this.lastTireHealth - player.body.tireHealth >= tireWearPer15s(player.body.characterId) - 0.05;
     if (player.body.wallHit && tireDropped && this.time >= this.wallHitBannerUntil) {
       this.wallHitBannerUntil = this.time + 1.1;
     }
@@ -1617,12 +1610,13 @@ class Game {
     if (ratio < 1) return;
     this.service.done = true;
     if (this.service.kind === "tire") {
-      const oldTire = player.timeDecayMultiplier;
+      const oldTire = player.tireWearMultiplier;
       replaceTires(player);
       resetPitSpeedDecay(player);
       player.tireWearSteps = 0;
       player.prevTireWearSteps = 0;
       player.tireWearMultiplier = 1;
+      player.tireSpeedMultiplier = 1;
       if (oldTire < 0.995) player.speedNotes.push({ kind: "fast", percent: Math.round((1 / oldTire - 1) * 100), note: "▲ 속도 회복" });
       this.tireSwapUsed[player.characterId] = true;
       this.skillCd.set(player.id, 0);
@@ -1684,6 +1678,7 @@ class Game {
         if (typeof netPose.tireHealth === "number") {
           racer.body.tireHealth = Math.max(0, Math.min(100, netPose.tireHealth));
           refreshTireWear(racer.body, false, this.runtime);
+          racer.body.tireSpeedMultiplier = racer.body.tireWearMultiplier;
         }
         if (typeof netPose.tireWearTimer === "number") racer.body.tireWearTimer = Math.max(0, netPose.tireWearTimer);
         if (typeof netPose.goldShield === "boolean") {
@@ -2046,11 +2041,10 @@ class Game {
     const floorKmh = cruiseFloorKmh(body, this.runtime);
     const cruiseKmh = Math.max(
       floorKmh,
-      DRIVE_SPEED * getCharacter(body.characterId).speed * this.runtime.def.speedMul * body.timeDecayMultiplier * body.tireWearMultiplier * HUD_KMH_PER_MPS,
+      DRIVE_SPEED * getCharacter(body.characterId).speed * this.runtime.def.speedMul * body.tireWearMultiplier * HUD_KMH_PER_MPS,
     );
-    const atFloor = cruiseKmh <= floorKmh + 0.05 && (body.tireHealth < 99.5 || body.decaySteps > 0);
+    const atFloor = cruiseKmh <= floorKmh + 0.05 && body.tireHealth < 99.5;
     const wearPct = Math.round((1 - body.tireWearMultiplier) * 1000) / 10;
-    const timePct = Math.round(body.decaySteps * 7);
     let speedTag = "";
     let speedTone: "fast" | "slow" | "min" | "" = "";
     if (pitExitBuffActive(body)) {
@@ -2068,8 +2062,8 @@ class Game {
     } else if (atFloor) {
       speedTag = `▼ MIN ${Math.round(floorKmh)}`;
       speedTone = "min";
-    } else if (wearPct > 0 || timePct > 0) {
-      speedTag = `▼ -${Math.round((wearPct + timePct) * 10) / 10}%`;
+    } else if (wearPct > 0) {
+      speedTag = `▼ -${wearPct}%`;
       speedTone = "slow";
     } else if (body.mode === "DRIFTING") {
       speedTag = "▼ -20%";
@@ -5169,6 +5163,7 @@ class Game {
       if (typeof pose.tireHealth === "number") {
         body.tireHealth = Math.max(0, Math.min(100, pose.tireHealth));
         refreshTireWear(body, false, this.runtime);
+        body.tireSpeedMultiplier = body.tireWearMultiplier;
       }
       if (typeof pose.tireWearTimer === "number") body.tireWearTimer = Math.max(0, pose.tireWearTimer);
       racer = { body, visual, visY: pose.y, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() };

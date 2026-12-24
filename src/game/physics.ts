@@ -16,10 +16,6 @@ import {
   KART_BODY_LENGTH,
   KART_BODY_WIDTH,
   giftPickupReach,
-  SPEED_DECAY_FLOOR,
-  SPEED_DECAY_INTERVAL_SEC,
-  SPEED_DECAY_MAX_STEPS,
-  SPEED_DECAY_STEP,
   SUSPENSION_PITCH_LAMBDA,
   SUSPENSION_Y_LAMBDA,
   WALL_KNOCK_SEC,
@@ -55,7 +51,8 @@ import {
   BRAKE_REMAIN_RATIO,
   BRAKE_MIN_KMH,
   TIRE_PERIODIC_INTERVAL_SEC,
-  TIRE_PERIODIC_LOSS,
+  TIRE_SPEED_WEAR_SPAN,
+  tireWearPer15s,
   TANUKI_CLOVER_BOOST_SEC,
   TANUKI_CLOVER_BOOST_MUL,
   TANUKI_ROSE_RELIEF,
@@ -67,7 +64,6 @@ import {
   AI_CORNER_CURVE_RAD,
   AI_DRIFT_YAW_COMP,
   AI_PIT_TIRE_PCT,
-  AI_PIT_DECAY_STEPS,
   AI_GUARD_CHANCE_MIN,
   AI_GUARD_CHANCE_MAX,
   AI_GUARD_RANGE_MIN_M,
@@ -810,15 +806,9 @@ export function tireView(body: KartBody): TireView {
   const tone: TireTone = tireConditionPercent >= 70 ? "good" : tireConditionPercent >= 45 ? "warn" : "bad";
   return {
     tireConditionPercent,
-    nextDecayInSec: Math.max(0, SPEED_DECAY_INTERVAL_SEC - (body.speedDecayTimer % SPEED_DECAY_INTERVAL_SEC)),
+    nextDecayInSec: Math.max(0, TIRE_PERIODIC_INTERVAL_SEC - body.tireWearTimer),
     tone,
   };
-}
-
-function safeDecayMultiplier(body: KartBody): number {
-  const mul = body.timeDecayMultiplier;
-  if (!Number.isFinite(mul) || mul <= 0) return SPEED_DECAY_FLOOR;
-  return Math.max(SPEED_DECAY_FLOOR, Math.min(1, mul));
 }
 
 export function tireWearStepsOf(health: number): number {
@@ -828,7 +818,13 @@ export function tireWearStepsOf(health: number): number {
 
 export function tireWearMultiplierOfHealth(health: number): number {
   const ratio = Math.max(0, Math.min(100, health)) / 100;
-  return TIRE_SPEED_FLOOR_RATIO + (1 - TIRE_SPEED_FLOOR_RATIO) * ratio;
+  return TIRE_SPEED_FLOOR_RATIO + TIRE_SPEED_WEAR_SPAN * ratio;
+}
+
+function cruiseTireMultiplier(body: KartBody): number {
+  const mul = body.tireWearMultiplier;
+  if (!Number.isFinite(mul) || mul <= 0) return TIRE_SPEED_FLOOR_RATIO;
+  return Math.max(TIRE_SPEED_FLOOR_RATIO, Math.min(1, mul));
 }
 
 export function tireWearMultiplierOf(steps: number): number {
@@ -863,7 +859,7 @@ export function refreshTireWear(body: KartBody, announce = true, track?: TrackRu
     if (mul > prevMul + 1e-6) body.prevTireWearSteps = steps;
     return;
   }
-  const cruiseKmh = kartBaseSpeedMps(body, track) * safeDecayMultiplier(body) * mul * HUD_KMH_PER_MPS;
+  const cruiseKmh = kartBaseSpeedMps(body, track) * mul * HUD_KMH_PER_MPS;
   const floorKmh = cruiseFloorKmh(body, track);
   const cumulative = Math.round((1 - mul) * 1000) / 10;
   if (body.tireHealth <= 0 || cruiseKmh <= floorKmh + 0.05) {
@@ -891,14 +887,16 @@ export function resetSpeedDecay(body: KartBody): void {
   body.tireWearMultiplier = 1;
 }
 
-/** 시간 감속과 타이어 마모 배율을 함께 반영한다. */
+/** 타이어 체력만으로 순항 배율을 맞춘다. */
 export function syncTireSpeedFromHealth(body: KartBody): void {
   refreshTireWear(body);
-  const ratio = safeDecayMultiplier(body) * body.tireWearMultiplier;
+  const ratio = cruiseTireMultiplier(body);
   body.tireTarget = ratio;
   body.tireSpeedMultiplier = ratio;
   body.tireFrom = ratio;
   body.tireBlend = 1;
+  body.timeDecayMultiplier = 1;
+  body.decaySteps = 0;
 }
 
 export function shiftTire(body: KartBody, delta: number): void {
@@ -926,14 +924,16 @@ export function tickPeriodicTireWear(body: KartBody, dt: number): boolean {
   if (body.tireCoolTimer > 0) return false;
   body.tireWearTimer += dt;
   let dropped = false;
+  const wear = tireWearPer15s(body.characterId);
   while (body.tireWearTimer >= TIRE_PERIODIC_INTERVAL_SEC) {
     body.tireWearTimer -= TIRE_PERIODIC_INTERVAL_SEC;
-    body.tireHealth = Math.max(0, body.tireHealth - TIRE_PERIODIC_LOSS);
+    body.tireHealth = Math.max(0, body.tireHealth - wear);
     dropped = true;
   }
   if (!dropped) return false;
   body.tireWearPulse = true;
   refreshTireWear(body);
+  syncTireSpeedFromHealth(body);
   return true;
 }
 
@@ -983,29 +983,20 @@ export function switchCharacter(player: KartBody, newCharId: CharacterId, racers
   return other;
 }
 
-function advanceSpeedDecay(body: KartBody, dt: number): void {
-  body.speedDecayTimer += dt;
-  body.tireDecayTimer = body.speedDecayTimer;
-  body.tireTime = body.speedDecayTimer;
-  const steps = Math.min(SPEED_DECAY_MAX_STEPS, Math.floor(body.speedDecayTimer / SPEED_DECAY_INTERVAL_SEC));
-  if (steps > body.decaySteps) {
-    body.decaySteps = steps;
-    body.speedDecayStarted = true;
-    body.tireDecayStarted = true;
-    const cumulative = Math.round(steps * SPEED_DECAY_STEP * 100);
-    body.speedNotes.push({ kind: "slow", percent: cumulative, note: `${cumulative}%↓` });
-  }
-  const mul = Math.max(SPEED_DECAY_FLOOR, 1 - body.decaySteps * SPEED_DECAY_STEP);
-  body.timeDecayMultiplier = Number.isFinite(mul) ? mul : SPEED_DECAY_FLOOR;
+function syncCruiseFromTires(body: KartBody): void {
   refreshTireWear(body, false);
-  body.tireSpeedMultiplier = body.timeDecayMultiplier * body.tireWearMultiplier;
-  body.tireTarget = body.tireSpeedMultiplier;
+  const mul = cruiseTireMultiplier(body);
+  body.timeDecayMultiplier = 1;
+  body.decaySteps = 0;
+  body.speedDecayStarted = false;
+  body.tireSpeedMultiplier = mul;
+  body.tireTarget = mul;
 }
 
 export function speedFactors(body: KartBody): SpeedFactors {
   const stats = getCharacter(body.characterId);
   refreshTireWear(body, false);
-  const tire = safeDecayMultiplier(body) * body.tireWearMultiplier;
+  const tire = cruiseTireMultiplier(body);
   let mode = 1;
   if (body.mode === "DRIFTING") {
     mode = DRIFT.slowBase * stats.driftSlowRatio;
@@ -1035,7 +1026,7 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
   const here = driveCorridor(track, body.s);
   const aheadCorridor = driveCorridor(track, body.s + look);
   const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
-  const needPit = !body.pitUsedThisLap && (body.tireHealth <= AI_PIT_TIRE_PCT || body.decaySteps >= AI_PIT_DECAY_STEPS);
+  const needPit = !body.pitUsedThisLap && body.tireHealth <= AI_PIT_TIRE_PCT;
   body.wantPit = needPit ? "tire" : null;
   const pitNow = needPit && (pitApproach(track, body.s) || Boolean(here.preview || here.lane || here.split || aheadCorridor.preview || aheadCorridor.lane));
   let minLane = -(half - margin);
@@ -1175,7 +1166,7 @@ export function addUltimateCharge(body: KartBody, amount: number): number {
 
 export function healTirePercent(body: KartBody, ratio: number): void {
   body.tireHealth = Math.min(100, body.tireHealth + ratio * 100);
-  refreshTireWear(body, false);
+  syncTireSpeedFromHealth(body);
 }
 
 export function squashLocked(body: KartBody): boolean {
@@ -1328,7 +1319,7 @@ function collisionInvulnerable(body: KartBody, source: "wall" | "vehicle"): bool
 function loseCollisionTire(body: KartBody, amount: number): void {
   if (amount <= 0) return;
   body.tireHealth = Math.max(0, Math.min(100, Number((body.tireHealth - amount).toFixed(1))));
-  refreshTireWear(body);
+  syncTireSpeedFromHealth(body);
 }
 
 /** 뿔황소 카트 충돌 가속. 무적 중에도 발동하며, 재충돌 시 지속시간만 갱신한다. */
@@ -1537,7 +1528,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     ? 1
     : Math.max(AI_BASE_SPEED_MULT_MIN, Math.min(AI_BASE_SPEED_MULT_MAX, body.aiSpeedMul || AI_BASE_SPEED_MULT_MIN));
   const cruise =
-    DRIVE_SPEED * stats.speed * track.def.speedMul * skill * safeDecayMultiplier(body) * body.tireWearMultiplier;
+    DRIVE_SPEED * stats.speed * track.def.speedMul * skill * cruiseTireMultiplier(body);
   const flooredCruise = Math.max(cruiseFloorMps(body, track), cruise);
   const collision = body.tempCollisionSlowTimer > 0 ? COLLISION_TEMP_SLOW_MULT : 1;
   let target = flooredCruise * factors.mode * factors.steer * collision;
@@ -1669,7 +1660,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.boostStarted && body.speed < target) body.speed = target;
 
   if (body.freezeTimer > 0 || squashLocked(body)) body.speed = 0;
-  if (!Number.isFinite(target) || target < 0) target = DRIVE_SPEED * SPEED_DECAY_FLOOR;
+  if (!Number.isFinite(target) || target < 0) target = cruiseFloorMps(body, track);
   if (!Number.isFinite(body.speed) || body.speed < 0) body.speed = 0;
   if (brakingNow) {
     const curve = brakeCurveSpeed(body);
@@ -1837,7 +1828,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     body.z = body.squashLockZ;
     body.speed = 0;
   }
-  advanceSpeedDecay(body, dt);
+  syncCruiseFromTires(body);
 }
 
 export function resolveKartWalls(karts: KartBody[], track: TrackRuntime, isKinematic: (body: KartBody) => boolean = () => false): void {
@@ -2712,7 +2703,7 @@ export function tickUnstuck(body: KartBody, track: TrackRuntime, dt: number, ena
   body.preStepZ = body.z;
   body.stairBoostTimer = 0;
   body.pitExpressSpeed = 0;
-  const cruise = DRIVE_SPEED * safeDecayMultiplier(body);
+  const cruise = kartBaseSpeedMps(body, track) * cruiseTireMultiplier(body);
   const floor = UNSTUCK_RESCUE_KMH / HUD_KMH_PER_MPS;
   body.speed = Math.min(Math.max(body.speed, floor), Math.max(cruise, floor));
   body.unstuckImmune = UNSTUCK_IMMUNE_SEC;

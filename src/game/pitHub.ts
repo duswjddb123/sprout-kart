@@ -68,7 +68,7 @@ export interface PitSpeedDecayTarget {
   tireWearMultiplier?: number;
 }
 
-/** 피트 정비 완료 후 20초 감속 타이머, 15초 타이어 마모 타이머, 누적 스택을 초기화한다. */
+/** 피트 정비 완료 후 15초 타이어 마모 타이머와 순항 배율을 초기화한다. */
 export function resetPitSpeedDecay(body: PitSpeedDecayTarget): void {
   body.speedDecayTimer = 0;
   body.decaySteps = 0;
