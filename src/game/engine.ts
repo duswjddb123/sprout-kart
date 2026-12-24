@@ -48,6 +48,7 @@ import {
   ANIMAL_ITEM_CAST_DURATION_SEC,
   CAMERA,
   CHARACTERS,
+  TIRE_PERIODIC_LOSS,
   ELEPHANT_MAX_TARGETS,
   ELEPHANT_SLOW_MULT,
   ELEPHANT_SLOW_SEC,
@@ -230,6 +231,10 @@ import {
   tickUnstuck,
   replaceTires,
   refreshTireWear,
+  tickPeriodicTireWear,
+  grantCloverGrace,
+  roseSlowTimeOf,
+  roseSlowFactorOf,
   clearKartCharge,
   scaleTire,
   shiftTire,
@@ -741,6 +746,7 @@ class Game {
   private speedDeltaSeq = 0;
   private lastTireHealth = 100;
   private tireFlashHeavy = false;
+  private tireWearPulseUntil = 0;
   private prevPlayer = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
   private playerPoseReady = false;
   private pendingOffers = 0;
@@ -1145,6 +1151,13 @@ class Game {
         this.autopilot.noteUnstuck(racer.body, this.runtime);
         if (racer.body.isPlayer) this.pushToast("코스 자동 복귀!");
       }
+      if (this.periodicTireWearEnabled() && !racer.body.pitStopping && !racer.body.pitExpressing && !racer.body.inPitLane) {
+        if (tickPeriodicTireWear(racer.body, dt) && racer.body.isPlayer) {
+          this.decayBanner = `타이어 마모 -${TIRE_PERIODIC_LOSS}%`;
+          this.decayBannerUntil = this.time + 1.4;
+          this.tireWearPulseUntil = this.time + 0.5;
+        }
+      }
       if (!racer.body.isPlayer) continue;
       if (racer.body.driftStarted) {
         this.audio.drift();
@@ -1278,7 +1291,7 @@ class Game {
       this.decayBannerUntil = this.time + 1.8;
     }
     const tireDropped = player.body.tireHealth < this.lastTireHealth - 0.4;
-    this.tireFlashHeavy = tireDropped && (player.body.characterId === "tanuki" || this.lastTireHealth - player.body.tireHealth >= 9);
+    this.tireFlashHeavy = tireDropped && (player.body.characterId === "hamster" || this.lastTireHealth - player.body.tireHealth >= 9);
     if (player.body.wallHit && tireDropped && this.time >= this.wallHitBannerUntil) {
       this.wallHitBannerUntil = this.time + 1.1;
     }
@@ -1628,6 +1641,11 @@ class Game {
         racer.visual.root.visible = !netPose.inPit;
         racer.blob.visible = !netPose.inPit;
         if (typeof netPose.clover === "number") racer.body.cloverCount = netPose.clover;
+        if (typeof netPose.tireHealth === "number") {
+          racer.body.tireHealth = Math.max(0, Math.min(100, netPose.tireHealth));
+          refreshTireWear(racer.body);
+        }
+        if (typeof netPose.tireWearTimer === "number") racer.body.tireWearTimer = Math.max(0, netPose.tireWearTimer);
         if (typeof netPose.badgeSeq === "number" && netPose.badgeSeq !== this.remoteBadgeSeq.get(netPose.id) && typeof netPose.badge === "number" && (netPose.badgeKind === "fast" || netPose.badgeKind === "slow")) {
           this.remoteBadgeSeq.set(netPose.id, netPose.badgeSeq);
           this.overhead?.emit(netPose.id, netPose.badge, netPose.badgeKind, netPose.badgeKind === "fast" ? `+${netPose.badge}%↑` : undefined);
@@ -1976,7 +1994,7 @@ class Game {
     const tire = tireView(body);
     const kmh = Math.round(body.speed * HUD_KMH_PER_MPS);
     const expressing = isPitExpress(this.state);
-    const boosting = body.mode === "DRIFT_BOOST" || body.itemBoostTimer > 0 || body.pitBoostElapsed > 0 || body.pitMergeBoostElapsed > 0 || body.stairBoostTimer > 0 || body.kartChargeTimer > 0 || expressing;
+    const boosting = body.mode === "DRIFT_BOOST" || body.itemBoostTimer > 0 || body.pitBoostElapsed > 0 || body.pitMergeBoostElapsed > 0 || body.stairBoostTimer > 0 || body.kartChargeTimer > 0 || body.cloverGraceTimer > 0 || expressing;
     const cruiseKmh = Math.max(
       TIRE_WEAR_MIN_SPEED_KMH,
       DRIVE_SPEED * getCharacter(body.characterId).speed * this.runtime.def.speedMul * body.timeDecayMultiplier * body.tireWearMultiplier * HUD_KMH_PER_MPS,
@@ -1991,6 +2009,9 @@ class Game {
       speedTone = "fast";
     } else if (body.kartChargeTimer > 0) {
       speedTag = `▲ +${Math.round((getCharacter(body.characterId).kartChargeMul - 1) * 100)}%`;
+      speedTone = "fast";
+    } else if (body.cloverGraceTimer > 0) {
+      speedTag = "▲ +8%";
       speedTone = "fast";
     } else if (boosting) {
       speedTag = body.mode === "DRIFT_BOOST" ? `▲ +${Math.round((DRIFT.boostMul - 1) * 100)}%` : "▲ UP";
@@ -2081,6 +2102,7 @@ class Game {
       tireHint: tire.tone !== "good" || atFloor || tire.tireConditionPercent <= 0,
       tireHintText,
       tireFlashHeavy: this.tireFlashHeavy,
+      tireWearPulse: this.time < this.tireWearPulseUntil,
       speedDeltaText: this.time < this.skillHitUntil ? "" : speedDeltaText,
       speedDeltaKind: this.time < this.skillHitUntil ? "" : speedDeltaKind,
       speedDeltaSeq: this.speedDeltaSeq,
@@ -4195,6 +4217,8 @@ class Game {
         if (kind === "clover") {
           this.chargeUltimate(racer.body, ULTIMATE_CHARGE.clover);
           this.itemVfx.burst(racer.body.x, racer.body.y, racer.body.z, "clover");
+          grantCloverGrace(racer.body);
+          if (racer.body.characterId === "tanuki") this.itemVfx.cloverTrail(racer.body.x, racer.body.y, racer.body.z, racer.body.yaw);
           const before = racer.body.isPlayer ? this.clovers : racer.body.cloverCount;
           racer.body.cloverCount = Math.min(PICKUP.goal, racer.body.cloverCount + 1);
           if (!racer.body.isPlayer) {
@@ -4225,12 +4249,13 @@ class Game {
         if (racer.body.isPlayer) {
           const before = this.clovers;
           this.clovers = Math.max(0, this.clovers - PICKUP.roseLoss);
-          this.pushToast(before === 0 ? "장미 · 속도 -10%" : "장미 -2 · 속도 -10%");
+          const rosePct = Math.round((1 - roseSlowFactorOf(racer.body)) * 100);
+          this.pushToast(before === 0 ? `장미 · 속도 -${rosePct}%` : `장미 -2 · 속도 -${rosePct}%`);
           this.roseVignetteUntil = this.time + ROSE_VIGNETTE_SEC;
           this.splashUntil = this.time + ROSE_SPLASH_SEC;
         }
-        racer.body.roseTimer = PICKUP.roseSlowTime;
-        racer.body.speedNotes.push({ kind: "slow", percent: Math.round((1 - PICKUP.roseSlow) * 100) });
+        racer.body.roseTimer = roseSlowTimeOf(racer.body);
+        racer.body.speedNotes.push({ kind: "slow", percent: Math.round((1 - roseSlowFactorOf(racer.body)) * 100) });
       }
     }
   }
@@ -4717,6 +4742,13 @@ class Game {
     return this.trackId === "tutorial" && !this.roomCode;
   }
 
+  private periodicTireWearEnabled(): boolean {
+    if (this.state !== "RACING" || this.countdown > 0) return false;
+    if (!this.isSoloTutorial()) return true;
+    const lesson = this.tutorialLesson?.lessonId() ?? 1;
+    return lesson === 6 || lesson === 7 || lesson === "done";
+  }
+
   private startSoloTutorial(): void {
     if (this.roomCode) return;
     if (this.state !== "MENU" && this.state !== "FINISH") return;
@@ -4900,6 +4932,8 @@ class Game {
       finished: body.finished,
       finishTime: body.finishTime,
       clover: this.clovers,
+      tireHealth: body.tireHealth,
+      tireWearTimer: body.tireWearTimer,
       inPit: isPitLocked(this.state) || isPitCutscene(this.state),
       pitExitBuff: pitExitBuffActive(body),
       brakeGuard: brakeGuarding(body),
@@ -4926,6 +4960,9 @@ class Game {
         lap: racer.body.lapsCompleted,
         finished: racer.body.finished,
         finishTime: racer.body.finishTime,
+        clover: racer.body.cloverCount,
+        tireHealth: racer.body.tireHealth,
+        tireWearTimer: racer.body.tireWearTimer,
         inPit: false,
         pitExitBuff: pitExitBuffActive(racer.body),
         brakeGuard: brakeGuarding(racer.body),
@@ -4953,6 +4990,11 @@ class Game {
       body.y = pose.y;
       body.z = pose.z;
       body.yaw = pose.yaw;
+      if (typeof pose.tireHealth === "number") {
+        body.tireHealth = Math.max(0, Math.min(100, pose.tireHealth));
+        refreshTireWear(body);
+      }
+      if (typeof pose.tireWearTimer === "number") body.tireWearTimer = Math.max(0, pose.tireWearTimer);
       racer = { body, visual, visY: pose.y, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() };
       this.racers.push(racer);
       const slot = this.pendingRoster.find((item) => item.id === pose.id);
@@ -5071,11 +5113,13 @@ class Game {
         if (body.ultimateTimer > 0) return;
         body.ultimateGauge = 100;
       },
-      showCodex: (onConfirm) => this.tutorialCodex?.open(onConfirm),
+      showCodex: (onConfirm) => this.tutorialCodex?.open(onConfirm, "다음으로"),
       hideCodex: () => this.tutorialCodex?.close(),
       wearTires: (health) => {
         const body = this.player().body;
         body.tireHealth = Math.max(0, Math.min(100, health));
+        body.tireWearTimer = 0;
+        body.tireWearPulse = false;
         body.pitUsedThisLap = false;
         body.pitStopsThisLap = 0;
         refreshTireWear(body, true);

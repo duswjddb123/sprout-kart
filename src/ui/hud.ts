@@ -20,6 +20,7 @@ export interface HudModel {
   tireHint: boolean;
   tireHintText: string;
   tireFlashHeavy: boolean;
+  tireWearPulse: boolean;
   speedDeltaText: string;
   speedDeltaKind: "fast" | "slow" | "";
   speedDeltaSeq: number;
@@ -452,6 +453,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       tire.classList.toggle("is-hit", flashing);
       if (!flashing) tire.classList.remove("is-hit-heavy");
       tire.classList.toggle("is-warn", model.tireRatio <= 35);
+      tire.classList.toggle("is-wear", model.tireWearPulse);
       tireHint.textContent = model.tireHintText;
       tireHint.classList.toggle("hidden", !model.tireHint);
       damage.textContent = model.damageText;

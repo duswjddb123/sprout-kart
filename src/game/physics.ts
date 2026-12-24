@@ -51,6 +51,11 @@ import {
   TIRE_WEAR_DECAY_RATE,
   TIRE_WEAR_MIN_SPEED_KMH,
   TIRE_WEAR_MAX_STEPS,
+  TIRE_PERIODIC_INTERVAL_SEC,
+  TIRE_PERIODIC_LOSS,
+  TANUKI_CLOVER_BOOST_SEC,
+  TANUKI_CLOVER_BOOST_MUL,
+  TANUKI_ROSE_RELIEF,
   AI_WALL_CLEAR_M,
   AI_BASE_SPEED_MULT_MIN,
   AI_BASE_SPEED_MULT_MAX,
@@ -160,6 +165,9 @@ export interface KartBody {
   steerVisual: number;
   tireTime: number;
   tireHealth: number;
+  tireWearTimer: number;
+  tireWearPulse: boolean;
+  cloverGraceTimer: number;
   tireWearSteps: number;
   prevTireWearSteps: number;
   tireWearMultiplier: number;
@@ -363,6 +371,9 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     steerVisual: 0,
     tireTime: 0,
     tireHealth: 100,
+    tireWearTimer: 0,
+    tireWearPulse: false,
+    cloverGraceTimer: 0,
     tireWearSteps: 0,
     prevTireWearSteps: 0,
     tireWearMultiplier: 1,
@@ -556,6 +567,9 @@ export function resetRaceState(body: KartBody): void {
   body.steerVisual = 0;
   body.tireTime = 0;
   body.tireHealth = 100;
+  body.tireWearTimer = 0;
+  body.tireWearPulse = false;
+  body.cloverGraceTimer = 0;
   body.tireWearSteps = 0;
   body.prevTireWearSteps = 0;
   body.tireWearMultiplier = 1;
@@ -835,11 +849,44 @@ export function scaleTire(body: KartBody, factor: number): void {
 
 export function replaceTires(body: KartBody): void {
   body.tireHealth = 100;
+  body.tireWearTimer = 0;
+  body.tireWearPulse = false;
   body.tireWearSteps = 0;
   body.prevTireWearSteps = 0;
   body.tireWearMultiplier = 1;
   body.collisionTireCooldown = 0;
   resetSpeedDecay(body);
+}
+
+export function tickPeriodicTireWear(body: KartBody, dt: number): boolean {
+  if (body.finished || body.asleep || body.tutorialDummy || dt <= 0) return false;
+  body.tireWearTimer += dt;
+  let dropped = false;
+  while (body.tireWearTimer >= TIRE_PERIODIC_INTERVAL_SEC) {
+    body.tireWearTimer -= TIRE_PERIODIC_INTERVAL_SEC;
+    body.tireHealth = Math.max(0, body.tireHealth - TIRE_PERIODIC_LOSS);
+    dropped = true;
+  }
+  if (!dropped) return false;
+  body.tireWearPulse = true;
+  refreshTireWear(body);
+  return true;
+}
+
+export function grantCloverGrace(body: KartBody): void {
+  if (body.characterId !== "tanuki") return;
+  body.cloverGraceTimer = TANUKI_CLOVER_BOOST_SEC;
+  body.speedNotes.push({ kind: "fast", percent: Math.round((TANUKI_CLOVER_BOOST_MUL - 1) * 100), note: "+8%↑" });
+}
+
+export function roseSlowFactorOf(body: KartBody): number {
+  if (body.characterId !== "tanuki") return PICKUP.roseSlow;
+  return 1 - (1 - PICKUP.roseSlow) * (1 - TANUKI_ROSE_RELIEF);
+}
+
+export function roseSlowTimeOf(body: KartBody): number {
+  if (body.characterId !== "tanuki") return PICKUP.roseSlowTime;
+  return PICKUP.roseSlowTime * (1 - TANUKI_ROSE_RELIEF);
 }
 
 export function clearKartCharge(body: KartBody): void {
@@ -1307,6 +1354,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   body.isBrakeGuarding = Boolean(input.brake) && !squashLocked(body);
   body.wallBounceSlowTimer = Math.max(0, body.wallBounceSlowTimer - dt);
   if (body.roseTimer > 0) body.roseTimer = Math.max(0, body.roseTimer - dt);
+  if (body.cloverGraceTimer > 0) body.cloverGraceTimer = Math.max(0, body.cloverGraceTimer - dt);
   if (body.itemBoostTimer > 0) body.itemBoostTimer = Math.max(0, body.itemBoostTimer - dt);
   else body.itemBoostFactor = 1;
   if (body.roseShield > 0) body.roseShield = Math.max(0, body.roseShield - dt);
@@ -1475,7 +1523,8 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.pitStopping) target = 0;
   const buffed = pitExitBuffActive(body);
   const ultSafe = ultimateInvuln(body);
-  if (!buffed && !ultSafe && body.roseTimer > 0 && body.roseShield <= 0) target *= PICKUP.roseSlow;
+  if (!buffed && !ultSafe && body.roseTimer > 0 && body.roseShield <= 0) target *= roseSlowFactorOf(body);
+  if (body.cloverGraceTimer > 0) target *= TANUKI_CLOVER_BOOST_MUL;
   if (!buffed && !ultSafe && body.slowTimer > 0 && body.roseShield <= 0) target *= body.slowFactor;
   if (!buffed && !ultSafe && body.skillSlowTimer > 0 && body.roseShield <= 0) target *= body.skillSlowFactor;
   if (!buffed && !ultSafe && body.wallBounceSlowTimer > 0) target *= WALL_BOUNCE_SLOW_MUL;

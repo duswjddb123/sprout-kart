@@ -1,4 +1,4 @@
-import { DRIFT, type CharacterId } from "../config/constants";
+import { DRIFT, TIRE_PERIODIC_RULE, getChampionGuide, type CharacterId } from "../config/constants";
 import type { DriveInput, KartBody } from "./physics";
 import type { PickupField } from "./pickups";
 import type { TrackRuntime } from "./tracks/trackData";
@@ -66,6 +66,7 @@ export interface TutorialControllerHost {
 export interface TutorialLessonController {
   tick: (dt: number) => void;
   isHolding: () => boolean;
+  lessonId: () => TutorialLessonId;
   onItemChosen: () => void;
   restart: () => void;
   dispose: () => void;
@@ -111,12 +112,12 @@ const LESSONS: Record<1 | 2 | 3 | 4 | 5 | 6 | 7, LessonCopy> = {
   },
   5: {
     banner: "STEP 5 · A 스킬 & Z 필살기",
-    intro: "앞에 연습 더미 카트가 있어. A 스킬로 맞춰 보자!",
+    intro: "앞에 연습 더미 카트가 있어. 지금 탄 캐릭터의 A 스킬부터 알아보자!",
     active: "A 스킬(PC Q/E)로 더미를 맞히면 성공이야.",
   },
   6: {
     banner: "STEP 6 · 피트스톱",
-    intro: "주행 20초마다 -7%, 타이어 15% 손실마다 -10%, 벽에 튕기면 1초 -50% 감속! 타이어가 닳았을 땐 피트스톱으로 한 방에 역전해!",
+    intro: `${TIRE_PERIODIC_RULE}, 타이어 15% 손실마다 속도 -10%, 벽에 튕기면 1초 -50% 감속! 타이어가 닳았을 땐 피트스톱으로 한 방에 역전해!`,
     active: "하늘색 피트 입구로 들어가 타이어를 고치고 탈출해!",
   },
   7: {
@@ -206,9 +207,8 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     if (lesson !== 1 && lesson !== 2 && lesson !== 3 && lesson !== 4 && lesson !== 5 && lesson !== 6 && lesson !== 7) return "";
     const copy = LESSONS[lesson];
     if (phase === "intro") {
-      if (lesson === 5 && host.characterId() === "hamster") {
-        return "뒤에 연습 더미 카트가 있어. A 스킬로 맞춰 보자!";
-      }
+      if (lesson === 5 && step5 === "ult") return getChampionGuide(host.characterId()).ultPractice;
+      if (lesson === 5) return getChampionGuide(host.characterId()).skillPractice;
       return copy.intro;
     }
     if (phase === "triggerPrompt") return copy.prompt ?? copy.active;
@@ -222,10 +222,8 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     if (lesson === 4 && step4 === "rule") {
       return "완벽해! BRAKE 방어는 A 일반 스킬만 막을 수 있고, 상대의 Z 필살기는 못 막으니(관통) 조심해!";
     }
-    if (lesson === 5 && step5 === "skill" && host.characterId() === "hamster") {
-      return "1위면 도토리가 뒤로 나가! 뒤쪽 더미를 맞춰 봐.";
-    }
-    if (lesson === 5 && step5 === "ult") return "Z 게이지가 가득 찼어! 필살기를 써서 수호령과 보라색 기운을 봐.";
+    if (lesson === 5 && step5 === "skill") return getChampionGuide(host.characterId()).skillPractice;
+    if (lesson === 5 && step5 === "ult") return getChampionGuide(host.characterId()).ultPractice;
     if (lesson === 5 && step5 === "codex") return "도감을 확인하면 다음으로 넘어가.";
     if (lesson === 6 && host.inPitFlow()) return "정비가 끝나면 황금 무적과 함께 트랙으로 돌아가!";
     if (lesson === 6 && retryWait > 0) return "피트 입구를 지나쳤어! 갈림길 앞으로 다시 보내 줄게.";
@@ -491,9 +489,12 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       if (host.dummySkillHit()) {
         host.overlay.showNice();
         step5 = "ult";
+        phase = "intro";
+        ultArmed = false;
         host.fillUltimate();
         host.resetDummies();
         retryWait = 0.4;
+        setHold(true);
         lastPaint = "";
         paint();
         return;
@@ -613,6 +614,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       paint();
     },
     isHolding: () => holding,
+    lessonId: () => lesson,
     onItemChosen() {
       itemChosen = true;
     },

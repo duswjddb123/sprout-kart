@@ -12,6 +12,8 @@ export interface NetPose {
   finished: boolean;
   finishTime: number;
   clover?: number;
+  tireHealth?: number;
+  tireWearTimer?: number;
   badge?: number;
   badgeKind?: "fast" | "slow";
   badgeSeq?: number;

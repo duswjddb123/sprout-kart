@@ -340,9 +340,11 @@ export const COLLISION_TIRE_DAMAGE = 5;
 export const VEHICLE_COLLISION_TIRE_DAMAGE = 5;
 export const WALL_COLLISION_TIRE_DAMAGE = 5;
 export const COLLISION_TIRE_DAMAGE_COOLDOWN_SEC = 2;
-export const TANUKI_WALL_TIRE_DAMAGE = 10;
-export const TANUKI_KART_TIRE_DAMAGE = 10;
-export const TANUKI_KART_TIRE_COOLDOWN_SEC = 1;
+export const HAMSTER_WALL_TIRE_DAMAGE = 10;
+export const HAMSTER_KART_TIRE_DAMAGE = 10;
+export const TANUKI_CLOVER_BOOST_SEC = 0.8;
+export const TANUKI_CLOVER_BOOST_MUL = 1.08;
+export const TANUKI_ROSE_RELIEF = 0.3;
 export const BULL_WALL_TIRE_DAMAGE = 6;
 export const BULL_KART_TIRE_DAMAGE = 0;
 export const BULL_KART_CHARGE_MUL = 1.15;
@@ -355,6 +357,9 @@ export const TIRE_WEAR_STEP_PERCENT = 15;
 export const TIRE_WEAR_DECAY_RATE = 0.1;
 export const TIRE_WEAR_MIN_SPEED_KMH = 95;
 export const TIRE_WEAR_MAX_STEPS = 6;
+/** 실주행 15초마다 타이어 체력에서 빼는 고정값(%). 곱셈 금지. */
+export const TIRE_PERIODIC_INTERVAL_SEC = 15;
+export const TIRE_PERIODIC_LOSS = 8;
 export const KART_COLLISION_COOLDOWN_SEC = 1;
 export const STACK_TEMP_COLLISION_SLOW = false;
 export const CHASE_CAM_LOCK_HEADING = true;
@@ -437,7 +442,7 @@ export const OVERPASS_DECK_Y = 7.2;
 
 export const TIRE = {
   interval: SPEED_DECAY_INTERVAL_SEC,
-  /** 속도 감소는 캐릭터와 무관하게 20초마다 7%씩 적용한다. */
+  /** 속도 감소는 캐릭터와 무관하게 20초마다 7%씩 적용한다. 타이어 체력은 15초마다 8% 뺄셈. */
   baseDecay: SPEED_DECAY_STEP,
   /** 감소 순간이 끊기지 않도록 이 시간 동안 이전 배율에서 새 배율로 잇는다. */
   blend: 0.8,
@@ -527,7 +532,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "bear",
     name: "새싹곰",
     number: "01",
-    concept: "타이어가 천천히 닳고 충돌에 버틴다",
+    concept: "올라운더 · 벽·카트 충돌 타이어 -5% · 빙하 장판으로 지형 장악",
     scale: 1,
     speed: 0.94,
     accel: 0.96,
@@ -549,15 +554,15 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "hamster",
     name: "도토리햄",
     number: "02",
-    concept: "제일 빠르지만 가볍고 타이어가 빨리 닳는다",
+    concept: "벽·카트 충돌 타이어 -10%. 최단 13초 화력",
     scale: 0.86,
     speed: 1.18,
     accel: 1.24,
     corner: 1.05,
     mass: 0.64,
     collisionResist: 0.7,
-    wallTireDamage: WALL_COLLISION_TIRE_DAMAGE,
-    kartTireDamage: VEHICLE_COLLISION_TIRE_DAMAGE,
+    wallTireDamage: HAMSTER_WALL_TIRE_DAMAGE,
+    kartTireDamage: HAMSTER_KART_TIRE_DAMAGE,
     kartTireCooldownSec: COLLISION_TIRE_DAMAGE_COOLDOWN_SEC,
     kartChargeMul: 1,
     kartChargeSec: 0,
@@ -593,16 +598,16 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "tanuki",
     name: "클로버너구리",
     number: "04",
-    concept: "충돌 시 타이어 -10% 주의. 벽·카트 모두 적용",
+    concept: "행운의 잎사귀 질주 · 클로버 +8% 0.8초 · 장미 감속 30% 경감",
     scale: 1,
     speed: 1.02,
     accel: 1.06,
     corner: 1.22,
     mass: 0.9,
     collisionResist: 0.95,
-    wallTireDamage: TANUKI_WALL_TIRE_DAMAGE,
-    kartTireDamage: TANUKI_KART_TIRE_DAMAGE,
-    kartTireCooldownSec: TANUKI_KART_TIRE_COOLDOWN_SEC,
+    wallTireDamage: WALL_COLLISION_TIRE_DAMAGE,
+    kartTireDamage: VEHICLE_COLLISION_TIRE_DAMAGE,
+    kartTireCooldownSec: COLLISION_TIRE_DAMAGE_COOLDOWN_SEC,
     kartChargeMul: 1,
     kartChargeSec: 0,
     kartChargeCooldownSec: 0,
@@ -912,6 +917,76 @@ export const ULTIMATES: Record<CharacterId, UltimateSpec> = {
 
 export function getUltimate(id: CharacterId): UltimateSpec {
   return ULTIMATES[id];
+}
+
+export interface ChampionGuide {
+  id: CharacterId;
+  role: string;
+  skillTitle: string;
+  skillDetail: string;
+  skillPractice: string;
+  ultTitle: string;
+  ultDetail: string;
+  ultPractice: string;
+  traitTitle: string;
+  traitDetail: string;
+}
+
+export const TIRE_PERIODIC_RULE = `실주행 ${TIRE_PERIODIC_INTERVAL_SEC}초마다 타이어 -${TIRE_PERIODIC_LOSS}%`;
+
+export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
+  {
+    id: "bear",
+    role: "올라운더 · 지형 장악",
+    skillTitle: UNIQUE_SKILLS.bear.name,
+    skillDetail: `쿨 ${UNIQUE_SKILLS.bear.cooldown}초 · 전방 ${UNIQUE_SKILLS.bear.range}m 푸른 얼음 창 · ${UNIQUE_SKILLS.bear.slowSec}초 속도 -${Math.round((1 - UNIQUE_SKILLS.bear.slowFactor) * 100)}% · 타이어 피해 0%`,
+    skillPractice: `A는 ${UNIQUE_SKILLS.bear.name}! 전방 ${UNIQUE_SKILLS.bear.range}m 얼음 창으로 더미를 맞히면 ${UNIQUE_SKILLS.bear.slowSec}초 동안 느려져.`,
+    ultTitle: ULTIMATES.bear.name,
+    ultDetail: `전방 ${BEAR_SLAB_WIDTH_KM}×${BEAR_SLAB_LENGTH_KM} 카트미터 빙하 장판 · 활성 ${BEAR_SLAB_ACTIVE_SEC}초 · 시전자 +${Math.round((BEAR_SLAB_OWNER_MUL - 1) * 100)}% · 다른 카트 -${Math.round((1 - BEAR_SLAB_RIVAL_MUL) * 100)}% · BRAKE 방어 불가(관통)`,
+    ultPractice: `Z는 ${ULTIMATES.bear.name}! 전방 ${BEAR_SLAB_WIDTH_KM}×${BEAR_SLAB_LENGTH_KM} 카트미터 빙하 장판이 깔리고, 장판 위 너는 +${Math.round((BEAR_SLAB_OWNER_MUL - 1) * 100)}%, 다른 카트는 -${Math.round((1 - BEAR_SLAB_RIVAL_MUL) * 100)}%야. BRAKE로 막을 수 없어!`,
+    traitTitle: "충돌 버팀",
+    traitDetail: `벽·카트 충돌 타이어 -${WALL_COLLISION_TIRE_DAMAGE}% · 카트 쿨다운 ${COLLISION_TIRE_DAMAGE_COOLDOWN_SEC}초`,
+  },
+  {
+    id: "hamster",
+    role: "최단 쿨 화력",
+    skillTitle: UNIQUE_SKILLS.hamster.name,
+    skillDetail: `쿨 ${UNIQUE_SKILLS.hamster.cooldown}초 · ${UNIQUE_SKILLS.hamster.shots ?? 3}연사 · 발당 ${UNIQUE_SKILLS.hamster.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.hamster.slowFactor) * 100)}% (2발 ${UNIQUE_SKILLS.hamster.extraSlowSec}초 -${Math.round((1 - (UNIQUE_SKILLS.hamster.extraSlowFactor ?? UNIQUE_SKILLS.hamster.slowFactor)) * 100)}%) · 1위면 후방 · 타이어 피해 0%`,
+    skillPractice: `A는 ${UNIQUE_SKILLS.hamster.name}! 황금 도토리 ${UNIQUE_SKILLS.hamster.shots ?? 3}발을 쏴. 1위면 뒤로 나가니까 뒤쪽 더미를 맞춰 봐.`,
+    ultTitle: ULTIMATES.hamster.name,
+    ultDetail: `${HAMSTER_ULT_SEC}초 · 유성 ${HAMSTER_METEOR_COUNT}발 · 폭 ${HAMSTER_METEOR_WIDTH_KM}×전후 ${HAMSTER_METEOR_SPAN_KM} 카트미터 · 적중 ${HAMSTER_METEOR_SLOW_SEC}초 -${Math.round((1 - HAMSTER_METEOR_SLOW) * 100)}% · BRAKE 방어 불가(관통)`,
+    ultPractice: `Z는 ${ULTIMATES.hamster.name}! ${HAMSTER_ULT_SEC}초 동안 유성 ${HAMSTER_METEOR_COUNT}발이 떨어져. 맞으면 ${HAMSTER_METEOR_SLOW_SEC}초 -${Math.round((1 - HAMSTER_METEOR_SLOW) * 100)}%이고 BRAKE로 막을 수 없어!`,
+    traitTitle: "유리 대포 충돌",
+    traitDetail: `벽·카트 충돌 타이어 -${HAMSTER_WALL_TIRE_DAMAGE}% · 벽 쿨다운 ${WALL_COLLISION_COOLDOWN_SEC}초 · 카트 쿨다운 ${COLLISION_TIRE_DAMAGE_COOLDOWN_SEC}초`,
+  },
+  {
+    id: "bull",
+    role: "근접 몸싸움",
+    skillTitle: UNIQUE_SKILLS.bull.name,
+    skillDetail: `쿨 ${UNIQUE_SKILLS.bull.cooldown}초 · 반경 ${UNIQUE_SKILLS.bull.radius ?? UNIQUE_SKILLS.bull.range}m 충격파 · ${UNIQUE_SKILLS.bull.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.bull.slowFactor) * 100)}% · 밀침 ×${UNIQUE_SKILLS.bull.shoveMul ?? 1.2} · 타이어 피해 0%`,
+    skillPractice: `A는 ${UNIQUE_SKILLS.bull.name}! 반경 ${UNIQUE_SKILLS.bull.radius ?? UNIQUE_SKILLS.bull.range}m 충격파로 더미를 밀어내며 맞춰 봐.`,
+    ultTitle: ULTIMATES.bull.name,
+    ultDetail: `${BULL_ULT_SEC}초 · 속도 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}% · CC 면역 · 충돌 시 상대를 Y축 ${BULL_SQUASH_HEIGHT_KM} 카트미터로 ${BULL_SQUASH_STUN_SEC}초 압착 · 두 손 세레모니 · BRAKE 방어 불가(관통)`,
+    ultPractice: `Z는 ${ULTIMATES.bull.name}! ${BULL_ULT_SEC}초 동안 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}%로 달리고, 부딪히면 상대를 ${BULL_SQUASH_STUN_SEC}초 납작하게 만들어. BRAKE로 막을 수 없어!`,
+    traitTitle: "뿔 돌진",
+    traitDetail: `벽 충돌 타이어 -${BULL_WALL_TIRE_DAMAGE}% · 카트 충돌 타이어 ${BULL_KART_TIRE_DAMAGE}% · ${BULL_KART_CHARGE_SEC}초 속도 +${Math.round((BULL_KART_CHARGE_MUL - 1) * 100)}%`,
+  },
+  {
+    id: "tanuki",
+    role: "수집 · 기교",
+    skillTitle: UNIQUE_SKILLS.tanuki.name,
+    skillDetail: `쿨 ${UNIQUE_SKILLS.tanuki.cooldown}초 · ${UNIQUE_SKILLS.tanuki.flySec ?? 0.8}초 추적 미니 토네이도 · ${UNIQUE_SKILLS.tanuki.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.tanuki.slowFactor) * 100)}% · 잎사귀 ${UNIQUE_SKILLS.tanuki.leafSec ?? 2}초 · 타이어 피해 0%`,
+    skillPractice: `A는 ${UNIQUE_SKILLS.tanuki.name}! 앞 순위를 ${UNIQUE_SKILLS.tanuki.flySec ?? 0.8}초 쫓는 초록 회오리로 더미를 감싸 봐.`,
+    ultTitle: ULTIMATES.tanuki.name,
+    ultDetail: `${TANUKI_ULT_SEC}초 · 라이벌 클로버 각 1개 강탈 · 확정 +${TANUKI_STEAL_GAIN} · 자석 태풍 ${TANUKI_TORNADO_WIDTH_KM}×${TANUKI_TORNADO_LENGTH_KM} 카트미터 · ±${TANUKI_TORNADO_SPAN_KM} KM 후진 스윕 · BRAKE 방어 불가(관통)`,
+    ultPractice: `Z는 ${ULTIMATES.tanuki.name}! 상대 클로버를 뺏고 너는 +${TANUKI_STEAL_GAIN}개를 받아. ${TANUKI_TORNADO_WIDTH_KM}×${TANUKI_TORNADO_LENGTH_KM} 카트미터 태풍이 트랙 중앙을 쓸어. BRAKE로 막을 수 없어!`,
+    traitTitle: "행운의 잎사귀 질주",
+    traitDetail: `클로버를 직접 주우면 ${TANUKI_CLOVER_BOOST_SEC}초 속도 +${Math.round((TANUKI_CLOVER_BOOST_MUL - 1) * 100)}% (연속 수집은 시간만 갱신, Z 강탈 +${TANUKI_STEAL_GAIN}는 제외) · 장미 감속 강도·시간 ${Math.round(TANUKI_ROSE_RELIEF * 100)}% 경감 · 충돌 타이어는 기본 -${WALL_COLLISION_TIRE_DAMAGE}%`,
+  },
+];
+
+export function getChampionGuide(id: CharacterId): ChampionGuide {
+  return CHAMPION_GUIDE.find((item) => item.id === id) ?? CHAMPION_GUIDE[0];
 }
 
 export const ULTIMATE_VFX = {

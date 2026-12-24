@@ -20,6 +20,7 @@ export interface ItemVfx {
   update: (dt: number, time: number) => void;
   syncKart: (kart: ItemVfxKart) => void;
   burst: (x: number, y: number, z: number, kind: ItemBurstKind) => void;
+  cloverTrail: (x: number, y: number, z: number, yaw: number) => void;
   shockRing: (x: number, y: number, z: number, color: number) => void;
   lockOn: (id: string, x: number, y: number, z: number) => void;
   hitImpact: (x: number, y: number, z: number) => void;
@@ -288,6 +289,23 @@ export function createItemVfx(scene: THREE.Scene): ItemVfx {
       if (kind === "clover") spawnBurst(x, y, z, 10, 0x3dba6a, 2.1);
       else if (kind === "rose") spawnBurst(x, y, z, 12, 0xe23b4a, 2.3);
       else spawnBurst(x, y, z, 10, 0xb9e7ff, 2.4);
+    },
+    cloverTrail(x, y, z, yaw) {
+      const n = lite ? 5 : 8;
+      const backX = -Math.sin(yaw);
+      const backZ = -Math.cos(yaw);
+      for (let i = 0; i < n; i += 1) {
+        const p = takeParticle();
+        p.mesh.visible = true;
+        p.mesh.position.set(x + backX * 0.85, y + 0.28, z + backZ * 0.85);
+        p.life = 0.32;
+        p.maxLife = 0.32;
+        p.vx = backX * (1.6 + (i % 3) * 0.35) + (i - n * 0.5) * 0.18;
+        p.vy = 0.7 + (i % 3) * 0.22;
+        p.vz = backZ * (1.6 + (i % 3) * 0.35);
+        (p.mesh.material as THREE.MeshBasicMaterial).color.setHex(i % 2 === 0 ? 0x34d399 : 0x6ee7b7);
+        p.mesh.scale.setScalar(0.82);
+      }
     },
     shockRing(x, y, z, color) {
       const ring = takeRing();
