@@ -620,6 +620,11 @@ class Game {
   private poseBadge: { percent: number; kind: "fast" | "slow"; seq: number } | null = null;
   private readonly remoteBadgeSeq = new Map<string, number>();
   private readonly netTargets = new Map<string, NetPose>();
+  private readonly netMotion = new Map<string, { pose: NetPose; vx: number; vy: number; vz: number; vyaw: number; receivedAt: number }>();
+  private readonly aiAuxAt = new Map<string, number>();
+  private adaptiveDpr = 0;
+  private fpsEma = 60;
+  private lowFpsSec = 0;
   private acc = 0;
   private time = 0;
   private raceTime = 0;
@@ -1026,6 +1031,7 @@ class Game {
     }
     this.pitCutscene.update(rawDt);
     this.tickPitCutscene();
+    this.noteAdaptiveDpr(rawDt);
     this.syncVisuals(dt);
     this.skillVfx.update(dt, this.camera, (id) => {
       const racer = this.racers.find((item) => item.body.id === id);
@@ -1207,6 +1213,8 @@ class Game {
     const pitting = isPitLocked(this.state);
     const expressing = isPitExpress(this.state);
     const penaltyLocked = this.countdown > 0 || pitting || expressing;
+    const sharedAiSense = this.aiSense(dt);
+    const packBodies = this.racers.map((item) => item.body);
     for (const racer of this.racers) {
       racer.body.collisionPenaltyLocked = penaltyLocked || (racer.body.isPlayer && expressing);
       clearStepFlags(racer.body);
@@ -1219,12 +1227,12 @@ class Game {
         ? this.playerDriveInput()
         : racer.body.tutorialDummy
           ? { left: false, right: false, brake: false, drift: false }
-          : aiDriveInput(racer.body, this.runtime, this.racers.map((item) => item.body), this.aiSense(dt));
+          : aiDriveInput(racer.body, this.runtime, packBodies, sharedAiSense);
       if (racer.body.isPlayer && this.state === "RACING") this.tryPitEntry();
       if (racer.body.isPlayer && this.state !== "RACING") continue;
       stepKart(racer.body, input, this.runtime, dt);
       if (racer.body.tutorialDummy) this.holdTutorialDummy(racer.body);
-      if (!racer.body.isPlayer && !racer.body.tutorialDummy) this.tryAiPitStop(racer.body);
+      if (!racer.body.isPlayer && !racer.body.tutorialDummy) this.tryAiPitStopThrottled(racer.body);
       const canUnstuck = this.state === "RACING" && this.countdown <= 0 && !pitting && !expressing && racer.body.startStunTimer <= 0 && !racer.body.isBrakeGuarding;
       if (tickUnstuck(racer.body, this.runtime, dt, canUnstuck)) {
         this.autopilot.noteUnstuck(racer.body, this.runtime);
@@ -1416,6 +1424,14 @@ class Game {
     ais.forEach((racer, index) => {
       racer.body.aiSpeedMul = AI_SLOT_SPEED_MULTS[index % AI_SLOT_SPEED_MULTS.length];
     });
+  }
+
+  private tryAiPitStopThrottled(body: KartBody): void {
+    const now = this.time;
+    const last = this.aiAuxAt.get(body.id) ?? -1;
+    if (now - last < 0.12) return;
+    this.aiAuxAt.set(body.id, now);
+    this.tryAiPitStop(body);
   }
 
   private tryAiPitStop(body: KartBody): void {
@@ -1692,10 +1708,7 @@ class Game {
     for (const racer of this.racers) {
       const netPose = this.netTargets.get(racer.body.id);
       if (netPose) {
-        racer.body.x += (netPose.x - racer.body.x) * 0.4;
-        racer.body.y += (netPose.y - racer.body.y) * 0.4;
-        racer.body.z += (netPose.z - racer.body.z) * 0.4;
-        racer.body.yaw = lerpAngle(racer.body.yaw, netPose.yaw, 0.4);
+        this.blendRemotePose(racer.body, netPose, dt);
         racer.body.speed = netPose.speed;
         racer.body.lapsCompleted = netPose.lap;
         racer.body.finished = Boolean(netPose.finished);
@@ -1787,7 +1800,8 @@ class Game {
         racer.visual.root.rotation.x = Math.max(-0.42, Math.min(0.42, racer.visPitch));
         racer.visual.root.rotation.z = Math.max(-0.38, Math.min(0.38, racer.visRoll));
       }
-      if ((racer.body.driftTierFlash === 1 || racer.body.driftTierFlash === 2 || racer.body.driftTierFlash === 3) && !racer.body.isPlayer) {
+      const farFx = !racer.body.isPlayer && this.camera.position.distanceToSquared(racer.visual.root.position) > 55 * 55;
+      if ((racer.body.driftTierFlash === 1 || racer.body.driftTierFlash === 2 || racer.body.driftTierFlash === 3) && !racer.body.isPlayer && !farFx) {
         this.drivingVfx.flashTier(racer.body.x, racer.body.y, racer.body.z, racer.body.driftTierFlash);
       }
       const boostingNow =
@@ -1812,6 +1826,7 @@ class Game {
           hyper: racer.body.hyperTurboTimer > 0,
           chargeTier: racer.body.driftChargeTier,
           local: racer.body.isPlayer,
+          skipFx: farFx,
         },
         dt,
       );
@@ -2587,6 +2602,7 @@ class Game {
     this.net = null;
     for (const id of [...this.netTargets.keys()]) this.removeRemote(id);
     this.netTargets.clear();
+    this.netMotion.clear();
     this.roomCode = null;
     this.roomHost = false;
     this.roomHostId = "";
@@ -4957,6 +4973,7 @@ class Game {
     if (this.state !== "MENU" && this.state !== "FINISH") {
       this.departedIds.add(id);
       this.netTargets.delete(id);
+      this.netMotion.delete(id);
       const racer = this.racers.find((item) => item.body.id === id);
       if (racer) {
         racer.body.isPlayer = false;
@@ -5027,6 +5044,7 @@ class Game {
       const racer = this.racers[i];
       if (!racer.body.id.startsWith("ai-")) continue;
       this.netTargets.delete(racer.body.id);
+      this.netMotion.delete(racer.body.id);
       racer.blob.removeFromParent();
       disposeKartVisual(racer.visual);
       this.racers.splice(i, 1);
@@ -5203,7 +5221,7 @@ class Game {
       racer.blob.visible = true;
       placeKart(racer.body, this.runtime, slot.travel, slot.lat);
       if (this.roomCode && !this.roomHost && (slot.ai || this.departedIds.has(slot.id))) {
-        this.netTargets.set(slot.id, {
+        const seeded = {
           id: slot.id,
           character: slot.character,
           x: racer.body.x,
@@ -5214,9 +5232,12 @@ class Game {
           lap: 0,
           finished: false,
           finishTime: 0,
-        });
+        };
+        this.rememberNetMotion(seeded);
+        this.netTargets.set(slot.id, seeded);
       } else if (!slot.ai) {
         this.netTargets.delete(slot.id);
+        this.netMotion.delete(slot.id);
       }
     }
     const player = this.player();
@@ -5258,7 +5279,10 @@ class Game {
     this.lobby.setOnline(host ? `방 ${code} · 초대 링크를 복사했어요` : `방 ${code} · 호스트를 기다려요`);
     if (becameHost && this.state !== "MENU") {
       for (const racer of this.racers) {
-        if (racer.body.id.startsWith("ai-") || this.departedIds.has(racer.body.id)) this.netTargets.delete(racer.body.id);
+        if (racer.body.id.startsWith("ai-") || this.departedIds.has(racer.body.id)) {
+          this.netTargets.delete(racer.body.id);
+          this.netMotion.delete(racer.body.id);
+        }
       }
       this.lobby.setOnline(`방 ${code} · 방장 권한을 이어받았어요`);
     }
@@ -5269,7 +5293,7 @@ class Game {
   private sendPose(dt: number): void {
     if (!this.roomCode || this.state === "MENU") return;
     this.poseAcc += dt;
-    if (this.poseAcc < 0.1) return;
+    if (this.poseAcc < 1 / 18) return;
     this.poseAcc = 0;
     const body = this.player().body;
     const lane = this.runtime.pitLanes.find((item) => item.id === (body.activePitId || this.activePit));
@@ -5331,10 +5355,62 @@ class Game {
     };
   }
 
+  private rememberNetMotion(pose: NetPose): void {
+    const now = performance.now();
+    const prev = this.netMotion.get(pose.id);
+    let vx = 0;
+    let vy = 0;
+    let vz = 0;
+    let vyaw = 0;
+    if (prev) {
+      const span = Math.max(0.016, (now - prev.receivedAt) / 1000);
+      vx = (pose.x - prev.pose.x) / span;
+      vy = (pose.y - prev.pose.y) / span;
+      vz = (pose.z - prev.pose.z) / span;
+      vyaw = wrapAngle(pose.yaw - prev.pose.yaw) / span;
+    }
+    this.netMotion.set(pose.id, { pose, vx, vy, vz, vyaw, receivedAt: now });
+  }
+
+  private blendRemotePose(body: KartBody, pose: NetPose, dt: number): void {
+    const motion = this.netMotion.get(pose.id);
+    const age = motion ? Math.min(0.12, Math.max(0, (performance.now() - motion.receivedAt) / 1000)) : 0;
+    const tx = pose.x + (motion?.vx ?? 0) * age;
+    const ty = pose.y + (motion?.vy ?? 0) * age;
+    const tz = pose.z + (motion?.vz ?? 0) * age;
+    const tyaw = pose.yaw + (motion?.vyaw ?? 0) * age;
+    const dist = Math.hypot(tx - body.x, ty - body.y, tz - body.z);
+    if (dist > 18) {
+      body.x = pose.x;
+      body.y = pose.y;
+      body.z = pose.z;
+      body.yaw = pose.yaw;
+      return;
+    }
+    const alpha = 1 - Math.exp(-14 * Math.max(0.001, dt));
+    body.x += (tx - body.x) * alpha;
+    body.y += (ty - body.y) * alpha;
+    body.z += (tz - body.z) * alpha;
+    body.yaw = lerpAngle(body.yaw, tyaw, alpha);
+  }
+
+  private noteAdaptiveDpr(rawDt: number): void {
+    if (!isMobileGpu() || rawDt <= 0) return;
+    const fps = 1 / rawDt;
+    this.fpsEma = this.fpsEma * 0.9 + fps * 0.1;
+    if (this.fpsEma < 48) this.lowFpsSec += rawDt;
+    else this.lowFpsSec = Math.max(0, this.lowFpsSec - rawDt * 0.5);
+    if (this.lowFpsSec >= 1.5 && this.adaptiveDpr !== 1) {
+      this.adaptiveDpr = 1;
+      this.resize();
+    }
+  }
+
   private applyPose(pose: NetPose): void {
     if (pose.id === this.netSelfId) return;
     if (this.roomHost && (pose.id.startsWith("ai-") || this.departedIds.has(pose.id))) return;
     if (!pose.id.startsWith("ai-") && !this.departedIds.has(pose.id)) this.remoteHumans.set(pose.id, pose.character);
+    this.rememberNetMotion(pose);
     this.netTargets.set(pose.id, pose);
     let racer = this.racers.find((item) => item.body.id === pose.id);
     if (!racer) {
@@ -5376,6 +5452,7 @@ class Game {
 
   private removeRemote(id: string): void {
     this.netTargets.delete(id);
+    this.netMotion.delete(id);
     const index = this.racers.findIndex((racer) => racer.body.id === id);
     if (index < 0) return;
     const [racer] = this.racers.splice(index, 1);
@@ -5636,10 +5713,12 @@ class Game {
     if (width < 2 || height < 2) return;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    const pixelCap = isMobileGpu() ? 1.5 : 2;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelCap));
+    const pixelCap = isMobileGpu() ? 1.35 : 2;
+    const adaptive = this.adaptiveDpr > 0 ? this.adaptiveDpr : pixelCap;
+    const ratio = Math.min(window.devicePixelRatio || 1, pixelCap, adaptive);
+    this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height, false);
-    this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelCap));
+    this.composer.setPixelRatio(ratio);
     this.composer.setSize(width, height);
   };
 

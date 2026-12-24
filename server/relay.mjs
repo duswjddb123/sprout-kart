@@ -4,7 +4,8 @@ const MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const ROOM_CODE = /^[A-Z0-9]{4}$/;
 const TRACKS = new Set(["village", "forest", "ice", "mine"]);
 const CHARACTERS = new Set(["bear", "hamster", "bull", "tanuki"]);
-const MAX_ROOM_MEMBERS = 8;
+const MAX_ROOM_MEMBERS = 6;
+const SNAP_BACKPRESSURE_BYTES = 64 * 1024;
 const MAX_CONNECTIONS = 80;
 const MAX_CONNECTIONS_PER_IP = 32;
 const RATE_PER_SEC = 180;
@@ -53,7 +54,8 @@ function makeCode() {
   return rooms.has(code) ? makeCode() : code;
 }
 
-function sendText(socket, text) {
+function sendText(socket, text, droppable = false) {
+  if (droppable && (socket.writableLength ?? 0) >= SNAP_BACKPRESSURE_BYTES) return false;
   const payload = Buffer.from(text);
   const len = payload.length;
   let header;
@@ -65,6 +67,7 @@ function sendText(socket, text) {
     header.writeUInt16BE(len, 2);
   }
   socket.write(Buffer.concat([header, payload]));
+  return true;
 }
 
 function sendJson(socket, payload) {
@@ -80,9 +83,9 @@ function closePolitely(socket, message) {
   }
 }
 
-function broadcast(room, text, except) {
+function broadcast(room, text, except, droppable = false) {
   for (const member of room.members) {
-    if (member !== except) sendText(member, text);
+    if (member !== except) sendText(member, text, droppable);
   }
 }
 
@@ -196,7 +199,7 @@ function readChar(value) {
 }
 
 function readAiId(value) {
-  return typeof value === "string" && /^ai-[0-7]$/.test(value) ? value : null;
+  return typeof value === "string" && /^ai-[0-5]$/.test(value) ? value : null;
 }
 
 function readKartId(value) {
@@ -230,7 +233,7 @@ function readRoster(value, room) {
     const slotIndex = Number.isInteger(slot.slotIndex) ? slot.slotIndex : roster.length;
     const ai = Boolean(slot.ai);
     if (!id || !character || travel === null || lat === null || ids.has(id)) return null;
-    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex > 7 || slots.has(slotIndex)) return null;
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex > 5 || slots.has(slotIndex)) return null;
     if (ai) {
       if (!readAiId(id)) return null;
     } else if (!members.has(id) || humans.has(id)) {
@@ -473,11 +476,11 @@ function onMessage(socket, raw) {
     if (msg.t === "pose") {
       const pose = readPose(msg, poseOwnerId(peer, room, msg));
       if (!pose) return;
-      broadcast(room, JSON.stringify(pose), socket);
+      broadcast(room, JSON.stringify(pose), socket, true);
       return;
     }
     if (msg.t === "snap") {
-      if (room.hostId !== peer.id || !Array.isArray(msg.karts) || msg.karts.length > 8) return;
+      if (room.hostId !== peer.id || !Array.isArray(msg.karts) || msg.karts.length > 6) return;
       const karts = [];
       for (const item of msg.karts) {
         if (!item || typeof item !== "object") continue;
@@ -489,7 +492,7 @@ function onMessage(socket, raw) {
         karts.push(kart);
       }
       if (karts.length === 0) return;
-      broadcast(room, JSON.stringify({ t: "snap", karts }), socket);
+      broadcast(room, JSON.stringify({ t: "snap", karts }), socket, true);
       return;
     }
     if (msg.t === "skillCast") {

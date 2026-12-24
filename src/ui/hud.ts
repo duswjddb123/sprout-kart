@@ -1,25 +1,6 @@
 import { el } from "./dom";
 import type { TireTone } from "../game/physics";
-
-const SVG_NS = "http://www.w3.org/2000/svg";
-const SPEED_MAX_KMH = 260;
-const SPEED_ARC_R = 78;
-const SPEED_ARC_LEN = Math.PI * SPEED_ARC_R;
-const TIRE_ARC_LEN = 92;
-const ULT_SEGMENTS = 10;
-
-function svgEl<K extends keyof SVGElementTagNameMap>(
-  tag: K,
-  attrs: Record<string, string> = {},
-): SVGElementTagNameMap[K] {
-  const node = document.createElementNS(SVG_NS, tag);
-  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
-  return node;
-}
-
-function polar(cx: number, cy: number, radius: number, angle: number): { x: number; y: number } {
-  return { x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius };
-}
+import { RACE_TOTAL_RACERS } from "../config/constants";
 
 export interface RankRow {
   place: number;
@@ -154,7 +135,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   const rankBadge = el("div", "rank-place-badge hidden");
   rankBadge.dataset.testid = "rank-place-badge";
   const rankPlace = el("b", "rank-place-num", "1");
-  const rankTotal = el("span", "rank-place-total", "/ 8위");
+  const rankTotal = el("span", "rank-place-total", `/ ${RACE_TOTAL_RACERS}위`);
   rankBadge.append(rankPlace, rankTotal);
   let lastRankPlace = 0;
   const damage = el("div", "damage-badge hidden");
@@ -181,145 +162,42 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   ultSpeedlines.dataset.testid = "ult-speedlines";
   const ultAura = el("div", "ult-edge-aura hidden");
   ultAura.dataset.testid = "ult-edge-aura";
-  const dash = el("div", "race-dash cockpit-dash");
+  const dash = el("div", "race-dash");
   dash.dataset.testid = "race-dash";
-  const svg = svgEl("svg", {
-    class: "cockpit-svg",
-    viewBox: "0 0 400 188",
-    "aria-hidden": "true",
-  });
-  const defs = svgEl("defs");
-  const bezelGrad = svgEl("linearGradient", { id: "cockpit-bezel", x1: "0", y1: "0", x2: "0", y2: "1" });
-  bezelGrad.append(
-    svgEl("stop", { offset: "0%", "stop-color": "#6B7280" }),
-    svgEl("stop", { offset: "42%", "stop-color": "#4B5563" }),
-    svgEl("stop", { offset: "100%", "stop-color": "#1F2937" }),
-  );
-  const speedGrad = svgEl("linearGradient", { id: "cockpit-speed-grad", x1: "0", y1: "0", x2: "1", y2: "0" });
-  speedGrad.append(
-    svgEl("stop", { offset: "0%", "stop-color": "#38BDF8" }),
-    svgEl("stop", { offset: "58%", "stop-color": "#0EA5E9" }),
-    svgEl("stop", { offset: "78%", "stop-color": "#F97316" }),
-    svgEl("stop", { offset: "100%", "stop-color": "#EF4444" }),
-  );
-  const ultGrad = svgEl("linearGradient", { id: "cockpit-ult-grad", x1: "0", y1: "1", x2: "1", y2: "0" });
-  ultGrad.append(
-    svgEl("stop", { offset: "0%", "stop-color": "#6366F1" }),
-    svgEl("stop", { offset: "62%", "stop-color": "#A78BFA" }),
-    svgEl("stop", { offset: "100%", "stop-color": "#F5C542" }),
-  );
-  defs.append(bezelGrad, speedGrad, ultGrad);
-  svg.append(defs);
-  svg.append(svgEl("path", {
-    class: "cockpit-bezel",
-    d: "M28 176 C28 78 92 18 200 18 C308 18 372 78 372 176 L348 176 C348 96 292 42 200 42 C108 42 52 96 52 176 Z",
-    fill: "url(#cockpit-bezel)",
-  }));
-  svg.append(svgEl("path", {
-    class: "cockpit-glass",
-    d: "M58 176 C58 100 112 48 200 48 C288 48 342 100 342 176 Z",
-  }));
-  svg.append(svgEl("path", {
-    class: "cockpit-highlight",
-    d: "M78 92 C112 48 152 30 200 30 C248 30 288 48 322 92",
-  }));
-  const speedTrack = svgEl("path", {
-    class: "cockpit-speed-track",
-    d: "M122 148 A78 78 0 0 1 278 148",
-  });
-  const speedFill = svgEl("path", {
-    class: "cockpit-speed-fill",
-    d: "M122 148 A78 78 0 0 1 278 148",
-  });
-  speedFill.style.strokeDasharray = String(SPEED_ARC_LEN);
-  speedFill.style.strokeDashoffset = String(SPEED_ARC_LEN);
-  svg.append(speedTrack, speedFill);
-  const tickGroup = svgEl("g", { class: "cockpit-ticks" });
-  for (let kmh = 0; kmh <= SPEED_MAX_KMH; kmh += 20) {
-    const t = kmh / SPEED_MAX_KMH;
-    const angle = Math.PI - t * Math.PI;
-    const outer = polar(200, 148, 72, angle);
-    const inner = polar(200, 148, kmh % 40 === 0 ? 60 : 64, angle);
-    tickGroup.append(svgEl("line", {
-      class: kmh >= 180 ? "cockpit-tick is-red" : "cockpit-tick",
-      x1: String(inner.x),
-      y1: String(inner.y),
-      x2: String(outer.x),
-      y2: String(outer.y),
-    }));
-  }
-  svg.append(tickGroup);
-  const tickLabels = svgEl("g", { class: "cockpit-tick-labels" });
-  for (const kmh of [0, 80, 160, 260]) {
-    const t = kmh / SPEED_MAX_KMH;
-    const angle = Math.PI - t * Math.PI;
-    const pos = polar(200, 148, 50, angle);
-    const label = svgEl("text", {
-      class: kmh >= 180 ? "cockpit-tick-label is-red" : "cockpit-tick-label",
-      x: String(pos.x),
-      y: String(pos.y + 3),
-      "text-anchor": "middle",
-    });
-    label.textContent = String(kmh);
-    tickLabels.append(label);
-  }
-  svg.append(tickLabels);
-  const tireTrack = svgEl("path", {
-    class: "cockpit-tire-track",
-    d: "M78 58 C42 86 34 128 46 168",
-  });
-  const tireFill = svgEl("path", {
-    class: "cockpit-tire-fill",
-    d: "M78 58 C42 86 34 128 46 168",
-  });
-  svg.append(tireTrack, tireFill);
-  let tireArcLen = TIRE_ARC_LEN;
-  tireFill.style.strokeDasharray = String(tireArcLen);
-  tireFill.style.strokeDashoffset = "0";
-  const ultSegs: SVGPathElement[] = [];
-  for (let i = 0; i < ULT_SEGMENTS; i += 1) {
-    const t0 = i / ULT_SEGMENTS;
-    const t1 = (i + 0.72) / ULT_SEGMENTS;
-    const a0 = -1.46 + t0 * 1.28;
-    const a1 = -1.46 + t1 * 1.28;
-    const p0 = polar(322, 128, 48, a0);
-    const p1 = polar(322, 128, 48, a1);
-    const seg = svgEl("path", {
-      class: "cockpit-ult-seg",
-      d: `M${p0.x.toFixed(2)} ${p0.y.toFixed(2)} A48 48 0 0 1 ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`,
-    });
-    ultSegs.push(seg);
-    svg.append(seg);
-  }
-  const speed = el("div", "speed-badge cockpit-speed");
+  const speed = el("div", "speed-badge");
   const speedNum = el("strong");
   speedNum.dataset.testid = "hud-speed";
-  const speedUnit = el("small", undefined, "km/h");
-  speed.append(speedNum, speedUnit);
-  const speedTag = el("span", "speed-tag hidden");
-  const tire = el("div", "tire-badge cockpit-tire");
+  speed.append(speedNum, el("small", undefined, "km/h"));
+  const gauge = el("div", "dash-gauge");
+  const gaugeFill = el("i");
+  gauge.append(gaugeFill);
+  const cloverDots = el("div", "clover-dots");
+  cloverDots.dataset.testid = "hud-clover";
+  const dots = Array.from({ length: 7 }, () => el("i"));
+  cloverDots.append(...dots);
+  const tire = el("div", "tire-badge");
   tire.dataset.testid = "hud-tire";
-  const tireIcon = svgEl("svg", { class: "cockpit-tire-icon", viewBox: "0 0 24 24", "aria-hidden": "true" });
-  tireIcon.append(
-    svgEl("circle", { cx: "12", cy: "12", r: "9", fill: "none", stroke: "currentColor", "stroke-width": "2.4" }),
-    svgEl("circle", { cx: "12", cy: "12", r: "3.4", fill: "currentColor" }),
-  );
   const tireLabel = el("span", "tire-label");
-  tire.append(tireIcon, tireLabel);
-  const ultWing = el("div", "cockpit-ult");
-  const ultWingLabel = el("span", "cockpit-ult-label", "⚡ 0%");
-  ultWing.append(ultWingLabel);
+  const tireBar = el("span", "tire-bar");
+  const tireFill = el("i");
+  tireBar.append(tireFill);
   const tireHint = el("span", "tire-hint hidden", "피트 교체 추천!");
-  dash.append(svg, speed, speedTag, tire, ultWing, tireHint);
+  tire.append(tireLabel, tireBar, tireHint);
+  const speedTag = el("span", "speed-tag hidden");
+  speed.append(speedTag);
+  dash.append(speed, gauge, cloverDots, tire);
   let lastTire = 100;
   let tireFlashUntil = 0;
   let lastSpeedShown = "";
-  let lastTireShown = -1;
-  let lastUltShown = -1;
+  let lastTireText = "";
   let lastTireTone: TireTone | "" = "";
   let lastSpeedTone = "";
   let lastBoosting = false;
   let lastHot = false;
+  let lastGaugePct = -1;
+  let lastGaugeKind = "";
+  let lastCloverShown = -1;
+  let lastCloverGoal = -1;
 
   const toast = el("div", "toast hidden");
   toast.dataset.testid = "hud-toast";
@@ -553,8 +431,6 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     ultSpeedlines,
     leafOverlay,
   );
-  tireArcLen = Math.max(1, tireFill.getTotalLength() || TIRE_ARC_LEN);
-  tireFill.style.strokeDasharray = String(tireArcLen);
 
   return {
     root,
@@ -575,14 +451,10 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       if (model.speedText !== lastSpeedShown) {
         lastSpeedShown = model.speedText;
         speedNum.textContent = model.speedText;
-        const kmh = Math.max(0, Math.min(SPEED_MAX_KMH, Number(model.speedText) || 0));
-        speedFill.style.strokeDashoffset = String(SPEED_ARC_LEN * (1 - kmh / SPEED_MAX_KMH));
-        dash.classList.toggle("is-redzone", kmh >= 180);
       }
       if (model.boosting !== lastBoosting) {
         lastBoosting = model.boosting;
         speed.classList.toggle("is-boost", model.boosting);
-        dash.classList.toggle("is-boost", model.boosting);
       }
       if (model.hot !== lastHot) {
         lastHot = model.hot;
@@ -592,40 +464,50 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         lastSpeedTone = model.speedTone;
         speed.classList.toggle("is-fast", model.speedTone === "fast");
         speed.classList.toggle("is-slow", model.speedTone === "slow" || model.speedTone === "min");
-        dash.classList.toggle("is-slow", model.speedTone === "slow" || model.speedTone === "min");
       }
       if (speedTag.textContent !== model.speedTag) speedTag.textContent = model.speedTag;
       speedTag.dataset.kind = model.speedTone;
       speedTag.classList.toggle("hidden", model.speedTag.length === 0);
-      const tirePct = Math.max(0, Math.min(100, Math.round(model.tireRatio)));
-      if (tirePct !== lastTireShown) {
-        lastTireShown = tirePct;
-        tireLabel.textContent = `${tirePct}%`;
-        tireFill.style.strokeDashoffset = String(tireArcLen * (1 - tirePct / 100));
+      const gaugePct = Math.round(Math.max(0, Math.min(1, model.boosting ? model.boostGauge : model.driftGauge)) * 100);
+      const gaugeKind = model.boosting ? "boost" : "drift";
+      if (gaugePct !== lastGaugePct) {
+        lastGaugePct = gaugePct;
+        gaugeFill.style.width = `${gaugePct}%`;
+      }
+      if (gaugeKind !== lastGaugeKind) {
+        lastGaugeKind = gaugeKind;
+        gauge.dataset.kind = gaugeKind;
+      }
+      const cloverGoal = Math.max(1, Math.min(dots.length, model.cloverGoal || dots.length));
+      if (model.clovers !== lastCloverShown || cloverGoal !== lastCloverGoal) {
+        lastCloverShown = model.clovers;
+        lastCloverGoal = cloverGoal;
+        dots.forEach((dot, index) => {
+          dot.classList.toggle("hidden", index >= cloverGoal);
+          dot.classList.toggle("is-on", index < model.clovers);
+        });
+      }
+      if (model.tireText !== lastTireText) {
+        lastTireText = model.tireText;
+        tireLabel.textContent = model.tireText;
       }
       if (model.tireTone !== lastTireTone) {
         lastTireTone = model.tireTone;
         tire.dataset.tone = model.tireTone;
-        dash.dataset.tireTone = model.tireTone;
       }
+      const tireWidth = `${Math.max(0, Math.min(100, model.tireRatio))}%`;
+      if (tireFill.style.width !== tireWidth) tireFill.style.width = tireWidth;
       if (model.tireRatio < lastTire - 0.4) {
         const heavy = model.tireFlashHeavy || lastTire - model.tireRatio >= 9;
         tireFlashUntil = performance.now() + (heavy ? 460 : 280);
         tire.classList.toggle("is-hit-heavy", heavy);
-        dash.classList.toggle("is-hit-heavy", heavy);
       }
       lastTire = model.tireRatio;
       const flashing = performance.now() < tireFlashUntil;
       tire.classList.toggle("is-hit", flashing);
-      dash.classList.toggle("is-hit", flashing);
-      if (!flashing) {
-        tire.classList.remove("is-hit-heavy");
-        dash.classList.remove("is-hit-heavy");
-      }
+      if (!flashing) tire.classList.remove("is-hit-heavy");
       tire.classList.toggle("is-warn", model.tireRatio <= 35);
-      dash.classList.toggle("is-warn", model.tireRatio <= 29);
       tire.classList.toggle("is-wear", model.tireWearPulse);
-      dash.classList.toggle("is-wear", model.tireWearPulse);
       if (tireHint.textContent !== model.tireHintText) tireHint.textContent = model.tireHintText;
       tireHint.classList.toggle("hidden", !model.tireHint);
       damage.textContent = model.damageText;
@@ -756,19 +638,12 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       leafOverlay.classList.toggle("hidden", !model.leafOverlay);
       root.classList.toggle("is-ult-leaf", model.ultActive && model.leafOverlay);
       const ultPctValue = Math.max(0, Math.min(100, Math.round(model.ultGauge)));
-      if (ultPctValue !== lastUltShown) {
-        lastUltShown = ultPctValue;
-        const lit = Math.round((ultPctValue / 100) * ULT_SEGMENTS);
-        for (let i = 0; i < ultSegs.length; i += 1) ultSegs[i].classList.toggle("is-on", i < lit);
-        ultWingLabel.textContent = ultPctValue >= 100 ? "⚡ MAX" : `⚡ ${ultPctValue}%`;
-        ultWing.classList.toggle("is-max", ultPctValue >= 100);
-        dash.classList.toggle("is-ult-max", ultPctValue >= 100);
-      }
-      ultWing.classList.toggle("is-ready", model.ultReady);
-      ultWing.classList.toggle("is-active", model.ultActive);
-      ultFill.style.width = `${ultPctValue}%`;
-      ultLabel.textContent = model.ultReady ? "⚡ 필살기 READY! [Z]" : "⚡ 필살기";
-      ultGaugePct.textContent = model.ultReady ? "READY" : `${ultPctValue}%`;
+      const ultWidth = `${ultPctValue}%`;
+      if (ultFill.style.width !== ultWidth) ultFill.style.width = ultWidth;
+      const ultLabelText = model.ultReady ? "⚡ 필살기 READY! [Z]" : "⚡ 필살기";
+      if (ultLabel.textContent !== ultLabelText) ultLabel.textContent = ultLabelText;
+      const ultPctText = model.ultReady ? "READY" : `${ultPctValue}%`;
+      if (ultGaugePct.textContent !== ultPctText) ultGaugePct.textContent = ultPctText;
       ultWrap.classList.toggle("is-ready", model.ultReady);
       ultWrap.classList.toggle("is-active", model.ultActive);
       if (model.ultGuardFlashSeq !== lastUltGuardFlashSeq) {

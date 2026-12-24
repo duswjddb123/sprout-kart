@@ -18,6 +18,7 @@ export interface DrivingVfxKart {
   hyper?: boolean;
   chargeTier: 0 | 1 | 2 | 3;
   local: boolean;
+  skipFx?: boolean;
 }
 
 export interface DrivingVfx {
@@ -314,6 +315,16 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
       fadeSkid(rightSkid, dt);
     },
     syncKart(kart, dt) {
+      if (kart.skipFx) {
+        if (kart.local) {
+          leftSkid.active = false;
+          rightSkid.active = false;
+          exhaustL.visible = false;
+          exhaustR.visible = false;
+        }
+        void dt;
+        return;
+      }
       const fx = Math.sin(kart.yaw);
       const fz = Math.cos(kart.yaw);
       const lx = fz;

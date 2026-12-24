@@ -390,10 +390,9 @@ button, input { font-family: inherit; }
   left: calc(10px + env(safe-area-inset-left));
   padding: 6px;
   border-radius: 16px;
-  background: rgba(18, 24, 32, 0.62);
+  background: rgba(18, 24, 32, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.28);
-  box-shadow: 0 10px 22px rgba(10, 16, 24, 0.28);
-  backdrop-filter: blur(12px);
+  box-shadow: 0 4px 10px rgba(10, 16, 24, 0.22);
   color: #fffaf4;
 }
 .hud-right {
@@ -409,10 +408,9 @@ button, input { font-family: inherit; }
   gap: 6px;
   padding: 5px 9px;
   border-radius: 14px;
-  background: rgba(16, 22, 30, 0.55);
+  background: rgba(16, 22, 30, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.34);
-  box-shadow: 0 8px 18px rgba(10, 16, 24, 0.22);
-  backdrop-filter: blur(8px);
+  box-shadow: 0 3px 8px rgba(10, 16, 24, 0.18);
   color: #fffaf4;
 }
 .speed-badge strong, .lap-badge strong, .time-badge {
@@ -1330,6 +1328,12 @@ button, input { font-family: inherit; }
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: 2px;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+}
+.overhead-kart.is-culled {
+  visibility: hidden;
 }
 .kart-tag {
   margin-top: 1px;
@@ -1361,14 +1365,10 @@ button, input { font-family: inherit; }
   animation: clover-pulse 0.9s ease-in-out infinite;
 }
 .speed-stack {
-  position: absolute;
-  bottom: calc(100% + 18px);
-  left: 50%;
-  transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 18px;
+  min-height: 0;
 }
 .speed-note {
   font-size: 21px;
@@ -1646,9 +1646,8 @@ button, input { font-family: inherit; }
   display: grid;
   gap: 3px;
   border-radius: 12px;
-  background: rgba(10, 16, 24, 0.38);
+  background: rgba(10, 16, 24, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(8px);
   color: #fffaf4;
   min-width: 118px;
   max-height: min(46vh, 220px);
@@ -1680,7 +1679,7 @@ button, input { font-family: inherit; }
 .ult-gauge-wrap {
   position: absolute;
   left: 50%;
-  bottom: calc(132px + env(safe-area-inset-bottom));
+  bottom: calc(86px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   z-index: 25;
   width: min(248px, 56vw);
@@ -1789,195 +1788,20 @@ button, input { font-family: inherit; }
 .race-dash {
   position: absolute;
   left: 50%;
-  bottom: max(4px, env(safe-area-inset-bottom));
+  bottom: calc(10px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   z-index: 63;
-  display: block;
-  width: clamp(268px, 46vw, 400px);
-  height: clamp(118px, 22vw, 168px);
-  padding: 0;
-  border: 0;
-  background: transparent;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: min(220px, 42vw);
+  max-width: min(260px, 46vw);
+  padding: 6px 10px 7px;
+  border-radius: 16px;
+  background: rgba(10, 16, 24, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   color: #fffaf4;
   pointer-events: none;
-}
-.cockpit-svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  filter: drop-shadow(0 10px 18px rgba(8, 12, 18, 0.42));
-}
-.cockpit-glass {
-  fill: rgba(18, 24, 34, 0.86);
-}
-.cockpit-highlight {
-  fill: none;
-  stroke: rgba(226, 232, 240, 0.42);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-}
-.cockpit-speed-track,
-.cockpit-tire-track {
-  fill: none;
-  stroke: rgba(51, 65, 85, 0.92);
-  stroke-linecap: round;
-}
-.cockpit-speed-track { stroke-width: 11; }
-.cockpit-tire-track { stroke-width: 8; }
-.cockpit-speed-fill {
-  fill: none;
-  stroke: url(#cockpit-speed-grad);
-  stroke-width: 11;
-  stroke-linecap: round;
-  filter: drop-shadow(0 0 5px rgba(56, 189, 248, 0.55));
-}
-.cockpit-dash.is-redzone .cockpit-speed-fill {
-  filter: drop-shadow(0 0 7px rgba(239, 68, 68, 0.62));
-}
-.cockpit-tire-fill {
-  fill: none;
-  stroke: #4ADE80;
-  stroke-width: 8;
-  stroke-linecap: round;
-  transition: stroke 0.18s ease, stroke-dashoffset 0.16s ease;
-}
-.cockpit-dash[data-tire-tone="warn"] .cockpit-tire-fill { stroke: #FACC15; }
-.cockpit-dash[data-tire-tone="bad"] .cockpit-tire-fill,
-.cockpit-dash.is-warn .cockpit-tire-fill { stroke: #EF4444; }
-.cockpit-dash.is-hit .cockpit-tire-fill,
-.cockpit-dash.is-wear .cockpit-tire-fill {
-  stroke: #EF4444;
-  filter: drop-shadow(0 0 6px rgba(239, 68, 68, 0.8));
-}
-.cockpit-tick {
-  stroke: #E5E7EB;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-}
-.cockpit-tick.is-red { stroke: #FCA5A5; stroke-width: 2.1; }
-.cockpit-tick-label {
-  fill: #E5E7EB;
-  font-family: Nunito, Arial, sans-serif;
-  font-size: 9px;
-  font-weight: 800;
-}
-.cockpit-tick-label.is-red { fill: #FCA5A5; }
-.cockpit-ult-seg {
-  fill: none;
-  stroke: #334155;
-  stroke-width: 7;
-  stroke-linecap: butt;
-}
-.cockpit-ult-seg.is-on {
-  stroke: url(#cockpit-ult-grad);
-  filter: drop-shadow(0 0 3px rgba(167, 139, 250, 0.55));
-}
-.cockpit-speed {
-  position: absolute;
-  left: 50%;
-  top: 46%;
-  transform: translate(-50%, -42%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  padding: 0;
-  backdrop-filter: none;
-}
-.cockpit-speed strong {
-  font-family: Nunito, Arial, sans-serif;
-  font-style: italic;
-  font-weight: 800;
-  font-size: clamp(28px, 5.4vw, 42px);
-  line-height: 0.92;
-  color: #fff;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
-}
-.cockpit-speed small {
-  margin-top: 2px;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  color: #d7e4ee;
-}
-.cockpit-dash.is-boost .cockpit-speed strong,
-.cockpit-speed.is-boost strong,
-.cockpit-speed.is-hot strong {
-  color: #e0f7ff;
-  text-shadow: 0 0 10px rgba(56, 189, 248, 0.85), 0 0 16px rgba(245, 197, 66, 0.35);
-}
-.cockpit-dash.is-slow .cockpit-speed strong,
-.cockpit-speed.is-slow strong {
-  color: #fecaca;
-  text-shadow: 0 0 8px rgba(239, 68, 68, 0.55);
-}
-.cockpit-tire,
-.cockpit-ult {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  padding: 0;
-  min-width: 0;
-  backdrop-filter: none;
-}
-.cockpit-tire {
-  left: 0;
-  bottom: 10%;
-  color: #4ADE80;
-}
-.cockpit-tire-icon {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 auto;
-}
-.cockpit-tire .tire-label,
-.cockpit-ult-label {
-  font-family: Nunito, Arial, sans-serif;
-  font-weight: 800;
-  font-size: clamp(12px, 2.2vw, 15px);
-  font-variant-numeric: tabular-nums;
-  color: #fffaf4;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
-}
-.cockpit-dash[data-tire-tone="warn"] .cockpit-tire { color: #FACC15; }
-.cockpit-dash[data-tire-tone="bad"] .cockpit-tire,
-.cockpit-dash.is-warn .cockpit-tire { color: #EF4444; }
-.cockpit-ult {
-  right: 0;
-  bottom: 10%;
-}
-.cockpit-ult-label { color: #ddd6fe; }
-.cockpit-ult.is-max .cockpit-ult-label,
-.cockpit-dash.is-ult-max .cockpit-ult-label {
-  color: #f5c542;
-  animation: ult-ready 0.7s ease-in-out infinite;
-}
-.cockpit-dash .speed-tag {
-  position: absolute;
-  left: 50%;
-  top: -16px;
-  transform: translateX(-50%);
-  margin: 0;
-  z-index: 2;
-}
-.cockpit-dash .tire-hint {
-  position: absolute;
-  left: 50%;
-  bottom: -14px;
-  transform: translateX(-50%);
-  white-space: nowrap;
-}
-.cockpit-dash.is-warn .cockpit-tire {
-  animation: tire-pulse 0.7s ease-in-out infinite;
 }
 .race-dash .tire-badge.is-hit-heavy {
   box-shadow: 0 0 0 3px #ff3b30, 0 0 14px rgba(255, 59, 48, 0.7);
@@ -1988,7 +1812,6 @@ button, input { font-family: inherit; }
   border: 0;
   box-shadow: none;
   padding: 0;
-  backdrop-filter: none;
 }
 .dash-gauge {
   width: 100%;
@@ -2064,11 +1887,10 @@ button, input { font-family: inherit; }
   height: max(56px, clamp(56px, 12vw, 72px));
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.78);
-  background: rgba(12, 18, 26, 0.22);
+  background: rgba(12, 18, 26, 0.72);
   box-shadow: none;
   color: #fff;
   font-size: 22px;
-  backdrop-filter: blur(6px);
 }
 .brake-btn, .drift-btn, .accel-btn {
   border-radius: 999px;
@@ -2280,8 +2102,8 @@ button, input { font-family: inherit; }
 @media (orientation: portrait) {
   .hud-left { max-height: calc(88px + env(safe-area-inset-top)); }
   .rank-place-num { font-size: 24px; }
-  .race-dash { bottom: calc(108px + env(safe-area-inset-bottom)); width: clamp(248px, 72vw, 340px); height: clamp(112px, 34vw, 148px); }
-  .ult-gauge-wrap { bottom: calc(228px + env(safe-area-inset-bottom)); width: min(248px, 70vw); }
+  .race-dash { bottom: calc(104px + env(safe-area-inset-bottom)); max-width: min(240px, 70vw); }
+  .ult-gauge-wrap { bottom: calc(176px + env(safe-area-inset-bottom)); width: min(248px, 70vw); }
   .rear-btn { top: calc(132px + env(safe-area-inset-top)); }
   .steer-pad .ctrl-btn { width: clamp(74px, 19vw, 82px); height: clamp(74px, 19vw, 82px); }
 }
@@ -2290,10 +2112,8 @@ button, input { font-family: inherit; }
   .rank-place-badge { padding: 2px 8px 3px; }
   .rank-place-num { font-size: 22px; }
   .rank-place-total { font-size: 11px; }
-  .race-dash { bottom: max(4px, env(safe-area-inset-bottom)); width: clamp(236px, 42vw, 320px); height: 112px; }
-  .ult-gauge-wrap { bottom: calc(118px + env(safe-area-inset-bottom)); width: min(240px, 52vw); }
-  .cockpit-tire, .cockpit-ult { bottom: 6%; }
-  .cockpit-tire .tire-label, .cockpit-ult-label { font-size: 11px; }
+  .race-dash { bottom: calc(6px + env(safe-area-inset-bottom)); padding: 4px 8px; }
+  .ult-gauge-wrap { bottom: calc(62px + env(safe-area-inset-bottom)); width: min(240px, 52vw); }
   .rear-btn { top: calc(96px + env(safe-area-inset-top)); width: 56px; height: 56px; }
   .minimap { width: 72px; height: 72px; max-width: 72px; }
   .brake-btn, .drift-btn, .accel-btn { width: 54px; height: 54px; font-size: 15px; }
@@ -2551,9 +2371,7 @@ button, input { font-family: inherit; }
   .countdown { font-size: 64px; }
   .pit-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pit-card { padding: 6px; font-size: 12px; }
-  .race-dash { width: clamp(236px, 58vw, 320px); }
-  .cockpit-tire { left: -2px; }
-  .cockpit-ult { right: -2px; }
+  .race-dash { max-width: min(220px, 58vw); }
 }
 
 body.tutorial-open,
@@ -3348,7 +3166,7 @@ body.tutorial-run .item-sheet { z-index: 72; }
   .codex-confirm { min-height: 44px; position: sticky; bottom: 0; }
 }
 @media (orientation: landscape) and (max-height: 430px) {
-  .room-slot-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .room-slot-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .room-slot { min-height: 44px; padding: 3px 4px; }
   .room-slot-icon { width: 28px; height: 28px; max-height: 28px; }
   .codex-card { max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); padding: 8px; }

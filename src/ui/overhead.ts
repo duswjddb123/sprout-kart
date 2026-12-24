@@ -25,6 +25,23 @@ interface Badge {
   age: number;
 }
 
+interface OverheadNode {
+  wrap: HTMLElement;
+  stack: HTMLElement;
+  clover: HTMLElement;
+  tag: HTMLElement;
+  note: HTMLElement;
+  lastTag: string;
+  lastTagColor: string;
+  lastClover: string;
+  lastNote: string;
+  lastNoteKind: string;
+  lastSx: number;
+  lastSy: number;
+  lastScale: number;
+  culled: boolean;
+}
+
 export interface OverheadLayer {
   root: HTMLElement;
   emit: (kartId: string, deltaPercent: number, kind: "fast" | "slow", note?: string) => void;
@@ -32,17 +49,21 @@ export interface OverheadLayer {
   clear: () => void;
 }
 
+const CULL_DIST_M = 55;
+const CULL_DIST_SQ = CULL_DIST_M * CULL_DIST_M;
+
 export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
   const root = document.createElement("div");
   root.className = "overhead-layer";
   root.dataset.testid = "overhead";
   parent.append(root);
   const badges = new Map<string, Badge[]>();
-  const nodes = new Map<string, HTMLElement>();
+  const nodes = new Map<string, OverheadNode>();
   const lastClovers = new Map<string, number>();
   const projected = new THREE.Vector3();
+  const camPos = new THREE.Vector3();
 
-  const nodeFor = (id: string): HTMLElement => {
+  const nodeFor = (id: string): OverheadNode => {
     const existing = nodes.get(id);
     if (existing) return existing;
     const wrap = document.createElement("div");
@@ -50,14 +71,40 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
     wrap.dataset.kart = id;
     const stack = document.createElement("div");
     stack.className = "speed-stack";
+    const note = document.createElement("div");
+    note.className = "speed-note hidden";
+    stack.append(note);
     const clover = document.createElement("div");
     clover.className = "clover-head";
     const tag = document.createElement("div");
     tag.className = "kart-tag";
     wrap.append(stack, clover, tag);
     root.append(wrap);
-    nodes.set(id, wrap);
-    return wrap;
+    const created: OverheadNode = {
+      wrap,
+      stack,
+      clover,
+      tag,
+      note,
+      lastTag: "",
+      lastTagColor: "",
+      lastClover: "",
+      lastNote: "",
+      lastNoteKind: "",
+      lastSx: Number.NaN,
+      lastSy: Number.NaN,
+      lastScale: Number.NaN,
+      culled: false,
+    };
+    nodes.set(id, created);
+    return created;
+  };
+
+  const setCulled = (node: OverheadNode, culled: boolean): void => {
+    if (node.culled === culled) return;
+    node.culled = culled;
+    node.wrap.classList.toggle("is-culled", culled);
+    node.wrap.style.visibility = culled ? "hidden" : "visible";
   };
 
   return {
@@ -70,57 +117,80 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
     },
     sync(karts, camera, width, height, visible) {
       root.classList.toggle("hidden", !visible);
+      camera.getWorldPosition(camPos);
       const seen = new Set<string>();
       for (const kart of karts) {
         seen.add(kart.id);
-        const wrap = nodeFor(kart.id);
+        const node = nodeFor(kart.id);
+        const dx = kart.x - camPos.x;
+        const dy = kart.y - camPos.y;
+        const dz = kart.z - camPos.z;
+        const far = !kart.player && dx * dx + dy * dy + dz * dz > CULL_DIST_SQ;
         projected.set(kart.x, kart.y + kart.headHeight + 0.65, kart.z);
         projected.project(camera);
         const behind = projected.z < -1 || projected.z > 1;
         const sx = (projected.x * 0.5 + 0.5) * width;
         const sy = (-projected.y * 0.5 + 0.5) * height;
         const off = sx < -20 || sy < -20 || sx > width + 20 || sy > height + 20;
-        wrap.classList.toggle("hidden", !visible || behind || off);
-        wrap.style.transform = `translate(${sx}px, ${sy}px) translate(-50%, -100%) scale(${kart.player ? 1 : 0.82})`;
+        const culled = !visible || behind || off || far;
+        setCulled(node, culled);
+        if (culled) continue;
+        const scale = kart.player ? 1 : 0.82;
+        if (node.lastSx !== sx || node.lastSy !== sy || node.lastScale !== scale) {
+          node.lastSx = sx;
+          node.lastSy = sy;
+          node.lastScale = scale;
+          node.wrap.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -100%) scale(${scale})`;
+        }
+        if (node.lastTag !== kart.tag) {
+          node.lastTag = kart.tag;
+          node.tag.textContent = kart.tag;
+        }
+        if (node.lastTagColor !== kart.tagColor) {
+          node.lastTagColor = kart.tagColor;
+          node.tag.style.borderColor = kart.tagColor;
+          node.tag.style.color = kart.tagColor;
+        }
+        const goal = Math.max(1, kart.cloverGoal || 7);
+        let dots = "";
+        for (let i = 0; i < goal; i += 1) dots += i < kart.clovers ? "●" : "○";
+        if (node.lastClover !== dots) {
+          node.lastClover = dots;
+          node.clover.textContent = dots;
+          node.clover.classList.toggle("is-full", kart.clovers >= goal);
+        }
+        const prev = lastClovers.get(kart.id) ?? kart.clovers;
+        if (kart.clovers > prev) {
+          node.clover.classList.remove("is-pop");
+          void node.clover.offsetWidth;
+          node.clover.classList.add("is-pop");
+        }
+        lastClovers.set(kart.id, kart.clovers);
         const list = badges.get(kart.id) ?? [];
         const popup = list[0];
-        const tag = wrap.querySelector(".kart-tag") as HTMLElement | null;
-        if (tag) {
-          tag.textContent = kart.tag;
-          tag.style.borderColor = kart.tagColor;
-          tag.style.color = kart.tagColor;
-        }
-        const clover = wrap.querySelector(".clover-head");
-        if (clover) {
-          const goal = Math.max(1, kart.cloverGoal || 7);
-          const dots = Array.from({ length: goal }, (_, i) => (i < kart.clovers ? "●" : "○")).join("");
-          clover.textContent = dots;
-          clover.classList.toggle("is-full", kart.clovers >= goal);
-          clover.classList.toggle("hidden", Boolean(popup));
-          const prev = lastClovers.get(kart.id) ?? kart.clovers;
-          if (kart.clovers > prev) {
-            clover.classList.remove("is-pop");
-            void (clover as HTMLElement).offsetWidth;
-            clover.classList.add("is-pop");
+        if (!popup) {
+          if (node.lastNote !== "") {
+            node.lastNote = "";
+            node.note.classList.add("hidden");
+            node.note.textContent = "";
           }
-          lastClovers.set(kart.id, kart.clovers);
-        }
-        const stack = wrap.querySelector(".speed-stack");
-        if (stack) {
-          stack.replaceChildren();
-          if (popup) {
-            const item = document.createElement("div");
-            item.className = `speed-note ${popup.kind === "slow" ? "is-slow" : "is-fast"}`;
-            item.textContent = popup.text;
-            item.style.color = popup.kind === "slow" ? SPEED_BADGE_SLOW_COLOR : SPEED_BADGE_FAST_COLOR;
-            const fade = popup.age > SPEED_BADGE_DURATION_SEC - 0.2 ? (SPEED_BADGE_DURATION_SEC - popup.age) / 0.2 : 1;
-            item.style.opacity = String(Math.max(0, fade));
-            stack.append(item);
+        } else {
+          if (node.lastNote !== popup.text) {
+            node.lastNote = popup.text;
+            node.note.textContent = popup.text;
           }
+          if (node.lastNoteKind !== popup.kind) {
+            node.lastNoteKind = popup.kind;
+            node.note.className = `speed-note ${popup.kind === "slow" ? "is-slow" : "is-fast"}`;
+            node.note.style.color = popup.kind === "slow" ? SPEED_BADGE_SLOW_COLOR : SPEED_BADGE_FAST_COLOR;
+          }
+          const fade = popup.age > SPEED_BADGE_DURATION_SEC - 0.2 ? (SPEED_BADGE_DURATION_SEC - popup.age) / 0.2 : 1;
+          node.note.style.opacity = String(Math.max(0, fade));
+          node.note.classList.remove("hidden");
         }
       }
-      for (const [id, wrap] of nodes) {
-        if (!seen.has(id)) wrap.classList.add("hidden");
+      for (const [id, node] of nodes) {
+        if (!seen.has(id)) setCulled(node, true);
       }
       for (const [id, list] of badges) {
         const next = list
@@ -133,7 +203,7 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
     clear() {
       badges.clear();
       lastClovers.clear();
-      for (const wrap of nodes.values()) wrap.remove();
+      for (const node of nodes.values()) node.wrap.remove();
       nodes.clear();
     },
   };
