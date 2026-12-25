@@ -55,6 +55,10 @@ export const STEER = {
   neutralReset: 0.12,
   penaltyLerp: 8,
 } as const;
+/** 플레이어 일반 주행 좌우 조향 각속도 배율. AI·드리프트에는 쓰지 않는다. */
+export const PLAYER_NORMAL_STEER_SCALE = 0.5;
+/** 플레이어 드리프트 중 조향 각속도 배율. 급커브 선회를 기존 수준으로 유지한다. */
+export const PLAYER_DRIFT_STEER_SCALE = 1;
 
 export const DRIFT_CHARGE_SEC = 0.7;
 export const DRIFT_BOOST_SEC = 2.0;

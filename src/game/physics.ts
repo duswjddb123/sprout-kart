@@ -119,6 +119,8 @@ import {
   SPEED,
   USE_BLACKHOLE_PIT_TUNNEL,
   STEER,
+  PLAYER_NORMAL_STEER_SCALE,
+  PLAYER_DRIFT_STEER_SCALE,
   WRONG_WAY,
   getCharacter,
   type CharacterId,
@@ -1721,6 +1723,9 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.mode === "DRIFTING") {
     yawRate *= isIce ? DRIFT.steerMultiplier * 1.08 : DRIFT.steerMultiplier;
     if (!body.isPlayer) yawRate *= AI_DRIFT_YAW_COMP;
+  }
+  if (body.isPlayer) {
+    yawRate *= body.mode === "DRIFTING" ? PLAYER_DRIFT_STEER_SCALE : PLAYER_NORMAL_STEER_SCALE;
   }
   if (body.spinTimer > 0) {
     body.yaw = wrapAngle(body.yaw + dt * 5.5);
