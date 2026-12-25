@@ -1,5 +1,5 @@
-import { CHARACTERS, characterBaseKmh, getChampionGuide, getCharacter } from "../config/constants";
-import { finaleRaceNoteLines } from "../game/tutorialSteps";
+import { CHARACTERS, getCharacter } from "../config/constants";
+import { championFinaleTags, finaleRaceNoteLines } from "../game/tutorialSteps";
 import { el } from "./dom";
 import { createTutorialConfetti, type TutorialConfetti } from "./tutorialConfetti";
 import { playTutorialSfx } from "./tutorialSfx";
@@ -19,6 +19,8 @@ export interface TutorialOverlayModel {
   visible: boolean;
   stepLabel?: string;
   title?: string;
+  icon?: string;
+  action?: string;
   lines?: string[];
   progress?: number;
   progressLabel?: string;
@@ -129,9 +131,9 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   const catalog = el("div", "tut-catalog hidden");
   catalog.dataset.testid = "tutorial-reward-catalog";
   const catalogCard = el("div", "tut-catalog-card");
-  catalogCard.append(el("strong", undefined, "클로버 보상 10종"));
+  catalogCard.append(el("strong", undefined, "보상 고르기"));
   const catalogList = el("div", "tut-catalog-list");
-  const catalogBtn = el("button", "tut-catalog-go", "카드 고르기");
+  const catalogBtn = el("button", "tut-catalog-go", "보상 고르기");
   catalogBtn.type = "button";
   catalogCard.append(catalogList, catalogBtn);
   catalog.append(catalogCard);
@@ -140,18 +142,19 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   finale.dataset.testid = "tutorial-finale";
   const finaleCard = el("div", "tut-finale-card");
   finaleCard.append(el("strong", undefined, "튜토리얼 완료!"));
-  finaleCard.append(el("p", "tut-finale-lead", "4대 챔피언의 특성 · A 스킬 · Z 필살기를 한눈에 비교해 보자."));
+  finaleCard.append(el("p", "tut-finale-lead", "챔피언 고르기"));
   const champTabs = el("div", "tut-finale-tabs");
   champTabs.setAttribute("role", "tablist");
   const champBody = el("div", "tut-finale-champ");
   const champName = el("strong", "tut-finale-champ-name");
-  const champRole = el("p", "tut-finale-champ-role");
-  const champTrait = el("p", "tut-finale-champ-line");
-  const champSkill = el("p", "tut-finale-champ-line");
-  const champUlt = el("p", "tut-finale-champ-line");
-  champBody.append(champName, champRole, champTrait, champSkill, champUlt);
+  const champTags = el("div", "tut-finale-tags");
+  const champTrait = el("span", "tut-finale-tag");
+  const champSkill = el("span", "tut-finale-tag");
+  const champUlt = el("span", "tut-finale-tag");
+  champTags.append(champTrait, champSkill, champUlt);
+  champBody.append(champName, champTags);
   const notes = el("div", "tut-finale-notes");
-  for (const text of finaleRaceNoteLines()) notes.append(el("p", undefined, text));
+  for (const text of finaleRaceNoteLines()) notes.append(el("span", "tut-finale-tag", text));
   const retryCharBtn = el("button", "tut-finale-retry", "다른 캐릭터로 튜토리얼 해보기");
   retryCharBtn.type = "button";
   retryCharBtn.dataset.testid = "tutorial-finale-retry-char";
@@ -165,13 +168,12 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
 
   let champTab = CHARACTERS[0]?.id ?? "bear";
   const paintChamp = (): void => {
-    const guide = getChampionGuide(champTab);
     const champ = getCharacter(champTab);
-    champName.textContent = `${champ.name} · ${Math.round(characterBaseKmh(champTab))} km/h`;
-    champRole.textContent = guide.role;
-    champTrait.textContent = `① 고유 특성 · ${guide.traitTitle} — ${Math.round(characterBaseKmh(champTab))} km/h · ${guide.traitDetail}`;
-    champSkill.textContent = `② A 스킬 · ${guide.skillTitle} — ${guide.skillDetail}`;
-    champUlt.textContent = `③ Z 필살기 · ${guide.ultTitle} — ${guide.ultDetail}`;
+    const tags = championFinaleTags(champTab);
+    champName.textContent = champ.name;
+    champTrait.textContent = tags.trait;
+    champSkill.textContent = `A ${tags.skill}`;
+    champUlt.textContent = `Z ${tags.ult}`;
     for (const tab of champTabs.querySelectorAll<HTMLButtonElement>(".tut-finale-tab")) {
       tab.classList.toggle("is-on", tab.dataset.char === champTab);
     }
@@ -301,6 +303,21 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   };
   window.addEventListener("keydown", onKey, true);
 
+  const paintAction = (text: string): void => {
+    line.replaceChildren();
+    const source = text || "";
+    const re = /\[\[(.+?)\]\]/g;
+    let last = 0;
+    let match = re.exec(source);
+    while (match) {
+      if (match.index > last) line.append(document.createTextNode(source.slice(last, match.index)));
+      line.append(el("b", "tut-run-keywd", match[1] ?? ""));
+      last = match.index + match[0].length;
+      match = re.exec(source);
+    }
+    if (last < source.length) line.append(document.createTextNode(source.slice(last)));
+  };
+
   const onResize = (): void => {
     if (root.classList.contains("hidden")) return;
     placeRings(liveHighlights);
@@ -315,9 +332,8 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       document.body.classList.toggle("tutorial-run", model.visible);
       step.textContent = model.stepLabel ?? "";
       title.textContent = model.title ?? "";
-      const lines = model.lines?.length ? model.lines : [model.dialog ?? ""];
-      line.textContent = lines.filter(Boolean).join("\n");
-      line.style.whiteSpace = "pre-line";
+      badge.textContent = model.icon || "실습";
+      paintAction(model.action ?? model.lines?.[0] ?? model.dialog ?? "");
       const ratio = Math.max(0, Math.min(1, model.progress ?? 0));
       meterFill.style.width = `${Math.round(ratio * 100)}%`;
       meterLabel.textContent = model.progressLabel ?? "";

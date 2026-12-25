@@ -18,8 +18,8 @@ export function createTutorialCharSelect(
   root.dataset.testid = "tutorial-char-select";
   const card = el("div", "tut-char-select-card");
   const head = el("div", "tut-char-select-head");
-  head.append(el("p", "tut-char-select-kicker", "캐릭터별 실전 튜토리얼"));
-  head.append(el("strong", undefined, "누구로 실습할까요?"));
+  head.append(el("p", "tut-char-select-kicker", "캐릭터 고르기"));
+  head.append(el("strong", undefined, "누구로 탈까요?"));
   const cancel = el("button", "tut-char-select-cancel", "로비로");
   cancel.type = "button";
   cancel.dataset.testid = "tutorial-char-cancel";
@@ -34,7 +34,7 @@ export function createTutorialCharSelect(
     const meta = el("span", "tut-char-meta");
     meta.append(el("strong", undefined, character.name));
     meta.append(el("em", undefined, characterPracticeBlurb(character.id)));
-    const start = el("span", "tut-char-start", "이 캐릭터로 실습 시작");
+    const start = el("span", "tut-char-start", "실습 시작");
     button.append(portrait, meta, start);
     button.addEventListener("click", () => handlers.onPick(character.id));
     grid.append(button);

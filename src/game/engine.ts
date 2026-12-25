@@ -212,6 +212,7 @@ import { createTutorialGuides, type TutorialGuideSystem } from "./tutorialGuides
 import { createTutorialController, type TutorialLessonController } from "./tutorialController";
 import { createTutorialOverlay, type TutorialOverlay } from "../ui/tutorialOverlay";
 import { createTutorialCharSelect, type TutorialCharSelect } from "../ui/tutorialCharSelect";
+import { createTutorialPrompt, shouldShowTutorialPrompt, type TutorialPrompt } from "../ui/tutorialPrompt";
 import { setTutorialSfxHandler } from "../ui/tutorialSfx";
 import { createTutorialProps, dummyHomePose, placeDummyOnTrack, type TutorialPropSystem } from "./tutorialProps";
 import { createCodexModal, type CodexModal } from "../ui/codexModal";
@@ -767,6 +768,7 @@ class Game {
   private tutorialGuides: TutorialGuideSystem | null = null;
   private tutorialOverlay: TutorialOverlay | null = null;
   private tutorialCharSelect: TutorialCharSelect | null = null;
+  private tutorialPrompt: TutorialPrompt | null = null;
   private tutorialLesson: TutorialLessonController | null = null;
   private tutorialHold = false;
   private tutorialItemChosen = false;
@@ -968,6 +970,14 @@ class Game {
       onPick: (id) => this.launchSoloTutorial(id),
       onCancel: () => this.tutorialCharSelect?.hide(),
     });
+    this.tutorialPrompt = createTutorialPrompt(this.stage, {
+      onYes: () => {
+        this.tutorialPrompt?.hide();
+        this.startSoloTutorial();
+      },
+      onNo: () => this.tutorialPrompt?.hide(),
+    });
+    if (!pendingRoom && shouldShowTutorialPrompt()) this.tutorialPrompt.show();
     setTutorialSfxHandler((kind) => {
       if (kind === "step_clear") this.audio.cloverAwaken();
       else if (kind === "finish") this.audio.finish(1);
@@ -1015,6 +1025,8 @@ class Game {
     this.tutorialOverlay = null;
     this.tutorialCharSelect?.dispose();
     this.tutorialCharSelect = null;
+    this.tutorialPrompt?.dispose();
+    this.tutorialPrompt = null;
     setTutorialSfxHandler(null);
     this.tutorialCodex?.dispose();
     this.tutorialCodex = null;
@@ -2413,6 +2425,7 @@ class Game {
   }
 
   private startRace(fromNet = false): void {
+    this.tutorialPrompt?.hide();
     if (this.isStartingRace) return;
     if (this.state !== "MENU" && this.state !== "FINISH") return;
     if (this.roomCode && !this.roomHost && !fromNet) {
@@ -2526,6 +2539,7 @@ class Game {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     this.stopTutorialLesson();
     this.tutorialCharSelect?.hide();
+    this.tutorialPrompt?.hide();
     this.results.hide();
     this.pitUi.close();
     this.itemPick.close();
@@ -3731,9 +3745,15 @@ class Game {
     for (const racer of this.racers) clearCloverGrace(racer.body);
   }
 
+  private canOpenTutorialCloverReward(): boolean {
+    if (!this.isSoloTutorial()) return true;
+    return this.tutorialCloverOpen && this.tutorialLesson?.lessonId() === 3;
+  }
+
   private spendCloverRewards(racer: Racer, playerToast: boolean): void {
     const goal = this.cloverGoalOf(racer.body);
     if (racer.body.isPlayer) {
+      if (!this.canOpenTutorialCloverReward()) return;
       while (this.clovers >= goal) {
         this.clovers -= goal;
         racer.body.cloverCount = this.clovers;
@@ -4481,7 +4501,7 @@ class Game {
   }
 
   private openOffer(): void {
-    if (this.isSoloTutorial() && this.tutorialItemChosen && !this.tutorialCloverOpen) return;
+    if (!this.canOpenTutorialCloverReward()) return;
     if (this.offerOpen) {
       this.pendingOffers += 1;
       return;
@@ -5138,6 +5158,7 @@ class Game {
   private startSoloTutorial(): void {
     if (this.roomCode) return;
     if (this.state !== "MENU" && this.state !== "FINISH") return;
+    this.tutorialPrompt?.hide();
     this.tutorialCharSelect?.show();
   }
 
@@ -5293,6 +5314,7 @@ class Game {
   }
 
   private joinRoom(code: string, host: boolean): void {
+    this.tutorialPrompt?.hide();
     const becameHost = host && this.roomCode === code && !this.roomHost;
     this.roomCode = code;
     this.roomHost = host;
@@ -5573,6 +5595,12 @@ class Game {
       pitServiced: () => this.state === "RACING" && this.player().body.pitUsedThisLap && this.player().body.tireHealth >= 99,
       setCloverOfferOpen: (on) => {
         this.tutorialCloverOpen = on;
+        if (!on && this.isSoloTutorial()) {
+          this.offerOpen = false;
+          this.pendingOffers = 0;
+          this.itemPick.close();
+          this.tutorialOverlay?.hideCatalog();
+        }
       },
       showFinale: () => this.tutorialOverlay?.showFinale(() => this.exitToLobby(), () => this.retryTutorialOtherCharacter()),
       hideFinale: () => this.tutorialOverlay?.hideFinale(),

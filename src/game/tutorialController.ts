@@ -16,7 +16,7 @@ import {
   TUTORIAL_ULT_WATCH_SEC,
   cloverRewardCatalogLines,
   nextTutorialStepId,
-  stepRuleLines,
+  stepMissionCard,
   tutorialStepById,
   type TutorialStepId,
 } from "./tutorialSteps";
@@ -159,37 +159,33 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
   };
 
   const progress = (): { value: number; label: string } => {
-    if (lesson === 1) return { value: host.startBoosted() ? 1 : 0, label: host.startBoosted() ? "스타트 부스트 성공" : "스타트 부스트 대기" };
-    if (lesson === 2) return { value: kart().mode === "DRIFT_BOOST" ? 1 : 0, label: "드리프트 부스트 1회" };
-    if (lesson === 3 && step3 === "rose") return { value: host.roseHit() || roseArmed ? 1 : 0, label: "장미 체험" };
+    if (lesson === 1) return { value: host.startBoosted() ? 1 : 0, label: host.startBoosted() ? "성공!" : "악셀 꾹!" };
+    if (lesson === 2) return { value: kart().mode === "DRIFT_BOOST" ? 1 : 0, label: "부스터 1회" };
+    if (lesson === 3 && step3 === "rose") return { value: host.roseHit() || roseArmed ? 1 : 0, label: "장미 밟기" };
     if (lesson === 3) {
       const goal = getCloverRewardThreshold(host.characterId());
-      return { value: Math.min(1, host.clovers() / Math.max(1, goal)), label: `클로버 ${host.clovers()} / ${goal}` };
+      return { value: Math.min(1, host.clovers() / Math.max(1, goal)), label: `클로버 ${host.clovers()}/${goal}` };
     }
     if (lesson === 4) {
       const done = TUTORIAL_TIRE_FEEL_SEC - feelLeft;
-      return { value: Math.min(1, Math.max(0, done / TUTORIAL_TIRE_FEEL_SEC)), label: `저속 체감 ${Math.max(0, done).toFixed(1)} / ${TUTORIAL_TIRE_FEEL_SEC}초` };
+      return { value: Math.min(1, Math.max(0, done / TUTORIAL_TIRE_FEEL_SEC)), label: "느려짐 느끼기" };
     }
-    if (lesson === 5) return { value: host.pitServiced() ? 1 : host.inPitFlow() ? 0.55 : 0, label: host.pitServiced() ? "피트 정비 완료" : "피트 진입 · 정비" };
+    if (lesson === 5) return { value: host.pitServiced() ? 1 : host.inPitFlow() ? 0.55 : 0, label: host.pitServiced() ? "정비 완료" : "피트 입장" };
     if (lesson === 6) {
       const gained = Math.max(0, gauge() - gaugeStart);
       return {
         value: gaugeFilled ? 1 : Math.min(1, gained / TUTORIAL_GAUGE_PRACTICE_GAIN),
-        label: gaugeFilled ? "게이지 100%" : `직접 충전 ${gained.toFixed(1)} / ${TUTORIAL_GAUGE_PRACTICE_GAIN}% · 현재 ${gauge().toFixed(1)}%`,
+        label: gaugeFilled ? "게이지 100%" : `게이지 ${Math.round(gauge())}%`,
       };
     }
     if (lesson === 7) {
-      const traitDone = step7 !== "trait";
-      const skillDone = step7 === "ult";
-      const ultDone = ultArmed && ultWatch <= 0;
-      const checks = `${traitDone ? "☑" : "☐"} 특성  ${skillDone ? "☑" : "☐"} A  ${ultDone ? "☑" : "☐"} Z`;
       if (step7 === "trait") {
-        if (host.characterId() === "bull") return { value: host.kartCharging?.() ? 1 : 0.15, label: `${checks} · 더미 충돌` };
+        if (host.characterId() === "bull") return { value: host.kartCharging?.() ? 1 : 0.15, label: "☐특성 ☐A ☐Z" };
         const done = TUTORIAL_TRAIT_FEEL_SEC - traitFeel;
-        return { value: Math.min(1, Math.max(0, done / TUTORIAL_TRAIT_FEEL_SEC)), label: `${checks} · 특성 확인` };
+        return { value: Math.min(1, Math.max(0, done / TUTORIAL_TRAIT_FEEL_SEC)), label: "☐특성 ☐A ☐Z" };
       }
-      if (step7 === "skill") return { value: skillArmed ? 1 : 0.4, label: `${checks} · A 스킬 발동` };
-      return { value: ultArmed ? 0.85 : 0.65, label: `${checks} · Z 필살기 발동` };
+      if (step7 === "skill") return { value: skillArmed ? 1 : 0.4, label: "☑특성 ☐A ☐Z" };
+      return { value: ultArmed ? 0.85 : 0.65, label: "☑특성 ☑A ☐Z" };
     }
     return { value: 1, label: "완료" };
   };
@@ -198,15 +194,17 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     const step = lesson === "done" ? TUTORIAL_LAST_STEP : lesson;
     const def = tutorialStepById(step);
     const sub = lesson === 3 && step3 !== "rose" ? "clover" : lesson === 3 ? "rose" : lesson === 7 ? step7 : "main";
-    const lines = lesson === "done"
-      ? ["4챔피언 총정리를 확인한 뒤, 다른 캐릭터로 다시 하거나 로비로 나가 실전 레이스를 달려 보자."]
-      : stepRuleLines(lesson, host.characterId(), sub);
+    const card = lesson === "done"
+      ? stepMissionCard(8, host.characterId())
+      : stepMissionCard(lesson, host.characterId(), sub);
     const meter = progress();
     const model = {
       visible: true,
       stepLabel: lesson === "done" ? "완료" : `STEP ${lesson} / ${TUTORIAL_STEPS.length}`,
-      title: lesson === "done" ? "튜토리얼 완료" : def?.title ?? "",
-      lines,
+      title: card.title || def?.title || "",
+      icon: card.icon,
+      action: card.action,
+      lines: [card.action],
       progress: meter.value,
       progressLabel: meter.label,
       hint: phase === "intro" ? (lesson === 8 ? "총정리 보기" : "실습 시작") : "",
@@ -215,7 +213,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       showRetry: lesson !== "done" && lesson !== 8,
       highlights: highlights(),
     };
-    const stamp = `${model.stepLabel}|${model.title}|${model.lines.join("/")}|${model.progress}|${model.progressLabel}|${model.showHint}|${model.highlights.join(",")}|${phase}|${step3}|${step7}|${gaugeFilled}`;
+    const stamp = `${model.stepLabel}|${model.title}|${model.action}|${model.progress}|${model.progressLabel}|${model.showHint}|${model.highlights.join(",")}|${phase}|${step3}|${step7}|${gaugeFilled}`;
     if (stamp === lastPaint) {
       host.overlay.update(model);
       return;
@@ -256,7 +254,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       step3 = "rose";
       host.resetItemProgress();
       host.pickups.reset();
-      host.setCloverOfferOpen(true);
+      host.setCloverOfferOpen(false);
       const items = zone("items");
       host.placeAt(Math.max(8, items.s0 - 10));
       host.pickups.placeCenterRose(items.s0 + 10);
