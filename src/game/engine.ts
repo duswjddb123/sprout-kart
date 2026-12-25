@@ -211,6 +211,8 @@ import { buildPickups, getCloverPickupBonusRadius, type PickupField } from "./pi
 import { createTutorialGuides, type TutorialGuideSystem } from "./tutorialGuides";
 import { createTutorialController, type TutorialLessonController } from "./tutorialController";
 import { createTutorialOverlay, type TutorialOverlay } from "../ui/tutorialOverlay";
+import { createTutorialCharSelect, type TutorialCharSelect } from "../ui/tutorialCharSelect";
+import { setTutorialSfxHandler } from "../ui/tutorialSfx";
 import { createTutorialProps, dummyHomePose, placeDummyOnTrack, type TutorialPropSystem } from "./tutorialProps";
 import { createCodexModal, type CodexModal } from "../ui/codexModal";
 import { buildPitCrews, disposePitCrews, updatePitCrews, type CrewService, type PitCrew } from "./pit";
@@ -764,6 +766,7 @@ class Game {
   private pickups: PickupField | null = null;
   private tutorialGuides: TutorialGuideSystem | null = null;
   private tutorialOverlay: TutorialOverlay | null = null;
+  private tutorialCharSelect: TutorialCharSelect | null = null;
   private tutorialLesson: TutorialLessonController | null = null;
   private tutorialHold = false;
   private tutorialItemChosen = false;
@@ -961,6 +964,15 @@ class Game {
     this.itemPick = createItemPick((id) => this.chooseItem(id));
     this.stage.append(this.hud.ultAura, this.lobby.root, this.hud.root, this.pitUi.root, this.results.root, this.itemPick.root);
     this.tutorialOverlay = createTutorialOverlay(this.stage);
+    this.tutorialCharSelect = createTutorialCharSelect(this.stage, {
+      onPick: (id) => this.launchSoloTutorial(id),
+      onCancel: () => this.tutorialCharSelect?.hide(),
+    });
+    setTutorialSfxHandler((kind) => {
+      if (kind === "step_clear") this.audio.cloverAwaken();
+      else if (kind === "finish") this.audio.finish(1);
+      else this.audio.ui();
+    });
     this.tutorialCodex = createCodexModal(this.stage);
     this.lobby.root.dataset.track = this.trackId;
     this.ghostKart = createGhostKart();
@@ -1001,6 +1013,9 @@ class Game {
     this.stopTutorialLesson();
     this.tutorialOverlay?.dispose();
     this.tutorialOverlay = null;
+    this.tutorialCharSelect?.dispose();
+    this.tutorialCharSelect = null;
+    setTutorialSfxHandler(null);
     this.tutorialCodex?.dispose();
     this.tutorialCodex = null;
     this.animalView.dispose();
@@ -2181,7 +2196,7 @@ class Game {
         this.lastCountBeep = beep;
         this.audio.countdown(beep);
       }
-    } else if (this.state === "RACING" && this.goTimer < RACE.goBanner && !this.goSounded && !this.isSoloTutorial()) {
+    } else if (this.state === "RACING" && this.goTimer < RACE.goBanner && !this.goSounded && (!this.isSoloTutorial() || this.tutorialLesson?.lessonId() === 1)) {
       this.goSounded = true;
       this.audio.go();
     }
@@ -2510,6 +2525,7 @@ class Game {
   exitToLobby(): void {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     this.stopTutorialLesson();
+    this.tutorialCharSelect?.hide();
     this.results.hide();
     this.pitUi.close();
     this.itemPick.close();
@@ -5116,13 +5132,19 @@ class Game {
   private periodicTireWearEnabled(): boolean {
     if (this.state !== "RACING" || this.countdown > 0) return false;
     if (!this.isSoloTutorial()) return true;
-    const lesson = this.tutorialLesson?.lessonId() ?? 1;
-    return lesson === 6 || lesson === 7 || lesson === "done";
+    return false;
   }
 
   private startSoloTutorial(): void {
     if (this.roomCode) return;
     if (this.state !== "MENU" && this.state !== "FINISH") return;
+    this.tutorialCharSelect?.show();
+  }
+
+  private launchSoloTutorial(id: CharacterId): void {
+    if (this.roomCode) return;
+    this.tutorialCharSelect?.hide();
+    this.playerId = id;
     if (this.trackId !== "tutorial") this.raceTrackId = this.trackId;
     this.trackId = "tutorial";
     this.rebuildTrack();
@@ -5523,53 +5545,17 @@ class Game {
         this.tutorialHold = on;
       },
       exitToLobby: () => this.exitToLobby(),
-      rearHeld: () => this.rearViewActive(),
-      skillHitText: () => (this.time < this.skillHitUntil ? this.skillHitText : ""),
       characterId: () => this.player().body.characterId,
-      showDrone: (on) => this.tutorialProps?.showDrone(on),
-      fireDrone: () => {
-        this.tutorialDroneShotSeq += 1;
-        this.tutorialProps?.lockAndFire();
-      },
-      droneBusy: () => this.tutorialProps?.droneBusy() ?? false,
-      consumeDroneHit: () => {
-        const hit = this.tutorialProps?.consumeHit() ?? null;
-        if (!hit) return null;
-        if (hit.guarded) this.noteBrakeGuard(this.player().body, "tutorial-drone", `drone-${this.tutorialDroneShotSeq}`);
-        else applySlow(this.player().body, 0.88, 0.8);
-        return hit;
-      },
-      resetDrone: () => this.tutorialProps?.resetShot(),
-      spawnDummies: () => this.spawnTutorialDummy(),
-      hideDummies: () => this.hideTutorialDummy(),
-      resetDummies: () => this.spawnTutorialDummy(),
-      dummySkillHit: () => this.tutorialDummyHit,
-      dummySquashed: () => this.racers.some((racer) => racer.body.tutorialDummy && (racer.body.squashStunTimer > 0 || racer.body.squashAge > 0)),
-      dummyClover: () => this.racers.find((racer) => racer.body.tutorialDummy)?.body.cloverCount ?? 0,
-      playerOnBearSlab: () => this.bearSlabs.some((slab) => kartOnBearSlab(this.runtime, slab, this.player().body)),
-      meteorsLive: () => this.hamsterMeteors.length > 0 || this.hamsterBarrages.length > 0,
-      ultActive: () => ultimateActive(this.player().body),
-      ultAura: () => this.ultAura,
-      readySkill: () => {
-        this.skillCd.set(this.player().body.id, 0);
-      },
-      skillCooling: () => this.playerSkillRemain() > 0,
-      fillUltimate: () => {
-        const body = this.player().body;
-        if (body.ultimateTimer > 0) return;
-        body.ultimateGauge = 100;
-      },
-      showCodex: (onConfirm) => this.tutorialCodex?.open(onConfirm, "다음으로"),
-      hideCodex: () => this.tutorialCodex?.close(),
       wearTires: (health) => {
         const body = this.player().body;
         body.tireHealth = Math.max(0, Math.min(100, health));
         body.tireWearTimer = 0;
-        body.tireWearPulse = false;
+        body.tireWearPulse = true;
         body.pitUsedThisLap = false;
         body.pitStopsThisLap = 0;
         refreshTireWear(body, true, this.runtime);
         this.lastTireHealth = body.tireHealth;
+        this.tireWearPulseUntil = this.time + 0.5;
       },
       pitForkS: () => this.tutorialPitForkS(),
       pitPassedS: () => this.tutorialPitPassedS(),
@@ -5580,16 +5566,49 @@ class Game {
       },
       inPitFlow: () => this.state !== "RACING" && this.state !== "MENU" && this.state !== "FINISH",
       pitServiced: () => this.state === "RACING" && this.player().body.pitUsedThisLap && this.player().body.tireHealth >= 99,
-      resetLapRun: () => this.resetTutorialLapRun(),
-      setLapOpen: (on) => {
-        this.tutorialLapOpen = on;
-      },
       setCloverOfferOpen: (on) => {
         this.tutorialCloverOpen = on;
       },
-      lapsCompleted: () => this.player().body.lapsCompleted,
       showFinale: () => this.tutorialOverlay?.showFinale(() => this.exitToLobby()),
       hideFinale: () => this.tutorialOverlay?.hideFinale(),
+      clearStartCountdown: () => {
+        this.countdown = 0;
+        this.startPedalHoldSec = 0;
+      },
+      beginStartCountdown: () => {
+        this.countdown = RACE.countdown;
+        this.startPedalHoldSec = 0;
+        this.startJudged = false;
+        this.goTimer = 0;
+        this.goSounded = false;
+        this.lastCountBeep = 0;
+        const body = this.player().body;
+        body.startBoostElapsed = 0;
+        body.startStunTimer = 0;
+        body.speed = 0;
+      },
+      countdownLeft: () => this.countdown,
+      startBoosted: () => this.player().body.startBoostElapsed > 0,
+      startResolved: () => this.startJudged && this.countdown <= 0,
+      roseHit: () => this.player().body.roseTimer > 0,
+      resetItemProgress: () => {
+        this.clovers = 0;
+        this.player().body.cloverCount = 0;
+        this.tutorialItemChosen = false;
+        this.offerOpen = false;
+        this.pendingOffers = 0;
+        this.itemPick.close();
+        this.pickups?.reset();
+      },
+      showDrone: (on) => this.tutorialProps?.showDrone(on),
+      fireDrone: () => {
+        this.tutorialDroneShotSeq += 1;
+        this.tutorialProps?.lockAndFire();
+      },
+      spawnDummies: () => this.spawnTutorialDummy(),
+      dummySkillHit: () => this.tutorialDummyHit,
+      hideDummies: () => this.hideTutorialDummy(),
+      resetLapRun: () => this.resetTutorialLapRun(),
     });
   }
 
@@ -5689,6 +5708,7 @@ class Game {
     this.tutorialCloverOpen = false;
     this.tutorialLesson?.dispose();
     this.tutorialLesson = null;
+    this.tutorialCharSelect?.hide();
     this.tutorialOverlay?.hideFinale();
     this.tutorialOverlay?.hideAll();
     this.tutorialCodex?.close();

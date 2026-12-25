@@ -10,13 +10,21 @@ export type TutorialHighlight =
   | "brake"
   | "skill"
   | "ult"
-  | "rear";
+  | "rear"
+  | "accel";
 
 export interface TutorialOverlayModel {
   visible: boolean;
-  dialog: string;
+  stepLabel?: string;
+  title?: string;
+  lines?: string[];
+  progress?: number;
+  progressLabel?: string;
+  dialog?: string;
   hint: string;
   showHint: boolean;
+  showSkip?: boolean;
+  showRetry?: boolean;
   highlights: TutorialHighlight[];
 }
 
@@ -28,8 +36,11 @@ export interface TutorialOverlay {
   hideAll: () => void;
   showFinale: (onLobby: () => void) => void;
   hideFinale: () => void;
+  showCatalog: (lines: string[], onContinue: () => void) => void;
+  hideCatalog: () => void;
   onAdvance: (handler: (() => void) | null) => void;
   onSkip: (handler: (() => void) | null) => void;
+  onRetry: (handler: (() => void) | null) => void;
   dispose: () => void;
 }
 
@@ -42,6 +53,7 @@ const HIGHLIGHT_TARGETS: Record<TutorialHighlight, string[]> = {
   skill: ["btn-skill"],
   ult: ["btn-ultimate"],
   rear: ["btn-rear"],
+  accel: ["btn-accel"],
 };
 
 const PC_KEYS: Record<TutorialHighlight, string> = {
@@ -53,6 +65,7 @@ const PC_KEYS: Record<TutorialHighlight, string> = {
   skill: "A 스킬  Q / E",
   ult: "Z 필살기",
   rear: "후방  C / R",
+  accel: "ACCEL  W / ↑",
 };
 
 const RING_POOL = 8;
@@ -72,19 +85,30 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   root.setAttribute("aria-live", "polite");
 
   const dialog = el("div", "tut-run-dialog");
-  const badge = el("div", "tut-run-badge", "🐻");
+  const badge = el("div", "tut-run-badge", "실습");
   badge.setAttribute("aria-hidden", "true");
   const copy = el("div", "tut-run-copy");
+  const step = el("p", "tut-run-step", "STEP 1");
+  const title = el("strong", "tut-run-title", "");
   const line = el("p", "tut-run-line");
-  const hint = el("button", "tut-run-hint", "다음 (Space / 화면 탭)");
+  const meter = el("div", "tut-run-meter");
+  const meterFill = el("i", "tut-run-meter-fill");
+  const meterLabel = el("span", "tut-run-meter-label");
+  meter.append(meterFill, meterLabel);
+  const hint = el("button", "tut-run-hint", "실습 시작");
   hint.type = "button";
   hint.dataset.testid = "tutorial-run-next";
-  copy.append(line, hint);
+  copy.append(step, title, line, meter, hint);
   dialog.append(badge, copy);
 
-  const skip = el("button", "tut-run-skip", "건너뛰기");
+  const actions = el("div", "tut-run-actions");
+  const retry = el("button", "tut-run-retry", "다시 해보기");
+  retry.type = "button";
+  retry.dataset.testid = "tutorial-run-retry";
+  const skip = el("button", "tut-run-skip", "다음(건너뛰기)");
   skip.type = "button";
   skip.dataset.testid = "tutorial-run-skip";
+  actions.append(retry, skip);
 
   const banner = el("div", "tut-run-banner hidden");
   banner.dataset.testid = "tutorial-run-banner";
@@ -100,26 +124,37 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
     pool.push({ ring, arrow });
   }
 
+  const catalog = el("div", "tut-catalog hidden");
+  catalog.dataset.testid = "tutorial-reward-catalog";
+  const catalogCard = el("div", "tut-catalog-card");
+  catalogCard.append(el("strong", undefined, "클로버 보상 10종"));
+  const catalogList = el("div", "tut-catalog-list");
+  const catalogBtn = el("button", "tut-catalog-go", "카드 고르기");
+  catalogBtn.type = "button";
+  catalogCard.append(catalogList, catalogBtn);
+  catalog.append(catalogCard);
+
   const finale = el("div", "tut-finale hidden");
   finale.dataset.testid = "tutorial-finale";
   const finaleCard = el("div", "tut-finale-card");
-  finaleCard.append(el("strong", undefined, "튜토리얼 완료!"));
-  finaleCard.append(el("p", undefined, "항상 6명 리버스 그리드 (친구들과 같은 캐릭터 중복 선택 가능!): 실전은 항상 6명이 달리며, 실제 플레이어는 AI 뒤에서 출발해 추월하는 방식!"));
-  finaleCard.append(el("p", undefined, "공정성 UI (일시정지 없음): 좌상단에는 자기 등수만 보이고, 경기 중 일시정지 버튼은 없으며, 나가고 싶을 땐 우측 상단 로비로 버튼을 사용!"));
-  finaleCard.append(el("p", undefined, "공방 핵심: 브레이크를 밟으면 감속과 동시에 A 스킬을 방어하고, 막아내면 필살기 게이지가 +20% 차올라! 뿔황소는 카트 충돌 시 2초 +30%(쿨타임 2초). Z 필살기는 관통 주의!"));
+  finaleCard.append(el("strong", undefined, "전반부 튜토리얼 완료!"));
+  finaleCard.append(el("p", undefined, "스타트 부스트, 드리프트, 장미·클로버 보상, 타이어 마모, 피트 정비를 직접 해 봤어."));
+  finaleCard.append(el("p", undefined, "전투·필살기·4챔피언 총정리는 다음 단계에서 이어진다. 지금은 로비로 돌아가 실전 6인 레이스를 달려 보자."));
   const lobbyBtn = el("button", "tut-finale-lobby", "로비로 가기");
   lobbyBtn.type = "button";
   lobbyBtn.dataset.testid = "tutorial-finale-lobby";
   finaleCard.append(lobbyBtn);
   finale.append(finaleCard);
 
-  root.append(dialog, skip, banner, nice, keys, rings, finale);
+  root.append(dialog, actions, banner, nice, keys, rings, catalog, finale);
   parent.append(root);
   const confetti: TutorialConfetti = createTutorialConfetti(parent);
 
   let advance: (() => void) | null = null;
   let skipHandler: (() => void) | null = null;
+  let retryHandler: (() => void) | null = null;
   let lobbyHandler: (() => void) | null = null;
+  let catalogHandler: (() => void) | null = null;
   let bannerTimer = 0;
   let niceTimer = 0;
   let lastHighlights = "";
@@ -138,17 +173,6 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       slot.ring.classList.add("hidden");
       slot.arrow.classList.add("hidden");
     }
-  };
-
-  const placeSkip = (): void => {
-    const tools = document.querySelector<HTMLElement>(".hud-tools");
-    if (!tools) return;
-    const box = tools.getBoundingClientRect();
-    if (box.width < 8) return;
-    const skipW = skip.getBoundingClientRect().width || 72;
-    skip.style.top = `${Math.max(8, box.top)}px`;
-    skip.style.left = `${Math.max(8, box.left - skipW - 8)}px`;
-    skip.style.right = "auto";
   };
 
   const placeRings = (highlights: TutorialHighlight[]): void => {
@@ -193,19 +217,28 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
     event.stopPropagation();
     advance?.();
   });
-  dialog.addEventListener("click", (event) => {
-    if (event.target === hint) return;
-    if (hintOpen) advance?.();
-  });
   skip.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
     skipHandler?.();
   });
+  retry.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    retryHandler?.();
+  });
   lobbyBtn.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
     lobbyHandler?.();
+  });
+  catalogBtn.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    catalog.classList.add("hidden");
+    const next = catalogHandler;
+    catalogHandler = null;
+    next?.();
   });
 
   const onKey = (event: KeyboardEvent): void => {
@@ -219,7 +252,6 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
 
   const onResize = (): void => {
     if (root.classList.contains("hidden")) return;
-    placeSkip();
     placeRings(liveHighlights);
   };
   window.addEventListener("resize", onResize);
@@ -230,21 +262,27 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
     update(model) {
       root.classList.toggle("hidden", !model.visible);
       document.body.classList.toggle("tutorial-run", model.visible);
-      line.textContent = model.dialog;
-      hint.textContent = model.hint || "다음 (Space / 화면 탭)";
+      step.textContent = model.stepLabel ?? "";
+      title.textContent = model.title ?? "";
+      const lines = model.lines?.length ? model.lines : [model.dialog ?? ""];
+      line.textContent = lines.filter(Boolean).join("\n");
+      line.style.whiteSpace = "pre-line";
+      const ratio = Math.max(0, Math.min(1, model.progress ?? 0));
+      meterFill.style.width = `${Math.round(ratio * 100)}%`;
+      meterLabel.textContent = model.progressLabel ?? "";
+      hint.textContent = model.hint || "실습 시작";
       hintOpen = model.showHint;
       hint.classList.toggle("hidden", !model.showHint);
-      dialog.classList.toggle("is-tappable", model.showHint);
+      skip.classList.toggle("hidden", model.showSkip === false);
+      retry.classList.toggle("hidden", model.showRetry === false);
       liveHighlights = model.highlights;
       const stamp = model.highlights.join(",");
       if (stamp !== lastHighlights) {
         lastHighlights = stamp;
         renderKeys(model.highlights);
       }
-      if (model.visible) {
-        placeSkip();
-        placeRings(model.highlights);
-      } else hideRings();
+      if (model.visible) placeRings(model.highlights);
+      else hideRings();
     },
     showBanner(text) {
       playTutorialSfx("banner");
@@ -273,6 +311,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       nice.classList.add("hidden");
       keys.classList.add("hidden");
       finale.classList.add("hidden");
+      catalog.classList.add("hidden");
       confetti.stop();
       hideRings();
       document.body.classList.remove("tutorial-run");
@@ -280,14 +319,15 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       liveHighlights = [];
       hintOpen = false;
       lobbyHandler = null;
+      catalogHandler = null;
     },
     showFinale(onLobby) {
       lobbyHandler = onLobby;
       finale.classList.remove("hidden");
-      skip.classList.add("hidden");
+      actions.classList.add("hidden");
       dialog.classList.add("hidden");
       playTutorialSfx("finish");
-      banner.textContent = "튜토리얼 완료!";
+      banner.textContent = "전반부 튜토리얼 완료!";
       banner.classList.remove("hidden", "is-out");
       banner.classList.add("is-in");
       if (bannerTimer) window.clearTimeout(bannerTimer);
@@ -299,16 +339,29 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
     },
     hideFinale() {
       finale.classList.add("hidden");
-      skip.classList.remove("hidden");
+      actions.classList.remove("hidden");
       dialog.classList.remove("hidden");
       confetti.stop();
       lobbyHandler = null;
+    },
+    showCatalog(lines, onContinue) {
+      catalogHandler = onContinue;
+      catalogList.replaceChildren();
+      for (const text of lines) catalogList.append(el("p", "tut-catalog-line", text));
+      catalog.classList.remove("hidden");
+    },
+    hideCatalog() {
+      catalog.classList.add("hidden");
+      catalogHandler = null;
     },
     onAdvance(handler) {
       advance = handler;
     },
     onSkip(handler) {
       skipHandler = handler;
+    },
+    onRetry(handler) {
+      retryHandler = handler;
     },
     dispose() {
       clearTimers();

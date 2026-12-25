@@ -55,6 +55,7 @@ export interface PickupField {
   countActiveClovers: () => number;
   respawnClovers: () => void;
   spawnAssistClovers: (track: TrackRuntime, s: number, count: number) => void;
+  placeCenterRose: (s: number) => void;
   expandTutorialClovers: () => void;
   dropRewardRoses: (ownerId: string, spots: readonly { s: number; lateral: number }[]) => { s: number; lateral: number; x: number; y: number; z: number }[];
   pullMagnetClovers: (x: number, z: number, dt: number) => void;
@@ -360,6 +361,19 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
         if (!tryAddGift(root, gifts, track, "clover", `assist-clover-${gifts.length}`, ahead0 + 8 + spawned * 6.2, weave[spawned] ?? 0, track.def.id === "tutorial")) break;
         spawned += 1;
       }
+    },
+    placeCenterRose(s) {
+      const along = wrapS(track, s);
+      for (const gift of gifts) {
+        if (gift.kind !== "rose" || gift.dropOwner) continue;
+        relocateGift(gift, track, along, 0);
+        gift.active = true;
+        gift.respawn = 0;
+        gift.mesh.visible = true;
+        gift.floater.visible = true;
+        return;
+      }
+      tryAddGift(root, gifts, track, "rose", `tut-rose-practice`, along, 0, true);
     },
     dropRewardRoses(ownerId, spots) {
       const placed: { s: number; lateral: number; x: number; y: number; z: number }[] = [];
