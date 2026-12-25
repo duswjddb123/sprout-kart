@@ -63,8 +63,9 @@ export function createPitUi(handlers: {
     fillPortrait(portrait, character.id);
     const meta = el("span", "pit-char-meta");
     const badge = el("i", "used-badge hidden", "사용 완료");
+    const riding = el("i", "pit-ride-badge hidden", "현재 탑승 중");
     const stats = el("small", "pit-char-stats", `${character.speedGrade} · ${Math.round(characterBaseKmh(character.id))} km/h · 가속 ${Math.round(character.accel * 100)} · 코너 ${Math.round(character.corner * 100)}`);
-    meta.append(el("strong", undefined, character.name), badge, el("em", undefined, ROLE[character.id]), stats);
+    meta.append(el("strong", undefined, character.name), riding, badge, el("em", undefined, ROLE[character.id]), stats);
     button.append(portrait, meta);
     button.addEventListener("click", () => handlers.onCharacter(character.id));
     grid.append(button);
@@ -108,7 +109,7 @@ export function createPitUi(handlers: {
   return {
     root,
     openChoices(state) {
-      root.classList.remove("hidden", "is-cinema");
+      root.classList.remove("hidden", "is-cinema", "is-roster");
       root.inert = false;
       hideAll();
       choices.classList.remove("hidden");
@@ -119,6 +120,7 @@ export function createPitUi(handlers: {
     },
     showRoster(current, used) {
       root.classList.remove("hidden", "is-cinema");
+      root.classList.add("is-roster");
       root.inert = false;
       hideAll();
       roster.classList.remove("hidden");
@@ -129,10 +131,12 @@ export function createPitUi(handlers: {
         button.classList.toggle("is-selected", id === current);
         const badge = button.querySelector(".used-badge");
         badge?.classList.toggle("hidden", !(id && used.has(id)));
+        const riding = button.querySelector(".pit-ride-badge");
+        riding?.classList.toggle("hidden", id !== current);
       }
     },
     startService(label, cinemaText) {
-      root.classList.remove("hidden");
+      root.classList.remove("hidden", "is-roster");
       root.classList.add("is-cinema");
       root.inert = true;
       hideAll();
@@ -148,12 +152,13 @@ export function createPitUi(handlers: {
       cinema.textContent = `${serviceLabel.textContent ?? "정비 중"} ${left.toFixed(1)}s`;
     },
     showGo() {
+      root.classList.remove("is-roster");
       hideAll();
       go.classList.remove("hidden");
     },
     close() {
       root.classList.add("hidden");
-      root.classList.remove("is-cinema");
+      root.classList.remove("is-cinema", "is-roster");
       root.inert = true;
       hideAll();
       if (root.contains(document.activeElement) && document.activeElement instanceof HTMLElement) document.activeElement.blur();

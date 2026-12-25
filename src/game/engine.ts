@@ -1102,7 +1102,7 @@ class Game {
     this.audio.update();
     const countingDown = this.state === "RACING" && this.countdown > 0;
     const goBanner = this.state === "RACING" && this.countdown <= 0 && this.goTimer < RACE.goBanner;
-    if (countingDown || goBanner || isPitCutscene(this.state)) this.audio.setBgmDuck(true, 0.7);
+    if (countingDown || goBanner || isPitCutscene(this.state)) this.audio.setBgmDuck(true, 0.15);
     else if (!ultimateActive(this.player().body)) this.audio.setBgmDuck(false);
     this.updateHud();
     if (this.state === "FINISH" && this.ceremonyLeft <= 0 && !this.resultsShown) this.showResults();
@@ -1509,7 +1509,7 @@ class Game {
     this.clearCloverRewards();
     this.clearCloverGraceAll();
     this.pitCutscene.play("enter", this.pitVideoSoundOn());
-    this.audio.setBgmDuck(true, 0.7);
+    this.audio.setBgmDuck(true, 0.15);
     this.audio.warp();
   }
 
@@ -1559,7 +1559,7 @@ class Game {
     this.restoreSkillSky();
     this.skillVfx.reset();
     this.pitCutscene.flashThenPlayExit(this.pitVideoSoundOn());
-    this.audio.setBgmDuck(true, 0.7);
+    this.audio.setBgmDuck(true, 0.15);
     this.audio.exitBoost();
   }
 

@@ -980,7 +980,7 @@ button, input { font-family: inherit; }
   bottom: 0;
   transform: translateX(-50%);
   width: min(920px, calc(100% - 16px));
-  max-height: 32%;
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
   overflow: auto;
   padding: 8px 8px max(8px, env(safe-area-inset-bottom));
   border-radius: 18px 18px 0 0;
@@ -1045,7 +1045,7 @@ button, input { font-family: inherit; }
   pointer-events: none;
 }
 .pit-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.pit-roster .pit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pit-roster .pit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(6px, 1.4vw, 10px); }
 .pit-card, .pit-char {
   display: flex;
   flex-direction: column;
@@ -1063,9 +1063,59 @@ button, input { font-family: inherit; }
 .pit-card strong, .pit-char strong { font-size: 18px; }
 .pit-card span, .pit-char em { font-size: 12px; color: #7d6458; font-style: normal; }
 .pit-card-ghost { background: #fff; }
-.pit-char { flex-direction: row; align-items: center; }
+.pit-char { flex-direction: row; align-items: center; min-height: 72px; }
 .pit-char:disabled { opacity: 0.45; cursor: default; }
+.pit-char.is-selected:disabled { opacity: 1; }
 .pit-kicker { margin: 0 0 8px; }
+.pit-ride-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #ffe08a;
+  color: #3a2208;
+  font-size: 10px;
+  font-weight: 800;
+}
+.pit-sheet.is-roster {
+  top: max(8px, env(safe-area-inset-top));
+  bottom: max(8px, env(safe-area-inset-bottom));
+  width: min(1080px, calc(100% - 16px));
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: auto;
+  border-radius: 18px;
+  padding: clamp(8px, 1.6vh, 14px);
+}
+.pit-sheet.is-roster .pit-roster {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.pit-sheet.is-roster .pit-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  align-content: stretch;
+}
+.pit-sheet.is-roster .pit-char {
+  min-height: clamp(72px, 16vh, 132px);
+  padding: clamp(6px, 1.2vh, 12px);
+  gap: clamp(4px, 1vw, 8px);
+}
+.pit-sheet.is-roster .pit-char .portrait-sm {
+  width: clamp(40px, 8vh, 72px);
+  height: clamp(40px, 8vh, 72px);
+}
+.pit-sheet.is-roster .pit-char strong { font-size: clamp(13px, 2.4vh, 18px); }
+.pit-sheet.is-roster .pit-char em,
+.pit-sheet.is-roster .pit-char-stats {
+  font-size: clamp(10px, 1.8vh, 12px);
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
 .pit-service, .pit-go {
   display: grid;
   justify-items: center;
@@ -2070,7 +2120,7 @@ button, input { font-family: inherit; }
   background: rgba(12, 16, 24, 0.88);
   border: 1px solid rgba(255, 208, 96, 0.45);
   color: #fffaf4;
-  max-height: min(42%, 280px);
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
 }
 .pit-card, .pit-char {
   background: rgba(255, 255, 255, 0.06);
@@ -2079,6 +2129,7 @@ button, input { font-family: inherit; }
 }
 .pit-card span, .pit-char em, .pit-char-stats { color: #d7e4ee; }
 .pit-kicker { color: #ffe08a; font-weight: 800; }
+.pit-ride-badge { background: #f0c14a; color: #3a2208; }
 .modal-card {
   background: rgba(12, 16, 24, 0.92);
   color: #fffaf4;
@@ -2372,6 +2423,60 @@ button, input { font-family: inherit; }
   .pit-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pit-card { padding: 6px; font-size: 12px; }
   .race-dash { max-width: min(220px, 58vw); }
+}
+
+@media (orientation: landscape), (min-width: 720px) {
+  .pit-sheet.is-roster .pit-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .pit-sheet.is-roster .pit-char {
+    flex-direction: column;
+    align-items: stretch;
+    text-align: center;
+    min-height: clamp(118px, 42vh, 220px);
+  }
+  .pit-sheet.is-roster .pit-char .portrait-sm {
+    width: clamp(48px, 16vh, 88px);
+    height: clamp(48px, 16vh, 88px);
+    margin: 0 auto;
+  }
+  .pit-sheet.is-roster .pit-char-meta { align-items: center; }
+}
+
+@media (orientation: portrait) and (max-width: 719px) {
+  .pit-sheet.is-roster .pit-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pit-sheet.is-roster .pit-char {
+    flex-direction: column;
+    align-items: stretch;
+    min-height: clamp(132px, 22vh, 188px);
+  }
+  .pit-sheet.is-roster .pit-char .portrait-sm {
+    width: clamp(52px, 14vw, 76px);
+    height: clamp(52px, 14vw, 76px);
+    margin: 0 auto;
+  }
+  .pit-sheet.is-roster .pit-char-meta { align-items: center; text-align: center; }
+}
+
+@media (orientation: landscape) and (max-height: 430px) {
+  .pit-sheet.is-roster {
+    justify-content: stretch;
+    padding: 6px 8px;
+  }
+  .pit-sheet.is-roster .pit-kicker { margin: 0 0 4px; font-size: 13px; }
+  .pit-sheet.is-roster .pit-char {
+    min-height: 0;
+    padding: 6px 4px;
+  }
+  .pit-sheet.is-roster .pit-char .portrait-sm {
+    width: clamp(36px, 18vh, 56px);
+    height: clamp(36px, 18vh, 56px);
+  }
+  .pit-sheet.is-roster .pit-char strong { font-size: 12px; }
+  .pit-sheet.is-roster .pit-char em,
+  .pit-sheet.is-roster .pit-char-stats { font-size: 10px; line-height: 1.2; }
 }
 
 body.tutorial-open,

@@ -1,3 +1,5 @@
+import { SFX_OUTPUT_BOOST, connectSfxLimiter } from "./mix";
+
 export type SfxClipId = "tick" | "go-pop" | "pit-blackhole";
 export type PitSfxKind = "enter" | "exit";
 export type CountdownStep = 1 | 2 | 3;
@@ -89,10 +91,12 @@ async function fetchClip(file: string): Promise<ArrayBuffer | null> {
   return null;
 }
 
-export function createSfxBank(initial?: { muted?: boolean; sfxVolume?: number }): SfxBank {
+export function createSfxBank(initial?: { muted?: boolean; sfxVolume?: number; onSfxPlay?: (durationSec: number) => void }): SfxBank {
   const Ctor = audioContextCtor();
   let ctx: AudioContext | null = null;
   let master: GainNode | null = null;
+  let limiter: DynamicsCompressorNode | null = null;
+  const onSfxPlay = initial?.onSfxPlay;
   let muted = Boolean(initial?.muted);
   let sfxVolume = clamp01(initial?.sfxVolume ?? 0.7);
   let unlocked = false;
@@ -110,7 +114,7 @@ export function createSfxBank(initial?: { muted?: boolean; sfxVolume?: number })
 
   const applyMaster = (rampSec = 0): void => {
     if (!ctx || !master) return;
-    const target = muted || hidden ? 0 : sfxVolume;
+    const target = muted || hidden ? 0 : sfxVolume * SFX_OUTPUT_BOOST;
     const t = ctx.currentTime;
     master.gain.cancelScheduledValues(t);
     const current = Math.max(SILENCE, master.gain.value);
@@ -128,8 +132,8 @@ export function createSfxBank(initial?: { muted?: boolean; sfxVolume?: number })
       return null;
     }
     master = ctx.createGain();
-    master.gain.value = muted || hidden ? 0 : sfxVolume;
-    master.connect(ctx.destination);
+    master.gain.value = muted || hidden ? 0 : sfxVolume * SFX_OUTPUT_BOOST;
+    limiter = connectSfxLimiter(ctx, master, ctx.destination);
     return ctx;
   };
 
@@ -201,6 +205,7 @@ export function createSfxBank(initial?: { muted?: boolean; sfxVolume?: number })
     node.connect(master);
     const voice: Voice = { id, src, gain: node, stopped: false };
     voices.push(voice);
+    onSfxPlay?.(buffer.duration / Math.max(0.25, rate));
     src.onended = () => {
       const index = voices.indexOf(voice);
       if (index >= 0) voices.splice(index, 1);
@@ -465,9 +470,15 @@ export function createSfxBank(initial?: { muted?: boolean; sfxVolume?: number })
       window.removeEventListener("pageshow", onPageShow);
       for (const voice of voices) fadeVoice(voice, 0.02);
       voices.length = 0;
+      try {
+        limiter?.disconnect();
+      } catch {
+        /* already disconnected */
+      }
       void ctx?.close().catch(() => undefined);
       ctx = null;
       master = null;
+      limiter = null;
     },
   };
 }

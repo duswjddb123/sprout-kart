@@ -1,4 +1,5 @@
 import type { TrackId } from "../config/constants";
+import { SFX_OUTPUT_BOOST, connectSfxLimiter } from "./mix";
 
 export type SoundCueId =
   | "engine"
@@ -109,12 +110,13 @@ function midi(note: number): number {
 
 const CLOVER_NOTES = [72, 74, 76, 77, 79, 81, 84];
 
-export function createSoundEngine(): SoundEngine {
+export function createSoundEngine(onSfxPlay?: (durationSec: number) => void): SoundEngine {
   const settings = loadSettings();
   let ctx: AudioContext | null = null;
   let master: GainNode | null = null;
   let bgmGain: GainNode | null = null;
   let sfxGain: GainNode | null = null;
+  let sfxLimiter: DynamicsCompressorNode | null = null;
   let engineGain: GainNode | null = null;
   let engineFilter: BiquadFilterNode | null = null;
   let engineOscA: OscillatorNode | null = null;
@@ -146,7 +148,7 @@ export function createSoundEngine(): SoundEngine {
     const mute = settings.muted || hidden ? 0 : 1;
     master.gain.value = mute;
     bgmGain.gain.value = settings.bgmVolume * (paused ? 0.18 : 1);
-    sfxGain.gain.value = settings.sfxVolume;
+    sfxGain.gain.value = settings.sfxVolume * SFX_OUTPUT_BOOST;
   };
 
   const ensure = (): AudioContext | null => {
@@ -162,7 +164,7 @@ export function createSoundEngine(): SoundEngine {
     sfxGain = ctx.createGain();
     master.connect(ctx.destination);
     bgmGain.connect(master);
-    sfxGain.connect(master);
+    sfxLimiter = connectSfxLimiter(ctx, sfxGain, master);
     noiseBuffer = ctx.createBuffer(1, ctx.sampleRate * 1.2, ctx.sampleRate);
     const data = noiseBuffer.getChannelData(0);
     for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
@@ -266,6 +268,7 @@ export function createSoundEngine(): SoundEngine {
     osc.connect(g);
     g.connect(dest);
     voices += 1;
+    onSfxPlay?.(delay + dur);
     osc.start(t);
     osc.stop(t + dur + 0.02);
     osc.onended = () => {
@@ -291,6 +294,7 @@ export function createSoundEngine(): SoundEngine {
     filter.connect(g);
     g.connect(sfxGain);
     voices += 1;
+    onSfxPlay?.(delay + dur);
     src.start(t);
     src.stop(t + dur + 0.02);
     src.onended = () => {
@@ -518,8 +522,14 @@ export function createSoundEngine(): SoundEngine {
       } catch {
         /* already stopped */
       }
+      try {
+        sfxLimiter?.disconnect();
+      } catch {
+        /* already disconnected */
+      }
       void ctx?.close().catch(() => undefined);
       ctx = null;
+      sfxLimiter = null;
     },
   };
 }

@@ -1,4 +1,5 @@
 import { createAudioManager, type AudioManager, type BgmScene } from "../audio/audioManager";
+import { BGM_DUCK_RATIO } from "../audio/mix";
 import { createSfxBank, type CountdownStep, type PitSfxKind, type SfxBank } from "../audio/sfxBank";
 import { createSoundEngine, type SoundEngine, type SoundSettings } from "../audio/soundEngine";
 import type { TrackId } from "../config/constants";
@@ -6,7 +7,7 @@ import type { TrackId } from "../config/constants";
 export type { SoundSettings };
 export type { CountdownStep, PitSfxKind };
 
-const LIGHT_DUCK_RATIO = 0.7;
+const LIGHT_DUCK_RATIO = BGM_DUCK_RATIO;
 
 /** 기존 훅을 유지하면서 프로시저럴 사운드 엔진으로 연결한다. */
 export interface RaceAudio {
@@ -64,21 +65,24 @@ export function createAudio(): RaceAudio {
   let bgm: AudioManager | null = null;
   let sfx: SfxBank | null = null;
   try {
-    engine = createSoundEngine();
-  } catch {
-    engine = null;
-  }
-  try {
     bgm = createAudioManager();
   } catch {
     bgm = null;
   }
-  const safe = engine;
   const music = bgm;
+  const duckSfx = (durationSec: number): void => {
+    music?.duckFor(durationSec);
+  };
+  try {
+    engine = createSoundEngine(duckSfx);
+  } catch {
+    engine = null;
+  }
+  const safe = engine;
   const initialMuted = Boolean(safe?.getSettings().muted || music?.getSettings().muted);
   const initialSfx = safe?.getSettings().sfxVolume ?? 0.7;
   try {
-    sfx = createSfxBank({ muted: initialMuted, sfxVolume: initialSfx });
+    sfx = createSfxBank({ muted: initialMuted, sfxVolume: initialSfx, onSfxPlay: duckSfx });
   } catch {
     sfx = null;
   }
@@ -230,6 +234,11 @@ export function createAudio(): RaceAudio {
       if (key === "pit_blackhole_exit") {
         music?.setDuck(true, LIGHT_DUCK_RATIO);
         bank?.playPit("exit");
+        return;
+      }
+      if (key === "ult_cast") {
+        music?.duckFor(0.45);
+        safe?.itemCast();
         return;
       }
       music?.playSfx(key);

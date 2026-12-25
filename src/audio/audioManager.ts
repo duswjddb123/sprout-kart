@@ -1,4 +1,5 @@
 import type { TrackId } from "../config/constants";
+import { BGM_DUCK_ATTACK_SEC, BGM_DUCK_RATIO, BGM_DUCK_RELEASE_SEC } from "./mix";
 
 export type BgmScene = "lobby" | "tutorial" | "results" | TrackId;
 
@@ -14,6 +15,7 @@ export interface AudioManager {
   setVolume: (volume: number) => void;
   getSettings: () => BgmSettings;
   setDuck: (on: boolean, ratio?: number) => void;
+  duckFor: (durationSec: number) => void;
   playSfx: (key: string) => void;
   onChange: (handler: ((settings: BgmSettings) => void) | null) => void;
   resolvedMap: () => Record<string, string>;
@@ -23,8 +25,8 @@ export interface AudioManager {
 const STORAGE_KEY = "sprout-kart-bgm";
 const DEFAULT_VOLUME = 0.4;
 const FADE_MS = 420;
-const DUCK_RATIO = 0.35;
-const DUCK_MS = 280;
+const DUCK_RATIO = BGM_DUCK_RATIO;
+const SILENCE = 0.0001;
 
 /** Preferred file names first; later names are fallbacks if a track is missing. */
 export const BGM_FILE_TABLE: Record<BgmScene, readonly string[]> = {
@@ -67,6 +69,11 @@ function bgmUrl(file: string): string {
   return `${import.meta.env.BASE_URL}audio/bgm/${file}`;
 }
 
+function audioContextCtor(): typeof AudioContext | null {
+  if (typeof window === "undefined") return null;
+  return window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext || null;
+}
+
 function makeDeck(): HTMLAudioElement {
   const audio = new Audio();
   audio.loop = true;
@@ -82,32 +89,159 @@ export function createAudioManager(): AudioManager {
   let active = 0;
   let unlocked = false;
   let hidden = false;
-  let ducked = false;
+  let holdDuck = false;
   let duckRatio = DUCK_RATIO;
+  let duckUntilMs = 0;
+  let ducked = false;
   let scene: BgmScene = "lobby";
   let currentFile = "";
   let fadeToken = 0;
   let changeHandler: ((next: BgmSettings) => void) | null = null;
   let disposed = false;
+  let restoreTimer = 0;
   const resolved: Record<string, string> = {};
+  const deckLevel = [0, 0];
+
+  const Ctor = audioContextCtor();
+  let ctx: AudioContext | null = null;
+  let bgmMaster: GainNode | null = null;
+  const deckGains: Array<GainNode | null> = [null, null];
+  const sources: Array<MediaElementAudioSourceNode | null> = [null, null];
+  let graphReady = false;
 
   const persist = (): void => {
     saveSettings(settings);
     changeHandler?.({ ...settings });
   };
 
-  const targetVolume = (): number => {
+  const nowMs = (): number => performance.now();
+
+  const duckActive = (): boolean => holdDuck || nowMs() < duckUntilMs;
+
+  const masterTarget = (): number => {
     if (settings.muted || hidden) return 0;
-    const base = settings.volume;
-    return ducked ? base * duckRatio : base;
+    return ducked || duckActive() ? settings.volume * duckRatio : settings.volume;
   };
 
-  const applyDeckVolume = (deck: HTMLAudioElement, volume: number): void => {
+  const applyHtmlVolume = (index: number, volume: number): void => {
+    const deck = decks[index];
     deck.volume = clamp01(volume);
     deck.muted = volume <= 0.0001;
   };
 
-  const fadeDeck = (deck: HTMLAudioElement, from: number, to: number, ms: number, token: number): Promise<void> => {
+  const setDeckGain = (index: number, volume: number, rampSec = 0): void => {
+    deckLevel[index] = clamp01(volume);
+    const gain = deckGains[index];
+    if (graphReady && ctx && gain) {
+      const t = ctx.currentTime;
+      gain.gain.cancelScheduledValues(t);
+      const current = Math.max(SILENCE, gain.gain.value);
+      gain.gain.setValueAtTime(current, t);
+      if (rampSec <= 0) gain.gain.setValueAtTime(Math.max(SILENCE, deckLevel[index]), t);
+      else gain.gain.linearRampToValueAtTime(Math.max(SILENCE, deckLevel[index]), t + rampSec);
+      decks[index].volume = 1;
+      decks[index].muted = false;
+      return;
+    }
+    applyHtmlVolume(index, masterTarget() * deckLevel[index]);
+  };
+
+  const rampMaster = (to: number, sec: number): void => {
+    if (graphReady && ctx && bgmMaster) {
+      const t = ctx.currentTime;
+      bgmMaster.gain.cancelScheduledValues(t);
+      const current = Math.max(0, bgmMaster.gain.value);
+      bgmMaster.gain.setValueAtTime(current, t);
+      bgmMaster.gain.linearRampToValueAtTime(Math.max(0, to), t + Math.max(0.012, sec));
+      return;
+    }
+    applyHtmlVolume(0, masterTarget() * deckLevel[0]);
+    applyHtmlVolume(1, masterTarget() * deckLevel[1]);
+  };
+
+  const applyMasterNow = (): void => {
+    const target = masterTarget();
+    if (graphReady && bgmMaster) {
+      bgmMaster.gain.cancelScheduledValues(ctx?.currentTime ?? 0);
+      bgmMaster.gain.value = target;
+      return;
+    }
+    applyHtmlVolume(0, target * deckLevel[0]);
+    applyHtmlVolume(1, target * deckLevel[1]);
+  };
+
+  const ensureGraph = (): void => {
+    if (disposed || graphReady || !Ctor) return;
+    try {
+      ctx = ctx ?? new Ctor();
+      bgmMaster = ctx.createGain();
+      bgmMaster.gain.value = masterTarget();
+      bgmMaster.connect(ctx.destination);
+      for (let i = 0; i < 2; i += 1) {
+        const gain = ctx.createGain();
+        gain.gain.value = Math.max(SILENCE, deckLevel[i]);
+        const source = ctx.createMediaElementSource(decks[i]);
+        source.connect(gain);
+        gain.connect(bgmMaster);
+        deckGains[i] = gain;
+        sources[i] = source;
+        decks[i].volume = 1;
+        decks[i].muted = false;
+      }
+      graphReady = true;
+    } catch {
+      graphReady = false;
+    }
+  };
+
+  const resumeGraph = (): void => {
+    ensureGraph();
+    if (ctx && ctx.state === "suspended" && !hidden) void ctx.resume().catch(() => undefined);
+  };
+
+  const clearRestoreTimer = (): void => {
+    if (!restoreTimer) return;
+    window.clearTimeout(restoreTimer);
+    restoreTimer = 0;
+  };
+
+  const scheduleRelease = (): void => {
+    clearRestoreTimer();
+    if (holdDuck) return;
+    const wait = Math.max(0, duckUntilMs - nowMs());
+    restoreTimer = window.setTimeout(() => {
+      restoreTimer = 0;
+      if (disposed) return;
+      if (holdDuck || nowMs() < duckUntilMs) {
+        scheduleRelease();
+        return;
+      }
+      ducked = false;
+      duckRatio = DUCK_RATIO;
+      if (settings.muted || hidden) {
+        applyMasterNow();
+        return;
+      }
+      rampMaster(settings.volume, BGM_DUCK_RELEASE_SEC);
+    }, wait + 16);
+  };
+
+  const beginDuck = (ratio = DUCK_RATIO): void => {
+    duckRatio = clamp01(ratio);
+    const already = ducked;
+    ducked = true;
+    if (settings.muted || hidden) {
+      applyMasterNow();
+      return;
+    }
+    if (already) {
+      applyMasterNow();
+      return;
+    }
+    rampMaster(settings.volume * duckRatio, BGM_DUCK_ATTACK_SEC);
+  };
+
+  const fadeDeck = (index: number, from: number, to: number, ms: number, token: number): Promise<void> => {
     return new Promise((resolve) => {
       const start = performance.now();
       const step = (now: number): void => {
@@ -116,10 +250,11 @@ export function createAudioManager(): AudioManager {
           return;
         }
         const u = Math.min(1, (now - start) / Math.max(1, ms));
-        applyDeckVolume(deck, from + (to - from) * u);
+        setDeckGain(index, from + (to - from) * u);
         if (u < 1) requestAnimationFrame(step);
         else resolve();
       };
+      setDeckGain(index, from);
       requestAnimationFrame(step);
     });
   };
@@ -154,32 +289,41 @@ export function createAudioManager(): AudioManager {
     const file = await resolveFile(nextScene);
     if (disposed || scene !== nextScene) return;
     if (file === currentFile && !decks[active].paused) {
-      applyDeckVolume(decks[active], targetVolume());
+      applyMasterNow();
       return;
     }
     const token = ++fadeToken;
-    const outgoing = decks[active];
-    const incoming = decks[1 - active];
+    const outgoingIndex = active;
+    const incomingIndex = 1 - active;
+    const outgoing = decks[outgoingIndex];
+    const incoming = decks[incomingIndex];
     incoming.src = bgmUrl(file);
     incoming.loop = true;
     incoming.preload = "auto";
-    applyDeckVolume(incoming, 0);
-    if (unlocked && !hidden && !settings.muted) safePlay(incoming);
-    const fromOut = outgoing.volume;
+    setDeckGain(incomingIndex, 0);
+    if (unlocked && !hidden && !settings.muted) {
+      resumeGraph();
+      safePlay(incoming);
+    }
+    const fromOut = deckLevel[outgoingIndex];
     await Promise.all([
-      fadeDeck(outgoing, fromOut, 0, FADE_MS, token),
-      fadeDeck(incoming, 0, targetVolume(), FADE_MS, token),
+      fadeDeck(outgoingIndex, fromOut, 0, FADE_MS, token),
+      fadeDeck(incomingIndex, 0, 1, FADE_MS, token),
     ]);
     if (disposed || token !== fadeToken) return;
     outgoing.pause();
-    active = 1 - active;
+    active = incomingIndex;
     currentFile = file;
-    applyDeckVolume(decks[active], targetVolume());
+    setDeckGain(active, 1);
+    applyMasterNow();
   };
 
   const unlock = (): void => {
     if (disposed) return;
     unlocked = true;
+    resumeGraph();
+    if (currentFile) setDeckGain(active, 1);
+    applyMasterNow();
     const deck = decks[active];
     if (!hidden && !settings.muted && currentFile) safePlay(deck);
     else if (!currentFile) void startScene(scene);
@@ -193,6 +337,7 @@ export function createAudioManager(): AudioManager {
     hidden = true;
     decks[0].pause();
     decks[1].pause();
+    applyMasterNow();
   };
 
   const resumeIfNeeded = (): void => {
@@ -201,7 +346,8 @@ export function createAudioManager(): AudioManager {
       pauseAll();
       return;
     }
-    applyDeckVolume(decks[active], targetVolume());
+    resumeGraph();
+    applyMasterNow();
     if (unlocked && !settings.muted && currentFile) safePlay(decks[active]);
   };
 
@@ -232,7 +378,7 @@ export function createAudioManager(): AudioManager {
     unlock,
     playBgm(next) {
       if (next === scene && currentFile) {
-        applyDeckVolume(decks[active], targetVolume());
+        applyMasterNow();
         return;
       }
       void startScene(next);
@@ -240,8 +386,11 @@ export function createAudioManager(): AudioManager {
     setMuted(muted) {
       settings.muted = muted;
       persist();
-      applyDeckVolume(decks[active], targetVolume());
-      if (!muted && unlocked && !hidden) safePlay(decks[active]);
+      applyMasterNow();
+      if (!muted && unlocked && !hidden) {
+        resumeGraph();
+        safePlay(decks[active]);
+      }
       if (muted) {
         decks[0].pause();
         decks[1].pause();
@@ -250,18 +399,36 @@ export function createAudioManager(): AudioManager {
     setVolume(volume) {
       settings.volume = clamp01(volume);
       persist();
-      applyDeckVolume(decks[active], targetVolume());
+      applyMasterNow();
     },
     getSettings() {
       return { ...settings };
     },
     setDuck(on, ratio = DUCK_RATIO) {
-      const nextRatio = on ? clamp01(ratio) : DUCK_RATIO;
-      if (ducked === on && duckRatio === nextRatio) return;
-      ducked = on;
-      duckRatio = nextRatio;
-      const token = ++fadeToken;
-      void fadeDeck(decks[active], decks[active].volume, targetVolume(), DUCK_MS, token);
+      if (on) {
+        holdDuck = true;
+        beginDuck(ratio);
+        return;
+      }
+      holdDuck = false;
+      if (duckActive()) {
+        scheduleRelease();
+        return;
+      }
+      if (!ducked) return;
+      ducked = false;
+      duckRatio = DUCK_RATIO;
+      if (settings.muted || hidden) {
+        applyMasterNow();
+        return;
+      }
+      rampMaster(settings.volume, BGM_DUCK_RELEASE_SEC);
+    },
+    duckFor(durationSec) {
+      const hold = Math.max(0.04, durationSec);
+      duckUntilMs = Math.max(duckUntilMs, nowMs() + hold * 1000);
+      beginDuck(DUCK_RATIO);
+      scheduleRelease();
     },
     playSfx(_key: string) {
       /* reserved for later SFX packs */
@@ -275,6 +442,7 @@ export function createAudioManager(): AudioManager {
     dispose() {
       disposed = true;
       fadeToken += 1;
+      clearRestoreTimer();
       window.removeEventListener("pointerdown", onGesture);
       window.removeEventListener("touchstart", onGesture);
       window.removeEventListener("click", onGesture);
@@ -287,6 +455,17 @@ export function createAudioManager(): AudioManager {
         deck.removeAttribute("src");
         deck.load();
       }
+      try {
+        sources[0]?.disconnect();
+        sources[1]?.disconnect();
+        deckGains[0]?.disconnect();
+        deckGains[1]?.disconnect();
+        bgmMaster?.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+      void ctx?.close().catch(() => undefined);
+      ctx = null;
     },
   };
 }
