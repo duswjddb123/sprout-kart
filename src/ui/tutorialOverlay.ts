@@ -1,3 +1,5 @@
+import { CHARACTERS, characterBaseKmh, getChampionGuide, getCharacter } from "../config/constants";
+import { finaleRaceNoteLines } from "../game/tutorialSteps";
 import { el } from "./dom";
 import { createTutorialConfetti, type TutorialConfetti } from "./tutorialConfetti";
 import { playTutorialSfx } from "./tutorialSfx";
@@ -34,7 +36,7 @@ export interface TutorialOverlay {
   showBanner: (text: string) => void;
   showNice: () => void;
   hideAll: () => void;
-  showFinale: (onLobby: () => void) => void;
+  showFinale: (onLobby: () => void, onRetryChar?: () => void) => void;
   hideFinale: () => void;
   showCatalog: (lines: string[], onContinue: () => void) => void;
   hideCatalog: () => void;
@@ -137,14 +139,57 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   const finale = el("div", "tut-finale hidden");
   finale.dataset.testid = "tutorial-finale";
   const finaleCard = el("div", "tut-finale-card");
-  finaleCard.append(el("strong", undefined, "전반부 튜토리얼 완료!"));
-  finaleCard.append(el("p", undefined, "스타트 부스트, 드리프트, 장미·클로버 보상, 타이어 마모, 피트 정비를 직접 해 봤어."));
-  finaleCard.append(el("p", undefined, "전투·필살기·4챔피언 총정리는 다음 단계에서 이어진다. 지금은 로비로 돌아가 실전 6인 레이스를 달려 보자."));
-  const lobbyBtn = el("button", "tut-finale-lobby", "로비로 가기");
+  finaleCard.append(el("strong", undefined, "튜토리얼 완료!"));
+  finaleCard.append(el("p", "tut-finale-lead", "4대 챔피언의 특성 · A 스킬 · Z 필살기를 한눈에 비교해 보자."));
+  const champTabs = el("div", "tut-finale-tabs");
+  champTabs.setAttribute("role", "tablist");
+  const champBody = el("div", "tut-finale-champ");
+  const champName = el("strong", "tut-finale-champ-name");
+  const champRole = el("p", "tut-finale-champ-role");
+  const champTrait = el("p", "tut-finale-champ-line");
+  const champSkill = el("p", "tut-finale-champ-line");
+  const champUlt = el("p", "tut-finale-champ-line");
+  champBody.append(champName, champRole, champTrait, champSkill, champUlt);
+  const notes = el("div", "tut-finale-notes");
+  for (const text of finaleRaceNoteLines()) notes.append(el("p", undefined, text));
+  const retryCharBtn = el("button", "tut-finale-retry", "다른 캐릭터로 튜토리얼 해보기");
+  retryCharBtn.type = "button";
+  retryCharBtn.dataset.testid = "tutorial-finale-retry-char";
+  const lobbyBtn = el("button", "tut-finale-lobby", "로비로 나가기");
   lobbyBtn.type = "button";
   lobbyBtn.dataset.testid = "tutorial-finale-lobby";
-  finaleCard.append(lobbyBtn);
+  const finaleActions = el("div", "tut-finale-actions");
+  finaleActions.append(retryCharBtn, lobbyBtn);
+  finaleCard.append(champTabs, champBody, notes, finaleActions);
   finale.append(finaleCard);
+
+  let champTab = CHARACTERS[0]?.id ?? "bear";
+  const paintChamp = (): void => {
+    const guide = getChampionGuide(champTab);
+    const champ = getCharacter(champTab);
+    champName.textContent = `${champ.name} · ${Math.round(characterBaseKmh(champTab))} km/h`;
+    champRole.textContent = guide.role;
+    champTrait.textContent = `① 고유 특성 · ${guide.traitTitle} — ${Math.round(characterBaseKmh(champTab))} km/h · ${guide.traitDetail}`;
+    champSkill.textContent = `② A 스킬 · ${guide.skillTitle} — ${guide.skillDetail}`;
+    champUlt.textContent = `③ Z 필살기 · ${guide.ultTitle} — ${guide.ultDetail}`;
+    for (const tab of champTabs.querySelectorAll<HTMLButtonElement>(".tut-finale-tab")) {
+      tab.classList.toggle("is-on", tab.dataset.char === champTab);
+    }
+  };
+  for (const champ of CHARACTERS) {
+    const tab = el("button", "tut-finale-tab", champ.name);
+    tab.type = "button";
+    tab.dataset.char = champ.id;
+    tab.setAttribute("role", "tab");
+    tab.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      champTab = champ.id;
+      paintChamp();
+    });
+    champTabs.append(tab);
+  }
+  paintChamp();
 
   root.append(dialog, actions, banner, nice, keys, rings, catalog, finale);
   parent.append(root);
@@ -154,6 +199,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   let skipHandler: (() => void) | null = null;
   let retryHandler: (() => void) | null = null;
   let lobbyHandler: (() => void) | null = null;
+  let retryCharHandler: (() => void) | null = null;
   let catalogHandler: (() => void) | null = null;
   let bannerTimer = 0;
   let niceTimer = 0;
@@ -231,6 +277,11 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
     event.preventDefault();
     event.stopPropagation();
     lobbyHandler?.();
+  });
+  retryCharBtn.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    retryCharHandler?.();
   });
   catalogBtn.addEventListener("click", (event) => {
     event.preventDefault();
@@ -319,15 +370,19 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       liveHighlights = [];
       hintOpen = false;
       lobbyHandler = null;
+      retryCharHandler = null;
       catalogHandler = null;
     },
-    showFinale(onLobby) {
+    showFinale(onLobby, onRetryChar) {
       lobbyHandler = onLobby;
+      retryCharHandler = onRetryChar ?? null;
+      champTab = CHARACTERS[0]?.id ?? "bear";
+      paintChamp();
       finale.classList.remove("hidden");
       actions.classList.add("hidden");
       dialog.classList.add("hidden");
       playTutorialSfx("finish");
-      banner.textContent = "전반부 튜토리얼 완료!";
+      banner.textContent = "튜토리얼 완료!";
       banner.classList.remove("hidden", "is-out");
       banner.classList.add("is-in");
       if (bannerTimer) window.clearTimeout(bannerTimer);
@@ -343,6 +398,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       dialog.classList.remove("hidden");
       confetti.stop();
       lobbyHandler = null;
+      retryCharHandler = null;
     },
     showCatalog(lines, onContinue) {
       catalogHandler = onContinue;

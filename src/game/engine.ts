@@ -5141,6 +5141,11 @@ class Game {
     this.tutorialCharSelect?.show();
   }
 
+  private retryTutorialOtherCharacter(): void {
+    this.exitToLobby();
+    this.tutorialCharSelect?.show();
+  }
+
   private launchSoloTutorial(id: CharacterId): void {
     if (this.roomCode) return;
     this.tutorialCharSelect?.hide();
@@ -5569,7 +5574,7 @@ class Game {
       setCloverOfferOpen: (on) => {
         this.tutorialCloverOpen = on;
       },
-      showFinale: () => this.tutorialOverlay?.showFinale(() => this.exitToLobby()),
+      showFinale: () => this.tutorialOverlay?.showFinale(() => this.exitToLobby(), () => this.retryTutorialOtherCharacter()),
       hideFinale: () => this.tutorialOverlay?.hideFinale(),
       clearStartCountdown: () => {
         this.countdown = 0;
@@ -5609,6 +5614,18 @@ class Game {
       dummySkillHit: () => this.tutorialDummyHit,
       hideDummies: () => this.hideTutorialDummy(),
       resetLapRun: () => this.resetTutorialLapRun(),
+      ultimateGauge: () => this.player().body.ultimateGauge,
+      fillUltimate: () => {
+        this.player().body.ultimateGauge = 100;
+      },
+      readyCombat: () => {
+        this.goTimer = Math.max(this.goTimer, UNIQUE_SKILL_START_DELAY_SEC);
+        this.skillCd.set(this.player().body.id, 0);
+      },
+      skillRemain: () => this.playerSkillRemain(),
+      ultActive: () => ultimateActive(this.player().body),
+      kartCharging: () => this.player().body.kartChargeTimer > 0,
+      dummyAlive: () => this.racers.some((racer) => racer.body.tutorialDummy && !racer.body.asleep),
     });
   }
 
@@ -5664,8 +5681,6 @@ class Game {
     dummy.body.cloverCount = 1;
     dummy.body.isBrakeGuarding = false;
     dummy.body.isPlayer = false;
-    this.clovers = 0;
-    player.cloverCount = 0;
     dummy.visual.root.visible = true;
     dummy.blob.visible = true;
     const home = dummyHomePose(this.runtime, player, player.characterId === "hamster", player.characterId === "bull" ? 10 : 16);

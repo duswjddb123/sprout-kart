@@ -2875,6 +2875,7 @@ body.tutorial-open .lobby {
   left: 50%;
   transform: translateX(-50%);
   width: min(520px, calc(100vw - 28px));
+  max-height: min(38vh, 248px);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2885,6 +2886,7 @@ body.tutorial-open .lobby {
   box-shadow: 0 6px 0 rgba(143, 211, 244, 0.55);
   pointer-events: none;
   color: #2c3a4a;
+  overflow: hidden;
 }
 .tut-run-dialog.is-tappable { pointer-events: auto; cursor: pointer; }
 .tut-run-badge {
@@ -2905,7 +2907,7 @@ body.tutorial-open .lobby {
   line-height: 1.32;
   font-weight: 800;
   display: -webkit-box;
-  -webkit-line-clamp: 8;
+  -webkit-line-clamp: 9;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -3051,10 +3053,12 @@ body.tutorial-run .tut-run { z-index: 74; }
   .tut-run-dialog {
     top: calc(228px + env(safe-area-inset-top));
     width: min(440px, calc(100vw - 18px));
+    max-height: min(34vh, 220px);
   }
   .tut-run-keys { top: calc(286px + env(safe-area-inset-top)); }
   .tut-run-banner { top: 42%; height: 40px; }
   .tut-run-nice { top: 36%; }
+  .tut-finale-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (orientation: landscape) and (max-height: 430px) {
   .tut-run-dialog {
@@ -3306,7 +3310,8 @@ body.tutorial-run .tut-run { z-index: 74; }
 }
 .tut-finale.hidden { display: none; }
 .tut-finale-card {
-  width: min(520px, 100%);
+  width: min(640px, 100%);
+  max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -3315,6 +3320,7 @@ body.tutorial-run .tut-run { z-index: 74; }
   background: rgba(255, 252, 247, 0.97);
   box-shadow: 0 10px 0 rgba(143, 211, 244, 0.7);
   color: #2c3a4a;
+  overflow: auto;
 }
 .tut-finale-card strong {
   font-size: 20px;
@@ -3326,17 +3332,83 @@ body.tutorial-run .tut-run { z-index: 74; }
   line-height: 1.4;
   font-weight: 800;
 }
+.tut-finale-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.tut-finale-tab {
+  min-height: 36px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(143, 211, 244, 0.28);
+  color: #2c3a4a;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.tut-finale-tab.is-on {
+  background: linear-gradient(#8fd3f4, #1a75d1);
+  color: #fff;
+}
+.tut-finale-champ {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: rgba(143, 211, 244, 0.16);
+}
+.tut-finale-champ-name { font-size: 16px; }
+.tut-finale-champ-role,
+.tut-finale-champ-line,
+.tut-finale-notes p {
+  font-size: 12px;
+  line-height: 1.35;
+}
+.tut-finale-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tut-finale-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+.tut-finale-retry,
 .tut-finale-lobby {
   min-height: 44px;
   border: 0;
   border-radius: 14px;
-  background: linear-gradient(#8fd3f4, #1a75d1);
-  box-shadow: 0 4px 0 #155ea8;
-  color: #fff;
   font: inherit;
   font-weight: 800;
   cursor: pointer;
   touch-action: manipulation;
+}
+.tut-finale-retry {
+  background: rgba(255, 252, 247, 0.98);
+  box-shadow: 0 4px 0 rgba(176, 206, 220, 0.85);
+  color: #1a75d1;
+}
+.tut-finale-lobby {
+  background: linear-gradient(#8fd3f4, #1a75d1);
+  box-shadow: 0 4px 0 #155ea8;
+  color: #fff;
+}
+@media (orientation: landscape) and (max-height: 430px) {
+  .tut-finale-card { padding: 8px 10px; gap: 6px; }
+  .tut-finale-card strong { font-size: 16px; }
+  .tut-finale-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .tut-finale-tab { min-height: 30px; font-size: 11px; }
+  .tut-finale-champ-line,
+  .tut-finale-notes p { font-size: 11px; }
+  .tut-finale-actions { grid-template-columns: 1fr 1fr; }
+  .tut-run-dialog { max-height: min(48vh, 176px); }
+  .tut-run-line { -webkit-line-clamp: 8; }
 }
 .tut-run-dialog.hidden,
 .tut-run-skip.hidden,

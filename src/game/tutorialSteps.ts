@@ -1,8 +1,13 @@
 import {
+  BRAKE_GUARD_RULE,
   CLOVER_GOAL_COUNT,
   CLOVER_REWARDS,
+  CLOVER_ULT_FALLBACK_MUL,
+  CLOVER_ULT_FALLBACK_SEC,
+  CLOVER_ULT_PACK,
   COUNTDOWN_DURATION_SEC,
   DRIFT,
+  GUARD_ULT_CHARGE,
   PICKUP,
   PIT,
   PIT_EXIT_BUFF_DURATION,
@@ -15,19 +20,24 @@ import {
   START_STUN_SEC,
   TANUKI_CLOVER_GOAL_COUNT,
   TANUKI_ROSE_RELIEF,
+  TANUKI_STEAL_GAIN,
   TIRE_PERIODIC_INTERVAL_SEC,
   TIRE_PERIODIC_RULE,
   TIRE_SPEED_FLOOR_RATIO,
   TIRE_WEAR_PER_15S_BY_CHAR,
+  ULTIMATE_CHARGE,
   championSelectBlurb,
+  characterBaseKmh,
+  getChampionGuide,
   getCharacter,
   getCloverRewardThreshold,
+  getUltimate,
+  getUniqueSkill,
   tireWearPer15s,
   type CharacterId,
 } from "../config/constants";
 import { tireWearMultiplierOfHealth } from "./physics";
 
-/** Phase 3에서 Step 6~8을 이 배열 뒤에 붙인다. */
 export type TutorialStepId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 export type TutorialStepKey =
   | "startBoost"
@@ -52,11 +62,17 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   { id: 3, key: "items", title: "장미 · 클로버 보상", phase: 2 },
   { id: 4, key: "tireWear", title: "타이어 마모", phase: 2 },
   { id: 5, key: "pit", title: "피트 터널 · 정비", phase: 2 },
+  { id: 6, key: "ultimate", title: "필살기 게이지", phase: 3 },
+  { id: 7, key: "combat", title: "특성 · A 스킬 · Z 필살기", phase: 3 },
+  { id: 8, key: "champions", title: "4챔피언 총정리", phase: 3 },
 ];
 
-export const TUTORIAL_PHASE2_LAST_STEP = 5 as const;
+export const TUTORIAL_LAST_STEP = 8 as const;
 export const TUTORIAL_TIRE_PRACTICE_HEALTH = 35;
 export const TUTORIAL_TIRE_FEEL_SEC = 3.5;
+export const TUTORIAL_GAUGE_PRACTICE_GAIN = ULTIMATE_CHARGE.driftBoost;
+export const TUTORIAL_TRAIT_FEEL_SEC = 2.2;
+export const TUTORIAL_ULT_WATCH_SEC = 1.45;
 
 export function tutorialStepById(id: number): TutorialStepDef | undefined {
   return TUTORIAL_STEPS.find((step) => step.id === id);
@@ -140,11 +156,83 @@ export function pitRuleLines(): string[] {
   ];
 }
 
-export function stepRuleLines(step: TutorialStepId, id: CharacterId, sub: "rose" | "clover" | "main" = "main"): string[] {
+export function ultimateChargeRuleLines(): string[] {
+  const fallbackPct = Math.round((CLOVER_ULT_FALLBACK_MUL - 1) * 100);
+  return [
+    `필살기(Z) 게이지는 아래 행동으로 쌓인다. 필살기 지속 중·피트 중·완주 후에는 충전되지 않는다.`,
+    `드리프트 부스트 발동 +${ULTIMATE_CHARGE.driftBoost}% · 클로버 획득 +${ULTIMATE_CHARGE.clover}%`,
+    `A 스킬 명중 +${ULTIMATE_CHARGE.skillHit}% (1회 시전 상한 +${ULTIMATE_CHARGE.skillHitCap}%) · BRAKE로 A 방어 성공 +${GUARD_ULT_CHARGE}%`,
+    `주행 중 매초 +${ULTIMATE_CHARGE.cruisePerSec}% · 3위 이하는 매초 +${ULTIMATE_CHARGE.catchupPerSec}% (튜토리얼은 혼자라 1위 기준 +${ULTIMATE_CHARGE.cruisePerSec}%)`,
+    `클로버 보상 필살기 에너지팩 +${CLOVER_ULT_PACK}%. 이미 100%이거나 Z 지속 중이면 ${CLOVER_ULT_FALLBACK_SEC}초 속도 +${fallbackPct}%로 바뀐다.`,
+    `클로버너구리 Z의 확정 +${TANUKI_STEAL_GAIN} 클로버는 게이지를 채우지 않는다. AI는 충전량의 ${ULTIMATE_CHARGE.aiMul}배.`,
+    `드리프트나 클로버로 게이지를 ${TUTORIAL_GAUGE_PRACTICE_GAIN}% 이상 직접 채우면 100%까지 마저 채워 준다.`,
+  ];
+}
+
+export function step7TraitLines(id: CharacterId): string[] {
+  const guide = getChampionGuide(id);
+  const kmh = Math.round(characterBaseKmh(id));
+  const wear = tireWearPer15s(id);
+  const name = getCharacter(id).name;
+  if (id === "bull") {
+    return [
+      `${name} 고유 특성: ${guide.traitTitle}`,
+      `${kmh} km/h · 15초 타이어 -${wear}% · ${guide.traitDetail}`,
+      `앞의 연습용 더미 카트에 직접 부딪혀 돌파 가속을 확인하자. 더미는 이 단계에서만 나온다.`,
+    ];
+  }
+  return [
+    `${name} 고유 특성: ${guide.traitTitle}`,
+    `${kmh} km/h · 15초 타이어 -${wear}% · ${guide.traitDetail}`,
+    `특성을 확인한 뒤 A 스킬과 Z 필살기를 이어서 실습한다. 연습용 더미는 이 단계에서만 나온다.`,
+  ];
+}
+
+export function step7SkillLines(id: CharacterId): string[] {
+  const skill = getUniqueSkill(id);
+  const guide = getChampionGuide(id);
+  return [
+    `A 고유 스킬: ${skill.name} · 쿨타임 ${skill.cooldown}초`,
+    guide.skillDetail,
+    guide.skillPractice,
+  ];
+}
+
+export function step7UltLines(id: CharacterId): string[] {
+  const ult = getUltimate(id);
+  const guide = getChampionGuide(id);
+  return [
+    `Z 필살기: ${ult.name} · 게이지 100%에서 발동 · ${BRAKE_GUARD_RULE}`,
+    guide.ultDetail,
+    guide.ultPractice,
+  ];
+}
+
+export function finaleRaceNoteLines(): string[] {
+  return [
+    "실전은 항상 6명 리버스 그리드이며, 친구들과 캐릭터를 중복 선택할 수 있다.",
+    "좌상단은 자기 등수만 보여 주고, 일시정지는 없다. 나가려면 로비로를 누른다.",
+    "타이어가 닳으면 피트스톱으로 100% 회복하고, 필요하면 다른 캐릭터로 바톤터치한다.",
+    BRAKE_GUARD_RULE,
+  ];
+}
+
+export function stepRuleLines(
+  step: TutorialStepId,
+  id: CharacterId,
+  sub: "rose" | "clover" | "main" | "trait" | "skill" | "ult" = "main",
+): string[] {
   if (step === 1) return startBoostRuleLines();
   if (step === 2) return driftRuleLines();
   if (step === 3) return sub === "clover" ? cloverRuleLines(id) : roseRuleLines(id);
   if (step === 4) return tireWearRuleLines(id);
   if (step === 5) return pitRuleLines();
+  if (step === 6) return ultimateChargeRuleLines();
+  if (step === 7) {
+    if (sub === "skill") return step7SkillLines(id);
+    if (sub === "ult") return step7UltLines(id);
+    return step7TraitLines(id);
+  }
+  if (step === 8) return finaleRaceNoteLines();
   return [];
 }
