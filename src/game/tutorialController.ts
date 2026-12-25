@@ -7,8 +7,11 @@ import type { TutorialGuideSystem } from "./tutorialGuides";
 import type { TutorialHighlight, TutorialOverlay } from "../ui/tutorialOverlay";
 import { playTutorialSfx } from "../ui/tutorialSfx";
 import {
+  TUTORIAL_CLOVER_LANE_COUNT,
+  TUTORIAL_DRIFT_SOLO_HINT_SEC,
   TUTORIAL_GAUGE_PRACTICE_GAIN,
   TUTORIAL_LAST_STEP,
+  TUTORIAL_SKILL_RESULT_SEC,
   TUTORIAL_STEPS,
   TUTORIAL_TIRE_FEEL_SEC,
   TUTORIAL_TIRE_PRACTICE_HEALTH,
@@ -16,8 +19,10 @@ import {
   TUTORIAL_ULT_WATCH_SEC,
   cloverRewardCatalogLines,
   nextTutorialStepId,
+  skillResultCopy,
   stepMissionCard,
   tutorialStepById,
+  ultResultCopy,
   type TutorialStepId,
 } from "./tutorialSteps";
 
@@ -58,6 +63,8 @@ export interface TutorialControllerHost {
   startBoosted: () => boolean;
   startResolved: () => boolean;
   roseHit: () => boolean;
+  wallHit: () => boolean;
+  kartHit: () => boolean;
   resetItemProgress: () => void;
   showDrone?: (on: boolean) => void;
   fireDrone?: () => void;
@@ -113,13 +120,18 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
   let retryWait = 0;
   let startArmed = false;
   let driftArmed = false;
+  let driftSoloHold = 0;
+  let driftSoloHint = false;
   let gaugeStart = 0;
   let gaugeFilled = false;
   let step7: Step7Sub = "trait";
   let traitFeel = TUTORIAL_TRAIT_FEEL_SEC;
   let skillArmed = false;
+  let skillWatch = 0;
   let ultArmed = false;
   let ultWatch = 0;
+  let crashArmed = false;
+  let crashHint = false;
 
   const kart = () => host.player();
   const gauge = (): number => host.ultimateGauge?.() ?? kart().ultimateGauge;
@@ -167,6 +179,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       return { value: Math.min(1, host.clovers() / Math.max(1, goal)), label: `클로버 ${host.clovers()}/${goal}` };
     }
     if (lesson === 4) {
+      if (!crashArmed) return { value: 0.15, label: "충돌하기" };
       const done = TUTORIAL_TIRE_FEEL_SEC - feelLeft;
       return { value: Math.min(1, Math.max(0, done / TUTORIAL_TIRE_FEEL_SEC)), label: "느려짐 느끼기" };
     }
@@ -196,8 +209,17 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     const sub = lesson === 3 && step3 !== "rose" ? "clover" : lesson === 3 ? "rose" : lesson === 7 ? step7 : "main";
     const card = lesson === "done"
       ? stepMissionCard(8, host.characterId())
-      : stepMissionCard(lesson, host.characterId(), sub);
+      : lesson === 4 && crashArmed
+        ? { icon: "🛞", title: "타이어 마모", action: "타이어가 닳으면 속도가 느려져요!" }
+        : stepMissionCard(lesson, host.characterId(), sub);
     const meter = progress();
+    const warn = lesson === 2 && driftSoloHint
+      ? "◀ 또는 ▶ 방향키도 같이 누르세요!"
+      : lesson === 5
+        ? "타이어 교체는 캐릭터당 1회! 다 쓰면 캐릭터 교체!"
+        : crashHint
+          ? "충돌! 타이어 감소 → 최고속도 ↓"
+          : "";
     const model = {
       visible: true,
       stepLabel: lesson === "done" ? "완료" : `STEP ${lesson} / ${TUTORIAL_STEPS.length}`,
@@ -209,11 +231,12 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       progressLabel: meter.label,
       hint: phase === "intro" ? (lesson === 8 ? "총정리 보기" : "실습 시작") : "",
       showHint: phase === "intro" && lesson !== "done",
+      warn,
       showSkip: lesson !== "done" && lesson !== 8,
       showRetry: lesson !== "done" && lesson !== 8,
       highlights: highlights(),
     };
-    const stamp = `${model.stepLabel}|${model.title}|${model.action}|${model.progress}|${model.progressLabel}|${model.showHint}|${model.highlights.join(",")}|${phase}|${step3}|${step7}|${gaugeFilled}`;
+    const stamp = `${model.stepLabel}|${model.title}|${model.action}|${model.progress}|${model.progressLabel}|${model.showHint}|${model.warn}|${model.highlights.join(",")}|${phase}|${step3}|${step7}|${gaugeFilled}|${crashArmed}`;
     if (stamp === lastPaint) {
       host.overlay.update(model);
       return;
@@ -232,15 +255,21 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     retryWait = 0;
     startArmed = false;
     driftArmed = false;
+    driftSoloHold = 0;
+    driftSoloHint = false;
     roseArmed = false;
     feelLeft = TUTORIAL_TIRE_FEEL_SEC;
+    crashArmed = false;
+    crashHint = false;
     gaugeFilled = false;
     step7 = "trait";
     traitFeel = TUTORIAL_TRAIT_FEEL_SEC;
     skillArmed = false;
+    skillWatch = 0;
     ultArmed = false;
     ultWatch = 0;
-    if (next !== 7) hideDummy();
+    if (next !== 4 && next !== 7) hideDummy();
+    if (next !== 3) host.pickups.reset();
     if (next === 1) {
       host.resetItemProgress();
       host.setCloverOfferOpen(false);
@@ -261,11 +290,11 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     }
     if (next === 4) {
       host.setCloverOfferOpen(false);
-      host.wearTires(TUTORIAL_TIRE_PRACTICE_HEALTH);
       host.placeAt(Math.max(8, zone("tactics").s0));
     }
     if (next === 5) {
       host.setCloverOfferOpen(false);
+      if (kart().tireHealth > 50) host.wearTires(TUTORIAL_TIRE_PRACTICE_HEALTH);
       host.placeAt(host.pitForkS());
     }
     if (next === 6) {
@@ -308,6 +337,13 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     if (lesson === 1) {
       startArmed = true;
       host.beginStartCountdown();
+    }
+    if (lesson === 3 && step3 === "clover") {
+      host.pickups.spawnTutorialCloverLane(host.track, kart().s + 6, TUTORIAL_CLOVER_LANE_COUNT);
+    }
+    if (lesson === 4 && host.characterId() !== "bull") ensureDummy();
+    if (lesson === 5) {
+      host.overlay.showResult("피트 터널!", "타이어 100% 완전 회복! · 탈출 부스트 버프 획득!");
     }
     if (lesson === 6) gaugeStart = gauge();
     if (lesson === 7) {
@@ -366,7 +402,11 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       host.exitToLobby();
       return;
     }
-    if (lesson === 7) hideDummy();
+    if (lesson === 4 || lesson === 7) hideDummy();
+    if (lesson === 3) {
+      host.setCloverOfferOpen(false);
+      host.pickups.reset();
+    }
     const next = nextTutorialStepId(lesson);
     if (next === "done") finishAll();
     else enterIntro(next);
@@ -407,9 +447,23 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     }
   };
 
-  const tickStep2 = (): void => {
+  const tickStep2 = (dt: number): void => {
     const current = zone("drift-1");
     const body = kart();
+    const drive = host.input();
+    const soloDrift = Boolean(drive.drift) && !drive.left && !drive.right;
+    if (soloDrift) driftSoloHold += dt;
+    else {
+      driftSoloHold = 0;
+      if (driftSoloHint) {
+        driftSoloHint = false;
+        lastPaint = "";
+      }
+    }
+    if (driftSoloHold >= TUTORIAL_DRIFT_SOLO_HINT_SEC && !driftSoloHint) {
+      driftSoloHint = true;
+      lastPaint = "";
+    }
     if (body.mode === "DRIFT_BOOST") {
       enterClear();
       return;
@@ -418,6 +472,8 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       host.resetControls();
       host.placeAt(Math.max(8, current.s0 - 24));
       driftArmed = false;
+      driftSoloHold = 0;
+      driftSoloHint = false;
       lastPaint = "";
     } else if (body.s >= current.s0 - 8) {
       driftArmed = true;
@@ -444,8 +500,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
         step3 = "clover";
         host.setCloverOfferOpen(true);
         host.pickups.respawnClovers();
-        const goal = getCloverRewardThreshold(host.characterId());
-        host.pickups.spawnAssistClovers(host.track, kart().s + 8, goal);
+        host.pickups.spawnTutorialCloverLane(host.track, kart().s + 6, TUTORIAL_CLOVER_LANE_COUNT);
         host.overlay.showNice();
         lastPaint = "";
         paint();
@@ -462,13 +517,25 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     else {
       const goal = getCloverRewardThreshold(host.characterId());
       if (host.clovers() < goal && host.pickups.countActiveClovers() + host.clovers() < goal) {
-        host.pickups.spawnAssistClovers(host.track, kart().s + 8, goal - host.clovers());
+        host.pickups.spawnTutorialCloverLane(host.track, kart().s + 6, TUTORIAL_CLOVER_LANE_COUNT);
       }
     }
   };
 
   const tickStep4 = (dt: number): void => {
-    if (kart().tireHealth > TUTORIAL_TIRE_PRACTICE_HEALTH + 1) host.wearTires(TUTORIAL_TIRE_PRACTICE_HEALTH);
+    if (host.characterId() !== "bull") ensureDummy();
+    if (!crashArmed) {
+      const wall = host.wallHit();
+      const kartCrash = host.characterId() !== "bull" && host.kartHit();
+      if (!wall && !kartCrash) return;
+      crashArmed = true;
+      crashHint = true;
+      host.wearTires(TUTORIAL_TIRE_PRACTICE_HEALTH);
+      feelLeft = TUTORIAL_TIRE_FEEL_SEC;
+      host.overlay.showBanner("충돌! 타이어 감소 → 최고속도 ↓");
+      lastPaint = "";
+      return;
+    }
     feelLeft = Math.max(0, feelLeft - dt);
     if (feelLeft <= 0) enterClear();
   };
@@ -476,6 +543,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
   const tickStep5 = (dt: number): void => {
     retryWait = Math.max(0, retryWait - dt);
     if (host.pitServiced()) {
+      host.overlay.showResult("피트 정비 완료!", "타이어 100% 완전 회복! · 탈출 부스트 버프 획득!");
       enterClear();
       return;
     }
@@ -515,9 +583,16 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     }
     if (step7 === "skill") {
       const remain = host.skillRemain?.() ?? 0;
-      if (remain > 1) {
+      if (!skillArmed && remain > 1) {
         skillArmed = true;
-        advanceStep7("ult");
+        skillWatch = TUTORIAL_SKILL_RESULT_SEC;
+        const copy = skillResultCopy(host.characterId());
+        host.overlay.showResult(copy.title, copy.detail);
+        lastPaint = "";
+      }
+      if (skillArmed) {
+        skillWatch = Math.max(0, skillWatch - dt);
+        if (skillWatch <= 0) advanceStep7("ult");
       }
       return;
     }
@@ -525,6 +600,8 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       if (host.ultActive?.()) {
         ultArmed = true;
         ultWatch = TUTORIAL_ULT_WATCH_SEC;
+        const copy = ultResultCopy(host.characterId());
+        host.overlay.showResult(copy.title, copy.detail);
         lastPaint = "";
       } else if (gauge() < 100) {
         host.fillUltimate?.();
@@ -571,7 +648,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
         return;
       }
       if (lesson === 1) tickStep1();
-      else if (lesson === 2) tickStep2();
+      else if (lesson === 2) tickStep2(dt);
       else if (lesson === 3) tickStep3(dt);
       else if (lesson === 4) tickStep4(dt);
       else if (lesson === 5) tickStep5(dt);
@@ -596,6 +673,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       disposed = true;
       setHold(false);
       hideDummy();
+      host.pickups.reset();
       host.overlay.hideCatalog();
       host.resetControls();
       host.overlay.onAdvance(null);

@@ -38,11 +38,14 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
 ];
 
 export const TUTORIAL_LAST_STEP = 8 as const;
-export const TUTORIAL_TIRE_PRACTICE_HEALTH = 35;
-export const TUTORIAL_TIRE_FEEL_SEC = 3.5;
+export const TUTORIAL_TIRE_PRACTICE_HEALTH = 38;
+export const TUTORIAL_TIRE_FEEL_SEC = 2.7;
 export const TUTORIAL_GAUGE_PRACTICE_GAIN = ULTIMATE_CHARGE.driftBoost;
 export const TUTORIAL_TRAIT_FEEL_SEC = 2.2;
-export const TUTORIAL_ULT_WATCH_SEC = 1.45;
+export const TUTORIAL_ULT_WATCH_SEC = 2.7;
+export const TUTORIAL_SKILL_RESULT_SEC = 2.7;
+export const TUTORIAL_CLOVER_LANE_COUNT = 11;
+export const TUTORIAL_DRIFT_SOLO_HINT_SEC = 0.5;
 
 export function tutorialStepById(id: number): TutorialStepDef | undefined {
   return TUTORIAL_STEPS.find((step) => step.id === id);
@@ -97,20 +100,45 @@ export function stepMissionCard(
   sub: "rose" | "clover" | "main" | "trait" | "skill" | "ult" = "main",
 ): TutorialMissionCard {
   if (step === 1) return { icon: "🚀", title: "스타트 부스트", action: "출발 전 [[ACCEL]] 꾹! 부스터!" };
-  if (step === 2) return { icon: "🌀", title: "드리프트", action: "[[DRIFT]] 누르고 꺾기! 떼면 부스터!" };
+  if (step === 2) return { icon: "🌀", title: "드리프트", action: "[[◀/▶]] 방향키 + [[DRIFT]] 같이 꾹!" };
   if (step === 3 && sub !== "clover") return { icon: "🌹", title: "장미 조심", action: "장미는 느려져요! 밟아 보기!" };
   if (step === 3) {
     const goal = getCloverRewardThreshold(id);
     return { icon: "🍀", title: "클로버 모으기", action: `클로버 ${goal}개! [[보상]] 골라보기!` };
   }
-  if (step === 4) return { icon: "🛞", title: "타이어 마모", action: "15초마다 감소! 닳으면 느려져요!" };
-  if (step === 5) return { icon: "🛠️", title: "피트 정비", action: "피트 터널로 쏙! 타이어 100%!" };
+  if (step === 4 && id === "bull") return { icon: "🛞", title: "타이어 마모", action: "벽에 콩! 부딪혀 보세요! (뿔황소는 카트 충돌 무손실!)" };
+  if (step === 4) return { icon: "🛞", title: "타이어 마모", action: "벽이나 앞 카트에 콩! 부딪혀 보세요!" };
+  if (step === 5) return { icon: "🛠️", title: "피트 정비", action: "타이어 100% 완전 회복! 탈출 부스트 버프 획득!" };
   if (step === 6) return { icon: "⚡", title: "필살기 게이지", action: "드리프트·클로버로 충전! 100%!" };
   if (step === 7 && sub === "skill") return { icon: "🅰️", title: "A 스킬", action: "[[A]] 스킬 써보기! 앞 카트!" };
   if (step === 7 && sub === "ult") return { icon: "💥", title: "Z 필살기", action: "[[Z]] 필살기! 앞 카트에!" };
   if (step === 7 && id === "bull") return { icon: "🐂", title: "충돌 가속", action: "앞 카트에 쿵! 돌파 가속!" };
   if (step === 7) return { icon: "⭐", title: "내 캐릭터 특성", action: `${characterPracticeBlurb(id)} 느껴 보기!` };
   return { icon: "🏁", title: "튜토리얼 완료", action: "다른 캐릭터 또는 로비로!" };
+}
+
+export function skillResultCopy(id: CharacterId): { title: string; detail: string } {
+  const skill = getUniqueSkill(id);
+  const detail = id === "bear"
+    ? `전방 ${skill.range}m 얼음 창 · ${skill.slowSec}초 감속`
+    : id === "hamster"
+      ? `황금 도토리 ${skill.shots ?? 3}연사 · 감속`
+      : id === "bull"
+        ? `반경 ${skill.radius ?? skill.range}m 충격파 · 밀침`
+        : `${skill.flySec ?? 0.8}초 추적 회오리 · 감속`;
+  return { title: `[A 스킬 발동!] ${skill.name}`, detail };
+}
+
+export function ultResultCopy(id: CharacterId): { title: string; detail: string } {
+  const ult = getUltimate(id);
+  const detail = id === "bear"
+    ? "빙하 장판 · 나는 가속, 상대는 감속"
+    : id === "hamster"
+      ? "유성 폭격 · 맞으면 크게 감속"
+      : id === "bull"
+        ? "속도 +40% · 충돌 시 상대 압착"
+        : "클로버 강탈 +5 · 에메랄드 태풍";
+  return { title: `[Z 필살기 발동!] ${ult.name}`, detail };
 }
 
 export function stepRuleLines(

@@ -27,6 +27,7 @@ export interface TutorialOverlayModel {
   dialog?: string;
   hint: string;
   showHint: boolean;
+  warn?: string;
   showSkip?: boolean;
   showRetry?: boolean;
   highlights: TutorialHighlight[];
@@ -36,6 +37,7 @@ export interface TutorialOverlay {
   root: HTMLElement;
   update: (model: TutorialOverlayModel) => void;
   showBanner: (text: string) => void;
+  showResult: (title: string, detail: string) => void;
   showNice: () => void;
   hideAll: () => void;
   showFinale: (onLobby: () => void, onRetryChar?: () => void) => void;
@@ -95,6 +97,8 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   const step = el("p", "tut-run-step", "STEP 1");
   const title = el("strong", "tut-run-title", "");
   const line = el("p", "tut-run-line");
+  const warn = el("p", "tut-run-warn hidden");
+  warn.dataset.testid = "tutorial-run-warn";
   const meter = el("div", "tut-run-meter");
   const meterFill = el("i", "tut-run-meter-fill");
   const meterLabel = el("span", "tut-run-meter-label");
@@ -102,7 +106,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   const hint = el("button", "tut-run-hint", "실습 시작");
   hint.type = "button";
   hint.dataset.testid = "tutorial-run-next";
-  copy.append(step, title, line, meter, hint);
+  copy.append(step, title, line, warn, meter, hint);
   dialog.append(badge, copy);
 
   const actions = el("div", "tut-run-actions");
@@ -116,6 +120,11 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
 
   const banner = el("div", "tut-run-banner hidden");
   banner.dataset.testid = "tutorial-run-banner";
+  const result = el("div", "tut-run-result hidden");
+  result.dataset.testid = "tutorial-run-result";
+  const resultTitle = el("strong", "tut-run-result-title");
+  const resultDetail = el("span", "tut-run-result-detail");
+  result.append(resultTitle, resultDetail);
   const nice = el("div", "tut-run-nice hidden", "나이스!");
   nice.dataset.testid = "tutorial-run-nice";
   const keys = el("div", "tut-run-keys hidden");
@@ -193,7 +202,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   }
   paintChamp();
 
-  root.append(dialog, actions, banner, nice, keys, rings, catalog, finale);
+  root.append(dialog, actions, banner, result, nice, keys, rings, catalog, finale);
   parent.append(root);
   const confetti: TutorialConfetti = createTutorialConfetti(parent);
 
@@ -334,6 +343,9 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       title.textContent = model.title ?? "";
       badge.textContent = model.icon || "실습";
       paintAction(model.action ?? model.lines?.[0] ?? model.dialog ?? "");
+      const warnText = model.warn ?? "";
+      warn.textContent = warnText;
+      warn.classList.toggle("hidden", !warnText);
       const ratio = Math.max(0, Math.min(1, model.progress ?? 0));
       meterFill.style.width = `${Math.round(ratio * 100)}%`;
       meterLabel.textContent = model.progressLabel ?? "";
@@ -362,6 +374,18 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
         bannerTimer = window.setTimeout(() => banner.classList.add("hidden"), 280);
       }, 1400);
     },
+    showResult(title, detail) {
+      playTutorialSfx("banner");
+      resultTitle.textContent = title;
+      resultDetail.textContent = detail;
+      result.classList.remove("hidden", "is-out");
+      result.classList.add("is-in");
+      if (bannerTimer) window.clearTimeout(bannerTimer);
+      bannerTimer = window.setTimeout(() => {
+        result.classList.add("is-out");
+        bannerTimer = window.setTimeout(() => result.classList.add("hidden"), 280);
+      }, 2700);
+    },
     showNice() {
       playTutorialSfx("step_clear");
       nice.classList.remove("hidden");
@@ -375,6 +399,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       clearTimers();
       root.classList.add("hidden");
       banner.classList.add("hidden");
+      result.classList.add("hidden");
       nice.classList.add("hidden");
       keys.classList.add("hidden");
       finale.classList.add("hidden");

@@ -55,6 +55,7 @@ export interface PickupField {
   countActiveClovers: () => number;
   respawnClovers: () => void;
   spawnAssistClovers: (track: TrackRuntime, s: number, count: number) => void;
+  spawnTutorialCloverLane: (track: TrackRuntime, s: number, count: number) => void;
   placeCenterRose: (s: number) => void;
   expandTutorialClovers: () => void;
   dropRewardRoses: (ownerId: string, spots: readonly { s: number; lateral: number }[]) => { s: number; lateral: number; x: number; y: number; z: number }[];
@@ -191,6 +192,22 @@ function placeClovers(root: THREE.Group, gifts: Gift[], track: TrackRuntime, clo
     }
   }
   return cloverPlaced;
+}
+
+function restoreTutorialClovers(gifts: Gift[], track: TrackRuntime): void {
+  const zones = resolveTutorialZones(track.length);
+  const items = zones.find((zone) => zone.id === "items");
+  const drift = zones.find((zone) => zone.id === "drift-1");
+  if (!items || !drift) return;
+  const start = items.s0 + 2;
+  const end = Math.max(start + 36, drift.s0 - 6);
+  const span = end - start;
+  const weave = [-2.6, 2.6, -2.4, 2.5, 0, -2.5, 2.4];
+  for (let i = 0; i < 7; i += 1) {
+    const gift = gifts.find((item) => item.id === `tut-clover-${i}`);
+    if (!gift) continue;
+    relocateGift(gift, track, start + ((i + 0.5) / 7) * span, weave[i] ?? 0);
+  }
 }
 
 function placeTutorialGifts(root: THREE.Group, gifts: Gift[], track: TrackRuntime): void {
@@ -330,9 +347,9 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
       }
     },
     spawnAssistClovers(_track, s, count) {
-      const need = Math.max(0, Math.min(7, Math.floor(count)));
+      const need = Math.max(0, Math.min(12, Math.floor(count)));
       if (need <= 0) return;
-      const weave = [-1.8, 1.8, 0, -2.2, 2.2, -1.2, 1.2];
+      const weave = [-1.8, 1.8, 0, -2.2, 2.2, -1.2, 1.2, -1.6, 1.6, 0, -2, 2];
       const ahead0 = wrapS(track, s);
       let spawned = 0;
       const take = (gift: Gift): void => {
@@ -357,9 +374,37 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
         if (!behind) continue;
         take(gift);
       }
-      while (spawned < need && gifts.length < 28) {
+      while (spawned < need && gifts.length < 36) {
         if (!tryAddGift(root, gifts, track, "clover", `assist-clover-${gifts.length}`, ahead0 + 8 + spawned * 6.2, weave[spawned] ?? 0, track.def.id === "tutorial")) break;
         spawned += 1;
+      }
+    },
+    spawnTutorialCloverLane(_track, s, count) {
+      const need = Math.max(10, Math.min(12, Math.floor(count) || 11));
+      const weave = [-1.55, 1.55];
+      const ahead0 = wrapS(track, s);
+      for (let i = gifts.length - 1; i >= 0; i -= 1) {
+        const gift = gifts[i];
+        if (!gift.id.startsWith("tut-lane-")) continue;
+        gift.mesh.removeFromParent();
+        gifts.splice(i, 1);
+      }
+      for (const gift of gifts) {
+        if (gift.kind !== "clover") continue;
+        relocateGift(gift, track, 4, 0);
+        gift.active = false;
+        gift.mesh.visible = false;
+        gift.floater.visible = false;
+      }
+      let spawned = 0;
+      const tryPlace = (index: number): boolean => {
+        const along = ahead0 + 6 + index * 3.45;
+        const lateral = weave[index % 2] ?? 0;
+        if (tryAddGift(root, gifts, track, "clover", `tut-lane-${index}`, along, lateral, true)) return true;
+        return tryAddGift(root, gifts, track, "clover", `tut-lane-${index}-b`, along + 1.5, -lateral, true);
+      };
+      for (let i = 0; i < need + 4 && spawned < need && gifts.length < 40; i += 1) {
+        if (tryPlace(i)) spawned += 1;
       }
     },
     placeCenterRose(s) {
@@ -461,7 +506,7 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
     reset() {
       for (let i = gifts.length - 1; i >= 0; i -= 1) {
         const gift = gifts[i];
-        if (!gift.id.startsWith("tut-extra-") && !gift.dropOwner) continue;
+        if (!gift.id.startsWith("tut-extra-") && !gift.id.startsWith("tut-lane-") && !gift.id.startsWith("assist-clover-") && !gift.dropOwner) continue;
         gift.mesh.removeFromParent();
         gifts.splice(i, 1);
       }
@@ -474,6 +519,7 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
         gift.mesh.children[1].visible = true;
         gift.floater.scale.setScalar(gift.restScale);
       }
+      if (track.def.id === "tutorial") restoreTutorialClovers(gifts, track);
     },
     dispose() {
       const geometries = new Set<THREE.BufferGeometry>();

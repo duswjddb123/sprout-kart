@@ -47,7 +47,6 @@ import {
   AI_SKILL_FIRE_CHANCE,
   ANIMAL_ITEM_CAST_DURATION_SEC,
   CAMERA,
-  CHARACTERS,
   tireWearPer15s,
   ELEPHANT_MAX_TARGETS,
   ELEPHANT_SLOW_MULT,
@@ -61,7 +60,6 @@ import {
   MONKEY_TIRE_HEAL,
   MAX_PIT_STOPS_PER_LAP,
   MONKEY_TIRE_LOSS,
-  SOFTLOCK_LEAVE_SEC,
   DRIVE_SPEED,
   GUARD_ULT_CHARGE,
   PIT_TUNNEL_SIDE,
@@ -753,9 +751,7 @@ class Game {
   private crews: PitCrew[] = [];
   private crewService: CrewService | null = null;
   private activePit: PitId = 1;
-  private usedCharacterIds = new Set<CharacterId>();
   private tireSwapUsed: Record<CharacterId, boolean> = { bear: false, hamster: false, bull: false, tanuki: false };
-  private softLockLeft = 0;
   private hitStopLeft = 0;
   private highFiveShown = false;
   private animalCast: { id: AnimalItemId; time: number; applied: boolean; targetId: string | null } | null = null;
@@ -950,14 +946,9 @@ class Game {
     this.pitUi = createPitUi({
       onTire: () => this.beginTireService(),
       onBrowse: () => {
-        if (!this.pitChoiceState().swapEnabled) {
-          this.pushToast("남은 교체 횟수 없음");
-          return;
-        }
-        this.pitUi.showRoster(this.player().body.characterId, this.usedCharacterIds);
+        this.pitUi.showRoster(this.player().body.characterId, this.tireSwapUsed);
       },
       onCharacter: (id) => this.beginCharacterService(id),
-      onLeave: () => this.leavePit(),
     });
     this.results = createResults({
       onAgain: () => this.startRace(),
@@ -1576,7 +1567,6 @@ class Game {
     player.pitUsedThisLap = true;
     this.service = null;
     this.launchDelay = 0;
-    this.softLockLeft = 0;
     this.crewService = null;
     this.pitAnimals.hide();
     this.pitSwap.hide();
@@ -1607,7 +1597,6 @@ class Game {
     this.armBlackhole("exit");
     this.service = null;
     this.launchDelay = 0;
-    this.softLockLeft = 0;
     this.crewService = null;
     this.pitAnimals.hide();
     this.pitSwap.hide();
@@ -1667,11 +1656,6 @@ class Game {
   }
 
   private tickService(dt: number): void {
-    if (this.softLockLeft > 0 && !this.service) {
-      this.softLockLeft = Math.max(0, this.softLockLeft - dt);
-      if (this.softLockLeft === 0) this.leavePit();
-      return;
-    }
     if (this.launchDelay > 0) {
       this.launchDelay -= dt;
       if (this.launchDelay <= 0) this.leavePit();
@@ -2502,8 +2486,6 @@ class Game {
     this.pitHint = false;
     this.service = null;
     this.launchDelay = 0;
-    this.softLockLeft = 0;
-    this.usedCharacterIds = new Set([this.player().body.characterId]);
     this.tireSwapUsed = { bear: false, hamster: false, bull: false, tanuki: false };
     this.clearAnimalCast();
     this.crewService = null;
@@ -2682,21 +2664,17 @@ class Game {
     this.clearCloverRewards();
     this.clearCloverGraceAll();
     const state = this.pitChoiceState();
-    this.softLockLeft = state.softLock ? SOFTLOCK_LEAVE_SEC : 0;
     this.pitUi.openChoices(state);
-    if (state.softLock) this.pushToast("남은 교체 횟수 없음");
     this.audio.ui();
   }
 
-  private pitChoiceState(): { tireEnabled: boolean; tireLabel: string; swapEnabled: boolean; softLock: boolean } {
+  private pitChoiceState(): { tireEnabled: boolean; tireLabel: string; swapEnabled: boolean } {
     const id = this.player().body.characterId;
     const tireEnabled = !this.tireSwapUsed[id];
-    const swapEnabled = CHARACTERS.some((character) => character.id !== id && !this.usedCharacterIds.has(character.id));
     return {
       tireEnabled,
-      tireLabel: tireEnabled ? "1/1" : "0/1 완료",
-      swapEnabled,
-      softLock: !tireEnabled && !swapEnabled,
+      tireLabel: tireEnabled ? "타이어 교체 (남음 1/1)" : "타이어 교체 완료 · 캐릭터 교체 필수!",
+      swapEnabled: true,
     };
   }
 
@@ -2704,7 +2682,6 @@ class Game {
     if (this.state !== "PIT_MENU" || this.service) return;
     const id = this.player().body.characterId;
     if (this.tireSwapUsed[id]) return;
-    this.softLockLeft = 0;
     this.state = "PIT_TIRE_ANIM";
     this.service = { kind: "tire", time: 0, duration: PIT.tireService, done: false, pendingId: null, fromId: null, swapped: false };
     this.pitUi.startService("타이어 교체 중...", "7인의 동물 피트크루 정비 중!");
@@ -2714,8 +2691,7 @@ class Game {
   private beginCharacterService(id: CharacterId): void {
     if (this.state !== "PIT_MENU" || this.service) return;
     const player = this.player();
-    if (player.body.characterId === id || this.usedCharacterIds.has(id)) return;
-    this.softLockLeft = 0;
+    if (player.body.characterId === id) return;
     this.state = "PIT_CHAR_ANIM";
     this.hitStopLeft = 0;
     this.highFiveShown = false;
@@ -2734,7 +2710,6 @@ class Game {
     );
     this.rebuildVisual(player);
     this.playerId = player.body.characterId;
-    this.usedCharacterIds.add(id);
     const keptGauge = player.body.ultimateGauge;
     this.endUltimate(player.body);
     player.body.ultimateGauge = resetUniqueSkillOnBaton().keepUltimateGauge ? keptGauge : 0;
@@ -5624,6 +5599,8 @@ class Game {
       startBoosted: () => this.player().body.startBoostElapsed > 0,
       startResolved: () => this.startJudged && this.countdown <= 0,
       roseHit: () => this.player().body.roseTimer > 0,
+      wallHit: () => this.player().body.wallHit,
+      kartHit: () => this.player().body.kartHit,
       resetItemProgress: () => {
         this.clovers = 0;
         this.player().body.cloverCount = 0;

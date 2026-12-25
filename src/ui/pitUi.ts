@@ -13,13 +13,12 @@ export interface PitChoiceState {
   tireEnabled: boolean;
   tireLabel: string;
   swapEnabled: boolean;
-  softLock: boolean;
 }
 
 export interface PitController {
   root: HTMLElement;
   openChoices: (state: PitChoiceState) => void;
-  showRoster: (current: CharacterId, used: ReadonlySet<CharacterId>) => void;
+  showRoster: (current: CharacterId, tireSwapUsed: Readonly<Record<CharacterId, boolean>>) => void;
   startService: (label: string, cinema: string) => void;
   setProgress: (ratio: number) => void;
   showGo: () => void;
@@ -30,7 +29,6 @@ export function createPitUi(handlers: {
   onTire: () => void;
   onBrowse: () => void;
   onCharacter: (id: CharacterId) => void;
-  onLeave: () => void;
 }): PitController {
   const root = el("section", "pit-sheet hidden");
   root.dataset.testid = "pit-modal";
@@ -38,20 +36,18 @@ export function createPitUi(handlers: {
   const tire = el("button", "pit-card", "");
   tire.type = "button";
   tire.dataset.testid = "pit-tire";
-  const tireTitle = el("strong", undefined, "타이어 교체 (3초)");
-  const tireDetail = el("span", undefined, "1/1");
+  const tireTitle = el("strong", undefined, "타이어 교체");
+  const tireDetail = el("span", undefined, "타이어 교체 (남음 1/1)");
   tire.append(tireTitle, tireDetail);
-  tire.addEventListener("click", () => handlers.onTire());
+  tire.addEventListener("click", () => {
+    if (tire.disabled) return;
+    handlers.onTire();
+  });
   const swap = el("button", "pit-card", "");
   swap.type = "button";
   swap.dataset.testid = "pit-swap";
-  swap.append(el("strong", undefined, "캐릭터 교체 (바톤 터치)"), el("span", undefined, "2.6초 · 하이파이브"));
-  const leave = el("button", "pit-card pit-card-ghost", "");
-  leave.type = "button";
-  leave.dataset.testid = "pit-leave";
-  leave.append(el("strong", undefined, "그냥 출발"), el("span", undefined, "대기 없이 출구로"));
-  leave.addEventListener("click", () => handlers.onLeave());
-  choices.append(tire, swap, leave);
+  swap.append(el("strong", undefined, "캐릭터 교체"), el("span", undefined, "다른 캐릭터로 바톤 터치"));
+  choices.append(tire, swap);
 
   const roster = el("div", "pit-roster hidden");
   const grid = el("div", "pit-grid");
@@ -62,12 +58,15 @@ export function createPitUi(handlers: {
     const portrait = el("div", "portrait portrait-sm");
     fillPortrait(portrait, character.id);
     const meta = el("span", "pit-char-meta");
-    const badge = el("i", "used-badge hidden", "사용 완료");
+    const badge = el("i", "used-badge hidden", "교체 사용 완료");
     const riding = el("i", "pit-ride-badge hidden", "현재 탑승 중");
     const stats = el("small", "pit-char-stats", `${character.speedGrade} · ${Math.round(characterBaseKmh(character.id))} km/h · 가속 ${Math.round(character.accel * 100)} · 코너 ${Math.round(character.corner * 100)}`);
     meta.append(el("strong", undefined, character.name), riding, badge, el("em", undefined, ROLE[character.id]), stats);
     button.append(portrait, meta);
-    button.addEventListener("click", () => handlers.onCharacter(character.id));
+    button.addEventListener("click", () => {
+      if (button.disabled) return;
+      handlers.onCharacter(character.id);
+    });
     grid.append(button);
   }
   roster.append(el("p", "pit-kicker", "누구로 바꿀까요?"), grid);
@@ -114,11 +113,12 @@ export function createPitUi(handlers: {
       hideAll();
       choices.classList.remove("hidden");
       tire.disabled = !state.tireEnabled;
+      tire.classList.toggle("is-spent", !state.tireEnabled);
+      tireTitle.textContent = "타이어 교체";
       tireDetail.textContent = state.tireLabel;
       swap.disabled = !state.swapEnabled;
-      leave.classList.toggle("is-emphasis", state.softLock);
     },
-    showRoster(current, used) {
+    showRoster(current, tireSwapUsed) {
       root.classList.remove("hidden", "is-cinema");
       root.classList.add("is-roster");
       root.inert = false;
@@ -126,13 +126,18 @@ export function createPitUi(handlers: {
       roster.classList.remove("hidden");
       for (const button of grid.querySelectorAll("button")) {
         const id = button.dataset.testid?.replace("pit-", "") as CharacterId | undefined;
-        const blocked = id === current || (id !== undefined && used.has(id));
-        button.disabled = blocked;
-        button.classList.toggle("is-selected", id === current);
+        const ridingNow = id === current;
+        button.disabled = ridingNow;
+        button.classList.toggle("is-selected", ridingNow);
         const badge = button.querySelector(".used-badge");
-        badge?.classList.toggle("hidden", !(id && used.has(id)));
+        const spent = Boolean(id && tireSwapUsed[id]);
+        if (badge) {
+          badge.textContent = spent ? "교체 사용 완료" : "타이어 교체 가능 1/1";
+          badge.classList.toggle("hidden", ridingNow);
+          badge.classList.toggle("is-ready", !spent);
+        }
         const riding = button.querySelector(".pit-ride-badge");
-        riding?.classList.toggle("hidden", id !== current);
+        riding?.classList.toggle("hidden", !ridingNow);
       }
     },
     startService(label, cinemaText) {
