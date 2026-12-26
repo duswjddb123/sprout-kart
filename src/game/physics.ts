@@ -130,6 +130,7 @@ import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachHit, pi
 import { rampAt, rampSidePush, rampSurfaceY, straightRunway } from "./ramps";
 import { resolveSolidWalls, substepCount, wallPenetration } from "./solidWalls";
 import { boundaryAt, checkpointCursor, frameAt, loopDelta, onShortcut, pitApproach, pitAt, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
+import { applyIceLoopRail, iceLoopWorldPoint, inIceLoopRail } from "./tracks/iceLoop";
 
 export interface DriveInput {
   left: boolean;
@@ -354,6 +355,14 @@ export interface KartBody {
   hyperTurboTimer: number;
   skillOverclock: boolean;
   roseDropImmuneTimer: number;
+  loopLocked: boolean;
+  loopLat: number;
+  loopUpX: number;
+  loopUpY: number;
+  loopUpZ: number;
+  loopTx: number;
+  loopTy: number;
+  loopTz: number;
 }
 
 export interface SpeedFactors {
@@ -578,6 +587,14 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     hyperTurboTimer: 0,
     skillOverclock: false,
     roseDropImmuneTimer: 0,
+    loopLocked: false,
+    loopLat: 0,
+    loopUpX: 0,
+    loopUpY: 1,
+    loopUpZ: 0,
+    loopTx: 0,
+    loopTy: 0,
+    loopTz: 1,
   };
   syncBodyStats(body);
   return body;
@@ -762,6 +779,14 @@ export function resetRaceState(body: KartBody): void {
   body.rampLatch = false;
   body.wrongWayTime = 0;
   body.wrongWay = false;
+  body.loopLocked = false;
+  body.loopLat = 0;
+  body.loopUpX = 0;
+  body.loopUpY = 1;
+  body.loopUpZ = 0;
+  body.loopTx = 0;
+  body.loopTy = 0;
+  body.loopTz = 1;
   clearStepFlags(body);
 }
 
@@ -785,9 +810,12 @@ export function placeKart(body: KartBody, track: TrackRuntime, travel: number, l
   body.lastValidS = s;
   body.flying = false;
   body.flightTime = 0;
-  body.x = frame.x + frame.nx * lat;
-  body.z = frame.z + frame.nz * lat;
-  body.y = frame.y;
+  const loopPlace = iceLoopWorldPoint(track, s, lat, 0);
+  body.x = loopPlace ? loopPlace.x : frame.x + frame.nx * lat;
+  body.z = loopPlace ? loopPlace.z : frame.z + frame.nz * lat;
+  body.y = loopPlace ? loopPlace.y : frame.y;
+  body.loopLocked = Boolean(loopPlace);
+  body.loopLat = loopPlace ? lat : 0;
   body.preStepX = body.x;
   body.preStepZ = body.z;
   body.wallReboundVx = 0;
@@ -1727,6 +1755,19 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     }
   }
 
+  const loopPrevS = body.s;
+  if (applyIceLoopRail(body, input, track, dt)) {
+    const frame = frameAt(track, body.s);
+    advanceProgress(body, track, loopPrevS, body.s, frame.tx, frame.tz, dt);
+    if (squashLocked(body)) {
+      body.x = body.squashLockX;
+      body.z = body.squashLockZ;
+      body.speed = 0;
+    }
+    syncCruiseFromTires(body);
+    return;
+  }
+
   const isIce = track.def.id === "ice";
   const speedScale = clamp(0.7 + body.speed / (DRIVE_SPEED * 1.5), 0.6, 1.2);
   let yawRate = steer * STEER.rate * stats.corner * track.def.steerMul * speedScale;
@@ -1879,7 +1920,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
 
 export function resolveKartWalls(karts: KartBody[], track: TrackRuntime, isKinematic: (body: KartBody) => boolean = () => false): void {
   for (const body of karts) {
-    if (isKinematic(body) || body.flying) continue;
+    if (isKinematic(body) || body.flying || body.loopLocked) continue;
     const prevX = Number.isFinite(body.preStepX) ? body.preStepX : body.x;
     const prevZ = Number.isFinite(body.preStepZ) ? body.preStepZ : body.z;
     const hit = resolveSolidWalls(body, prevX, prevZ, track, 0);
@@ -2394,6 +2435,7 @@ function clampDriveCorridor(body: KartBody, track: TrackRuntime, s: number): { n
 }
 
 function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: number; nz: number } | null {
+  if (inIceLoopRail(track, body.s) || body.loopLocked) return null;
   const prevS = body.s;
   let wallContact: { nx: number; nz: number } | null = null;
   const cut = body.committedPit === 0 ? onShortcut(track, body.x, body.z, body.y) : null;

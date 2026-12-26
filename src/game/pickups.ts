@@ -20,6 +20,7 @@ import {
 } from "../config/constants";
 import { positiveMod } from "./math";
 import { frameAt, loopDelta, pitAt, pitBlocksGift, type TrackRuntime } from "./tracks/trackData";
+import { iceLoopWorldPoint } from "./tracks/iceLoop";
 import { resolveTutorialZones } from "./tracks/tutorialLayout";
 import { TUTORIAL_CLOVER_GIFT_CAP, TUTORIAL_CLOVER_LANE_SPACING_M, TUTORIAL_CLOVER_LANE_ROW_LAT_M } from "./tutorialSteps";
 import { wallPenetration } from "./solidWalls";
@@ -288,10 +289,10 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
     gather(_kartId, x, y, z, kartRadius, cloverBonus = 0) {
       foundBuf.length = 0;
       for (const gift of gifts) {
-        const dist = Math.hypot(gift.x - x, gift.z - z);
+        const dist = Math.hypot(gift.x - x, gift.baseY - y, gift.z - z);
         let reach = gift.kind === "clover" ? giftPickupReach(kartRadius, 0) : giftPickupReach(kartRadius);
         if (gift.kind === "clover" && cloverBonus > 0) reach = Math.max(reach, cloverBonus);
-        if (dist > reach || Math.abs(gift.baseY - y) >= 2.2) continue;
+        if (dist > reach) continue;
         if (gift.kind === "rose" && gift.dropOwner === _kartId && gift.dropImmune > 0) continue;
         if (gift.kind === "clover") {
           if (!gift.active) continue;
@@ -356,10 +357,8 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
       const take = (gift: Gift): void => {
         const s = ahead0 + 8 + spawned * 6.2;
         const lateral = weave[spawned] ?? 0;
-        const frame = frameAt(track, wrapS(track, s));
-        const x = frame.x + frame.nx * lateral;
-        const z = frame.z + frame.nz * lateral;
-        if (giftBlocked(track, gifts, x, frame.y, z, wrapS(track, s), track.def.id === "tutorial", gift)) return;
+        const pose = giftPose(track, wrapS(track, s), lateral);
+        if (giftBlocked(track, gifts, pose.x, pose.y, pose.z, wrapS(track, s), track.def.id === "tutorial", gift)) return;
         relocateGift(gift, track, s, lateral);
         spawned += 1;
       };
@@ -438,20 +437,22 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
       const placed: { s: number; lateral: number; x: number; y: number; z: number }[] = [];
       for (const spot of spots) {
         const along = wrapS(track, spot.s);
-        const frame = frameAt(track, along);
         const maxLat = Math.max(0.4, track.def.roadHalfWidth - ITEM_RADIUS_M - 0.08);
         let lateral = Math.max(-maxLat, Math.min(maxLat, spot.lateral));
-        let x = frame.x + frame.nx * lateral;
-        let z = frame.z + frame.nz * lateral;
-        if (wallPenetration(track, x, z, frame.y, ITEM_RADIUS_M, along) > 0) {
+        let pose = giftPose(track, along, lateral);
+        let x = pose.x;
+        let z = pose.z;
+        if (wallPenetration(track, x, z, pose.y, ITEM_RADIUS_M, along) > 0) {
           lateral *= 0.45;
-          x = frame.x + frame.nx * lateral;
-          z = frame.z + frame.nz * lateral;
+          pose = giftPose(track, along, lateral);
+          x = pose.x;
+          z = pose.z;
         }
-        if (wallPenetration(track, x, z, frame.y, ITEM_RADIUS_M, along) > 0) {
+        if (wallPenetration(track, x, z, pose.y, ITEM_RADIUS_M, along) > 0) {
           lateral = 0;
-          x = frame.x;
-          z = frame.z;
+          pose = giftPose(track, along, 0);
+          x = pose.x;
+          z = pose.z;
         }
         const pooled = gifts.find((gift) => gift.dropOwner && !gift.active && gift.dropLife <= 0);
         if (pooled) {
@@ -466,7 +467,7 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
           gift.dropLife = CLOVER_ROSE_DROP_LIFE_SEC;
           gift.dropImmune = CLOVER_ROSE_DROP_IMMUNE_SEC;
         }
-        placed.push({ s: along, lateral, x, y: frame.y, z });
+        placed.push({ s: along, lateral, x, y: pose.y, z });
       }
       return placed;
     },
@@ -475,8 +476,9 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
       for (const gift of gifts) {
         if (gift.kind !== "clover" || !gift.active) continue;
         const dx = x - gift.x;
+        const dy = 0;
         const dz = z - gift.z;
-        const dist = Math.hypot(dx, dz);
+        const dist = Math.hypot(dx, gift.baseY - dy, dz);
         if (dist <= 0.05 || dist > range) continue;
         const step = Math.min(dist, 16 * dt);
         gift.x += (dx / dist) * step;
@@ -620,7 +622,7 @@ function giftBlocked(track: TrackRuntime, gifts: Gift[], x: number, y: number, z
   if (Math.abs(lateralOf(track, x, z, s)) + ITEM_RADIUS_M > track.def.roadHalfWidth - 0.05) return true;
   if (wallPenetration(track, x, z, y, ITEM_RADIUS_M, s) > 0) return true;
   if (track.ramps.some((ramp) => Math.hypot(ramp.x - x, ramp.z - z) < ramp.width * 0.5 + ITEM_RADIUS_M)) return true;
-  return gifts.some((gift) => gift !== skip && Math.hypot(gift.x - x, gift.z - z) < ITEM_CLEAR_M);
+  return gifts.some((gift) => gift !== skip && Math.hypot(gift.x - x, gift.baseY - y, gift.z - z) < ITEM_CLEAR_M);
 }
 
 function lateralOf(track: TrackRuntime, x: number, z: number, s: number): number {
@@ -628,25 +630,30 @@ function lateralOf(track: TrackRuntime, x: number, z: number, s: number): number
   return (x - frame.x) * frame.nx + (z - frame.z) * frame.nz;
 }
 
+function giftPose(track: TrackRuntime, s: number, lateral: number): { x: number; y: number; z: number; upX: number; upY: number; upZ: number } {
+  const loop = iceLoopWorldPoint(track, s, lateral, 0);
+  if (loop) return { x: loop.x, y: loop.y, z: loop.z, upX: loop.frame.nx, upY: loop.frame.ny, upZ: loop.frame.nz };
+  const frame = frameAt(track, s);
+  return { x: frame.x + frame.nx * lateral, y: frame.y, z: frame.z + frame.nz * lateral, upX: 0, upY: 1, upZ: 0 };
+}
+
 function tryAddGift(root: THREE.Group, gifts: Gift[], track: TrackRuntime, kind: RoadGift, id: string, s: number, lateral: number, ignorePit = false): boolean {
   const along = wrapS(track, s);
-  const frame = frameAt(track, along);
-  const x = frame.x + frame.nx * lateral;
-  const z = frame.z + frame.nz * lateral;
-  if (giftBlocked(track, gifts, x, frame.y, z, along, ignorePit)) return false;
+  const pose = giftPose(track, along, lateral);
+  if (giftBlocked(track, gifts, pose.x, pose.y, pose.z, along, ignorePit)) return false;
   addGift(root, gifts, track, kind, id, along, lateral);
   return true;
 }
 
 function relocateGift(gift: Gift, track: TrackRuntime, s: number, lateral: number): void {
   const along = wrapS(track, s);
-  const frame = frameAt(track, along);
+  const pose = giftPose(track, along, lateral);
   gift.s = along;
   gift.lateral = lateral;
-  gift.x = frame.x + frame.nx * lateral;
-  gift.z = frame.z + frame.nz * lateral;
-  gift.baseY = frame.y;
-  seatGiftMesh(gift.mesh, gift.x, gift.baseY, gift.z);
+  gift.x = pose.x;
+  gift.z = pose.z;
+  gift.baseY = pose.y;
+  seatGiftMesh(gift.mesh, gift.x, gift.baseY, gift.z, pose.upX, pose.upY, pose.upZ);
   gift.active = true;
   gift.respawn = 0;
   gift.pop = 0.18;
@@ -658,13 +665,11 @@ function relocateGift(gift: Gift, track: TrackRuntime, s: number, lateral: numbe
 
 function addGift(root: THREE.Group, gifts: Gift[], track: TrackRuntime, kind: RoadGift, id: string, s: number, lateral: number): void {
   const along = wrapS(track, s);
-  const frame = frameAt(track, along);
+  const pose = giftPose(track, along, lateral);
   const mesh = kind === "clover" ? cloverMesh() : roseMesh();
-  const x = frame.x + frame.nx * lateral;
-  const z = frame.z + frame.nz * lateral;
-  seatGiftMesh(mesh, x, frame.y, z);
+  seatGiftMesh(mesh, pose.x, pose.y, pose.z, pose.upX, pose.upY, pose.upZ);
   root.add(mesh);
-  gifts.push(makeGift(id, kind, mesh, x, z, along, lateral, frame.y));
+  gifts.push(makeGift(id, kind, mesh, pose.x, pose.z, along, lateral, pose.y));
 }
 
 function makeGift(id: string, kind: RoadGift, mesh: THREE.Group, x: number, z: number, s: number, lateral: number, baseY: number): Gift {
@@ -689,11 +694,12 @@ function makeGift(id: string, kind: RoadGift, mesh: THREE.Group, x: number, z: n
   };
 }
 
-function seatGiftMesh(mesh: THREE.Group, x: number, y: number, z: number): void {
+function seatGiftMesh(mesh: THREE.Group, x: number, y: number, z: number, upX = 0, upY = 1, upZ = 0): void {
   const lift = mesh.userData.seatLift ?? mesh.position.y;
   mesh.userData.seatLift = lift;
-  mesh.position.set(x, y + lift, z);
-  mesh.rotation.set(0, 0, 0);
+  const up = new THREE.Vector3(upX, upY, upZ).normalize();
+  mesh.position.set(x + up.x * lift, y + up.y * lift, z + up.z * lift);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
 }
 
 const leafMat = new THREE.MeshStandardMaterial({ color: 0x2ecc71, emissive: 0x1fa86a, emissiveIntensity: 0.42, roughness: 0.28, metalness: 0.22, envMapIntensity: 0.9 });

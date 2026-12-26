@@ -296,6 +296,7 @@ import {
 } from "./physics";
 import { buildTrackView, getTrackAtmosphere, type TrackView } from "./tracks/trackBuilder";
 import { boundaryAt, createTrackRuntime, frameAt, inTunnel, loopDelta, pitApproach, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
+import { iceLoopFrameAt, inIceLoopRail, syncKartToIceLoop } from "./tracks/iceLoop";
 import { surfaceAt } from "./tracks/trackLayouts";
 import { createAutopilot, snapshotKart, type AutopilotController } from "./autopilot";
 
@@ -902,6 +903,9 @@ class Game {
   private techUntil = 0;
   private prevBoostFx = false;
   private cameraYaw = 0;
+  private readonly loopCamUp = new THREE.Vector3(0, 1, 0);
+  private readonly loopKartQuat = new THREE.Quaternion();
+  private readonly loopBasis = new THREE.Matrix4();
   private cameraLock = 0;
   private cameraRecover = false;
   private impactContact = false;
@@ -1953,6 +1957,7 @@ class Game {
       const netPose = this.netTargets.get(racer.body.id);
       if (netPose) {
         this.blendRemotePose(racer.body, netPose, dt);
+        if (this.runtime.iceLoop) syncKartToIceLoop(racer.body, this.runtime);
         racer.body.speed = netPose.speed;
         racer.body.lapsCompleted = netPose.lap;
         racer.body.finished = Boolean(netPose.finished);
@@ -2040,9 +2045,12 @@ class Game {
       racer.visual.root.scale.set(1, squashY, 1);
       this.syncBlob(racer);
       if (!parked) {
-        racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + hitU * Math.PI * 2;
-        racer.visual.root.rotation.x = Math.max(-0.42, Math.min(0.42, racer.visPitch));
-        racer.visual.root.rotation.z = Math.max(-0.38, Math.min(0.38, racer.visRoll));
+        if (racer.body.loopLocked) this.applyLoopKartPose(racer, racer.visRoll);
+        else {
+          racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + hitU * Math.PI * 2;
+          racer.visual.root.rotation.x = Math.max(-0.42, Math.min(0.42, racer.visPitch));
+          racer.visual.root.rotation.z = Math.max(-0.38, Math.min(0.38, racer.visRoll));
+        }
       }
       const farFx = !racer.body.isPlayer && this.camera.position.distanceToSquared(racer.visual.root.position) > 55 * 55;
       if ((racer.body.driftTierFlash === 1 || racer.body.driftTierFlash === 2 || racer.body.driftTierFlash === 3) && !racer.body.isPlayer && !farFx) {
@@ -2211,7 +2219,12 @@ class Game {
     }
     const pitting = isPitLocked(this.state);
     const pose = this.chasePose();
-    this.camera.up.set(0, 1, 0);
+    if (!pitting && (body.loopLocked || inIceLoopRail(this.runtime, body.s))) {
+      this.updateLoopCamera(body, pose, dt);
+      return;
+    }
+    this.loopCamUp.lerp(new THREE.Vector3(0, 1, 0), 1 - Math.exp(-8 * dt)).normalize();
+    this.camera.up.copy(this.loopCamUp);
     if (this.state === "RACING" && this.introLeft > 0) {
       this.introLeft = Math.max(0, this.introLeft - dt);
       const u = 1 - this.introLeft / INTRO_CAM_SEC;
@@ -2307,7 +2320,7 @@ class Game {
       }
     }
     if (!pitting && !rear) this.enforceChaseRig(pose, dt);
-    if (!pitting) this.clampCameraInsideWalls(body);
+    if (!pitting && !body.loopLocked) this.clampCameraInsideWalls(body);
     this.guardLookTarget(pose);
     if (!pitting && !rear) this.lookTarget.y = this.lookY;
     this.snapCam = false;
@@ -6210,11 +6223,65 @@ class Game {
     return mesh;
   }
 
+  private applyLoopKartPose(racer: Racer, roll: number): void {
+    const frame = iceLoopFrameAt(this.runtime, racer.body.s);
+    const tx = frame?.tx ?? racer.body.loopTx;
+    const ty = frame?.ty ?? racer.body.loopTy;
+    const tz = frame?.tz ?? racer.body.loopTz;
+    const nx = frame?.nx ?? racer.body.loopUpX;
+    const ny = frame?.ny ?? racer.body.loopUpY;
+    const nz = frame?.nz ?? racer.body.loopUpZ;
+    const forward = new THREE.Vector3(tx, ty, tz).normalize();
+    const up = new THREE.Vector3(nx, ny, nz).normalize();
+    const right = new THREE.Vector3().crossVectors(up, forward).normalize();
+    up.crossVectors(forward, right).normalize();
+    this.loopBasis.makeBasis(right, up, forward);
+    this.loopKartQuat.setFromRotationMatrix(this.loopBasis);
+    const rollQ = new THREE.Quaternion().setFromAxisAngle(forward, roll);
+    this.loopKartQuat.multiply(rollQ);
+    racer.visual.root.quaternion.slerp(this.loopKartQuat, 0.42);
+  }
+
+  private updateLoopCamera(body: KartBody, pose: { x: number; y: number; z: number; yaw: number; pitch: number }, dt: number): void {
+    const frame = iceLoopFrameAt(this.runtime, body.s);
+    const tx = frame?.tx ?? body.loopTx;
+    const ty = frame?.ty ?? body.loopTy;
+    const tz = frame?.tz ?? body.loopTz;
+    const nx = frame?.nx ?? body.loopUpX;
+    const ny = frame?.ny ?? body.loopUpY;
+    const nz = frame?.nz ?? body.loopUpZ;
+    const up = new THREE.Vector3(nx, ny, nz).normalize();
+    this.loopCamUp.lerp(up, this.snapCam ? 1 : 1 - Math.exp(-10 * dt)).normalize();
+    const back = Math.max(CAM_MIN_BACK, Math.min(CAM_MAX_BACK, CHASE_CAM_DIST));
+    const height = Math.max(CAM_MIN_HEIGHT, Math.min(CAM_MAX_HEIGHT, CHASE_CAM_HEIGHT));
+    this.desired.set(pose.x, pose.y, pose.z);
+    this.desired.addScaledVector(new THREE.Vector3(tx, ty, tz).normalize(), -back);
+    this.desired.addScaledVector(this.loopCamUp, height);
+    this.look.set(pose.x, pose.y, pose.z);
+    this.look.addScaledVector(new THREE.Vector3(tx, ty, tz).normalize(), CAM_LOOK_FORWARD);
+    this.look.addScaledVector(this.loopCamUp, CAM_LOOK_LIFT);
+    if (this.snapCam) {
+      this.camera.position.copy(this.desired);
+      this.lookTarget.copy(this.look);
+    } else {
+      this.camera.position.lerp(this.desired, 1 - Math.exp(-CAM_FOLLOW_K * dt));
+      this.lookTarget.lerp(this.look, 1 - Math.exp(-CAM_LOOK_K * dt));
+    }
+    this.cameraY = this.camera.position.y;
+    this.lookY = this.lookTarget.y;
+    this.snapCam = false;
+    this.camera.up.copy(this.loopCamUp);
+    this.camera.lookAt(this.lookTarget);
+    this.fadeOccluders();
+    this.camera.fov = horizontalFov(this.fov, this.camera.aspect);
+    this.camera.updateProjectionMatrix();
+  }
+
   private syncBlob(racer: Racer): void {
     const ground = frameAt(this.runtime, racer.body.s);
     const height = Math.max(0, racer.body.y - ground.y);
     const fade = Math.max(0.18, 1 - height / 4.2);
-    racer.blob.visible = !racer.body.asleep && racer.body.x < 4000;
+    racer.blob.visible = !racer.body.asleep && racer.body.x < 4000 && !racer.body.loopLocked;
     racer.blob.position.set(racer.body.x, ground.y + 0.05, racer.body.z);
     racer.blob.scale.setScalar(Math.max(0.42, 1 - height * 0.16));
     const material = racer.blob.material as THREE.MeshBasicMaterial;

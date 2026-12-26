@@ -26,6 +26,7 @@ import { buildPitNetwork, pitGateOpen, verifyPitNetwork, type PitNetwork } from 
 import { planStairs, type BoostRamp, type StairSpec } from "../ramps";
 import { buildSolidWalls, type SolidWallWorld } from "../solidWalls";
 import { countLayoutCorners, layoutFor, restampSharedStartFinish, warpSharedBodyToLength, type TrackLayout, type TrackZone } from "./trackLayouts";
+import { frameFromIceLoop, iceLoopFrameAt, inIceLoopRail, installIceLoop, type IceLoopSpec } from "./iceLoop";
 
 export interface Frame {
   s: number;
@@ -125,6 +126,7 @@ export interface TrackRuntime {
   deletedStairs: StairSpec[];
   zones: TrackZone[];
   layout: TrackLayout | null;
+  iceLoop: IceLoopSpec | null;
 }
 
 const SAMPLE_COUNT = 720;
@@ -397,16 +399,16 @@ function frameFromCurve(curve: THREE.CatmullRomCurve3, length: number, s: number
   const u = length > 0 ? wrapped / length : 0;
   const point = curve.getPointAt(u);
   const tangent = curve.getTangentAt(u);
-  const horiz = Math.hypot(tangent.x, tangent.z) || 1;
-  const tx = tangent.x / horiz;
-  const tz = tangent.z / horiz;
+  const horiz = Math.hypot(tangent.x, tangent.z);
+  const tx = horiz > 0.08 ? tangent.x / horiz : Math.sign(tangent.x || 1);
+  const tz = horiz > 0.08 ? tangent.z / horiz : 0;
   return {
     s: wrapped,
     x: point.x,
     y: point.y,
     z: point.z,
     tx,
-    ty: tangent.y / horiz,
+    ty: tangent.y / Math.max(horiz, 0.18),
     tz,
     nx: tz,
     nz: -tx,
@@ -440,6 +442,8 @@ function catmullRomDeriv(p0: number, p1: number, p2: number, p3: number, t: numb
 }
 
 export function frameAt(track: TrackRuntime, s: number): Frame {
+  const loop = iceLoopFrameAt(track, s);
+  if (loop) return frameFromIceLoop(loop);
   if (track.samples.length < 2) return frameFromCurve(track.curve, track.length, s);
   const wrapped = positiveMod(s, track.length);
   const count = track.samples.length;
@@ -456,18 +460,20 @@ export function frameAt(track: TrackRuntime, s: number): Frame {
   const dx = catmullRomDeriv(prev.x, a.x, b.x, next.x, u);
   const dy = catmullRomDeriv(prev.y, a.y, b.y, next.y, u);
   const dz = catmullRomDeriv(prev.z, a.z, b.z, next.z, u);
-  const horiz = Math.hypot(dx, dz) || 1;
+  const horiz = Math.hypot(dx, dz);
   const span = track.length / count;
+  const tx = horiz > 0.08 ? dx / horiz : a.tx;
+  const tz = horiz > 0.08 ? dz / horiz : a.tz;
   return {
     s: wrapped,
     x,
     y,
     z,
-    tx: dx / horiz,
+    tx,
     ty: dy / Math.max(span, 1e-4),
-    tz: dz / horiz,
-    nx: dz / horiz,
-    nz: -dx / horiz,
+    tz,
+    nx: tz,
+    nz: -tx,
   };
 }
 
@@ -518,6 +524,31 @@ export function createTrackRuntime(def: TrackDef): TrackRuntime {
     samples.push(frameFromCurve(liveCurve, length, (i / SAMPLE_COUNT) * length));
   }
   refreshSampleTangents(samples);
+  let iceLoop: IceLoopSpec | null = null;
+  if (def.id === "ice") {
+    const installed = installIceLoop(samples, SAMPLE_COUNT);
+    if (installed) {
+      samples.length = 0;
+      samples.push(...installed.samples);
+      length = installed.length;
+      iceLoop = installed.loop;
+      liveCurve = curveFromSamples(samples);
+      refreshSampleTangents(samples);
+      for (let i = 0; i < samples.length; i += 1) {
+        const loopFrame = iceLoopFrameAt({ def, length, samples, curve: liveCurve, iceLoop } as TrackRuntime, samples[i].s);
+        if (!loopFrame) continue;
+        const mapped = frameFromIceLoop(loopFrame);
+        samples[i].x = mapped.x;
+        samples[i].y = mapped.y;
+        samples[i].z = mapped.z;
+        samples[i].tx = mapped.tx;
+        samples[i].ty = mapped.ty;
+        samples[i].tz = mapped.tz;
+        samples[i].nx = mapped.nx;
+        samples[i].nz = mapped.nz;
+      }
+    }
+  }
   const tunnel = tunnelSpan(samples, length);
   const crossings = findCrossings(samples, length, def.roadHalfWidth);
   const openings: WallOpening[] = [];
@@ -542,7 +573,7 @@ export function createTrackRuntime(def: TrackDef): TrackRuntime {
     pushWindow(mark.s, "both");
   }
   const pits = placeSafePits(liveCurve, length, def.roadHalfWidth, samples, crossings, tunnel, shortcut);
-  const runtime: TrackRuntime = { def, length, samples, curve: liveCurve, pits, tunnel, jumps: findJumps(liveCurve, length), openings, crossings, shortcut, boundaries: [], pitNetwork: null, pitHub: null, pitLanes: [], solidWalls: { segments: [], cellSize: 6, grid: new Map(), seamGaps: 0, inwardFails: 0 }, ramps: [], deletedStairs: [], zones: layout?.zones ?? [], layout };
+  const runtime: TrackRuntime = { def, length, samples, curve: liveCurve, pits, tunnel, jumps: findJumps(liveCurve, length), openings, crossings, shortcut, boundaries: [], pitNetwork: null, pitHub: null, pitLanes: [], solidWalls: { segments: [], cellSize: 6, grid: new Map(), seamGaps: 0, inwardFails: 0 }, ramps: [], deletedStairs: [], zones: layout?.zones ?? [], layout, iceLoop };
   runtime.pitNetwork = buildPitNetwork(runtime);
   runtime.pitHub = runtime.pitNetwork.hub;
   runtime.pitLanes = runtime.pitNetwork.lanes;
@@ -570,6 +601,10 @@ function buildBoundaries(track: TrackRuntime): TrackBoundary[] {
     const t = frame.s / track.length;
     let hasLeftWall = !pitGateOpen(track, t, 1);
     let hasRightWall = !pitGateOpen(track, t, -1);
+    if (inIceLoopRail(track, frame.s)) {
+      hasLeftWall = false;
+      hasRightWall = false;
+    }
     for (const opening of track.openings) {
       if (!tInRange(t, opening.t0, opening.t1)) continue;
       if (opening.side === "both" || opening.side === "left") hasLeftWall = false;
@@ -722,10 +757,10 @@ function smoothSampleLine(samples: Frame[]): void {
     const tx = after.x - prev.x;
     const ty = after.y - prev.y;
     const tz = after.z - prev.z;
-    const horiz = Math.hypot(tx, tz) || 1;
-    samples[i].tx = tx / horiz;
-    samples[i].tz = tz / horiz;
-    samples[i].ty = ty / horiz;
+    const horiz = Math.hypot(tx, tz);
+    samples[i].tx = horiz > 0.08 ? tx / horiz : samples[i].tx;
+    samples[i].tz = horiz > 0.08 ? tz / horiz : samples[i].tz;
+    samples[i].ty = ty / Math.max(horiz, 0.18);
     samples[i].nx = samples[i].tz;
     samples[i].nz = -samples[i].tx;
   }
@@ -738,10 +773,10 @@ function refreshSampleTangents(samples: Frame[]): void {
     const tx = after.x - prev.x;
     const ty = after.y - prev.y;
     const tz = after.z - prev.z;
-    const horiz = Math.hypot(tx, tz) || 1;
-    samples[i].tx = tx / horiz;
-    samples[i].tz = tz / horiz;
-    samples[i].ty = ty / horiz;
+    const horiz = Math.hypot(tx, tz);
+    samples[i].tx = horiz > 0.08 ? tx / horiz : samples[i].tx;
+    samples[i].tz = horiz > 0.08 ? tz / horiz : samples[i].tz;
+    samples[i].ty = ty / Math.max(horiz, 0.18);
     samples[i].nx = samples[i].tz;
     samples[i].nz = -samples[i].tx;
   }
@@ -892,7 +927,10 @@ function placeSafePits(
 
 export function verifyTrack(track: TrackRuntime): void {
   let maxSlope = 0;
-  for (const frame of track.samples) maxSlope = Math.max(maxSlope, Math.atan(Math.abs(frame.ty)) * (180 / Math.PI));
+  for (const frame of track.samples) {
+    if (inIceLoopRail(track, frame.s)) continue;
+    maxSlope = Math.max(maxSlope, Math.atan(Math.abs(frame.ty)) * (180 / Math.PI));
+  }
   const first = track.samples[0];
   const last = track.samples[track.samples.length - 1];
   const seam = Math.abs(Math.atan2(first.tx * last.tz - first.tz * last.tx, first.tx * last.tx + first.tz * last.tz)) * (180 / Math.PI);
@@ -928,10 +966,11 @@ function findCrossings(samples: Frame[], _length: number, roadHalf: number): Cro
   const marks: CrossingMark[] = [];
   const minGap = Math.round(samples.length * 0.08);
   for (let i = 0; i < samples.length; i += 1) {
-    const a = samples[i];
+      const a = samples[i];
     for (let j = i + minGap; j < samples.length; j += 1) {
       if (samples.length - (j - i) < minGap) continue;
       const b = samples[j];
+      if (a.y > 14 || b.y > 14) continue;
       const dist = Math.hypot(a.x - b.x, a.z - b.z);
       if (dist > roadHalf * 1.15) continue;
       const dy = Math.abs(a.y - b.y);

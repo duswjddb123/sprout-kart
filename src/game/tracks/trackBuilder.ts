@@ -39,6 +39,7 @@ import {
 import { rampHeightAt } from "../ramps";
 import { buildPitHubView, pitApproachVisible, pitGateOpen, pitOuterWiden } from "../pitHub";
 import { frameAt, loopDelta, projectNear, safeFenceLateral, tInRange, type CrossingMark, type Frame, type PitLane, type TrackRuntime } from "./trackData";
+import { buildIceLoopView, inIceLoopRail } from "./iceLoop";
 
 export interface Atmosphere {
   background: number;
@@ -262,7 +263,13 @@ function zoneRuns(track: TrackRuntime): { frames: Frame[]; zone: "tunnel" | "dec
   let current: Frame[] = [];
   let zone = roadZone(track, track.samples[0]);
   for (const frame of track.samples) {
+    if (inIceLoopRail(track, frame.s)) {
+      if (current.length > 1) runs.push({ frames: current, zone });
+      current = [];
+      continue;
+    }
     const next = roadZone(track, frame);
+    if (current.length === 0) zone = next;
     if (next !== zone && current.length > 0) {
       current.push(frame);
       runs.push({ frames: current, zone });
@@ -378,7 +385,7 @@ function addCourse(store: Store, root: THREE.Group, track: TrackRuntime, ground:
     addSurface(store, root, run.frames, half, -half, ROAD_SURFACE_LIFT, false, material);
   }
   for (const side of [1, -1] as const) {
-    const skirtMesh = new THREE.Mesh(geo(store, skirtGeometry(track.samples, side, half, true)), skirt);
+    const skirtMesh = new THREE.Mesh(geo(store, skirtGeometry(track.samples.filter((frame) => !inIceLoopRail(track, frame.s)), side, half, false)), skirt);
     skirtMesh.userData.driveSurface = true;
     root.add(skirtMesh);
     const runs = openRuns(track, side);
@@ -1477,6 +1484,8 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   root.add(sky.object);
   const fenceOccluders: THREE.Mesh[] = [];
   addCourse(store, root, track, main, alt, tunnel, stone, dirt, wood, shoulder, curb, skirt, panel, post, fenceOccluders);
+  const iceLoopView = buildIceLoopView(track);
+  if (iceLoopView) root.add(iceLoopView);
   let leftMeshes = 0;
   let rightMeshes = 0;
   let leftSeg = 0;
