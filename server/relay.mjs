@@ -89,6 +89,29 @@ function broadcast(room, text, except, droppable = false) {
   }
 }
 
+function broadcastAll(room, text, droppable = false) {
+  for (const member of room.members) sendText(member, text, droppable);
+}
+
+function roomStatePayload(room, code) {
+  return {
+    t: "room_state",
+    roomId: code,
+    status: room.racing ? "racing" : "lobby",
+    track: room.track ?? null,
+    startPayload: room.startPayload ?? null,
+    peers: peerList(room),
+  };
+}
+
+function allMembersReady(room) {
+  for (const member of room.members) {
+    const peer = peers.get(member);
+    if (!peer || !peer.ready) return false;
+  }
+  return room.members.size > 0;
+}
+
 function isPrivateHostname(host) {
   if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") return true;
   const parts = host.split(".");
@@ -218,7 +241,7 @@ function roomMemberIds(room) {
 }
 
 function readRoster(value, room) {
-  if (!Array.isArray(value) || value.length !== 8) return null;
+  if (!Array.isArray(value) || value.length !== MAX_ROOM_MEMBERS) return null;
   const roster = [];
   const ids = new Set();
   const slots = new Set();
@@ -245,11 +268,15 @@ function readRoster(value, room) {
     slots.add(slotIndex);
     roster.push({
       id,
+      kartId: id,
       character,
+      charId: character,
       ai,
+      isAi: ai,
       travel: round2(travel),
       lat: round2(lat),
       slotIndex,
+      gridIndex: slotIndex,
     });
   }
   if (humans.size !== members.size) return null;
@@ -384,7 +411,7 @@ function onMessage(socket, raw) {
     return;
   }
   try {
-    if (!msg || typeof msg !== "object" || Array.isArray(msg) || typeof msg.t !== "string" || msg.t.length > 16) return;
+    if (!msg || typeof msg !== "object" || Array.isArray(msg) || typeof msg.t !== "string" || msg.t.length > 32) return;
     const existing = peers.get(socket);
     if (existing && !allowRate(existing)) {
       if (existing.strikes >= RATE_STRIKES) closePolitely(socket, "메시지가 너무 많아 연결을 종료했어요");
@@ -394,11 +421,12 @@ function onMessage(socket, raw) {
       if (existing) return;
       const code = makeCode();
       const id = `p${Math.random().toString(36).slice(2, 8)}`;
-      const room = { members: new Set([socket]), hostId: id, racing: false, ghosts: new Map() };
+      const room = { members: new Set([socket]), hostId: id, racing: false, status: "lobby", track: "village", startPayload: null, ghosts: new Map() };
       rooms.set(code, room);
       peers.set(socket, { id, code, character: "bear", ready: false, slotIndex: 0, windowStart: Date.now(), count: 1, strikes: 0 });
       sendJson(socket, { t: "room", code, host: true, self: id });
       sendJson(socket, { t: "peers", peers: peerList(room) });
+      sendJson(socket, roomStatePayload(room, code));
       return;
     }
     if (msg.t === "join") {
@@ -427,7 +455,9 @@ function onMessage(socket, raw) {
       peers.set(socket, { id, code, character: "bear", ready: false, slotIndex, windowStart: Date.now(), count: 1, strikes: 0 });
       sendJson(socket, { t: "room", code, host: false, self: id });
       sendJson(socket, { t: "peers", peers: peerList(room) });
+      sendJson(socket, roomStatePayload(room, code));
       broadcast(room, JSON.stringify({ t: "peers", peers: peerList(room) }), socket);
+      broadcast(room, JSON.stringify(roomStatePayload(room, code)), socket);
       return;
     }
     const peer = peers.get(socket);
@@ -452,25 +482,71 @@ function onMessage(socket, raw) {
     }
     if (msg.t === "ready") {
       peer.ready = Boolean(msg.ready);
-      broadcast(room, JSON.stringify({ t: "peers", peers: peerList(room) }));
+      broadcastAll(room, JSON.stringify({ t: "peers", peers: peerList(room) }));
+      broadcastAll(room, JSON.stringify(roomStatePayload(room, peer.code)));
       return;
     }
-    if (msg.t === "track" || msg.t === "start") {
-      if (room.hostId !== peer.id) return;
-      const track = readTrack(msg);
-      if (!track) return;
-      if (msg.t === "start") {
+    if (msg.t === "ping") {
+      sendJson(socket, { t: "pong", at: Date.now() });
+      return;
+    }
+    if (msg.t === "request_race_sync") {
+      if (room.racing && room.startPayload) {
+        sendJson(socket, { t: "race_started", ...room.startPayload, track: room.startPayload.trackId });
+        sendJson(socket, roomStatePayload(room, peer.code));
+      } else {
+        sendJson(socket, roomStatePayload(room, peer.code));
+      }
+      return;
+    }
+    if (msg.t === "track" || msg.t === "start" || msg.t === "start_race") {
+      if (room.hostId !== peer.id) {
+        sendJson(socket, { t: "error", message: "방장만 출발할 수 있어요" });
+        return;
+      }
+      const track = readTrack(msg) ?? (typeof msg.trackId === "string" && TRACKS.has(msg.trackId) ? msg.trackId : null);
+      if (!track) {
+        sendJson(socket, { t: "error", message: "트랙이 올바르지 않아요" });
+        return;
+      }
+      if (msg.t === "start" || msg.t === "start_race") {
+        if (room.racing && room.startPayload) {
+          sendJson(socket, { t: "race_started", ...room.startPayload, track: room.startPayload.trackId });
+          return;
+        }
+        peer.ready = true;
+        if (!allMembersReady(room)) {
+          broadcastAll(room, JSON.stringify({ t: "peers", peers: peerList(room) }));
+          sendJson(socket, { t: "error", message: "모든 참가자가 Ready를 눌러야 합니다" });
+          return;
+        }
         const roster = readRoster(msg.roster, room);
         if (!roster) {
           sendJson(socket, { t: "error", message: "출발 명단이 올바르지 않아요" });
           return;
         }
+        const seed = Math.floor(Math.random() * 1_000_000_000);
+        const startPayload = {
+          roomId: peer.code,
+          trackId: track,
+          roster,
+          seed,
+          startedAt: Date.now(),
+          aiDifficulty: "normal",
+        };
         room.racing = true;
+        room.status = "racing";
+        room.track = track;
+        room.startPayload = startPayload;
         room.ghosts.clear();
-        broadcast(room, JSON.stringify({ t: "start", track, id: peer.id, roster }), socket);
+        broadcastAll(room, JSON.stringify({ t: "race_started", ...startPayload, track, id: peer.id }));
+        broadcastAll(room, JSON.stringify({ t: "start", track, id: peer.id, roster }));
+        broadcastAll(room, JSON.stringify(roomStatePayload(room, peer.code)));
         return;
       }
-      broadcast(room, JSON.stringify({ t: msg.t, track, id: peer.id }), socket);
+      room.track = track;
+      broadcast(room, JSON.stringify({ t: "track", track, id: peer.id }), socket);
+      broadcastAll(room, JSON.stringify(roomStatePayload(room, peer.code)));
       return;
     }
     if (msg.t === "pose") {
@@ -635,7 +711,11 @@ function adopt(socket) {
           return;
         }
         if (opcode === 9) {
-          sendText(socket, payload.toString("utf8"));
+          const pong = Buffer.alloc(2 + payload.length);
+          pong[0] = 0x8a;
+          pong[1] = payload.length;
+          payload.copy(pong, 2);
+          socket.write(pong);
           continue;
         }
         if (opcode === 1) onMessage(socket, payload.toString("utf8"));
@@ -651,6 +731,18 @@ function adopt(socket) {
 export function attachRaceRelay(httpServer) {
   if (!httpServer || httpServer.__sproutRelay) return;
   httpServer.__sproutRelay = true;
+  if (!httpServer.__sproutRelayPing) {
+    httpServer.__sproutRelayPing = true;
+    setInterval(() => {
+      for (const socket of connections.keys()) {
+        try {
+          socket.write(Buffer.from([0x89, 0]));
+        } catch {
+          /* ignore broken sockets; close handler drops them */
+        }
+      }
+    }, 15000).unref?.();
+  }
   httpServer.on("upgrade", (req, socket) => {
     const path = (req.url ?? "").split("?")[0];
     if (path !== "/race") return;

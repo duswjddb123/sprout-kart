@@ -88,11 +88,32 @@ export interface NetUltTanuki {
 
 export interface NetRosterSlot {
   id: string;
+  kartId?: string;
   character: CharacterId;
+  charId?: CharacterId;
   ai: boolean;
+  isAi?: boolean;
   travel: number;
   lat: number;
   slotIndex: number;
+  gridIndex?: number;
+}
+
+export interface NetStartPayload {
+  roomId: string;
+  trackId: TrackId;
+  roster: NetRosterSlot[];
+  seed: number;
+  startedAt: number;
+  aiDifficulty: string;
+}
+
+export interface NetRoomState {
+  roomId: string;
+  status: "lobby" | "racing";
+  track: TrackId | null;
+  startPayload: NetStartPayload | null;
+  peers: NetPeerInfo[];
 }
 
 export interface NetPeerInfo {
@@ -108,6 +129,7 @@ interface Handlers {
   onRoom: (code: string, host: boolean, self: string) => void;
   onTrack: (id: TrackId) => void;
   onStart: (id: TrackId, roster: NetRosterSlot[]) => void;
+  onRoomState?: (state: NetRoomState) => void;
   onPose: (pose: NetPose) => void;
   onSnap: (karts: NetPose[]) => void;
   onSkillCast: (cast: NetSkillCast) => void;
@@ -125,6 +147,7 @@ export interface RaceNet {
   joinRoom: (code: string) => void;
   sendTrack: (id: TrackId) => void;
   sendStart: (id: TrackId, roster: NetRosterSlot[]) => void;
+  requestRaceSync: () => void;
   sendChar: (character: CharacterId) => void;
   sendReady: (ready: boolean) => void;
   sendPose: (pose: Omit<NetPose, "id"> & { id?: string }) => void;
@@ -154,41 +177,145 @@ function raceSocketUrl(): string {
   return `${protocol}://${location.host}/race`;
 }
 
+function normalizeRoster(value: unknown): NetRosterSlot[] {
+  if (!Array.isArray(value)) return [];
+  const roster: NetRosterSlot[] = [];
+  for (const slot of value) {
+    if (!slot || typeof slot !== "object") continue;
+    const item = slot as Partial<NetRosterSlot> & { kartId?: string; charId?: CharacterId; isAi?: boolean; gridIndex?: number };
+    const id = typeof item.id === "string" ? item.id : typeof item.kartId === "string" ? item.kartId : "";
+    const character = item.character ?? item.charId;
+    if (!id || (character !== "bear" && character !== "hamster" && character !== "bull" && character !== "tanuki")) continue;
+    roster.push({
+      id,
+      kartId: id,
+      character,
+      charId: character,
+      ai: Boolean(item.ai ?? item.isAi),
+      isAi: Boolean(item.ai ?? item.isAi),
+      travel: Number(item.travel) || 0,
+      lat: Number(item.lat) || 0,
+      slotIndex: Number.isInteger(item.slotIndex) ? Number(item.slotIndex) : Number(item.gridIndex) || roster.length,
+      gridIndex: Number.isInteger(item.gridIndex) ? Number(item.gridIndex) : Number(item.slotIndex) || roster.length,
+    });
+  }
+  return roster;
+}
+
+function readStartPayload(msg: { track?: TrackId; trackId?: TrackId; roomId?: string; roster?: unknown; seed?: number; startedAt?: number; aiDifficulty?: string }): { track: TrackId; roster: NetRosterSlot[] } | null {
+  const track = msg.trackId ?? msg.track;
+  if (track !== "village" && track !== "forest" && track !== "ice" && track !== "mine") return null;
+  return { track, roster: normalizeRoster(msg.roster) };
+}
+
 export function connectRaceNet(handlers: Handlers): RaceNet {
   let socket: WebSocket | null = null;
   let open = false;
   let pending: string | null = null;
+  let intentionalClose = false;
+  let roomIntent: { kind: "create" } | { kind: "join"; code: string } | null = null;
+  let lastRoomCode = "";
+  let reconnectTimer = 0;
+  let pingTimer = 0;
   const send = (payload: object): void => {
     if (socket && open) socket.send(JSON.stringify(payload));
   };
-  const fail = (): void => {
-    open = false;
-    handlers.onStatus("초대 서버에 연결되지 않았어요");
+  const stopPing = (): void => {
+    if (pingTimer) window.clearInterval(pingTimer);
+    pingTimer = 0;
   };
-  try {
-    socket = new WebSocket(raceSocketUrl());
-  } catch {
-    fail();
-  }
-  socket?.addEventListener("open", () => {
-    open = true;
-    handlers.onStatus("연결됨");
-    if (pending) {
-      send(JSON.parse(pending));
-      pending = null;
+  const startPing = (): void => {
+    stopPing();
+    pingTimer = window.setInterval(() => send({ t: "ping" }), 15000);
+  };
+  const scheduleReconnect = (): void => {
+    if (intentionalClose || reconnectTimer) return;
+    handlers.onStatus("연결이 끊겨 다시 연결하는 중");
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = 0;
+      openSocket();
+    }, 700);
+  };
+  const fail = (active?: WebSocket): void => {
+    if (active && socket !== active) return;
+    open = false;
+    stopPing();
+    if (intentionalClose) {
+      handlers.onStatus("초대 서버에 연결되지 않았어요");
+      return;
     }
-  });
-  socket?.addEventListener("close", fail);
-  socket?.addEventListener("error", fail);
-  socket?.addEventListener("message", (event) => {
-    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; index?: number; spawnAge?: number; fallSec?: number; targetId?: string; castS?: number; startS?: number; endS?: number; startTime?: number; duration?: number; stolen?: string; casterClover?: number; ownerId?: string; s0?: number; d0?: number; s1?: number; d1?: number; s2?: number; d2?: number; roster?: NetRosterSlot[]; peers?: NetPeerInfo[]; karts?: NetPose[] };
+    scheduleReconnect();
+  };
+  const openSocket = (): void => {
+    try {
+      socket = new WebSocket(raceSocketUrl());
+    } catch {
+      fail();
+      return;
+    }
+    const active = socket;
+    active.addEventListener("open", () => {
+      if (socket !== active) return;
+      open = true;
+      handlers.onStatus("연결됨");
+      startPing();
+      if (pending) {
+        send(JSON.parse(pending));
+        pending = null;
+      } else if (roomIntent?.kind === "join") {
+        send({ t: "join", code: roomIntent.code });
+      } else if (lastRoomCode) {
+        send({ t: "join", code: lastRoomCode });
+      } else if (roomIntent?.kind === "create") {
+        send({ t: "create" });
+      }
+    });
+    active.addEventListener("close", () => fail(active));
+    active.addEventListener("error", () => fail(active));
+    bindMessages(active);
+  };
+  const bindMessages = (active: WebSocket): void => {
+  active.addEventListener("message", (event) => {
+    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; trackId?: TrackId; roomId?: string; status?: string; startPayload?: NetStartPayload | null; seed?: number; startedAt?: number; aiDifficulty?: string; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; index?: number; spawnAge?: number; fallSec?: number; targetId?: string; castS?: number; startS?: number; endS?: number; startTime?: number; duration?: number; stolen?: string; casterClover?: number; ownerId?: string; s0?: number; d0?: number; s1?: number; d1?: number; s2?: number; d2?: number; roster?: NetRosterSlot[]; peers?: NetPeerInfo[]; karts?: NetPose[] };
     try {
       msg = JSON.parse(String(event.data)) as typeof msg;
     } catch {
       return;
     }
+    if (msg.t === "pong" || msg.t === "ping") {
+      if (msg.t === "ping") send({ t: "pong" });
+      return;
+    }
     if (msg.t === "room" && msg.code) {
+      lastRoomCode = msg.code;
+      roomIntent = { kind: "join", code: msg.code };
       handlers.onRoom(msg.code, Boolean(msg.host), typeof msg.self === "string" ? msg.self : "");
+      return;
+    }
+    if (msg.t === "room_state") {
+      const peers = Array.isArray(msg.peers) ? msg.peers : [];
+      const start = msg.startPayload && typeof msg.startPayload === "object" ? msg.startPayload : null;
+      const track = msg.track === "village" || msg.track === "forest" || msg.track === "ice" || msg.track === "mine" ? msg.track : null;
+      handlers.onRoomState?.({
+        roomId: typeof msg.roomId === "string" ? msg.roomId : lastRoomCode,
+        status: msg.status === "racing" ? "racing" : "lobby",
+        track,
+        startPayload: start
+          ? {
+              roomId: typeof start.roomId === "string" ? start.roomId : lastRoomCode,
+              trackId: start.trackId === "forest" || start.trackId === "ice" || start.trackId === "mine" ? start.trackId : "village",
+              roster: normalizeRoster(start.roster),
+              seed: typeof start.seed === "number" ? start.seed : 0,
+              startedAt: typeof start.startedAt === "number" ? start.startedAt : 0,
+              aiDifficulty: typeof start.aiDifficulty === "string" ? start.aiDifficulty : "normal",
+            }
+          : null,
+        peers,
+      });
+      if (msg.status === "racing" && start) {
+        const parsed = readStartPayload({ track: start.trackId, trackId: start.trackId, roster: start.roster });
+        if (parsed) handlers.onStart(parsed.track, parsed.roster);
+      }
       return;
     }
     if (msg.t === "error") {
@@ -225,7 +352,10 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
       return;
     }
     if (msg.t === "track" && msg.track) handlers.onTrack(msg.track);
-    if (msg.t === "start" && msg.track) handlers.onStart(msg.track, Array.isArray(msg.roster) ? msg.roster : []);
+    if ((msg.t === "start" || msg.t === "race_started") && (msg.track || msg.trackId)) {
+      const parsed = readStartPayload(msg);
+      if (parsed) handlers.onStart(parsed.track, parsed.roster);
+    }
     if (msg.t === "pose" && msg.id) handlers.onPose(msg as unknown as NetPose);
     if (msg.t === "snap" && Array.isArray(msg.karts)) handlers.onSnap(msg.karts.filter((kart) => kart && typeof kart.id === "string"));
     if (msg.t === "skillCast" && msg.id && msg.character) {
@@ -287,6 +417,9 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     }
     if (msg.t === "bye" && msg.id) handlers.onBye(msg.id);
   });
+  };
+
+  openSocket();
 
   const queue = (payload: object): void => {
     if (open) send(payload);
@@ -294,10 +427,22 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
   };
 
   return {
-    createRoom: () => queue({ t: "create" }),
-    joinRoom: (code) => queue({ t: "join", code: code.trim().toUpperCase() }),
+    createRoom: () => {
+      roomIntent = { kind: "create" };
+      queue({ t: "create" });
+    },
+    joinRoom: (code) => {
+      const next = code.trim().toUpperCase();
+      roomIntent = { kind: "join", code: next };
+      lastRoomCode = next;
+      queue({ t: "join", code: next });
+    },
     sendTrack: (id) => send({ t: "track", track: id }),
-    sendStart: (id, roster) => send({ t: "start", track: id, roster }),
+    sendStart: (id, roster) => {
+      send({ t: "start_race", track: id, trackId: id, roster });
+      send({ t: "start", track: id, roster });
+    },
+    requestRaceSync: () => send({ t: "request_race_sync" }),
     sendChar: (character) => send({ t: "char", character }),
     sendReady: (ready) => send({ t: "ready", ready }),
     sendPose: (pose) => send({ t: "pose", ...pose }),
@@ -307,7 +452,18 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     sendUltMeteor: (shot) => send({ t: "ultMeteor", ...shot }),
     sendUltTanuki: (cast) => send({ t: "ultTanuki", ...cast }),
     sendRewardDrop: (drop) => send({ t: "rewardDrop", ...drop }),
-    leaveRoom: () => send({ t: "leave" }),
-    close: () => socket?.close(),
+    leaveRoom: () => {
+      roomIntent = null;
+      lastRoomCode = "";
+      send({ t: "leave" });
+    },
+    close: () => {
+      intentionalClose = true;
+      roomIntent = null;
+      lastRoomCode = "";
+      stopPing();
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      socket?.close();
+    },
   };
 }

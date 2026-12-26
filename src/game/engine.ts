@@ -617,6 +617,7 @@ class Game {
   private localReady = false;
   private pendingRoster: NetRosterSlot[] = [];
   private poseAcc = 0;
+  private raceSyncAskedAt = 0;
   private poseBadgeSeq = 0;
   private poseBadge: { percent: number; kind: "fast" | "slow"; seq: number } | null = null;
   private readonly remoteBadgeSeq = new Map<string, number>();
@@ -2416,20 +2417,49 @@ class Game {
       this.lobby.setOnline("호스트가 시작하면 같이 달려요");
       return;
     }
+    if (!fromNet && this.roomCode && this.roomHost) {
+      this.localReady = true;
+      this.net?.sendReady(true);
+      this.pendingRoster = this.buildRoster();
+      this.net?.sendStart(this.trackId, this.pendingRoster);
+      this.lobby.setOnline("출발 신호를 기다리는 중");
+      this.refreshLobbyRoom();
+      return;
+    }
     this.isStartingRace = true;
     try {
       this.ensureSelectedTrack();
-      if (!fromNet && this.roomCode && this.roomHost) {
-        this.pendingRoster = this.buildRoster();
-        this.net?.sendStart(this.trackId, this.pendingRoster);
-      }
       this.pitCutscene.unlock();
       this.pitCutscene.lockPlayback();
       this.skillVfx.unlockVideos();
       this.restartRace();
+    } catch {
+      this.lobby.show(true);
+      this.state = "MENU";
+      this.lobby.setOnline("레이스 시작에 실패했어요. 다시 시도해 주세요");
+      if (this.roomCode) this.net?.requestRaceSync();
     } finally {
       this.isStartingRace = false;
     }
+  }
+
+  private enterRaceFromNet(track: TrackId, roster: NetRosterSlot[]): void {
+    if (this.state !== "MENU" && this.state !== "FINISH") return;
+    if (roster.length !== this.raceFieldSize()) {
+      this.net?.requestRaceSync();
+      return;
+    }
+    this.pendingRoster = roster;
+    if (this.trackId !== track && this.state === "MENU") this.setTrack(track, false);
+    this.startRace(true);
+  }
+
+  private maybeRecoverRaceFromTraffic(): void {
+    if (!this.roomCode || this.state !== "MENU") return;
+    const now = performance.now();
+    if (now - this.raceSyncAskedAt < 800) return;
+    this.raceSyncAskedAt = now;
+    this.net?.requestRaceSync();
   }
 
   private restartRace(): void {
@@ -2502,15 +2532,23 @@ class Game {
     this.cameraRecover = false;
     this.impactContact = false;
     this.autopilot.resetMonitor();
-    this.audio.unlock();
-    this.audio.stopTransientSfx(0.06);
+    try {
+      this.audio.unlock();
+      this.audio.stopTransientSfx(0.06);
+    } catch {
+      /* iOS 제스처 제한이 있어도 레이스 진입은 계속한다 */
+    }
     this.pitCutscene.unlock();
     this.pitCutscene.lockPlayback();
     this.skillVfx.unlockVideos();
     this.pitCutscene.reset();
     this.resetUniqueSkills();
     this.clearPitBuffFx();
-    this.audio.startRace(this.trackId);
+    try {
+      this.audio.startRace(this.trackId);
+    } catch {
+      /* BGM 실패가 3D 출발을 막지 않게 한다 */
+    }
     this.beginGhostRun();
     this.lastCountBeep = 0;
     this.goSounded = false;
@@ -2587,13 +2625,19 @@ class Game {
         this.joinRoom(code, host);
       },
       onTrack: (id) => this.setTrack(id, false),
-      onStart: (id, roster) => {
-        this.pendingRoster = roster;
-        if (this.trackId !== id && this.state === "MENU") this.setTrack(id, false);
-        this.startRace(true);
+      onStart: (id, roster) => this.enterRaceFromNet(id, roster),
+      onRoomState: (state) => {
+        if (state.peers.length > 0) this.syncPeers(state.peers);
+        if (state.status === "racing" && state.startPayload) {
+          this.enterRaceFromNet(state.startPayload.trackId, state.startPayload.roster);
+        }
       },
-      onPose: (pose) => this.applyPose(pose),
+      onPose: (pose) => {
+        this.maybeRecoverRaceFromTraffic();
+        this.applyPose(pose);
+      },
       onSnap: (karts) => {
+        this.maybeRecoverRaceFromTraffic();
         for (const pose of karts) this.applyPose(pose);
       },
       onSkillCast: (cast) => this.applyRemoteSkill(cast),
