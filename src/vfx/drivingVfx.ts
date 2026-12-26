@@ -3,6 +3,7 @@ import {
   DRIFT_CHARGE,
   SHOCKWAVE_SEC,
   SKID_SEGMENT_MAX,
+  VFX_HEATSAVE_SCALE,
   VFX_LITE_SCALE,
 } from "../config/constants";
 
@@ -22,7 +23,7 @@ export interface DrivingVfxKart {
 }
 
 export interface DrivingVfx {
-  setLite: (lite: boolean) => void;
+  setLite: (lite: boolean, heatSave?: boolean) => void;
   reset: () => void;
   update: (dt: number) => void;
   syncKart: (kart: DrivingVfxKart, dt: number) => void;
@@ -150,6 +151,7 @@ function makeRibbon(maxSeg: number): SkidRibbon {
 
 export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
   let lite = false;
+  let heatSave = false;
   let sparkCap = SPARK_POOL;
   let skidCap = SKID_SEGMENT_MAX;
   const sparks: Spark[] = [];
@@ -191,8 +193,9 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
   scene.add(exhaustL, exhaustR);
 
   const applyLite = (): void => {
-    sparkCap = Math.max(8, Math.round(SPARK_POOL * (lite ? VFX_LITE_SCALE : 1)));
-    skidCap = Math.max(24, Math.round(SKID_SEGMENT_MAX * (lite ? VFX_LITE_SCALE : 1)));
+    const scale = lite ? (heatSave ? VFX_HEATSAVE_SCALE : VFX_LITE_SCALE) : 1;
+    sparkCap = Math.max(8, Math.round(SPARK_POOL * scale));
+    skidCap = Math.max(24, Math.round(SKID_SEGMENT_MAX * scale));
   };
 
   const takeSpark = (): Spark => {
@@ -273,8 +276,9 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
   };
 
   return {
-    setLite(next) {
+    setLite(next, save = false) {
       lite = next;
+      heatSave = Boolean(save);
       applyLite();
     },
     reset() {
@@ -387,7 +391,7 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
       const fz = Math.cos(yaw);
       const lx = fz;
       const lz = -fx;
-      const count = lite ? 4 : 10;
+      const count = lite ? (heatSave ? 3 : 5) : 10;
       for (let i = 0; i < count; i += 1) {
         const spark = takeSpark();
         const side = i % 2 === 0 ? 1 : -1;
@@ -406,7 +410,7 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
       const fz = Math.cos(yaw);
       const lx = fz;
       const lz = -fx;
-      const count = lite ? 5 : 12;
+      const count = lite ? (heatSave ? 3 : 6) : 12;
       for (let i = 0; i < count; i += 1) {
         const spark = takeSpark();
         const side = i % 2 === 0 ? 1 : -1;
@@ -427,7 +431,7 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
       const fz = Math.cos(yaw);
       const lx = fz;
       const lz = -fx;
-      const count = lite ? 6 : 14;
+      const count = lite ? (heatSave ? 4 : 7) : 14;
       for (let i = 0; i < count; i += 1) {
         const spark = takeSpark();
         const side = i % 2 === 0 ? 1 : -1;
@@ -466,7 +470,7 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
       (ring.mesh.material as THREE.MeshBasicMaterial).color.setHex(0x7af7ff);
     },
     landDust(x, y, z) {
-      const count = lite ? 3 : 8;
+      const count = lite ? (heatSave ? 2 : 4) : 8;
       for (let i = 0; i < count; i += 1) {
         const spark = takeSpark();
         const ang = (i / count) * Math.PI * 2;

@@ -1,6 +1,6 @@
 import { el } from "./dom";
 import type { TireTone } from "../game/physics";
-import { RACE_TOTAL_RACERS } from "../config/constants";
+import { HUD_TEXT_HZ, RACE_TOTAL_RACERS } from "../config/constants";
 
 export interface RankRow {
   place: number;
@@ -398,6 +398,19 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   leafOverlay.dataset.testid = "leaf-overlay";
   for (let i = 0; i < 6; i += 1) leafOverlay.append(el("i", `leaf leaf-${i}`));
   let lastSkillBurst = 0;
+  let lastSpeedTextAt = 0;
+  let lastTimeText = "";
+  let lastLapText = "";
+  let lastDamageText = "";
+  let lastTechText = "";
+  let lastToastText = "";
+  let lastDeltaText = "";
+  let lastCountdownText = "";
+  let lastCastText = "";
+  let lastPitBuffText = "";
+  let lastPitBuffTime = "";
+  let pitBuffHideTimer = 0;
+  const textGap = 1000 / HUD_TEXT_HZ;
 
   root.append(
     left,
@@ -448,8 +461,10 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       rearBtn.classList.toggle("hidden", !model.visible || !model.rearCamEnabled);
       rearViewBadge.classList.toggle("hidden", !model.rearView);
       if (!model.rearCamEnabled) releaseRearHold();
-      if (model.speedText !== lastSpeedShown) {
+      const nowMs = performance.now();
+      if (model.speedText !== lastSpeedShown && (nowMs - lastSpeedTextAt >= textGap || Math.abs(Number(model.speedText) - Number(lastSpeedShown)) >= 4)) {
         lastSpeedShown = model.speedText;
+        lastSpeedTextAt = nowMs;
         speedNum.textContent = model.speedText;
       }
       if (model.boosting !== lastBoosting) {
@@ -510,19 +525,36 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       tire.classList.toggle("is-wear", model.tireWearPulse);
       if (tireHint.textContent !== model.tireHintText) tireHint.textContent = model.tireHintText;
       tireHint.classList.toggle("hidden", !model.tireHint);
-      damage.textContent = model.damageText;
+      if (model.damageText !== lastDamageText) {
+        lastDamageText = model.damageText;
+        damage.textContent = model.damageText;
+      }
       damage.classList.toggle("hidden", model.damageText.length === 0);
-      tech.textContent = model.techText;
+      if (model.techText !== lastTechText) {
+        lastTechText = model.techText;
+        tech.textContent = model.techText;
+      }
       tech.dataset.tone = model.techTone;
       tech.classList.toggle("hidden", model.techText.length === 0);
-      lap.textContent = model.lapText;
-      time.textContent = model.timeText;
-      delta.textContent = model.deltaText;
+      if (model.lapText !== lastLapText) {
+        lastLapText = model.lapText;
+        lap.textContent = model.lapText;
+      }
+      if (model.timeText !== lastTimeText && (nowMs - lastSpeedTextAt >= textGap || model.timeText.slice(-1) !== lastTimeText.slice(-1))) {
+        lastTimeText = model.timeText;
+        time.textContent = model.timeText;
+      }
+      if (model.deltaText !== lastDeltaText) {
+        lastDeltaText = model.deltaText;
+        delta.textContent = model.deltaText;
+      }
       delta.dataset.tone = model.deltaTone;
       delta.classList.toggle("hidden", model.deltaText.length === 0);
-      toast.textContent = model.toast;
+      if (model.toast !== lastToastText) {
+        lastToastText = model.toast;
+        toast.textContent = model.toast;
+      }
       toast.classList.toggle("hidden", model.toast.length === 0);
-      root.querySelectorAll(".road-wear-warn, .center-wear-warn, .kart-wear-warn").forEach((node) => node.remove());
       if (model.speedDeltaText.length > 0 && (model.speedDeltaSeq !== lastSpeedDeltaSeq || speedDelta.textContent !== model.speedDeltaText)) {
         lastSpeedDeltaSeq = model.speedDeltaSeq;
         speedDelta.textContent = model.speedDeltaText;
@@ -549,26 +581,44 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       }
       pitBanner.classList.toggle("hidden", !model.pitBanner);
       const buffOn = model.pitBuffText.length > 0;
-      pitBuffLabel.textContent = model.pitBuffText;
-      pitBuffTime.textContent = buffOn ? `${model.pitBuffRemain.toFixed(1)}s` : "";
+      if (model.pitBuffText !== lastPitBuffText) {
+        lastPitBuffText = model.pitBuffText;
+        pitBuffLabel.textContent = model.pitBuffText;
+      }
+      const pitBuffTimeText = buffOn ? `${model.pitBuffRemain.toFixed(1)}s` : "";
+      if (pitBuffTimeText !== lastPitBuffTime) {
+        lastPitBuffTime = pitBuffTimeText;
+        pitBuffTime.textContent = pitBuffTimeText;
+      }
       pitBuffFill.style.width = `${Math.round(Math.max(0, Math.min(1, model.pitBuffRatio)) * 100)}%`;
-      pitBuff.classList.toggle("hidden", !buffOn && !pitBuff.classList.contains("is-out"));
-      pitBuff.classList.toggle("is-out", !buffOn);
-      if (buffOn) pitBuff.classList.remove("hidden");
-      if (!buffOn) {
-        window.setTimeout(() => {
+      if (buffOn) {
+        if (pitBuffHideTimer) {
+          window.clearTimeout(pitBuffHideTimer);
+          pitBuffHideTimer = 0;
+        }
+        pitBuff.classList.remove("hidden", "is-out");
+      } else if (!pitBuff.classList.contains("is-out") && !pitBuff.classList.contains("hidden")) {
+        pitBuff.classList.add("is-out");
+        pitBuffHideTimer = window.setTimeout(() => {
+          pitBuffHideTimer = 0;
           if (pitBuff.classList.contains("is-out")) pitBuff.classList.add("hidden");
         }, 280);
       }
-      countdown.textContent = model.countdown;
-      countdown.classList.toggle("hidden", model.countdown.length === 0);
-      countdown.classList.toggle("is-go", model.countdown === "GO!");
+      if (model.countdown !== lastCountdownText) {
+        lastCountdownText = model.countdown;
+        countdown.textContent = model.countdown;
+        countdown.classList.toggle("hidden", model.countdown.length === 0);
+        countdown.classList.toggle("is-go", model.countdown === "GO!");
+      }
       lights.classList.toggle("hidden", model.countdown.length === 0);
       lamps.forEach((lamp, index) => lamp.classList.toggle("is-on", model.lights > index || model.countdown === "GO!"));
       lights.classList.toggle("is-go", model.countdown === "GO!");
       wrongWay.classList.toggle("hidden", !model.wrongWay);
-      cast.textContent = model.castText;
-      cast.classList.toggle("hidden", model.castText.length === 0);
+      if (model.castText !== lastCastText) {
+        lastCastText = model.castText;
+        cast.textContent = model.castText;
+        cast.classList.toggle("hidden", model.castText.length === 0);
+      }
       const warpOpacity = model.warpHide ? "0" : "1";
       map.style.opacity = warpOpacity;
       lapBadge.style.opacity = warpOpacity;

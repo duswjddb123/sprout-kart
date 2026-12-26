@@ -11,6 +11,7 @@ export interface LobbyController {
   setOnline: (text: string) => void;
   setGhost: (on: boolean) => void;
   setAiDifficulty: (id: AiDifficultyId, locked: boolean) => void;
+  setHeatSave: (on: boolean) => void;
   setRoom: (room: { code: string; host: boolean; selfId: string; peers: NetPeerInfo[] } | null) => void;
   show: (on: boolean) => void;
 }
@@ -24,6 +25,7 @@ export function createLobby(handlers: {
   onReady: () => void;
   onGhostToggle: () => void;
   onAiDifficulty: (id: AiDifficultyId) => void;
+  onHeatSave: (on: boolean) => void;
   onTutorial: () => void;
   onCodex: () => void;
   audio: RaceAudio;
@@ -159,7 +161,33 @@ export function createLobby(handlers: {
   diffWrap.append(diffLabel, diffSeg);
   paintDifficulty("normal");
 
-  body.append(trackHead, trackCarousel, charHead, charCarousel, diffWrap, el("h2", "panel-label", "같이 달리기"), onlineBar, roomPanel);
+  const heatWrap = el("div", "ai-diff heat-save");
+  heatWrap.dataset.testid = "heat-save";
+  const heatLabel = el("div", "ai-diff-label", "발열 절약");
+  const heatSeg = el("div", "ai-diff-seg heat-save-seg");
+  const heatStd = el("button", "ai-diff-btn", "표준");
+  const heatLow = el("button", "ai-diff-btn", "저발열");
+  heatStd.type = "button";
+  heatLow.type = "button";
+  heatStd.dataset.testid = "heat-std";
+  heatLow.dataset.testid = "heat-low";
+  const paintHeat = (on: boolean): void => {
+    heatStd.classList.toggle("is-on", !on);
+    heatLow.classList.toggle("is-on", on);
+  };
+  heatStd.addEventListener("click", () => {
+    handlers.onHeatSave(false);
+    paintHeat(false);
+  });
+  heatLow.addEventListener("click", () => {
+    handlers.onHeatSave(true);
+    paintHeat(true);
+  });
+  heatSeg.append(heatStd, heatLow);
+  heatWrap.append(heatLabel, heatSeg);
+  paintHeat(false);
+
+  body.append(trackHead, trackCarousel, charHead, charCarousel, diffWrap, heatWrap, el("h2", "panel-label", "같이 달리기"), onlineBar, roomPanel);
 
   const start = el("button", "start-btn start-race", "START RACE!");
   start.type = "button";
@@ -334,6 +362,9 @@ export function createLobby(handlers: {
     setAiDifficulty(id, locked) {
       diffLocked = locked;
       paintDifficulty(parseAiDifficulty(id));
+    },
+    setHeatSave(on) {
+      paintHeat(on);
     },
     show(on) {
       root.classList.toggle("hidden", !on);

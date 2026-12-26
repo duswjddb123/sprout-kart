@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { ITEM_LOCKON_SEC, ITEM_VFX_LITE_SCALE } from "../config/constants";
+import { ITEM_LOCKON_SEC, ITEM_VFX_LITE_SCALE, VFX_HEATSAVE_SCALE } from "../config/constants";
 
 export type ItemBurstKind = "clover" | "rose" | "cube";
 
@@ -15,7 +15,7 @@ export interface ItemVfxKart {
 }
 
 export interface ItemVfx {
-  setLite: (lite: boolean) => void;
+  setLite: (lite: boolean, heatSave?: boolean) => void;
   reset: () => void;
   update: (dt: number, time: number) => void;
   syncKart: (kart: ItemVfxKart) => void;
@@ -92,6 +92,7 @@ function ringMesh(): THREE.Mesh {
 
 export function createItemVfx(scene: THREE.Scene): ItemVfx {
   let lite = false;
+  let heatSave = false;
   let particleCap = PARTICLE_POOL;
   const particles: Particle[] = [];
   const rings: Ring[] = [];
@@ -142,7 +143,8 @@ export function createItemVfx(scene: THREE.Scene): ItemVfx {
   };
 
   const spawnBurst = (x: number, y: number, z: number, count: number, color: number, speed: number): void => {
-    const n = Math.max(3, Math.round(count * (lite ? ITEM_VFX_LITE_SCALE : 1)));
+    const scale = lite ? (heatSave ? VFX_HEATSAVE_SCALE : ITEM_VFX_LITE_SCALE) : 1;
+    const n = Math.max(3, Math.round(count * scale));
     for (let i = 0; i < n; i += 1) {
       const p = takeParticle();
       const ang = (i / n) * Math.PI * 2;
@@ -207,9 +209,11 @@ export function createItemVfx(scene: THREE.Scene): ItemVfx {
   };
 
   return {
-    setLite(next) {
+    setLite(next, save = false) {
       lite = next;
-      particleCap = Math.max(12, Math.round(PARTICLE_POOL * (lite ? ITEM_VFX_LITE_SCALE : 1)));
+      heatSave = Boolean(save);
+      const scale = lite ? (heatSave ? VFX_HEATSAVE_SCALE : ITEM_VFX_LITE_SCALE) : 1;
+      particleCap = Math.max(12, Math.round(PARTICLE_POOL * scale));
     },
     reset() {
       for (const p of particles) {

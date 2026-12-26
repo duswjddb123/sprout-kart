@@ -195,7 +195,7 @@ import { createPitAnimalShow, type PitAnimalShow } from "./pitCrewAnimals";
 import { createPitSwapShow, type PitSwapShow } from "./pitSwapShow";
 import { clamp, lerpAngle, wrapAngle } from "./math";
 import { connectRaceNet, type NetPeerInfo, type NetPose, type NetRewardDrop, type NetRosterSlot, type NetSkillCast, type NetUltMeteor, type NetUltTanuki, type NetUltimateCast, type RaceNet } from "./net";
-import { createSkillVfx, type SkillVfx } from "./skillVfx";
+import { createSkillVfx, type SkillAcornView, type SkillVfx } from "./skillVfx";
 import { CameraShake } from "./cameraShake";
 import { clampSlabCenterD, kartOnBearSlab, slabIsActive, slabIsLive, slabSpeedTarget, spawnBearSlab, type BearSlab } from "./bearSlab";
 import { createBearSlabVfx, type BearSlabVfx } from "../vfx/bearSlabVfx";
@@ -227,6 +227,18 @@ import {
 import { createPitCutscene, driveCorridor, pitApproachHit, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, resetUniqueSkillOnBaton, setPitPortalSpent, type PitCutsceneController } from "./pitHub";
 import { createPitBlackholeScene, type PitBlackholeScene } from "./pitBlackholeScene";
 import { aiDifficultyPreset, getAiDifficulty, readStoredAiDifficulty, setAiDifficulty } from "./aiDifficulty";
+import {
+  hudIntervalMs,
+  isMobileGpu,
+  mobileCameraFar,
+  mobilePixelCap,
+  paceDue,
+  readHeatSave,
+  renderIntervalMs,
+  simIntervalMs,
+  writeHeatSave,
+  type FramePace,
+} from "./thermal";
 import {
   aiDriveInput,
   applyFreeze,
@@ -299,7 +311,18 @@ const _camDir = new THREE.Vector3();
 const _camRay = new THREE.Raycaster();
 const _fadeTarget = new THREE.Vector3();
 const _fadeDir = new THREE.Vector3();
+const _stormHemi = new THREE.Color(0x1a2740);
+const _stormGround = new THREE.Color(0x0c121c);
+const _stormAmbient = new THREE.Color(0x1a2436);
+const _stormBg = new THREE.Color(0x152033);
+const _stormFog = new THREE.Color(0x121a2c);
+const _stormZenith = new THREE.Color(0x0b1424);
+const _stormHorizon = new THREE.Color(0x1a2438);
+const _stormCloudLit = new THREE.Color(0x243044);
+const _stormCloudShade = new THREE.Color(0x101826);
 const _fadeRay = new THREE.Raycaster();
+const EMPTY_SHOTS: SkillAcornView[] = [];
+const _skillPose = { id: "", characterId: "bear" as CharacterId, x: 0, y: 0, z: 0, yaw: 0 };
 
 interface PitBuffFx {
   root: THREE.Group;
@@ -489,10 +512,6 @@ function createPitBuffFx(): PitBuffFx {
   };
 }
 
-function isMobileGpu(): boolean {
-  if (typeof window === "undefined") return false;
-  return window.matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0;
-}
 
 function isRoadCenterWearNote(note: string | undefined): boolean {
   if (!note) return false;
@@ -578,8 +597,8 @@ class Game {
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
   private readonly renderer: THREE.WebGLRenderer;
-  private readonly composer: EffectComposer;
-  private readonly bloom: UnrealBloomPass;
+  private readonly composer: EffectComposer | null;
+  private readonly bloom: UnrealBloomPass | null;
   private readonly rim: THREE.DirectionalLight;
   private fov: number = CAMERA.fov;
   private readonly clock = new THREE.Clock();
@@ -627,6 +646,77 @@ class Game {
   private adaptiveDpr = 0;
   private fpsEma = 60;
   private lowFpsSec = 0;
+  private heatSave = readHeatSave();
+  private pageHidden = false;
+  private readonly simPace: FramePace = { t: 0 };
+  private readonly renderPace: FramePace = { t: 0 };
+  private lastMapAt = 0;
+  private readonly packBodies: KartBody[] = [];
+  private readonly projectileViews: Array<{ id: string; kind: CharacterId; x: number; y: number; z: number; dx: number; dz: number; age: number; radius: number }> = [];
+  private readonly debuffViews: Array<{ id: string; kind: "ice" | "leaf"; x: number; y: number; z: number }> = [];
+  private readonly guardViews: Array<{ id: string; x: number; y: number; z: number; yaw: number }> = [];
+  private readonly ultViews: Array<{ id: string; characterId: CharacterId; x: number; y: number; z: number; yaw: number }> = [];
+  private readonly threatViews: Array<{ x: number; z: number; ownerId?: string }> = [];
+  private readonly telegraphViews: Array<{
+    id: string;
+    characterId: CharacterId;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    progress: number;
+    hasTarget: boolean;
+    tx: number;
+    ty: number;
+    tz: number;
+  }> = [];
+  private readonly overheadViews: Array<{
+    id: string;
+    x: number;
+    y: number;
+    z: number;
+    headHeight: number;
+    clovers: number;
+    cloverGoal: number;
+    player: boolean;
+    tag: string;
+    tagColor: string;
+  }> = [];
+  private readonly mantleViews: Array<{
+    id: string;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    age: number;
+    remain: number;
+    ceremony: number;
+  }> = [];
+  private readonly squashViews: Array<{
+    id: string;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    age: number;
+    stun: number;
+    recover: number;
+  }> = [];
+  private readonly rankField: Racer[] = [];
+  private readonly liveRacers: Racer[] = [];
+  private readonly aiRacers: Racer[] = [];
+  private readonly rivalRacers: Racer[] = [];
+  private readonly racingBodies: KartBody[] = [];
+  private readonly rankView: Array<{ place: number; name: string; accent: string; me: boolean }> = [];
+  private readonly dupCounts = new Map<CharacterId, number>();
+  private readonly dupFlags = new Map<CharacterId, boolean>();
+  private readonly aiSenseBuf = {
+    gifts: [] as { kind: "clover" | "rose"; x: number; z: number }[],
+    threats: [] as Array<{ x: number; z: number; ownerId?: string }>,
+    dt: 0,
+  };
+  private readonly onVisibility = (): void => this.syncPageVisibility();
+  private readonly onPageHide = (): void => this.syncPageVisibility(true);
   private acc = 0;
   private time = 0;
   private raceTime = 0;
@@ -841,12 +931,18 @@ class Game {
     });
     root.append(this.stage);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    const mobileGpu = isMobileGpu();
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !mobileGpu,
+      powerPreference: mobileGpu ? "default" : "high-performance",
+      alpha: false,
+      stencil: false,
+    });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = isMobileGpu() ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.enabled = !mobileGpu;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.stage.append(this.renderer.domElement);
     this.speedLines = createSpeedLines(this.stage);
     this.skids = createSkids(this.scene);
@@ -868,15 +964,15 @@ class Game {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(CAMERA.fov, 16 / 9, 0.1, 2800);
+    this.camera = new THREE.PerspectiveCamera(CAMERA.fov, 16 / 9, 0.1, mobileCameraFar());
     this.scene.background = new THREE.Color(0xffc48a);
     this.scene.fog = new THREE.FogExp2(0xffc48a, 0.0012);
 
     this.hemi = new THREE.HemisphereLight(0x9fd8ff, 0xf2c48a, 0.95);
     this.ambient = new THREE.AmbientLight(0xfff0dc, 0.2);
     this.sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
-    this.sun.castShadow = true;
-    const shadowRes = isMobileGpu() ? 1024 : 2048;
+    this.sun.castShadow = !mobileGpu;
+    const shadowRes = 2048;
     this.sun.shadow.mapSize.set(shadowRes, shadowRes);
     this.sun.shadow.bias = -0.00025;
     this.sun.shadow.normalBias = 0.04;
@@ -889,13 +985,18 @@ class Game {
     this.sun.shadow.camera.far = 140;
     this.rim = new THREE.DirectionalLight(0xc5e4ff, 0.5);
     this.scene.add(this.hemi, this.ambient, this.sun, this.sun.target, this.rim, this.rim.target);
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    // HDR buffer (before ACES). ~2.2 linear is the bright end of sunlit surfaces,
-    // so only the sun disk, lamps, headlights, and clover glow pass the cutoff.
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.28, 0.4, 2.2);
-    this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
+    if (mobileGpu) {
+      this.composer = null;
+      this.bloom = null;
+    } else {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      // HDR buffer (before ACES). ~2.2 linear is the bright end of sunlit surfaces,
+      // so only the sun disk, lamps, headlights, and clover glow pass the cutoff.
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.28, 0.4, 2.2);
+      this.composer.addPass(this.bloom);
+      this.composer.addPass(new OutputPass());
+    }
     this.audio = createAudio();
     this.pitCutscene.setTunnelStartHandler((kind) => {
       this.audio.playPitBlackhole(kind);
@@ -926,11 +1027,14 @@ class Game {
       },
       onGhostToggle: () => this.toggleGhost(),
       onAiDifficulty: (id) => this.chooseAiDifficulty(id),
+      onHeatSave: (on) => this.chooseHeatSave(on),
       onTutorial: () => this.startSoloTutorial(),
       onCodex: () => this.tutorialCodex?.open(null),
       audio: this.audio,
     });
     this.lobby.setAiDifficulty(getAiDifficulty(), false);
+    this.lobby.setHeatSave(this.heatSave);
+    this.applyThermalProfile();
     this.audio.playBgm("lobby");
     this.bindNet();
     const pendingRoom = new URLSearchParams(location.search).get("room");
@@ -994,11 +1098,15 @@ class Game {
   start(): void {
     this.resize();
     this.clock.getDelta();
-    this.renderer.setAnimationLoop(() => this.frame());
+    document.addEventListener("visibilitychange", this.onVisibility);
+    window.addEventListener("pagehide", this.onPageHide);
+    this.renderer.setAnimationLoop((time) => this.frame(time));
   }
 
   dispose(): void {
     this.renderer.setAnimationLoop(null);
+    document.removeEventListener("visibilitychange", this.onVisibility);
+    window.removeEventListener("pagehide", this.onPageHide);
     this.resizeObserver.disconnect();
     this.autopilot.dispose();
     this.controls.dispose();
@@ -1015,6 +1123,7 @@ class Game {
     this.bearSlabVfx.dispose();
     this.hamsterMeteorVfx.dispose();
     this.bullHornVfx.dispose();
+    this.tanukiTornadoVfx.dispose();
     window.removeEventListener("keydown", this.onSkillKey);
     this.stopTutorialLesson();
     this.tutorialOverlay?.dispose();
@@ -1031,93 +1140,59 @@ class Game {
     this.pitSwap.dispose();
     for (const racer of this.racers) disposeKartVisual(racer.visual);
     this.ghostKart?.dispose();
-    this.composer.dispose();
+    this.composer?.dispose();
     this.scene.environment?.dispose();
     this.renderer.dispose();
     this.stage.remove();
   }
 
-  private frame(): void {
+  private frame(now = performance.now()): void {
+    if (this.pageHidden || document.hidden) return;
+    const idleSim = this.thermalIdleSim();
+    const idleRender = this.thermalIdleRender();
+    const simDue = paceDue(this.simPace, now, simIntervalMs(idleSim));
+    const renderDue = paceDue(this.renderPace, now, renderIntervalMs(idleRender, this.heatSave));
+    if (!simDue && !renderDue) return;
     const rawDt = Math.min(this.clock.getDelta(), TIMESTEP.maxDt);
     let dt = rawDt;
     if (this.itemHitStop > 0) {
       this.itemHitStop = Math.max(0, this.itemHitStop - rawDt);
       dt = rawDt * 0.25;
     }
-    this.tutorialLesson?.tick(rawDt);
-    this.acc += dt;
-    let guard = 0;
-    while (this.acc >= TIMESTEP.fixed && guard < 5) {
-      this.fixedUpdate(TIMESTEP.fixed);
-      this.acc -= TIMESTEP.fixed;
-      guard += 1;
+    if (simDue) {
+      this.tutorialLesson?.tick(rawDt);
+      this.acc += dt;
+      let guard = 0;
+      while (this.acc >= TIMESTEP.fixed && guard < 5) {
+        this.fixedUpdate(TIMESTEP.fixed);
+        this.acc -= TIMESTEP.fixed;
+        guard += 1;
+      }
+      this.pitCutscene.update(rawDt);
+      this.tickPitCutscene();
+      this.noteAdaptiveDpr(rawDt);
     }
-    this.pitCutscene.update(rawDt);
-    this.tickPitCutscene();
-    this.noteAdaptiveDpr(rawDt);
+    if (!renderDue) return;
     this.syncVisuals(dt);
-    this.skillVfx.update(dt, this.camera, (id) => {
-      const racer = this.racers.find((item) => item.body.id === id);
-      if (!racer) return null;
-      return { id, characterId: racer.body.characterId, x: racer.body.x, y: racer.body.y, z: racer.body.z, yaw: racer.body.yaw };
-    });
-    this.skillVfx.syncAcorns([]);
-    this.skillVfx.syncProjectiles(this.skillBolts.map((shot) => ({
-      id: shot.id,
-      kind: shot.kind,
-      x: shot.x,
-      y: shot.y,
-      z: shot.z,
-      dx: shot.dx,
-      dz: shot.dz,
-      age: shot.age,
-      radius: shot.radius,
-    })));
-    this.skillDebuffs = this.skillDebuffs.filter((item) => item.until > this.time);
-    this.skillVfx.syncDebuffs(this.skillDebuffs.flatMap((item) => {
-      const racer = this.racers.find((entry) => entry.body.id === item.id);
-      if (!racer) return [];
-      return [{ id: item.id, kind: item.kind, x: racer.body.x, y: racer.body.y, z: racer.body.z }];
-    }));
-    this.skillVfx.syncBrakeGuards(this.racers.filter((racer) => brakeGuarding(racer.body) && !racer.body.asleep && racer.visual.root.visible).map((racer) => ({
-      id: racer.body.id,
-      x: racer.body.x,
-      y: racer.body.y,
-      z: racer.body.z,
-      yaw: racer.body.yaw,
-    })));
-    this.skillVfx.syncUltFx(this.racers.filter((racer) => ultimateActive(racer.body) && !racer.body.asleep).map((racer) => ({
-      id: racer.body.id,
-      characterId: racer.body.characterId,
-      x: racer.body.x,
-      y: racer.body.y,
-      z: racer.body.z,
-      yaw: racer.body.yaw,
-    })));
-    this.skillVfx.syncMeteors([]);
+    this.skillVfx.update(dt, this.camera, (id) => this.skillPoseOf(id));
+    this.skillVfx.syncAcorns(EMPTY_SHOTS);
+    this.fillProjectileViews();
+    this.skillVfx.syncProjectiles(this.projectileViews);
+    this.compactSkillDebuffs();
+    this.fillDebuffViews();
+    this.skillVfx.syncDebuffs(this.debuffViews);
+    this.fillGuardViews();
+    this.skillVfx.syncBrakeGuards(this.guardViews);
+    this.fillUltViews();
+    this.skillVfx.syncUltFx(this.ultViews);
+    this.skillVfx.syncMeteors(EMPTY_SHOTS);
     this.bearSlabVfx.sync(this.runtime, this.bearSlabs, dt);
     this.hamsterMeteorVfx.sync(this.runtime, this.hamsterMeteors, this.camera, dt);
     this.syncBullHornVfx(dt);
     this.syncTanukiTornadoVfx(dt);
     this.bearSlabVfx.syncKartRings(this.slabRingViews());
-    this.skillVfx.syncTelegraphs(this.skillTelegraphs.flatMap((item) => {
-      const caster = this.racers.find((entry) => entry.body.id === item.ownerId)?.body;
-      if (!caster || caster.asleep) return [];
-      const target = this.resolveSkillTarget(item.targetId);
-      return [{
-        id: item.id,
-        characterId: item.characterId,
-        x: caster.x,
-        y: caster.y,
-        z: caster.z,
-        yaw: caster.yaw,
-        progress: Math.min(1, item.age / Math.max(0.05, item.duration)),
-        hasTarget: Boolean(target && !target.asleep && !target.finished),
-        tx: target?.x ?? caster.x,
-        ty: target?.y ?? caster.y,
-        tz: target?.z ?? caster.z,
-      }];
-    }));
+    this.fillTelegraphViews();
+    this.skillVfx.syncTelegraphs(this.telegraphViews);
     this.tickSkillSky(dt);
     this.updatePitBuffFx(dt);
     this.sendPose(dt);
@@ -1129,15 +1204,16 @@ class Game {
     else if (!ultimateActive(this.player().body)) this.audio.setBgmDuck(false);
     this.updateHud();
     if (this.state === "FINISH" && this.ceremonyLeft <= 0 && !this.resultsShown) this.showResults();
-    this.bloom.strength = isPitLocked(this.state) ? 0 : this.trackId === "ice" && isMobileGpu() ? 0.14 : 0.28;
+    if (this.bloom) this.bloom.strength = isPitLocked(this.state) ? 0 : 0.28;
     const warp = USE_BLACKHOLE_PIT_TUNNEL && isPitExpress(this.state) && this.blackhole;
     if (warp && this.blackhole) this.renderer.render(this.blackhole.scene, this.blackhole.camera);
-    else this.composer.render();
+    else if (this.composer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
     if (import.meta.env.DEV) {
       const body = this.racers.find((racer) => racer.body.isPlayer)?.body;
       if (body) {
         const pose = this.chasePose();
-        const projected = new THREE.Vector3(pose.x, pose.y + 0.6, pose.z).project(this.camera);
+        const projected = _fadeTarget.set(pose.x, pose.y + 0.6, pose.z).project(this.camera);
         (window as unknown as { __sproutDebug?: unknown }).__sproutDebug = {
           state: this.state,
           countdown: this.countdown,
@@ -1237,7 +1313,9 @@ class Game {
     const expressing = isPitExpress(this.state);
     const penaltyLocked = this.countdown > 0 || pitting || expressing;
     const sharedAiSense = this.aiSense(dt);
-    const packBodies = this.racers.map((item) => item.body);
+    this.packBodies.length = 0;
+    for (const item of this.racers) this.packBodies.push(item.body);
+    const packBodies = this.packBodies;
     for (const racer of this.racers) {
       racer.body.collisionPenaltyLocked = penaltyLocked || (racer.body.isPlayer && expressing);
       clearStepFlags(racer.body);
@@ -1289,7 +1367,7 @@ class Game {
     if (isPitCutscene(this.state)) this.tickPitCutscene();
     else if (expressing) this.tickPitExpress(dt);
     else if (this.state === "RACING") this.tryPitEntry();
-    const pack = this.racers.map((racer) => racer.body);
+    const pack = this.packBodies;
     const locked = (body: KartBody) => ((pitting || expressing) && body.isPlayer) || body.asleep || this.isNetDriven(body) || Boolean(this.netTargets.get(body.id)?.inPit) || body.inPitLane || body.pitExpressing || body.pitStopping;
     this.applyTanukiPulls(dt);
     const softStart = this.state === "RACING" && this.countdown <= 0 && this.raceTime < START_PACK_SOFT_SEC;
@@ -1434,21 +1512,165 @@ class Game {
     return this.controls.rearCamHeld() || this.hud.rearCamHeld();
   }
 
+  private skillPoseOf(id: string): { id: string; characterId: CharacterId; x: number; y: number; z: number; yaw: number } | null {
+    const racer = this.racers.find((item) => item.body.id === id);
+    if (!racer) return null;
+    _skillPose.id = id;
+    _skillPose.characterId = racer.body.characterId;
+    _skillPose.x = racer.body.x;
+    _skillPose.y = racer.body.y;
+    _skillPose.z = racer.body.z;
+    _skillPose.yaw = racer.body.yaw;
+    return _skillPose;
+  }
+
+  private fillProjectileViews(): void {
+    const shots = this.skillBolts;
+    for (let i = 0; i < shots.length; i += 1) {
+      const shot = shots[i];
+      const slot = this.projectileViews[i] ?? (this.projectileViews[i] = {
+        id: shot.id, kind: shot.kind, x: shot.x, y: shot.y, z: shot.z, dx: shot.dx, dz: shot.dz, age: shot.age, radius: shot.radius,
+      });
+      slot.id = shot.id;
+      slot.kind = shot.kind;
+      slot.x = shot.x;
+      slot.y = shot.y;
+      slot.z = shot.z;
+      slot.dx = shot.dx;
+      slot.dz = shot.dz;
+      slot.age = shot.age;
+      slot.radius = shot.radius;
+    }
+    this.projectileViews.length = shots.length;
+  }
+
+  private compactSkillDebuffs(): void {
+    let n = 0;
+    for (const item of this.skillDebuffs) {
+      if (item.until <= this.time) continue;
+      this.skillDebuffs[n] = item;
+      n += 1;
+    }
+    this.skillDebuffs.length = n;
+  }
+
+  private fillDebuffViews(): void {
+    let n = 0;
+    for (const item of this.skillDebuffs) {
+      const racer = this.racers.find((entry) => entry.body.id === item.id);
+      if (!racer) continue;
+      const slot = this.debuffViews[n] ?? (this.debuffViews[n] = { id: item.id, kind: item.kind, x: racer.body.x, y: racer.body.y, z: racer.body.z });
+      slot.id = item.id;
+      slot.kind = item.kind;
+      slot.x = racer.body.x;
+      slot.y = racer.body.y;
+      slot.z = racer.body.z;
+      n += 1;
+    }
+    this.debuffViews.length = n;
+  }
+
+  private fillGuardViews(): void {
+    let n = 0;
+    for (const racer of this.racers) {
+      if (!brakeGuarding(racer.body) || racer.body.asleep || !racer.visual.root.visible) continue;
+      const slot = this.guardViews[n] ?? (this.guardViews[n] = { id: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z, yaw: racer.body.yaw });
+      slot.id = racer.body.id;
+      slot.x = racer.body.x;
+      slot.y = racer.body.y;
+      slot.z = racer.body.z;
+      slot.yaw = racer.body.yaw;
+      n += 1;
+    }
+    this.guardViews.length = n;
+  }
+
+  private fillUltViews(): void {
+    let n = 0;
+    for (const racer of this.racers) {
+      if (!ultimateActive(racer.body) || racer.body.asleep) continue;
+      const slot = this.ultViews[n] ?? (this.ultViews[n] = {
+        id: racer.body.id, characterId: racer.body.characterId, x: racer.body.x, y: racer.body.y, z: racer.body.z, yaw: racer.body.yaw,
+      });
+      slot.id = racer.body.id;
+      slot.characterId = racer.body.characterId;
+      slot.x = racer.body.x;
+      slot.y = racer.body.y;
+      slot.z = racer.body.z;
+      slot.yaw = racer.body.yaw;
+      n += 1;
+    }
+    this.ultViews.length = n;
+  }
+
+  private fillTelegraphViews(): void {
+    let n = 0;
+    for (const item of this.skillTelegraphs) {
+      const caster = this.racers.find((entry) => entry.body.id === item.ownerId)?.body;
+      if (!caster || caster.asleep) continue;
+      const target = this.resolveSkillTarget(item.targetId);
+      const slot = this.telegraphViews[n] ?? (this.telegraphViews[n] = {
+        id: item.id,
+        characterId: item.characterId,
+        x: caster.x,
+        y: caster.y,
+        z: caster.z,
+        yaw: caster.yaw,
+        progress: 0,
+        hasTarget: false,
+        tx: caster.x,
+        ty: caster.y,
+        tz: caster.z,
+      });
+      slot.id = item.id;
+      slot.characterId = item.characterId;
+      slot.x = caster.x;
+      slot.y = caster.y;
+      slot.z = caster.z;
+      slot.yaw = caster.yaw;
+      slot.progress = Math.min(1, item.age / Math.max(0.05, item.duration));
+      slot.hasTarget = Boolean(target && !target.asleep && !target.finished);
+      slot.tx = target?.x ?? caster.x;
+      slot.ty = target?.y ?? caster.y;
+      slot.tz = target?.z ?? caster.z;
+      n += 1;
+    }
+    this.telegraphViews.length = n;
+  }
+
+  private fillThreatViews(): Array<{ x: number; z: number; ownerId?: string }> {
+    let n = 0;
+    for (const bolt of this.skillBolts) {
+      const slot = this.threatViews[n] ?? (this.threatViews[n] = { x: bolt.x, z: bolt.z, ownerId: bolt.ownerId });
+      slot.x = bolt.x;
+      slot.z = bolt.z;
+      slot.ownerId = bolt.ownerId;
+      n += 1;
+    }
+    this.threatViews.length = n;
+    return this.threatViews;
+  }
+
   private aiSense(dt: number): { gifts: { kind: "clover" | "rose"; x: number; z: number }[]; threats: { x: number; z: number; ownerId?: string }[]; dt: number } {
-    return {
-      gifts: this.pickups?.listActive() ?? [],
-      threats: this.skillBolts.map((bolt) => ({ x: bolt.x, z: bolt.z, ownerId: bolt.ownerId })),
-      dt,
-    };
+    this.aiSenseBuf.gifts = this.pickups?.listActive() ?? this.aiSenseBuf.gifts;
+    if (!this.pickups) this.aiSenseBuf.gifts.length = 0;
+    this.aiSenseBuf.threats = this.fillThreatViews();
+    this.aiSenseBuf.dt = dt;
+    return this.aiSenseBuf;
   }
 
   private assignAiSpeedSlots(): void {
-    const ais = this.racers.filter((racer) => !racer.body.isPlayer && !racer.body.tutorialDummy && !racer.body.asleep && racer.body.x < 4000 && !this.isNetDriven(racer.body));
+    this.aiRacers.length = 0;
+    for (const racer of this.racers) {
+      if (!racer.body.isPlayer && !racer.body.tutorialDummy && !racer.body.asleep && racer.body.x < 4000 && !this.isNetDriven(racer.body)) {
+        this.aiRacers.push(racer);
+      }
+    }
     const preset = aiDifficultyPreset();
-    ais.forEach((racer, index) => {
+    for (let index = 0; index < this.aiRacers.length; index += 1) {
       const slot = AI_SLOT_SPEED_MULTS[index % AI_SLOT_SPEED_MULTS.length];
-      racer.body.aiSpeedMul = preset.speedMul * (1 + (slot - 1) * preset.slotSpread);
-    });
+      this.aiRacers[index].body.aiSpeedMul = preset.speedMul * (1 + (slot - 1) * preset.slotSpread);
+    }
   }
 
   private tryAiPitStopThrottled(body: KartBody): void {
@@ -1715,14 +1937,17 @@ class Game {
   private syncVisuals(dt: number): void {
     this.time += dt;
     const lift = this.service?.kind === "tire" && !this.service.done ? tireLift(this.service.time) : 0;
-    const ranked = this.racers
-      .filter((item) => !item.body.asleep && !item.body.tutorialDummy && item.body.x < 4000)
-      .sort((a, b) => b.body.travel - a.body.travel);
-    ranked.forEach((item, index) => {
+    this.liveRacers.length = 0;
+    for (const item of this.racers) {
+      if (!item.body.asleep && !item.body.tutorialDummy && item.body.x < 4000) this.liveRacers.push(item);
+    }
+    this.liveRacers.sort((a, b) => b.body.travel - a.body.travel);
+    for (let index = 0; index < this.liveRacers.length; index += 1) {
+      const item = this.liveRacers[index];
       const rank = index + 1;
       if (item.lastRank > 0 && rank < item.lastRank) item.overtakeUntil = this.time + 0.75;
       item.lastRank = rank;
-    });
+    }
     for (const racer of this.racers) {
       const netPose = this.netTargets.get(racer.body.id);
       if (netPose) {
@@ -1859,7 +2084,9 @@ class Game {
         emblem: this.kartEmblem(racer),
       });
       const glow = racer.body.isPlayer && inTunnel(this.runtime, racer.body.s);
-      racer.visual.headLight.intensity = glow ? 7 : 0;
+      racer.visual.headLight.intensity = !isMobileGpu() && glow ? 7 : 0;
+      racer.visual.boostLight.visible = !isMobileGpu();
+      racer.visual.headLight.visible = !isMobileGpu();
       for (const bulb of racer.visual.headBulbs) {
         const material = bulb.material as THREE.MeshStandardMaterial;
         material.emissiveIntensity = glow ? 2.6 : 0.05;
@@ -2319,14 +2546,19 @@ class Game {
     const linePower = boosting ? 1 : Math.min(1, body.speed / Math.max(1, DRIVE_SPEED * 1.15));
     this.speedLines.set((this.state === "RACING" || expressing) && (boosting || body.flying || body.speed > DRIVE_SPEED * 0.92), boosting ? 1 : linePower * 0.55);
     const pitBlocked = MAX_PIT_STOPS_PER_LAP > 0 && body.pitStopsThisLap >= MAX_PIT_STOPS_PER_LAP;
-    this.hud.drawMap(this.runtime.samples, this.mapPinsWithGhost(pitBlocked), {
-      shortcut: this.runtime.shortcut?.samples,
-      crossings: this.runtime.crossings,
-      pitEntry: this.runtime.pitLanes.map((lane) => lane.approachSamples.length > 0 ? lane.approachSamples : lane.entrySamples),
-      pitExit: this.runtime.pitLanes.map((lane) => lane.exitSamples),
-      hub: this.runtime.pitHub ? { x: this.runtime.pitHub.center.x, z: this.runtime.pitHub.center.z, radius: this.runtime.pitHub.radius } : undefined,
-      trackId: this.runtime.def.id,
-    });
+    const mapGap = hudIntervalMs();
+    const mapNow = performance.now();
+    if (mapGap <= 0 || mapNow - this.lastMapAt >= mapGap) {
+      this.lastMapAt = mapNow;
+      this.hud.drawMap(this.runtime.samples, this.mapPinsWithGhost(pitBlocked), {
+        shortcut: this.runtime.shortcut?.samples,
+        crossings: this.runtime.crossings,
+        pitEntry: this.runtime.pitLanes.map((lane) => lane.approachSamples.length > 0 ? lane.approachSamples : lane.entrySamples),
+        pitExit: this.runtime.pitLanes.map((lane) => lane.exitSamples),
+        hub: this.runtime.pitHub ? { x: this.runtime.pitHub.center.x, z: this.runtime.pitHub.center.z, radius: this.runtime.pitHub.radius } : undefined,
+        trackId: this.runtime.def.id,
+      });
+    }
   }
 
   private fadeOccluders(): void {
@@ -2815,23 +3047,42 @@ class Game {
   private syncOverhead(): void {
     if (!this.overhead) return;
     const show = this.state === "RACING" || this.state === "PIT_MENU" || this.state === "PIT_ENTRY_EXPRESS" || this.state === "PIT_EXIT_EXPRESS" || this.state === "PIT_TIRE_ANIM" || this.state === "PIT_CHAR_ANIM";
-    const visible = this.racers.filter((racer) => !racer.body.asleep);
-    const dup = this.characterDuplicateMap(visible);
+    this.rankField.length = 0;
+    for (const racer of this.racers) {
+      if (!racer.body.asleep) this.rankField.push(racer);
+    }
+    const dup = this.characterDuplicateMap(this.rankField);
     const shortName: Record<CharacterId, string> = { bear: "곰", hamster: "햄", bull: "소", tanuki: "구리" };
-    const karts = visible
-      .map((racer) => ({
+    let n = 0;
+    for (const racer of this.rankField) {
+      const slot = this.overheadViews[n] ?? (this.overheadViews[n] = {
         id: racer.body.id,
-        x: racer.body.isPlayer && this.blackhole && isPitExpress(this.state) ? racer.visual.root.getWorldPosition(this.look).x : racer.body.x,
-        y: racer.body.isPlayer && this.blackhole && isPitExpress(this.state) ? this.look.y : racer.body.y,
-        z: racer.body.isPlayer && this.blackhole && isPitExpress(this.state) ? this.look.z : racer.body.z,
-        headHeight: 1.35 * getCharacter(racer.body.characterId).scale,
-        clovers: racer.body.isPlayer ? this.clovers : racer.body.cloverCount,
-        cloverGoal: getCloverRewardThreshold(racer.body.characterId),
-        player: racer.body.isPlayer,
-        tag: dup.get(racer.body.characterId) ? `${shortName[racer.body.characterId]}#${racer.body.slotIndex + 1}` : `#${racer.body.slotIndex + 1}`,
-        tagColor: slotPointColor(racer.body.slotIndex),
-      }));
-    this.overhead.sync(karts, this.camera, this.stage.clientWidth, this.stage.clientHeight, show);
+        x: 0,
+        y: 0,
+        z: 0,
+        headHeight: 0,
+        clovers: 0,
+        cloverGoal: 0,
+        player: false,
+        tag: "",
+        tagColor: "",
+      });
+      const pitWarp = Boolean(racer.body.isPlayer && this.blackhole && isPitExpress(this.state));
+      if (pitWarp) racer.visual.root.getWorldPosition(this.look);
+      slot.id = racer.body.id;
+      slot.x = pitWarp ? this.look.x : racer.body.x;
+      slot.y = pitWarp ? this.look.y : racer.body.y;
+      slot.z = pitWarp ? this.look.z : racer.body.z;
+      slot.headHeight = 1.35 * getCharacter(racer.body.characterId).scale;
+      slot.clovers = racer.body.isPlayer ? this.clovers : racer.body.cloverCount;
+      slot.cloverGoal = getCloverRewardThreshold(racer.body.characterId);
+      slot.player = racer.body.isPlayer;
+      slot.tag = dup.get(racer.body.characterId) ? `${shortName[racer.body.characterId]}#${racer.body.slotIndex + 1}` : `#${racer.body.slotIndex + 1}`;
+      slot.tagColor = slotPointColor(racer.body.slotIndex);
+      n += 1;
+    }
+    this.overheadViews.length = n;
+    this.overhead.sync(this.overheadViews, this.camera, this.stage.clientWidth, this.stage.clientHeight, show);
   }
 
   private noteCloverGraceFx(): void {
@@ -2941,16 +3192,23 @@ class Game {
   }
 
   private rankedRacers(): Racer[] {
-    return [...this.racers]
-      .filter((racer) => !racer.body.asleep && !racer.body.tutorialDummy && !racer.body.finished && racer.body.x < 4000)
-      .sort((a, b) => b.body.travel - a.body.travel);
+    this.liveRacers.length = 0;
+    for (const racer of this.racers) {
+      if (!racer.body.asleep && !racer.body.tutorialDummy && !racer.body.finished && racer.body.x < 4000) this.liveRacers.push(racer);
+    }
+    this.liveRacers.sort((a, b) => b.body.travel - a.body.travel);
+    return this.liveRacers;
   }
 
   private findSkillTarget(caster: KartBody): KartBody | null {
     const spec = getUniqueSkill(caster.characterId);
     const fx = Math.sin(caster.yaw);
     const fz = Math.cos(caster.yaw);
-    const rivals = this.racers.filter((racer) => racer.body.id !== caster.id && !racer.body.asleep && !racer.body.finished && racer.body.x < 4000);
+    this.rivalRacers.length = 0;
+    for (const racer of this.racers) {
+      if (racer.body.id !== caster.id && !racer.body.asleep && !racer.body.finished && racer.body.x < 4000) this.rivalRacers.push(racer);
+    }
+    const rivals = this.rivalRacers;
     if (caster.characterId === "bear") {
       let best: KartBody | null = null;
       let bestDist = spec.range;
@@ -3671,15 +3929,15 @@ class Game {
     this.ambient.intensity = this.lastAtmo.ambientIntensity * storm;
     this.sun.intensity = this.lastAtmo.sunIntensity * storm;
     this.renderer.toneMappingExposure = this.lastAtmo.exposure * (1 - dim * 0.18);
-    this.hemi.color.setHex(this.lastAtmo.hemiSky).lerp(new THREE.Color(0x1a2740), dim);
-    this.hemi.groundColor.setHex(this.lastAtmo.hemiGround).lerp(new THREE.Color(0x0c121c), dim);
-    this.ambient.color.setHex(this.lastAtmo.ambient).lerp(new THREE.Color(0x1a2436), dim);
+    this.hemi.color.setHex(this.lastAtmo.hemiSky).lerp(_stormHemi, dim);
+    this.hemi.groundColor.setHex(this.lastAtmo.hemiGround).lerp(_stormGround, dim);
+    this.ambient.color.setHex(this.lastAtmo.ambient).lerp(_stormAmbient, dim);
     if (this.scene.background instanceof THREE.Color) {
-      this.scene.background.setHex(this.lastAtmo.background).lerp(new THREE.Color(0x152033), dim);
+      this.scene.background.setHex(this.lastAtmo.background).lerp(_stormBg, dim);
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.color.setHex(this.lastAtmo.fog).lerp(new THREE.Color(0x121a2c), dim);
-      this.scene.fog.density = this.lastAtmo.fogDensity * (1 + dim * 0.35);
+      this.scene.fog.color.setHex(this.lastAtmo.fog).lerp(_stormFog, dim);
+      this.scene.fog.density = this.lastAtmo.fogDensity * (isMobileGpu() ? 1.45 : 1) * (1 + dim * 0.35);
     }
     const uniforms = this.skyUniforms();
     if (uniforms) {
@@ -3691,10 +3949,10 @@ class Game {
           cloudShade: uniforms.cloudShade.clone(),
         };
       }
-      uniforms.zenith.copy(this.skyStormBackup.zenith).lerp(new THREE.Color(0x0b1424), dim);
-      uniforms.horizon.copy(this.skyStormBackup.horizon).lerp(new THREE.Color(0x1a2438), dim);
-      uniforms.cloudLit.copy(this.skyStormBackup.cloudLit).lerp(new THREE.Color(0x243044), dim);
-      uniforms.cloudShade.copy(this.skyStormBackup.cloudShade).lerp(new THREE.Color(0x101826), dim);
+      uniforms.zenith.copy(this.skyStormBackup.zenith).lerp(_stormZenith, dim);
+      uniforms.horizon.copy(this.skyStormBackup.horizon).lerp(_stormHorizon, dim);
+      uniforms.cloudLit.copy(this.skyStormBackup.cloudLit).lerp(_stormCloudLit, dim);
+      uniforms.cloudShade.copy(this.skyStormBackup.cloudShade).lerp(_stormCloudShade, dim);
     }
     if (this.skillSkyLeft <= 0) this.restoreSkillSky();
   }
@@ -4177,33 +4435,43 @@ class Game {
   }
 
   private syncBullHornVfx(dt: number): void {
-    const mantles = this.racers.flatMap((racer) => {
-      if (!ultimateInvuln(racer.body) || racer.body.asleep || !racer.visual.root.visible) return [];
+    let mantleN = 0;
+    for (const racer of this.racers) {
+      if (!ultimateInvuln(racer.body) || racer.body.asleep || !racer.visual.root.visible) continue;
       const age = this.bullMantleAge.get(racer.body.id) ?? Math.max(0, getUltimate("bull").duration - racer.body.ultimateTimer);
-      return [{
-        id: racer.body.id,
-        x: racer.body.x,
-        y: racer.body.y,
-        z: racer.body.z,
-        yaw: racer.body.yaw,
-        age,
-        remain: racer.body.ultimateTimer,
-        ceremony: racer.body.ceremonyTimer,
-      }];
-    });
-    const squashes = this.racers.flatMap((racer) => {
-      if (racer.body.squashStunTimer <= 0 && racer.body.squashRecover <= 0) return [];
-      return [{
-        id: racer.body.id,
-        x: racer.body.x,
-        y: racer.body.y,
-        z: racer.body.z,
-        yaw: racer.body.yaw,
-        age: racer.body.squashAge,
-        stun: racer.body.squashStunTimer,
-        recover: racer.body.squashRecover,
-      }];
-    });
+      const slot = this.mantleViews[mantleN] ?? (this.mantleViews[mantleN] = {
+        id: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z, yaw: racer.body.yaw, age, remain: racer.body.ultimateTimer, ceremony: racer.body.ceremonyTimer,
+      });
+      slot.id = racer.body.id;
+      slot.x = racer.body.x;
+      slot.y = racer.body.y;
+      slot.z = racer.body.z;
+      slot.yaw = racer.body.yaw;
+      slot.age = age;
+      slot.remain = racer.body.ultimateTimer;
+      slot.ceremony = racer.body.ceremonyTimer;
+      mantleN += 1;
+    }
+    this.mantleViews.length = mantleN;
+    let squashN = 0;
+    for (const racer of this.racers) {
+      if (racer.body.squashStunTimer <= 0 && racer.body.squashRecover <= 0) continue;
+      const slot = this.squashViews[squashN] ?? (this.squashViews[squashN] = {
+        id: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z, yaw: racer.body.yaw, age: racer.body.squashAge, stun: racer.body.squashStunTimer, recover: racer.body.squashRecover,
+      });
+      slot.id = racer.body.id;
+      slot.x = racer.body.x;
+      slot.y = racer.body.y;
+      slot.z = racer.body.z;
+      slot.yaw = racer.body.yaw;
+      slot.age = racer.body.squashAge;
+      slot.stun = racer.body.squashStunTimer;
+      slot.recover = racer.body.squashRecover;
+      squashN += 1;
+    }
+    this.squashViews.length = squashN;
+    const mantles = this.mantleViews;
+    const squashes = this.squashViews;
     for (const racer of this.racers) {
       if (racer.body.squashRecover > 0 && racer.body.squashRecover <= dt + 0.001) {
         // SFX_HOOK: ult_bull_unsquash
@@ -4339,12 +4607,12 @@ class Game {
 
   private slabRingViews(): { id: string; x: number; y: number; z: number; yaw: number; tone: "boost" | "slow" }[] {
     const views = this.slabRingScratch;
-    views.length = 0;
+    let n = 0;
     for (const racer of this.racers) {
       if (racer.body.asleep || !racer.visual.root.visible) continue;
       for (const slab of this.bearSlabs) {
         if (!kartOnBearSlab(this.runtime, slab, racer.body)) continue;
-        views.push({
+        const slot = views[n] ?? (views[n] = {
           id: racer.body.id,
           x: racer.body.x,
           y: racer.body.y,
@@ -4352,9 +4620,17 @@ class Game {
           yaw: racer.body.yaw,
           tone: racer.body.id === slab.ownerId ? "boost" : "slow",
         });
+        slot.id = racer.body.id;
+        slot.x = racer.body.x;
+        slot.y = racer.body.y;
+        slot.z = racer.body.z;
+        slot.yaw = racer.body.yaw;
+        slot.tone = racer.body.id === slab.ownerId ? "boost" : "slow";
+        n += 1;
         break;
       }
     }
+    views.length = n;
     return views;
   }
 
@@ -4790,7 +5066,11 @@ class Game {
   }
 
   private racingKarts(): KartBody[] {
-    return this.racers.map((racer) => racer.body).filter((body) => !body.asleep && !body.tutorialDummy && !body.finished);
+    this.racingBodies.length = 0;
+    for (const racer of this.racers) {
+      if (!racer.body.asleep && !racer.body.tutorialDummy && !racer.body.finished) this.racingBodies.push(racer.body);
+    }
+    return this.racingBodies;
   }
 
   private rewardContext(body: KartBody): { tireHealth: number; ultimateGauge: number; ultimateActive: boolean; rank: number; solo: boolean } {
@@ -4992,6 +5272,7 @@ class Game {
     this.drivingVfx.reset();
     this.itemVfx.reset();
     this.layoutGrid();
+    this.applyThermalProfile();
   }
 
   private releaseBuiltTrack(): void {
@@ -5016,7 +5297,7 @@ class Game {
   private applyAtmosphere(atmo: TrackView["atmosphere"]): void {
     this.lastAtmo = atmo;
     this.scene.background = new THREE.Color(atmo.fog);
-    this.scene.fog = new THREE.FogExp2(atmo.fog, atmo.fogDensity);
+    this.scene.fog = new THREE.FogExp2(atmo.fog, atmo.fogDensity * (isMobileGpu() ? 1.45 : 1));
     this.hemi.color.setHex(atmo.hemiSky);
     this.hemi.groundColor.setHex(atmo.hemiGround);
     this.hemi.intensity = atmo.hemiIntensity;
@@ -5181,11 +5462,11 @@ class Game {
   }
 
   private characterDuplicateMap(racers: Racer[]): Map<CharacterId, boolean> {
-    const counts = new Map<CharacterId, number>();
-    for (const racer of racers) counts.set(racer.body.characterId, (counts.get(racer.body.characterId) ?? 0) + 1);
-    const dup = new Map<CharacterId, boolean>();
-    for (const [id, count] of counts) dup.set(id, count > 1);
-    return dup;
+    this.dupCounts.clear();
+    this.dupFlags.clear();
+    for (const racer of racers) this.dupCounts.set(racer.body.characterId, (this.dupCounts.get(racer.body.characterId) ?? 0) + 1);
+    for (const [id, count] of this.dupCounts) this.dupFlags.set(id, count > 1);
+    return this.dupFlags;
   }
 
   private isSoloTutorial(): boolean {
@@ -5488,14 +5769,69 @@ class Game {
 
   private noteAdaptiveDpr(rawDt: number): void {
     if (!isMobileGpu() || rawDt <= 0) return;
+    if (this.thermalIdleSim() || this.thermalIdleRender()) return;
     const fps = 1 / rawDt;
     this.fpsEma = this.fpsEma * 0.9 + fps * 0.1;
     if (this.fpsEma < 48) this.lowFpsSec += rawDt;
     else this.lowFpsSec = Math.max(0, this.lowFpsSec - rawDt * 0.5);
-    if (this.lowFpsSec >= 1.5 && this.adaptiveDpr !== 1) {
-      this.adaptiveDpr = 1;
+    if (this.lowFpsSec >= 1.5 && this.adaptiveDpr !== 0.85) {
+      this.adaptiveDpr = 0.85;
       this.resize();
     }
+  }
+
+  private thermalIdleSim(): boolean {
+    return this.state === "MENU" || (this.state === "FINISH" && this.resultsShown);
+  }
+
+  private thermalIdleRender(): boolean {
+    if (this.thermalIdleSim()) return true;
+    if (isPitLocked(this.state) || this.offerOpen || this.tutorialHold) return true;
+    return false;
+  }
+
+  private syncPageVisibility(forceHide = false): void {
+    const hidden = forceHide || document.visibilityState !== "visible";
+    if (hidden) {
+      this.pageHidden = true;
+      this.renderer.setAnimationLoop(null);
+      this.audio.setPaused(true);
+      this.audio.stopTransientSfx(0.06);
+      return;
+    }
+    if (!this.pageHidden) return;
+    this.pageHidden = false;
+    this.clock.getDelta();
+    this.simPace.t = 0;
+    this.renderPace.t = 0;
+    this.audio.setPaused(false);
+    this.renderer.setAnimationLoop((time) => this.frame(time));
+  }
+
+  private chooseHeatSave(on: boolean): void {
+    this.heatSave = on;
+    writeHeatSave(on);
+    this.lobby.setHeatSave(on);
+    this.applyThermalProfile();
+  }
+
+  private applyThermalProfile(): void {
+    const mobile = isMobileGpu();
+    this.drivingVfx.setLite(mobile, this.heatSave);
+    this.itemVfx.setLite(mobile, this.heatSave);
+    this.camera.far = mobileCameraFar();
+    this.camera.updateProjectionMatrix();
+    this.renderer.shadowMap.enabled = !mobile;
+    this.sun.castShadow = !mobile;
+    for (const racer of this.racers) {
+      racer.visual.boostLight.visible = !mobile;
+      racer.visual.headLight.visible = !mobile;
+      if (mobile) {
+        racer.visual.boostLight.intensity = 0;
+        racer.visual.headLight.intensity = 0;
+      }
+    }
+    this.resize();
   }
 
   private applyPose(pose: NetPose): void {
@@ -5823,13 +6159,16 @@ class Game {
     if (width < 2 || height < 2) return;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    const pixelCap = isMobileGpu() ? 1.35 : 2;
-    const adaptive = this.adaptiveDpr > 0 ? this.adaptiveDpr : pixelCap;
-    const ratio = Math.min(window.devicePixelRatio || 1, pixelCap, adaptive);
+    const pixelCap = mobilePixelCap(this.heatSave, this.adaptiveDpr > 0);
+    const ratio = Math.min(window.devicePixelRatio || 1, pixelCap);
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height, false);
-    this.composer.setPixelRatio(ratio);
-    this.composer.setSize(width, height);
+    if (this.composer) {
+      this.composer.setPixelRatio(ratio);
+      this.composer.setSize(width, height);
+    }
+    this.camera.far = mobileCameraFar();
+    this.camera.updateProjectionMatrix();
   };
 
   private makeBlob(): THREE.Mesh {
@@ -5966,23 +6305,27 @@ class Game {
   }
 
   private rankRows(): { place: number; name: string; accent: string; me: boolean }[] {
-    const field = [...this.racers]
-      .filter((racer) => !racer.body.asleep && !racer.body.tutorialDummy && racer.body.x < 4000)
-      .sort((a, b) => {
-        if (a.body.finished !== b.body.finished) return a.body.finished ? -1 : 1;
-        if (a.body.finished && b.body.finished) return a.body.finishTime - b.body.finishTime;
-        return b.body.travel - a.body.travel;
-      });
-    const dup = this.characterDuplicateMap(field);
-    return field.map((racer, index) => {
-      const ai = !racer.body.isPlayer && (!this.roomCode || racer.body.id.startsWith("ai-") || racer.body.id.startsWith("kart-") || this.departedIds.has(racer.body.id));
-      return {
-        place: index + 1,
-        name: racerLabel(racer.body.characterId, racer.body.slotIndex, ai, dup.get(racer.body.characterId) === true),
-        accent: slotPointColor(racer.body.slotIndex),
-        me: racer.body.isPlayer,
-      };
+    this.rankField.length = 0;
+    for (const racer of this.racers) {
+      if (!racer.body.asleep && !racer.body.tutorialDummy && racer.body.x < 4000) this.rankField.push(racer);
+    }
+    this.rankField.sort((a, b) => {
+      if (a.body.finished !== b.body.finished) return a.body.finished ? -1 : 1;
+      if (a.body.finished && b.body.finished) return a.body.finishTime - b.body.finishTime;
+      return b.body.travel - a.body.travel;
     });
+    const dup = this.characterDuplicateMap(this.rankField);
+    for (let index = 0; index < this.rankField.length; index += 1) {
+      const racer = this.rankField[index];
+      const ai = !racer.body.isPlayer && (!this.roomCode || racer.body.id.startsWith("ai-") || racer.body.id.startsWith("kart-") || this.departedIds.has(racer.body.id));
+      const slot = this.rankView[index] ?? (this.rankView[index] = { place: 0, name: "", accent: "", me: false });
+      slot.place = index + 1;
+      slot.name = racerLabel(racer.body.characterId, racer.body.slotIndex, ai, dup.get(racer.body.characterId) === true);
+      slot.accent = slotPointColor(racer.body.slotIndex);
+      slot.me = racer.body.isPlayer;
+    }
+    this.rankView.length = this.rankField.length;
+    return this.rankView;
   }
 
   private playerBoosting(body: KartBody): boolean {
