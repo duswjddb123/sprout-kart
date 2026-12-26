@@ -66,6 +66,8 @@ export interface SoundEngine {
   exitBoost: () => void;
   finalLap: () => void;
   finish: (place: number) => void;
+  bearThunder: () => void;
+  bearCrystal: () => void;
   dispose: () => void;
 }
 
@@ -505,6 +507,22 @@ export function createSoundEngine(onSfxPlay?: (durationSec: number) => void): So
           [67, 71, 74, 79].forEach((note, i) => tone(midi(note), 0.16, "sine", 0.06, sfxGain, undefined, i * 0.07));
         }
       });
+    },
+    bearThunder() {
+      unlock();
+      if (settings.muted) return;
+      tone(48, 0.46, "sine", 0.24, sfxGain, 28);
+      tone(92, 0.32, "triangle", 0.08, sfxGain, 40, 0.01);
+      noiseBurst(0.16, 0.15, 220);
+      noiseBurst(0.07, 0.1, 1800, 0.02);
+    },
+    bearCrystal() {
+      unlock();
+      if (settings.muted) return;
+      tone(1680, 0.18, "sine", 0.08, sfxGain, 420);
+      tone(2460, 0.14, "triangle", 0.05, sfxGain, 780, 0.02);
+      noiseBurst(0.12, 0.12, 4600);
+      noiseBurst(0.08, 0.07, 7200, 0.03);
     },
     dispose() {
       disposed = true;

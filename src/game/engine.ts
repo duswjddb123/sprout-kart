@@ -198,7 +198,7 @@ import { connectRaceNet, type NetPeerInfo, type NetPose, type NetRewardDrop, typ
 import { createSkillVfx, type SkillAcornView, type SkillVfx } from "./skillVfx";
 import { CameraShake } from "./cameraShake";
 import { clampSlabCenterD, kartOnBearSlab, slabIsActive, slabIsLive, slabSpeedTarget, spawnBearSlab, type BearSlab } from "./bearSlab";
-import { createBearSlabVfx, type BearSlabVfx } from "../vfx/bearSlabVfx";
+import { createBearSlabVfx, type BearSlabCaster, type BearSlabVfx } from "../vfx/bearSlabVfx";
 import { kartHitByMeteor, pickMeteorTarget, rivalInMeteorRange, spawnMeteor, startBarrage, type HamsterBarrage, type HamsterMeteor } from "./hamsterMeteor";
 import { createHamsterMeteorVfx, type HamsterMeteorVfx } from "../vfx/hamsterMeteorVfx";
 import { createBullHornVfx, type BullHornVfx } from "../vfx/bullHornVfx";
@@ -774,7 +774,10 @@ class Game {
   private readonly ultHitCharge = new Map<string, number>();
   private ultAiReadyAt = 0;
   private ultShakeUntil = 0;
+  private bearCamAge = -1;
+  private bearIceFlash = 0;
   private readonly camShake = new CameraShake();
+  private readonly bearCasterScratch: BearSlabCaster[] = [];
   private bearSlabs: BearSlab[] = [];
   private bearSlabVfx!: BearSlabVfx;
   private hamsterBarrages: HamsterBarrage[] = [];
@@ -1191,7 +1194,7 @@ class Game {
     this.fillUltViews();
     this.skillVfx.syncUltFx(this.ultViews);
     this.skillVfx.syncMeteors(EMPTY_SHOTS);
-    this.bearSlabVfx.sync(this.runtime, this.bearSlabs, dt);
+    this.bearSlabVfx.sync(this.runtime, this.bearSlabs, dt, this.bearCasterViews());
     this.hamsterMeteorVfx.sync(this.runtime, this.hamsterMeteors, this.camera, dt);
     this.syncBullHornVfx(dt);
     this.syncTanukiTornadoVfx(dt);
@@ -1199,6 +1202,7 @@ class Game {
     this.fillTelegraphViews();
     this.skillVfx.syncTelegraphs(this.telegraphViews);
     this.tickSkillSky(dt);
+    if (this.bearIceFlash > 0) this.bearIceFlash = Math.max(0, this.bearIceFlash - dt * (0.35 / 0.08));
     this.updatePitBuffFx(dt);
     this.sendPose(dt);
     this.updateCamera(dt);
@@ -2348,8 +2352,20 @@ class Game {
     const punch = pitting && this.service?.kind === "character" && this.service.time > 1.15 && this.service.time < 1.4;
     const expressFov = CAMERA.fov + 9;
     const cruiseFov = CAMERA.fov;
-    const ultFov = ultimateActive(body) ? CAMERA.fov + ULTIMATE_VFX.fovAdd : cruiseFov;
-    const targetFov = punch ? CAM_BASE_FOV - 4 : expressing ? expressFov : ultimateActive(body) ? ultFov : boosting ? CAM_BOOST_FOV : cruiseFov;
+    const bearUlt = body.characterId === "bear" && ultimateActive(body);
+    const ultFov = ultimateActive(body) && !bearUlt ? CAMERA.fov + ULTIMATE_VFX.fovAdd : cruiseFov;
+    let targetFov = punch ? CAM_BASE_FOV - 4 : expressing ? expressFov : ultimateActive(body) && !bearUlt ? ultFov : boosting ? CAM_BOOST_FOV : cruiseFov;
+    if (this.bearCamAge >= 0) {
+      const prevCam = this.bearCamAge;
+      this.bearCamAge += dt;
+      const t = this.bearCamAge;
+      if (t < 0.2) targetFov = CAMERA.fov - 4 * (t / 0.2);
+      else if (t < 0.35) targetFov = CAMERA.fov - 4;
+      else if (t < 0.85) targetFov = CAMERA.fov + 8 * (1 - (t - 0.35) / 0.5);
+      else targetFov = cruiseFov;
+      if (prevCam < 0.35 && t >= 0.35) this.fov = CAMERA.fov + 8;
+      if (t >= 1.2) this.bearCamAge = -1;
+    }
     this.fov += (targetFov - this.fov) * (1 - Math.exp(-BOOST_FOV_LAMBDA * dt));
     if (boosting && !this.prevBoostFx) {
       const color = body.pitBoostElapsed > 0 || expressing ? 0x00e5ff : body.startBoostElapsed > 0 ? 0xff9f1c : 0xff5a3a;
@@ -2547,6 +2563,7 @@ class Game {
       ultGuardFlashSeq: this.ultGuardFlashSeq,
       ultSpeedlines: ultimateActive(body) && this.state === "RACING",
       ultAura: this.state === "RACING" ? this.ultAura : 0,
+      bearIceFlash: this.state === "RACING" ? this.bearIceFlash : 0,
       rearView: this.rearViewActive(),
       rearCamEnabled: this.rearViewAllowed(),
       bgmMuted: this.audio.getSettings().muted,
@@ -3175,6 +3192,8 @@ class Game {
     this.ultChargeUntil = 0;
     this.ultHitCharge.clear();
     this.ultShakeUntil = 0;
+    this.bearCamAge = -1;
+    this.bearIceFlash = 0;
     this.camShake.reset();
     this.bearSlabs = [];
     this.bearSlabVfx.reset();
@@ -3584,6 +3603,8 @@ class Game {
       racer.body.bullHuntLane = null;
     }
     this.ultShakeUntil = 0;
+    this.bearCamAge = -1;
+    this.bearIceFlash = 0;
     this.camShake.reset();
     this.restoreSkillSky();
   }
@@ -3666,8 +3687,8 @@ class Game {
     if (cast.character === "tanuki") this.startTanukiUltimate(cast);
     if (localPlayer) {
       this.skillSkyAge = 0;
-      this.skillSkyHold = SKILL_VFX.skyHold;
-      this.skillSkyLeft = SKILL_VFX.skyHold + SKILL_VFX.skyRestore;
+      this.skillSkyHold = cast.character === "bear" ? 0.8 : SKILL_VFX.skyHold;
+      this.skillSkyLeft = this.skillSkyHold + SKILL_VFX.skyRestore;
       this.ultShakeUntil = this.time + ULTIMATE_VFX.shakeSec;
       this.ultCastAge = 0;
       this.ultAuraOwner = cast.id;
@@ -3675,6 +3696,11 @@ class Game {
       this.ultCastAge = 0;
       this.audio.setBgmDuck(true);
       this.audio.playSfx("ult_cast");
+      if (cast.character === "bear") {
+        this.bearCamAge = 0;
+        this.bearIceFlash = 0.35;
+        this.audio.playSfx("ult_bear_thunder");
+      }
       // SFX_HOOK: ult_aura_start
     }
     void spec;
@@ -3988,6 +4014,8 @@ class Game {
     this.ultAura = 0;
     this.ultCastAge = 0;
     this.ultAuraOwner = "";
+    this.bearCamAge = -1;
+    this.bearIceFlash = 0;
   }
 
   private meteorAuthority(ownerId: string): boolean {
@@ -4587,22 +4615,21 @@ class Game {
       if (prev < activeEnd && slab.age >= activeEnd) {
         // SFX_HOOK: ult_bear_slab_end
       }
+      if (prev < 0.35 && slab.age >= 0.35) {
+        const player = this.player().body;
+        const frame = frameAt(this.runtime, slab.s0 + slab.length * 0.18);
+        const hit = {
+          x: frame.x + frame.nx * slab.centerD,
+          y: frame.y + ROAD_SURFACE_LIFT,
+          z: frame.z + frame.nz * slab.centerD,
+        };
+        this.camShake.trigger(0.7, 0.5, hit, { x: player.x, z: player.z });
+        const dist = Math.hypot(player.x - hit.x, player.z - hit.z);
+        if (slab.ownerId === player.id || dist < 32) this.audio.playSfx("ult_bear_crystal");
+        // SFX_HOOK: ult_bear_slam
+      }
       if (!slab.slammed && prev < BEAR_SLAB_DEPLOY_SEC && slab.age >= BEAR_SLAB_DEPLOY_SEC) {
         slab.slammed = true;
-        const bursts: { x: number; y: number; z: number }[] = [];
-        for (const u of [0.12, 0.5, 0.88]) {
-          const frame = frameAt(this.runtime, slab.s0 + slab.length * u);
-          bursts.push({
-            x: frame.x + frame.nx * slab.centerD,
-            y: frame.y + ROAD_SURFACE_LIFT,
-            z: frame.z + frame.nz * slab.centerD,
-          });
-        }
-        this.bearSlabVfx.slamBurst(bursts);
-        const player = this.player().body;
-        const hit = bursts[1] ?? bursts[0];
-        this.camShake.trigger(0.48, 0.7, hit, { x: player.x, z: player.z });
-        // SFX_HOOK: ult_bear_slam
         // SFX_HOOK: ult_bear_slab_hold
       }
     }
@@ -4617,6 +4644,32 @@ class Game {
       body.slabSlowing = body.slabSpeedTarget < 0.99;
       if (body.characterId !== "bear" || !ultimateActive(body)) body.bearSlabLane = null;
     }
+  }
+
+  private bearCasterViews(): BearSlabCaster[] {
+    const views = this.bearCasterScratch;
+    let n = 0;
+    for (const slab of this.bearSlabs) {
+      const racer = this.racers.find((item) => item.body.id === slab.ownerId);
+      if (!racer || racer.body.asleep) continue;
+      const slot = views[n] ?? (views[n] = {
+        id: racer.body.id,
+        x: racer.body.x,
+        y: racer.body.y,
+        z: racer.body.z,
+        yaw: racer.body.yaw,
+        local: racer.body.id === this.player().body.id,
+      });
+      slot.id = racer.body.id;
+      slot.x = racer.body.x;
+      slot.y = racer.body.y;
+      slot.z = racer.body.z;
+      slot.yaw = racer.body.yaw;
+      slot.local = racer.body.id === this.player().body.id;
+      n += 1;
+    }
+    views.length = n;
+    return views;
   }
 
   private readonly slabRingScratch: { id: string; x: number; y: number; z: number; yaw: number; tone: "boost" | "slow" }[] = [];

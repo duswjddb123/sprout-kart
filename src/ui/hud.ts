@@ -88,6 +88,7 @@ export interface HudModel {
   ultGuardFlashSeq: number;
   ultSpeedlines: boolean;
   ultAura: number;
+  bearIceFlash: number;
   rearView: boolean;
   rearCamEnabled: boolean;
   bgmMuted: boolean;
@@ -162,6 +163,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   ultSpeedlines.dataset.testid = "ult-speedlines";
   const ultAura = el("div", "ult-edge-aura hidden");
   ultAura.dataset.testid = "ult-edge-aura";
+  const bearIceFlash = el("div", "bear-ice-flash hidden");
+  bearIceFlash.dataset.testid = "bear-ice-flash";
   const dash = el("div", "race-dash");
   dash.dataset.testid = "race-dash";
   const speed = el("div", "speed-badge");
@@ -442,6 +445,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     rearViewBadge,
     ultBanner,
     ultSpeedlines,
+    bearIceFlash,
     leafOverlay,
   );
 
@@ -451,6 +455,9 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     releaseRear: releaseRearHold,
     ultAura,
     update(model) {
+      const flash = model.visible ? Math.max(0, Math.min(0.35, model.bearIceFlash)) : 0;
+      bearIceFlash.classList.toggle("hidden", flash <= 0.001);
+      bearIceFlash.style.opacity = String(flash);
       root.classList.toggle("hidden", !model.visible);
       if (!model.visible) closeLobbyConfirm();
       root.classList.toggle("is-pit-service", model.hideDriveHud);

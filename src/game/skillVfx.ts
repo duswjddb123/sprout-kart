@@ -1391,10 +1391,6 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           group.userData.characterId = item.characterId;
           const theme = getUltimate(item.characterId).theme;
           if (item.characterId === "bear") {
-            const ring = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.07, 8, 24), additiveMat(hdrColor(theme, 2.4), 0.88));
-            ring.rotation.x = Math.PI / 2;
-            ring.position.y = 0.08;
-            group.add(ring);
             const trail = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 3.4), additiveMat(hdrColor("#9af6ff", 2.1), 0.55));
             trail.rotation.x = -Math.PI / 2;
             trail.position.set(0, 0.07, -1.7);

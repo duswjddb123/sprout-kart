@@ -241,6 +241,16 @@ export function createAudio(): RaceAudio {
         safe?.itemCast();
         return;
       }
+      if (key === "ult_bear_thunder") {
+        music?.duckFor(0.55);
+        safe?.bearThunder();
+        return;
+      }
+      if (key === "ult_bear_crystal") {
+        music?.duckFor(0.35);
+        safe?.bearCrystal();
+        return;
+      }
       music?.playSfx(key);
     },
     playPitBlackhole(kind) {
