@@ -549,7 +549,9 @@ export function createTrackRuntime(def: TrackDef): TrackRuntime {
       }
     }
   }
-  const tunnel = tunnelSpan(samples, length);
+  const tunnel = def.id === "forest"
+    ? forestTunnelSpan(samples, length)
+    : tunnelSpan(samples, length);
   const crossings = findCrossings(samples, length, def.roadHalfWidth);
   const openings: WallOpening[] = [];
   const under = crossings.find((mark) => mark.kind === "under");
@@ -870,6 +872,12 @@ function tunnelSpan(samples: Frame[], length: number): TunnelSpan | null {
   return { t0: inside[0].s / length, t1: inside[inside.length - 1].s / length };
 }
 
+function forestTunnelSpan(samples: Frame[], length: number): TunnelSpan | null {
+  const inside = samples.filter((frame) => frame.x < -150 && frame.z > -120 && frame.z < -18 && frame.s > length * 0.7 && frame.s < length * 0.86 && frame.y < 1.2);
+  if (inside.length < 2) return null;
+  return { t0: inside[0].s / length, t1: inside[inside.length - 1].s / length };
+}
+
 function placeSafePits(
   curve: THREE.CatmullRomCurve3,
   length: number,
@@ -1172,7 +1180,7 @@ export function projectNear(track: TrackRuntime, x: number, z: number, hintS?: n
   const hint = hintS === undefined ? undefined : positiveMod(hintS, track.length);
   let best = 0;
   let bestScore = Infinity;
-  const yWeight = kartY === undefined ? 0 : 4.8;
+  const yWeight = kartY === undefined ? 0 : 7.2;
   const scan = (from: number, to: number, useDeck: boolean, backM: number, aheadM: number): void => {
     for (let i = from; i <= to; i += 1) {
       const sample = samples[(i + count) % count];
@@ -1198,8 +1206,7 @@ export function projectNear(track: TrackRuntime, x: number, z: number, hintS?: n
       if (!Number.isFinite(bestScore)) scan(hintIndex - back, hintIndex + ahead, false, backM, aheadM);
     };
     tryWindow(16, 40);
-    if (!Number.isFinite(bestScore)) tryWindow(32, 80);
-    if (!Number.isFinite(bestScore)) tryWindow(64, 140);
+    if (!Number.isFinite(bestScore)) tryWindow(28, 64);
     if (!Number.isFinite(bestScore)) {
       best = hintIndex;
       bestScore = 0;
@@ -1236,12 +1243,15 @@ export function projectNear(track: TrackRuntime, x: number, z: number, hintS?: n
     const a = samples[index];
     const b = samples[(index + 1) % count];
     const abx = b.x - a.x;
+    const aby = b.y - a.y;
     const abz = b.z - a.z;
     const ab2 = abx * abx + abz * abz || 1;
     const t = Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / ab2));
     const px = a.x + abx * t;
+    const py = a.y + aby * t;
     const pz = a.z + abz * t;
-    const dist = (px - x) ** 2 + (pz - z) ** 2;
+    const dy = kartY === undefined ? 0 : py - kartY;
+    const dist = (px - x) ** 2 + dy * dy * yWeight + (pz - z) ** 2;
     if (dist < closest) {
       closest = dist;
       let span = b.s - a.s;
@@ -1249,6 +1259,7 @@ export function projectNear(track: TrackRuntime, x: number, z: number, hintS?: n
       bestS = positiveMod(a.s + span * t, track.length);
     }
   }
+  if (hint !== undefined && Math.abs(loopDelta(bestS, hint, track.length)) > 72) bestS = hint;
   const frame = frameAt(track, bestS);
   const lateral = (x - frame.x) * frame.nx + (z - frame.z) * frame.nz;
   return { frame, lateral, s: bestS };

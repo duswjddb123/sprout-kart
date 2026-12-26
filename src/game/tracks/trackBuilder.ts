@@ -40,6 +40,7 @@ import { rampHeightAt } from "../ramps";
 import { buildPitHubView, pitApproachVisible, pitGateOpen, pitOuterWiden } from "../pitHub";
 import { frameAt, loopDelta, projectNear, safeFenceLateral, tInRange, type CrossingMark, type Frame, type PitLane, type TrackRuntime } from "./trackData";
 import { buildIceLoopView, inIceLoopRail } from "./iceLoop";
+import { buildDesertHighway } from "./desertHighway";
 
 export interface Atmosphere {
   background: number;
@@ -534,6 +535,7 @@ function addCrossings(store: Store, root: THREE.Group, track: TrackRuntime, road
     const frames = track.shortcut.samples.map((frame, index) => ({ ...frame, s: index }));
     addSurface(store, root, frames, 6.4, -6.4, ROAD_SURFACE_LIFT, false, road);
   }
+  if (track.def.id === "forest") return;
   const rail = mat(store, new THREE.MeshStandardMaterial({ color: 0xf4f7fb, roughness: 0.4 }));
   const pillar = mat(store, new THREE.MeshStandardMaterial({ color: 0x8d939c, roughness: 0.7 }));
   const placed: { x: number; z: number }[] = [];
@@ -592,7 +594,7 @@ function addTunnelAndDeck(store: Store, root: THREE.Group, track: TrackRuntime):
   const glass = mat(store, new THREE.MeshStandardMaterial({ color: 0x9fe7ff, transparent: false, opacity: 1, roughness: 0.28, metalness: 0.06, emissive: 0x3aa0c8, emissiveIntensity: 0.18 }));
   const neon = mat(store, new THREE.MeshStandardMaterial({ color: 0x7cf0ff, emissive: 0x39d0ff, emissiveIntensity: 1.6, roughness: 0.3 }));
   const guide = mat(store, new THREE.MeshStandardMaterial({ color: 0xfff1a8, emissive: 0xffd56a, emissiveIntensity: 1.2 }));
-  if (track.tunnel && track.def.id !== "mine") {
+  if (track.tunnel && track.def.id !== "mine" && track.def.id !== "forest") {
     const frames = rangeFrames(track, track.tunnel.t0, track.tunnel.t1);
     const ringSpots: THREE.Matrix4[] = [];
     const lampSpots: THREE.Matrix4[] = [];
@@ -640,7 +642,7 @@ function addTunnelAndDeck(store: Store, root: THREE.Group, track: TrackRuntime):
       root.add(lamps);
     }
   }
-  const overMarks = track.crossings.filter((item) => item.kind === "over");
+  const overMarks = track.def.id === "forest" ? [] : track.crossings.filter((item) => item.kind === "over");
   const overClusters: CrossingMark[] = [];
   for (const mark of overMarks) {
     if (overClusters.some((spot) => Math.hypot(spot.x - mark.x, spot.z - mark.z) < 28)) continue;
@@ -1533,6 +1535,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const world = buildWorld(store, root, track, look, reach, lite);
   const villageTheme: VillageThemeView | null = id === "village" ? buildVillageTheme(store, root, track, world.groundHeightAt, lite) : null;
   const desertTheme: DesertThemeView | null = id === "forest" ? buildDesertTheme(store, root, track, world.groundHeightAt, lite) : null;
+  if (id === "forest") buildDesertHighway(store, root, track);
   const mineTheme: MineThemeView | null = id === "mine" ? buildMineTheme(store, root, track, lite) : null;
   addJumpLips(store, root, track);
   const ramps = addBoostRamps(store, root, track);

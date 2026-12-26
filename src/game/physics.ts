@@ -2621,8 +2621,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   const rampY = ramp ? rampSurfaceY(track, body.x, body.z, body.rampHold ? 0.55 : 0) : null;
   body.rampHold = ramp !== null;
   const local = frameAt(track, body.s);
-  const localLat = (body.x - local.x) * local.nx + (body.z - local.z) * local.nz;
-  const roadY = Math.abs(localLat) <= track.def.roadHalfWidth + 1.2 && Math.abs(loopDelta(proj.s, body.s, track.length)) > 18
+  const roadY = Math.abs(loopDelta(proj.s, body.s, track.length)) > 18
     ? local.y
     : proj.frame.y;
   const targetY = rampY ?? roadY;
