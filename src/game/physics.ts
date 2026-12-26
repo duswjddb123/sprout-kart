@@ -43,7 +43,10 @@ import {
   WALL_BOUNCE_MIN_KMH,
   WALL_BOUNCE_SLOW_SEC,
   WALL_BOUNCE_SLOW_MUL,
-  WALL_YAW_MAX_DEG,
+  WALL_BOUNCE_MAX_ANGLE_DEG,
+  WALL_BOUNCE_PUSH_OUT,
+  WALL_HEADING_ALIGN_FACTOR,
+  WALL_BOUNCE_SPEED_KEEP,
   TIRE_WEAR_STEP_PERCENT,
   TIRE_WEAR_MAX_STEPS,
   TIRE_SPEED_FLOOR_RATIO,
@@ -58,15 +61,10 @@ import {
   TANUKI_CLOVER_BOOST_COOLDOWN_SEC,
   TANUKI_ROSE_RELIEF,
   AI_WALL_CLEAR_M,
-  AI_BASE_SPEED_MULT_MIN,
-  AI_BASE_SPEED_MULT_MAX,
   AI_LOOKAHEAD_MIN_M,
   AI_LOOKAHEAD_MAX_M,
-  AI_CORNER_CURVE_RAD,
-  AI_DRIFT_YAW_COMP,
   aiPitTirePct,
-  AI_GUARD_CHANCE_MIN,
-  AI_GUARD_CHANCE_MAX,
+  SWIPE_STEER_BOOL_MIN,
   AI_GUARD_RANGE_MIN_M,
   AI_GUARD_RANGE_MAX_M,
   AI_GUARD_HOLD_MIN_SEC,
@@ -127,6 +125,7 @@ import {
   type DriveMode,
 } from "../config/constants";
 import { clamp, damp, lerp, positiveMod, wrapAngle } from "./math";
+import { aiDifficultyPreset } from "./aiDifficulty";
 import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachHit, pitApproachOpen, pitSurfaceY, pitTunnelTrigger } from "./pitHub";
 import { rampAt, rampSidePush, rampSurfaceY, straightRunway } from "./ramps";
 import { resolveSolidWalls, substepCount, wallPenetration } from "./solidWalls";
@@ -137,6 +136,15 @@ export interface DriveInput {
   right: boolean;
   brake: boolean;
   drift?: boolean;
+  /** 아날로그 조향. +1 좌, -1 우. 없으면 left/right 디지털 입력을 쓴다. */
+  steer?: number;
+}
+
+export function steerAxisOf(input: DriveInput): number {
+  if (typeof input.steer === "number" && Number.isFinite(input.steer)) {
+    return clamp(input.steer, -1, 1);
+  }
+  return (input.left ? 1 : 0) - (input.right ? 1 : 0);
 }
 
 export interface KartBody {
@@ -851,9 +859,10 @@ export function tireWearMultiplierOf(steps: number): number {
 
 export function kartBaseSpeedMps(body: KartBody, track?: TrackRuntime): number {
   const stats = getCharacter(body.characterId);
+  const preset = aiDifficultyPreset();
   const skill = body.isPlayer
     ? 1
-    : Math.max(AI_BASE_SPEED_MULT_MIN, Math.min(AI_BASE_SPEED_MULT_MAX, body.aiSpeedMul || AI_BASE_SPEED_MULT_MIN));
+    : Math.max(preset.speedMin, Math.min(preset.speedMax, body.aiSpeedMul || preset.speedMin));
   const trackMul = track?.def.speedMul ?? 1;
   return DRIVE_SPEED * stats.speed * trackMul * skill;
 }
@@ -1034,7 +1043,8 @@ export interface AiSense {
 export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBody[] = [], sense: AiSense = {}): DriveInput {
   if (body.finished || squashLocked(body)) return { left: false, right: false, brake: false, drift: false };
   const dt = sense.dt ?? 1 / 60;
-  const look = AI_LOOKAHEAD_MIN_M + Math.min(1, body.speed / 42) * (AI_LOOKAHEAD_MAX_M - AI_LOOKAHEAD_MIN_M);
+  const preset = aiDifficultyPreset();
+  const look = (AI_LOOKAHEAD_MIN_M + Math.min(1, body.speed / 42) * (AI_LOOKAHEAD_MAX_M - AI_LOOKAHEAD_MIN_M)) * preset.lookaheadMul;
   const ahead = frameAt(track, body.s + look);
   const near = frameAt(track, body.s + 8);
   const proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
@@ -1043,7 +1053,7 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
   const here = driveCorridor(track, body.s);
   const aheadCorridor = driveCorridor(track, body.s + look);
   const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
-  const needPit = !body.pitUsedThisLap && body.tireHealth <= aiPitTirePct(body.characterId);
+  const needPit = !body.pitUsedThisLap && body.tireHealth <= Math.max(28, Math.min(78, aiPitTirePct(body.characterId) + preset.pitTireBias));
   body.wantPit = needPit ? "tire" : null;
   const pitNow = needPit && (pitApproach(track, body.s) || Boolean(here.preview || here.lane || here.split || aheadCorridor.preview || aheadCorridor.lane));
   let minLane = -(half - margin);
@@ -1120,7 +1130,7 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
   let left = aim > 0.07;
   let right = aim < -0.07;
   const curve = Math.abs(wrapAngle(Math.atan2(ahead.tx, ahead.tz) - Math.atan2(near.tx, near.tz)));
-  const sharp = curve >= AI_CORNER_CURVE_RAD || Math.abs(aim) > 0.42;
+  const sharp = curve >= preset.cornerCurveRad || Math.abs(aim) > 0.42;
   const wantDrift =
     body.mode === "NORMAL" &&
     body.boostCooldown <= 0 &&
@@ -1156,7 +1166,7 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
     }
     if (threatKey && threatKey !== body.aiGuardKey) {
       body.aiGuardKey = threatKey;
-      const chance = AI_GUARD_CHANCE_MIN + Math.random() * (AI_GUARD_CHANCE_MAX - AI_GUARD_CHANCE_MIN);
+      const chance = preset.guardChanceMin + Math.random() * (preset.guardChanceMax - preset.guardChanceMin);
       if (Math.random() < chance) {
         body.aiGuardHold = AI_GUARD_HOLD_MIN_SEC + Math.random() * (AI_GUARD_HOLD_MAX_SEC - AI_GUARD_HOLD_MIN_SEC);
         brake = true;
@@ -1486,8 +1496,8 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   tickSquashTimers(body, dt);
   if (body.spinTimer > 0) body.spinTimer = Math.max(0, body.spinTimer - dt);
   if (body.slipTimer > 0) body.slipTimer = Math.max(0, body.slipTimer - dt);
-  const steerAxis = (input.left ? 1 : 0) - (input.right ? 1 : 0);
-  const steer = steerAxis === 0 ? 0 : Math.sign(steerAxis);
+  const steerAxis = steerAxisOf(input);
+  const steer = Math.abs(steerAxis) < SWIPE_STEER_BOOL_MIN ? 0 : steerAxis;
 
   body.boostCooldown = Math.max(0, body.boostCooldown - dt);
   body.hitCooldown = Math.max(0, body.hitCooldown - dt);
@@ -1512,7 +1522,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   }
 
   if (body.mode === "DRIFTING") {
-    const holding = driftHeld && (input.left || input.right);
+    const holding = driftHeld && Math.abs(steerAxisOf(input)) >= SWIPE_STEER_BOOL_MIN;
     if (!holding) {
       releaseDriftCharge(body, false);
     } else {
@@ -1556,9 +1566,10 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
 
   const stats = getCharacter(body.characterId);
   const factors = speedFactors(body);
+  const preset = aiDifficultyPreset();
   const skill = body.isPlayer
     ? 1
-    : Math.max(AI_BASE_SPEED_MULT_MIN, Math.min(AI_BASE_SPEED_MULT_MAX, body.aiSpeedMul || AI_BASE_SPEED_MULT_MIN));
+    : Math.max(preset.speedMin, Math.min(preset.speedMax, body.aiSpeedMul || preset.speedMin));
   const cruise =
     DRIVE_SPEED * stats.speed * track.def.speedMul * skill * cruiseTireMultiplier(body);
   const flooredCruise = Math.max(cruiseFloorMps(body, track), cruise);
@@ -1722,7 +1733,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (isIce) yawRate *= body.isPlayer ? 1.12 : 1.03;
   if (body.mode === "DRIFTING") {
     yawRate *= isIce ? DRIFT.steerMultiplier * 1.08 : DRIFT.steerMultiplier;
-    if (!body.isPlayer) yawRate *= AI_DRIFT_YAW_COMP;
+    if (!body.isPlayer) yawRate *= aiDifficultyPreset().driftYawComp;
   }
   if (body.isPlayer) {
     yawRate *= body.mode === "DRIFTING" ? PLAYER_DRIFT_STEER_SCALE : PLAYER_NORMAL_STEER_SCALE;
@@ -2026,23 +2037,21 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
   const fz = Math.cos(body.yaw);
   const into = -(fx * ix + fz * iz);
 
-  // Redirect yaw inward away from the wall so the kart rebounds back onto the lane instead of scraping/sticking.
+  // 접선 정렬 후 얕은 안쪽 각도로만 내보내 핑퐁·역주행 튕김을 막는다.
+  const maxYaw = (WALL_BOUNCE_MAX_ANGLE_DEG * Math.PI) / 180;
+  const headingDelta = wrapAngle(body.yaw - tangent);
+  const alignedDelta = headingDelta * (1 - WALL_HEADING_ALIGN_FACTOR);
+  const inwardLeft = ix * Math.cos(tangent) + iz * -Math.sin(tangent);
+  const inwardSign = inwardLeft >= 0 ? 1 : -1;
+  let nextDelta = alignedDelta;
   if (into > -0.05) {
-    const bounceIn = Math.max(0.22, into * 0.62 + 0.18);
-    let rx = fx + ix * (into + bounceIn);
-    let rz = fz + iz * (into + bounceIn);
-    if (rx * refTx + rz * refTz < 0.35) {
-      rx = refTx * 0.86 + ix * 0.5;
-      rz = refTz * 0.86 + iz * 0.5;
-    }
-    const maxYaw = (WALL_YAW_MAX_DEG * Math.PI) / 180;
-    const desiredDelta = clamp(wrapAngle(Math.atan2(rx, rz) - tangent), -maxYaw, maxYaw);
-    body.yaw = wrapAngle(tangent + desiredDelta);
-  } else {
-    const maxYaw = (WALL_YAW_MAX_DEG * Math.PI) / 180;
-    const yawDelta = clamp(wrapAngle(body.yaw - tangent), -maxYaw, maxYaw);
-    body.yaw = wrapAngle(tangent + yawDelta);
+    const bounce = Math.min(maxYaw, Math.max(0.035, Math.abs(into) * maxYaw + 0.04));
+    nextDelta = alignedDelta + inwardSign * bounce;
   }
+  if ((Math.sin(wrapAngle(tangent + nextDelta)) * refTx + Math.cos(wrapAngle(tangent + nextDelta)) * refTz) < 0.35) {
+    nextDelta = inwardSign * Math.min(maxYaw, 0.08);
+  }
+  body.yaw = wrapAngle(tangent + clamp(nextDelta, -maxYaw, maxYaw));
 
   if (track.def.id === "ice") {
     body.iceVx = Math.sin(body.yaw);
@@ -2052,10 +2061,10 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
 
   if (!body.flying && body.wallReboundCooldown <= 0) {
     body.wallReboundCooldown = 0.16;
-    const pushClear = noseDeflect ? 0.34 : 0.24;
+    const pushClear = noseDeflect ? WALL_BOUNCE_PUSH_OUT + 0.06 : WALL_BOUNCE_PUSH_OUT;
     body.x += ix * pushClear;
     body.z += iz * pushClear;
-    const reboundSpeed = clamp(Math.max(body.speed, 11) * (0.28 + 0.36 * Math.max(0, into)), 4.2, 10.6);
+    const reboundSpeed = clamp(Math.max(body.speed, 8) * (0.08 + 0.14 * Math.max(0, into)), 1.4, 4.6);
     body.wallReboundVx = ix * reboundSpeed;
     body.wallReboundVz = iz * reboundSpeed;
     body.wallKnockTimer = Math.max(body.wallKnockTimer, WALL_KNOCK_SEC * 0.72);
@@ -2081,7 +2090,9 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
   if (!wasSlowImmune) {
     const prevSpeed = body.speed;
     const minMps = WALL_BOUNCE_MIN_KMH / HUD_KMH_PER_MPS;
-    const retained = prevSpeed * WALL_BOUNCE_RETAIN;
+    const intoAmt = clamp(into, 0, 1);
+    const keep = WALL_BOUNCE_SPEED_KEEP + (WALL_BOUNCE_RETAIN - WALL_BOUNCE_SPEED_KEEP) * intoAmt;
+    const retained = prevSpeed * keep;
     body.speed = Math.min(prevSpeed, prevSpeed > minMps ? Math.max(minMps, retained) : retained);
     body.bumpTimer = Math.max(body.bumpTimer, COLLISION.bumpTime * 0.35);
     if (body.slipstreamWallImmune) {

@@ -57,6 +57,12 @@ export const STEER = {
 } as const;
 /** 플레이어 일반 주행 좌우 조향 각속도 배율. AI·드리프트에는 쓰지 않는다. */
 export const PLAYER_NORMAL_STEER_SCALE = 0.5;
+/** 스와이프 조향 중앙 데드존(px). 미세 떨림을 직진으로 본다. */
+export const SWIPE_STEER_DEADZONE_PX = 9;
+/** 스와이프가 최대 조향(±1)에 도달하는 거리(px). */
+export const SWIPE_STEER_MAX_PX = 62;
+/** 아날로그 조향을 좌/우 홀드로 볼 최소 절댓값. */
+export const SWIPE_STEER_BOOL_MIN = 0.12;
 /** 플레이어 드리프트 중 조향 각속도 배율. 급커브 선회를 기존 수준으로 유지한다. */
 export const PLAYER_DRIFT_STEER_SCALE = 1;
 
@@ -357,7 +363,15 @@ export const WALL_BOUNCE_SLOW_MUL = 0.5;
 export const BRAKE_GUARD_SPARK_SEC = 0.35;
 export const BRAKE_GUARD_BADGE_SEC = 1;
 export const WALL_BOUNCE_LATERAL_MAX = 4.2;
-export const WALL_YAW_MAX_DEG = 35;
+export const WALL_YAW_MAX_DEG = 14;
+/** 벽에서 안쪽으로 튕겨 나오는 최대 이탈 각도. */
+export const WALL_BOUNCE_MAX_ANGLE_DEG = 14;
+/** 벽 파고듦 방지용 최소 안쪽 밀어냄 거리(m). */
+export const WALL_BOUNCE_PUSH_OUT = 0.3;
+/** 충돌 시 카트 정면을 트랙 접선으로 맞추는 보정 비율(0~1). */
+export const WALL_HEADING_ALIGN_FACTOR = 0.58;
+/** 얕은 스침일 때 보존하는 속도 비율. 정면 충돌은 WALL_BOUNCE_RETAIN까지 내려간다. */
+export const WALL_BOUNCE_SPEED_KEEP = 0.94;
 export const SUSPENSION_Y_LAMBDA = 16;
 export const SUSPENSION_PITCH_LAMBDA = 11;
 export const SUSPENSION_ROLL_LAMBDA = 12;
@@ -628,6 +642,82 @@ export function aiPitTirePct(id: CharacterId): number {
 export const AI_SKILL_FIRE_CHANCE = 0.8;
 export const AI_GUARD_CHANCE_MIN = 0.25;
 export const AI_GUARD_CHANCE_MAX = 0.35;
+export type AiDifficultyId = "easy" | "normal" | "hard";
+export const AI_DIFFICULTY_STORAGE_KEY = "lucky_sprout_ai_difficulty";
+export const AI_DIFFICULTY_DEFAULT: AiDifficultyId = "normal";
+export interface AiDifficultyPreset {
+  id: AiDifficultyId;
+  label: string;
+  speedMul: number;
+  speedMin: number;
+  speedMax: number;
+  slotSpread: number;
+  skillChance: number;
+  ultChance: number;
+  guardChanceMin: number;
+  guardChanceMax: number;
+  lookaheadMul: number;
+  cornerCurveRad: number;
+  driftYawComp: number;
+  catchupMul: number;
+  pitTireBias: number;
+}
+export const AI_DIFFICULTY_PRESETS: Record<AiDifficultyId, AiDifficultyPreset> = {
+  easy: {
+    id: "easy",
+    label: "쉬움",
+    speedMul: 0.9,
+    speedMin: 0.86,
+    speedMax: 0.94,
+    slotSpread: 0.35,
+    skillChance: 0.32,
+    ultChance: 0.28,
+    guardChanceMin: 0.12,
+    guardChanceMax: 0.2,
+    lookaheadMul: 0.88,
+    cornerCurveRad: 0.26,
+    driftYawComp: 1.12,
+    catchupMul: 0.5,
+    pitTireBias: -8,
+  },
+  normal: {
+    id: "normal",
+    label: "보통",
+    speedMul: 1,
+    speedMin: 0.98,
+    speedMax: 1.03,
+    slotSpread: 0.6,
+    skillChance: 0.58,
+    ultChance: 0.55,
+    guardChanceMin: 0.22,
+    guardChanceMax: 0.32,
+    lookaheadMul: 1,
+    cornerCurveRad: 0.2,
+    driftYawComp: 1.22,
+    catchupMul: 0.72,
+    pitTireBias: 0,
+  },
+  hard: {
+    id: "hard",
+    label: "어려움",
+    speedMul: 1.035,
+    speedMin: 1.02,
+    speedMax: 1.05,
+    slotSpread: 1,
+    skillChance: 0.86,
+    ultChance: 0.88,
+    guardChanceMin: 0.34,
+    guardChanceMax: 0.46,
+    lookaheadMul: 1.12,
+    cornerCurveRad: 0.16,
+    driftYawComp: 1.28,
+    catchupMul: 1,
+    pitTireBias: 6,
+  },
+};
+export function parseAiDifficulty(value: unknown): AiDifficultyId {
+  return value === "easy" || value === "hard" || value === "normal" ? value : AI_DIFFICULTY_DEFAULT;
+}
 export const AI_GUARD_RANGE_MIN_M = 10;
 export const AI_GUARD_RANGE_MAX_M = 14;
 export const AI_GUARD_HOLD_MIN_SEC = 0.5;

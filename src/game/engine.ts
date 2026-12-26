@@ -44,7 +44,7 @@ import {
   REAR_CAM_HEIGHT,
   REAR_LOOK_AHEAD,
   AI_SLOT_SPEED_MULTS,
-  AI_SKILL_FIRE_CHANCE,
+  parseAiDifficulty,
   ANIMAL_ITEM_CAST_DURATION_SEC,
   CAMERA,
   tireWearPer15s,
@@ -117,7 +117,6 @@ import {
   KART_METER_M,
   kartMeters,
   getUltimate,
-  UNIQUE_SKILL_AI_CHANCE,
   UNIQUE_SKILL_AI_CHECK_MAX_SEC,
   UNIQUE_SKILL_AI_CHECK_MIN_SEC,
   UNIQUE_SKILL_START_DELAY_SEC,
@@ -227,6 +226,7 @@ import {
 } from "./pitExpress";
 import { createPitCutscene, driveCorridor, pitApproachHit, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, resetUniqueSkillOnBaton, setPitPortalSpent, type PitCutsceneController } from "./pitHub";
 import { createPitBlackholeScene, type PitBlackholeScene } from "./pitBlackholeScene";
+import { aiDifficultyPreset, getAiDifficulty, readStoredAiDifficulty, setAiDifficulty } from "./aiDifficulty";
 import {
   aiDriveInput,
   applyFreeze,
@@ -776,6 +776,7 @@ class Game {
   private dummyHomeLat = 0;
   private tutorialLapOpen = false;
   private tutorialCloverOpen = false;
+  private tutorialRewardShown = false;
   private raceTrackId: TrackId = "village";
   private clovers = 0;
   private blackhole: PitBlackholeScene | null = null;
@@ -910,6 +911,7 @@ class Game {
         })
       : createIdleAutopilot();
 
+    setAiDifficulty(readStoredAiDifficulty());
     this.lobby = createLobby({
       onCharacter: (id) => this.setCharacter(id),
       onTrack: (id) => this.setTrack(id),
@@ -923,10 +925,12 @@ class Game {
         this.refreshLobbyRoom();
       },
       onGhostToggle: () => this.toggleGhost(),
+      onAiDifficulty: (id) => this.chooseAiDifficulty(id),
       onTutorial: () => this.startSoloTutorial(),
       onCodex: () => this.tutorialCodex?.open(null),
       audio: this.audio,
     });
+    this.lobby.setAiDifficulty(getAiDifficulty(), false);
     this.audio.playBgm("lobby");
     this.bindNet();
     const pendingRoom = new URLSearchParams(location.search).get("room");
@@ -1440,8 +1444,10 @@ class Game {
 
   private assignAiSpeedSlots(): void {
     const ais = this.racers.filter((racer) => !racer.body.isPlayer && !racer.body.tutorialDummy && !racer.body.asleep && racer.body.x < 4000 && !this.isNetDriven(racer.body));
+    const preset = aiDifficultyPreset();
     ais.forEach((racer, index) => {
-      racer.body.aiSpeedMul = AI_SLOT_SPEED_MULTS[index % AI_SLOT_SPEED_MULTS.length];
+      const slot = AI_SLOT_SPEED_MULTS[index % AI_SLOT_SPEED_MULTS.length];
+      racer.body.aiSpeedMul = preset.speedMul * (1 + (slot - 1) * preset.slotSpread);
     });
   }
 
@@ -2421,12 +2427,13 @@ class Game {
       this.localReady = true;
       this.net?.sendReady(true);
       this.pendingRoster = this.buildRoster();
-      this.net?.sendStart(this.trackId, this.pendingRoster);
+      this.net?.sendStart(this.trackId, this.pendingRoster, getAiDifficulty());
       this.lobby.setOnline("출발 신호를 기다리는 중");
       this.refreshLobbyRoom();
       return;
     }
     this.isStartingRace = true;
+    if (!fromNet) setAiDifficulty(readStoredAiDifficulty());
     try {
       this.ensureSelectedTrack();
       this.pitCutscene.unlock();
@@ -2443,13 +2450,15 @@ class Game {
     }
   }
 
-  private enterRaceFromNet(track: TrackId, roster: NetRosterSlot[]): void {
+  private enterRaceFromNet(track: TrackId, roster: NetRosterSlot[], aiDifficulty?: string): void {
     if (this.state !== "MENU" && this.state !== "FINISH") return;
     if (roster.length !== this.raceFieldSize()) {
       this.net?.requestRaceSync();
       return;
     }
     this.pendingRoster = roster;
+    setAiDifficulty(parseAiDifficulty(aiDifficulty), false);
+    this.lobby.setAiDifficulty(getAiDifficulty(), Boolean(this.roomCode && !this.roomHost));
     if (this.trackId !== track && this.state === "MENU") this.setTrack(track, false);
     this.startRace(true);
   }
@@ -2481,6 +2490,7 @@ class Game {
     this.tutorialItemChosen = false;
     this.tutorialLapOpen = false;
     this.tutorialCloverOpen = false;
+    this.tutorialRewardShown = false;
     if (this.isSoloTutorial()) this.beginTutorialLesson();
     else this.stopTutorialLesson();
     this.ceremonyLeft = 0;
@@ -2625,11 +2635,11 @@ class Game {
         this.joinRoom(code, host);
       },
       onTrack: (id) => this.setTrack(id, false),
-      onStart: (id, roster) => this.enterRaceFromNet(id, roster),
+      onStart: (id, roster, aiDifficulty) => this.enterRaceFromNet(id, roster, aiDifficulty),
       onRoomState: (state) => {
         if (state.peers.length > 0) this.syncPeers(state.peers);
         if (state.status === "racing" && state.startPayload) {
-          this.enterRaceFromNet(state.startPayload.trackId, state.startPayload.roster);
+          this.enterRaceFromNet(state.startPayload.trackId, state.startPayload.roster, state.startPayload.aiDifficulty);
         }
       },
       onPose: (pose) => {
@@ -3412,7 +3422,7 @@ class Game {
         if (body.ultimateTimer <= 0) {
           const place = ranked.findIndex((item) => item.body.id === body.id) + 1;
           const rate = place >= 3 ? ULTIMATE_CHARGE.catchupPerSec : ULTIMATE_CHARGE.cruisePerSec;
-          this.chargeUltimate(body, rate * dt, false);
+          this.chargeUltimate(body, (body.isPlayer ? rate : rate * aiDifficultyPreset().catchupMul) * dt, false);
         }
         if (!body.isPlayer && body.ultimateGauge >= 100 && body.ultimateTimer <= 0 && this.time >= this.ultAiReadyAt) {
           const rivalNear = this.racers.some((rival) => rival.body.id !== body.id && !rival.body.asleep && !rival.body.finished && Math.hypot(rival.body.x - body.x, rival.body.z - body.z) <= 24);
@@ -3420,7 +3430,7 @@ class Game {
           const hamsterReady = body.characterId === "hamster" && this.hamsterAiShouldCast(body);
           const bullReady = body.characterId === "bull" && this.bullAiShouldCast(body);
           const tanukiReady = body.characterId === "tanuki" && this.tanukiAiShouldCast(body);
-          if ((rivalNear || bearReady || hamsterReady || bullReady || tanukiReady) && Math.random() < AI_SKILL_FIRE_CHANCE && this.tryCastUltimate(body, false)) this.ultAiReadyAt = this.time + ULTIMATE_CHARGE.aiStaggerSec;
+          if ((rivalNear || bearReady || hamsterReady || bullReady || tanukiReady) && Math.random() < aiDifficultyPreset().ultChance && this.tryCastUltimate(body, false)) this.ultAiReadyAt = this.time + ULTIMATE_CHARGE.aiStaggerSec;
           else this.ultAiReadyAt = this.time + 0.45;
         }
       }
@@ -3457,7 +3467,7 @@ class Game {
         racer.body.id,
         UNIQUE_SKILL_AI_CHECK_MIN_SEC + Math.random() * (UNIQUE_SKILL_AI_CHECK_MAX_SEC - UNIQUE_SKILL_AI_CHECK_MIN_SEC),
       );
-      if (this.findSkillTarget(racer.body) && Math.random() < UNIQUE_SKILL_AI_CHANCE) this.tryCastUniqueSkill(racer.body);
+      if (this.findSkillTarget(racer.body) && Math.random() < aiDifficultyPreset().skillChance) this.tryCastUniqueSkill(racer.body);
     }
     for (const telegraph of this.skillTelegraphs) telegraph.age += dt;
     this.skillTelegraphs = this.skillTelegraphs.filter((telegraph) => telegraph.age < telegraph.duration);
@@ -3773,6 +3783,7 @@ class Game {
     const goal = this.cloverGoalOf(racer.body);
     if (racer.body.isPlayer) {
       if (!this.canOpenTutorialCloverReward()) return;
+      if (this.isSoloTutorial() && this.tutorialRewardShown) return;
       while (this.clovers >= goal) {
         this.clovers -= goal;
         racer.body.cloverCount = this.clovers;
@@ -3780,6 +3791,10 @@ class Game {
         this.triggerAwaken(racer);
         this.openOffer();
         if (playerToast) this.pushToast(`클로버 ${goal}개! 보상 2장 중 1장을 고르세요`);
+        if (this.isSoloTutorial()) {
+          this.tutorialRewardShown = true;
+          break;
+        }
       }
       return;
     }
@@ -4537,6 +4552,12 @@ class Game {
     this.tutorialLesson?.onItemChosen();
     this.heldItemUntil = this.time + 2.2;
     this.applyCloverReward(this.player(), id);
+    if (this.isSoloTutorial()) {
+      this.pendingOffers = 0;
+      this.offerOpen = false;
+      this.itemPick.close();
+      return;
+    }
     if (this.pendingOffers > 0) {
       this.pendingOffers -= 1;
       this.itemPick.show(this.rollOffer(), this.playerCloverGoal());
@@ -5066,6 +5087,8 @@ class Game {
   private refreshLobbyRoom(): void {
     if (!this.roomCode) {
       this.lobby.setRoom(null);
+      setAiDifficulty(readStoredAiDifficulty());
+      this.lobby.setAiDifficulty(getAiDifficulty(), false);
       return;
     }
     const peers = [...this.lobbyPeers.values()];
@@ -5084,6 +5107,7 @@ class Game {
       selfId: this.netSelfId,
       peers,
     });
+    this.lobby.setAiDifficulty(getAiDifficulty(), !this.roomHost);
   }
 
   private notePeer(peer: NetPeerInfo): void {
@@ -5649,6 +5673,7 @@ class Game {
         this.clovers = 0;
         this.player().body.cloverCount = 0;
         this.tutorialItemChosen = false;
+        this.tutorialRewardShown = false;
         this.offerOpen = false;
         this.pendingOffers = 0;
         this.itemPick.close();
@@ -5770,6 +5795,7 @@ class Game {
     this.tutorialHold = false;
     this.tutorialLapOpen = false;
     this.tutorialCloverOpen = false;
+    this.tutorialRewardShown = false;
     this.tutorialLesson?.dispose();
     this.tutorialLesson = null;
     this.tutorialCharSelect?.hide();
@@ -6040,6 +6066,12 @@ class Game {
     const prev = this.ghostRecord?.bestTimeMs ?? loadGhost(this.trackId)?.bestTimeMs ?? 0;
     if (prev > 0 && bestTimeMs >= prev) return;
     saveGhost(this.trackId, bestTimeMs, this.ghostRecorder.samples);
+  }
+
+  private chooseAiDifficulty(id: string): void {
+    if (this.roomCode && !this.roomHost) return;
+    setAiDifficulty(id, true);
+    this.lobby.setAiDifficulty(getAiDifficulty(), false);
   }
 
   private toggleGhost(): void {

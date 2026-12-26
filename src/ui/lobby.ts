@@ -1,4 +1,4 @@
-import { CHARACTERS, RACE_TOTAL_RACERS, TRACKS, championSelectBlurb, characterBaseKmh, getCharacter, type CharacterId, type TrackId } from "../config/constants";
+import { AI_DIFFICULTY_PRESETS, CHARACTERS, RACE_TOTAL_RACERS, TRACKS, championSelectBlurb, characterBaseKmh, getCharacter, parseAiDifficulty, type AiDifficultyId, type CharacterId, type TrackId } from "../config/constants";
 import type { NetPeerInfo } from "../game/net";
 import { fillPortrait } from "../game/characters";
 import type { RaceAudio } from "../game/audio";
@@ -10,6 +10,7 @@ export interface LobbyController {
   setSelection: (characterId: CharacterId, trackId: TrackId) => void;
   setOnline: (text: string) => void;
   setGhost: (on: boolean) => void;
+  setAiDifficulty: (id: AiDifficultyId, locked: boolean) => void;
   setRoom: (room: { code: string; host: boolean; selfId: string; peers: NetPeerInfo[] } | null) => void;
   show: (on: boolean) => void;
 }
@@ -22,6 +23,7 @@ export function createLobby(handlers: {
   onJoinRoom: (code: string) => void;
   onReady: () => void;
   onGhostToggle: () => void;
+  onAiDifficulty: (id: AiDifficultyId) => void;
   onTutorial: () => void;
   onCodex: () => void;
   audio: RaceAudio;
@@ -129,7 +131,35 @@ export function createLobby(handlers: {
   const charTally = el("p", "room-tally");
   roomPanel.append(roomHead, slotGrid, charTally);
 
-  body.append(trackHead, trackCarousel, charHead, charCarousel, el("h2", "panel-label", "같이 달리기"), onlineBar, roomPanel);
+  const diffWrap = el("div", "ai-diff");
+  diffWrap.dataset.testid = "ai-difficulty";
+  const diffLabel = el("div", "ai-diff-label", "AI 난이도");
+  const diffSeg = el("div", "ai-diff-seg");
+  const diffButtons = new Map<AiDifficultyId, HTMLButtonElement>();
+  let diffLocked = false;
+  const paintDifficulty = (id: AiDifficultyId): void => {
+    for (const [key, button] of diffButtons) {
+      button.classList.toggle("is-on", key === id);
+      button.disabled = diffLocked;
+    }
+    diffLabel.textContent = diffLocked ? "AI 난이도 · 방장 설정" : "AI 난이도";
+  };
+  (["easy", "normal", "hard"] as const).forEach((id) => {
+    const button = el("button", "ai-diff-btn", AI_DIFFICULTY_PRESETS[id].label);
+    button.type = "button";
+    button.dataset.testid = `ai-diff-${id}`;
+    button.addEventListener("click", () => {
+      if (diffLocked) return;
+      handlers.onAiDifficulty(id);
+      paintDifficulty(id);
+    });
+    diffButtons.set(id, button);
+    diffSeg.append(button);
+  });
+  diffWrap.append(diffLabel, diffSeg);
+  paintDifficulty("normal");
+
+  body.append(trackHead, trackCarousel, charHead, charCarousel, diffWrap, el("h2", "panel-label", "같이 달리기"), onlineBar, roomPanel);
 
   const start = el("button", "start-btn start-race", "START RACE!");
   start.type = "button";
@@ -300,6 +330,10 @@ export function createLobby(handlers: {
     },
     setGhost(on) {
       ghostToggle.textContent = on ? "고스트(내 최고기록) 표시 ON" : "고스트(내 최고기록) 표시 OFF";
+    },
+    setAiDifficulty(id, locked) {
+      diffLocked = locked;
+      paintDifficulty(parseAiDifficulty(id));
     },
     show(on) {
       root.classList.toggle("hidden", !on);

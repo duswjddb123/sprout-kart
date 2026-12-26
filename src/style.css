@@ -733,6 +733,39 @@ button, input { font-family: inherit; }
   border-radius: 14px;
   background: rgba(255, 252, 247, 0.72);
 }
+.ai-diff {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+.ai-diff-label {
+  font-size: 13px;
+  font-weight: 800;
+}
+.ai-diff-seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.ai-diff-btn {
+  border: 0;
+  border-radius: 999px;
+  min-height: 36px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 3px 0 rgba(176, 206, 220, 0.8);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.ai-diff-btn.is-on {
+  background: #1f2a36;
+  color: #fffaf4;
+  box-shadow: 0 3px 0 #0f1720;
+}
+.ai-diff-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 
 .track-row {
   display: grid;
@@ -1211,13 +1244,57 @@ button, input { font-family: inherit; }
   pointer-events: none;
 }
 .controls.is-disabled { opacity: 0.45; }
-.steer-pad { display: flex; gap: 16px; pointer-events: auto; max-width: 62vw; }
-.steer-pad .ctrl-btn {
-  width: clamp(85px, 21vw, 94px);
-  height: clamp(85px, 21vw, 94px);
-  font-size: 38px;
+.steer-pad {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 4px;
+  width: min(44vw, 208px);
+  height: 78px;
+  padding: 8px 10px 6px;
+  border-radius: 22px;
+  background: rgba(10, 16, 24, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
-.steer-pad .ctrl-btn small { font-size: 14px; margin-top: -4px; }
+.steer-rail {
+  position: relative;
+  width: 100%;
+  height: 18px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(125, 211, 252, 0.28), rgba(255, 255, 255, 0.22), rgba(125, 211, 252, 0.28));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+}
+.steer-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff, #d7e7f4 62%, #9ec3d8);
+  box-shadow: 0 3px 0 rgba(80, 110, 130, 0.55);
+  transform: translate3d(0, 0, 0);
+  pointer-events: none;
+}
+.steer-hint {
+  color: rgba(255, 250, 244, 0.88);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+.steer-pad.is-down .steer-knob {
+  box-shadow: 0 0 12px rgba(125, 211, 252, 0.7);
+}
+.steer-pad.is-left .steer-rail,
+.steer-pad.is-right .steer-rail {
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.42), rgba(255, 255, 255, 0.22), rgba(56, 189, 248, 0.42));
+}
 .ctrl-btn {
   width: clamp(68px, 11.5vw, 96px);
   height: clamp(68px, 11.5vw, 96px);
@@ -1939,11 +2016,7 @@ button, input { font-family: inherit; }
 .controls {
   padding: 8px max(10px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
 }
-.steer-pad .ctrl-btn {
-  width: clamp(85px, 21vw, 94px);
-  height: clamp(85px, 21vw, 94px);
-  font-size: 38px;
-}
+.steer-pad { width: min(42vw, 200px); }
 .ctrl-btn, .brake-btn, .accel-btn {
   width: max(56px, clamp(56px, 12vw, 72px));
   height: max(56px, clamp(56px, 12vw, 72px));
@@ -2168,7 +2241,7 @@ button, input { font-family: inherit; }
   .race-dash { bottom: calc(122px + env(safe-area-inset-bottom)); max-width: min(240px, 70vw); }
   .ult-gauge-wrap { bottom: calc(194px + env(safe-area-inset-bottom)); width: min(248px, 70vw); }
   .rear-btn { top: calc(132px + env(safe-area-inset-top)); }
-  .steer-pad .ctrl-btn { width: clamp(85px, 22vw, 94px); height: clamp(85px, 22vw, 94px); }
+  .steer-pad { width: min(46vw, 200px); height: 74px; }
 }
 @media (orientation: landscape) and (max-height: 430px) {
   .hud-left { max-width: 132px; }
@@ -2183,8 +2256,8 @@ button, input { font-family: inherit; }
   .brake-stack { gap: 8px; }
   .skill-btn { width: 54px; height: 54px; right: 78px; bottom: 68px; }
   .ult-btn { width: 50px; height: 50px; right: 12px; bottom: 72px; }
-  .steer-pad .ctrl-btn { width: 85px; height: 85px; font-size: 34px; }
-  .steer-pad { gap: 14px; }
+  .steer-pad { width: min(32vw, 168px); height: 62px; padding: 6px 8px 4px; }
+  .steer-knob { width: 28px; height: 28px; margin: -14px 0 0 -14px; }
   .hud-tools .hud-btn { width: 32px; height: 32px; }
   .hud-tools .hud-lobby-btn { width: auto; min-width: 58px; height: 32px; }
 }
@@ -2430,7 +2503,7 @@ button, input { font-family: inherit; }
   .brand-title { font-size: 24px; }
   .pit-buff-badge { font-size: 12px; top: calc(12% + env(safe-area-inset-top)); }
   .brake-btn, .drift-btn, .accel-btn { width: max(56px, clamp(56px, 13vw, 68px)); height: max(56px, clamp(56px, 13vw, 68px)); font-size: 17px; }
-  .steer-pad .ctrl-btn { width: clamp(85px, 22vw, 94px); height: clamp(85px, 22vw, 94px); }
+  .steer-pad { width: min(44vw, 196px); height: 72px; }
   .countdown { font-size: 64px; }
   .pit-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pit-card { padding: 6px; font-size: 12px; }

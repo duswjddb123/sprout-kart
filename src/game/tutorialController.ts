@@ -214,7 +214,9 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
         : stepMissionCard(lesson, host.characterId(), sub);
     const meter = progress();
     const warn = lesson === 2 && driftSoloHint
-      ? "◀ 또는 ▶ 방향키도 같이 누르세요!"
+      ? (typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches
+        ? "좌우로 스와이프도 같이 하세요!"
+        : "A 또는 D도 같이 누르세요!")
       : lesson === 5
         ? "타이어 교체는 캐릭터당 1회! 다 쓰면 캐릭터 교체!"
         : crashHint

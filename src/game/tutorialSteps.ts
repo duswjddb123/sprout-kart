@@ -44,7 +44,10 @@ export const TUTORIAL_GAUGE_PRACTICE_GAIN = ULTIMATE_CHARGE.driftBoost;
 export const TUTORIAL_TRAIT_FEEL_SEC = 2.2;
 export const TUTORIAL_ULT_WATCH_SEC = 2.7;
 export const TUTORIAL_SKILL_RESULT_SEC = 2.7;
-export const TUTORIAL_CLOVER_LANE_COUNT = 11;
+export const TUTORIAL_CLOVER_LANE_COUNT = 33;
+export const TUTORIAL_CLOVER_LANE_SPACING_M = 4.2;
+export const TUTORIAL_CLOVER_LANE_ROW_LAT_M = 1.55;
+export const TUTORIAL_CLOVER_GIFT_CAP = 96;
 export const TUTORIAL_DRIFT_SOLO_HINT_SEC = 0.5;
 
 export function tutorialStepById(id: number): TutorialStepDef | undefined {
@@ -100,7 +103,10 @@ export function stepMissionCard(
   sub: "rose" | "clover" | "main" | "trait" | "skill" | "ult" = "main",
 ): TutorialMissionCard {
   if (step === 1) return { icon: "🚀", title: "스타트 부스트", action: "출발 전 [[ACCEL]] 꾹! 부스터!" };
-  if (step === 2) return { icon: "🌀", title: "드리프트", action: "[[◀/▶]] 방향키 + [[DRIFT]] 같이 꾹!" };
+  if (step === 2) {
+    const touch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+    return { icon: "🌀", title: "드리프트", action: touch ? "좌우 스와이프 + [[DRIFT]] 같이!" : "[[A/D]] + [[Shift]] 같이!" };
+  }
   if (step === 3 && sub !== "clover") return { icon: "🌹", title: "장미 조심", action: "장미는 느려져요! 밟아 보기!" };
   if (step === 3) {
     const goal = getCloverRewardThreshold(id);

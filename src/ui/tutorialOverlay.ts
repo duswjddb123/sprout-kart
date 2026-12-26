@@ -51,9 +51,9 @@ export interface TutorialOverlay {
 }
 
 const HIGHLIGHT_TARGETS: Record<TutorialHighlight, string[]> = {
-  steer: ["btn-left", "btn-right"],
-  left: ["btn-left"],
-  right: ["btn-right"],
+  steer: ["btn-steer"],
+  left: ["btn-steer"],
+  right: ["btn-steer"],
   drift: ["btn-drift"],
   brake: ["btn-brake"],
   skill: ["btn-skill"],

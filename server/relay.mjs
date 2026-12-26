@@ -532,7 +532,7 @@ function onMessage(socket, raw) {
           roster,
           seed,
           startedAt: Date.now(),
-          aiDifficulty: "normal",
+          aiDifficulty: msg.aiDifficulty === "easy" || msg.aiDifficulty === "hard" ? msg.aiDifficulty : "normal",
         };
         room.racing = true;
         room.status = "racing";

@@ -21,6 +21,7 @@ import {
 import { positiveMod } from "./math";
 import { frameAt, loopDelta, pitAt, pitBlocksGift, type TrackRuntime } from "./tracks/trackData";
 import { resolveTutorialZones } from "./tracks/tutorialLayout";
+import { TUTORIAL_CLOVER_GIFT_CAP, TUTORIAL_CLOVER_LANE_SPACING_M, TUTORIAL_CLOVER_LANE_ROW_LAT_M } from "./tutorialSteps";
 import { wallPenetration } from "./solidWalls";
 import type { KartBody } from "./physics";
 
@@ -380,8 +381,9 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
       }
     },
     spawnTutorialCloverLane(_track, s, count) {
-      const need = Math.max(10, Math.min(12, Math.floor(count) || 11));
-      const weave = [-1.55, 1.55];
+      const need = Math.max(1, Math.floor(count) || 33);
+      const spacing = TUTORIAL_CLOVER_LANE_SPACING_M;
+      const rowLat = TUTORIAL_CLOVER_LANE_ROW_LAT_M;
       const ahead0 = wrapS(track, s);
       for (let i = gifts.length - 1; i >= 0; i -= 1) {
         const gift = gifts[i];
@@ -397,14 +399,26 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
         gift.floater.visible = false;
       }
       let spawned = 0;
-      const tryPlace = (index: number): boolean => {
-        const along = ahead0 + 6 + index * 3.45;
-        const lateral = weave[index % 2] ?? 0;
+      let along = ahead0 + 6;
+      let guard = 0;
+      const placeOne = (index: number, lateral: number): boolean => {
         if (tryAddGift(root, gifts, track, "clover", `tut-lane-${index}`, along, lateral, true)) return true;
-        return tryAddGift(root, gifts, track, "clover", `tut-lane-${index}-b`, along + 1.5, -lateral, true);
+        return tryAddGift(root, gifts, track, "clover", `tut-lane-${index}-b`, along + 1.2, -lateral, true);
       };
-      for (let i = 0; i < need + 4 && spawned < need && gifts.length < 40; i += 1) {
-        if (tryPlace(i)) spawned += 1;
+      while (spawned < need && gifts.length < TUTORIAL_CLOVER_GIFT_CAP && guard < need * 6) {
+        guard += 1;
+        const pair = spawned % 3 !== 0 && spawned + 1 < need;
+        if (pair) {
+          const leftOk = placeOne(spawned, rowLat);
+          if (leftOk) spawned += 1;
+          if (spawned < need) {
+            const rightOk = placeOne(spawned, -rowLat);
+            if (rightOk) spawned += 1;
+          }
+        } else if (placeOne(spawned, 0)) {
+          spawned += 1;
+        }
+        along += spacing;
       }
     },
     placeCenterRose(s) {

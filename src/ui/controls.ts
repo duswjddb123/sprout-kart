@@ -1,4 +1,4 @@
-import { REAR_CAM_HOLD_KEY } from "../config/constants";
+import { REAR_CAM_HOLD_KEY, SWIPE_STEER_BOOL_MIN, SWIPE_STEER_DEADZONE_PX, SWIPE_STEER_MAX_PX } from "../config/constants";
 import type { DriveInput } from "../game/physics";
 import { el } from "./dom";
 
@@ -21,27 +21,36 @@ export interface ControlsController {
   dispose: () => void;
 }
 
+function analogFromDx(dx: number): number {
+  const mag = Math.abs(dx);
+  if (mag <= SWIPE_STEER_DEADZONE_PX) return 0;
+  const span = Math.max(1, SWIPE_STEER_MAX_PX - SWIPE_STEER_DEADZONE_PX);
+  const unit = Math.min(1, (mag - SWIPE_STEER_DEADZONE_PX) / span);
+  return dx < 0 ? unit : -unit;
+}
+
 export function createControls(parent: HTMLElement): ControlsController {
   const root = el("div", "controls");
   const steer = el("div", "steer-pad");
-  const left = el("button", "ctrl-btn", "◀");
-  const right = el("button", "ctrl-btn", "▶");
+  steer.dataset.testid = "btn-steer";
+  steer.setAttribute("role", "slider");
+  steer.setAttribute("aria-label", "좌우 스와이프 조향");
+  steer.setAttribute("aria-valuemin", "-1");
+  steer.setAttribute("aria-valuemax", "1");
+  steer.setAttribute("aria-valuenow", "0");
+  const rail = el("div", "steer-rail");
+  const knob = el("div", "steer-knob");
+  const hint = el("small", "steer-hint", "스와이프");
+  rail.append(knob);
+  steer.append(rail, hint);
   const drift = el("button", "ctrl-btn drift-btn", "DRIFT");
   const brake = el("button", "ctrl-btn brake-btn", "BRAKE");
-  left.type = "button";
-  right.type = "button";
   drift.type = "button";
   brake.type = "button";
-  left.dataset.testid = "btn-left";
-  right.dataset.testid = "btn-right";
   drift.dataset.testid = "btn-drift";
   brake.dataset.testid = "btn-brake";
-  left.setAttribute("aria-label", "좌회전");
-  right.setAttribute("aria-label", "우회전");
   drift.setAttribute("aria-label", "드리프트");
   brake.setAttribute("aria-label", "브레이크");
-  left.append(el("small", undefined, "A"));
-  right.append(el("small", undefined, "D"));
   drift.append(el("small", undefined, "Shift"));
   brake.append(el("small", undefined, "S"));
   const accel = el("button", "ctrl-btn accel-btn", "ACCEL");
@@ -59,7 +68,6 @@ export function createControls(parent: HTMLElement): ControlsController {
   rear.setAttribute("aria-label", "후방 카메라");
   const brakeStack = el("div", "brake-stack");
   brakeStack.append(drift, brake, accel);
-  steer.append(left, right);
   root.append(steer, brakeStack, gauge, rear);
   parent.append(root);
 
@@ -68,7 +76,61 @@ export function createControls(parent: HTMLElement): ControlsController {
   let accelKey = false;
   let accelPtr = false;
   let rearKey = false;
+  let swipePointerId: number | null = null;
+  let swipeStartX = 0;
+  let swipeSteer = 0;
   const rearPointers = new Set<number>();
+
+  const paintSwipe = (value: number): void => {
+    swipeSteer = value;
+    const travel = Math.max(18, Math.min(rail.clientWidth * 0.38, SWIPE_STEER_MAX_PX));
+    knob.style.transform = `translate3d(${(-value * travel).toFixed(1)}px, 0, 0)`;
+    steer.classList.toggle("is-down", swipePointerId !== null);
+    steer.classList.toggle("is-left", value > SWIPE_STEER_BOOL_MIN);
+    steer.classList.toggle("is-right", value < -SWIPE_STEER_BOOL_MIN);
+    steer.setAttribute("aria-valuenow", value.toFixed(2));
+  };
+
+  const releaseSwipe = (pointerId?: number): void => {
+    if (pointerId !== undefined && swipePointerId !== pointerId) return;
+    swipePointerId = null;
+    swipeStartX = 0;
+    paintSwipe(0);
+  };
+
+  const onSwipeDown = (event: PointerEvent): void => {
+    event.preventDefault();
+    if (swipePointerId !== null) return;
+    swipePointerId = event.pointerId;
+    swipeStartX = event.clientX;
+    try {
+      steer.setPointerCapture(event.pointerId);
+    } catch {
+      /* 캡처가 거절돼도 해당 pointerId 이동은 계속 추적한다. */
+    }
+    paintSwipe(0);
+  };
+  const onSwipeMove = (event: PointerEvent): void => {
+    if (swipePointerId !== event.pointerId) return;
+    event.preventDefault();
+    paintSwipe(analogFromDx(event.clientX - swipeStartX));
+  };
+  const onSwipeUp = (event: PointerEvent): void => {
+    if (event.type === "lostpointercapture" && swipePointerId !== event.pointerId) return;
+    releaseSwipe(event.pointerId);
+  };
+  steer.addEventListener("touchstart", (event) => {
+    event.preventDefault();
+  }, { passive: false });
+  steer.addEventListener("pointerdown", onSwipeDown);
+  steer.addEventListener("pointermove", onSwipeMove);
+  steer.addEventListener("pointerup", onSwipeUp);
+  steer.addEventListener("pointercancel", onSwipeUp);
+  steer.addEventListener("lostpointercapture", onSwipeUp);
+  window.addEventListener("pointermove", onSwipeMove);
+  window.addEventListener("pointerup", onSwipeUp);
+  window.addEventListener("pointercancel", onSwipeUp);
+
   const bindHold = (button: HTMLButtonElement, setDown: (down: boolean) => void): void => {
     const held = new Set<number>();
     const down = (event: PointerEvent): void => {
@@ -92,25 +154,12 @@ export function createControls(parent: HTMLElement): ControlsController {
       setDown(false);
       button.classList.remove("is-down");
     };
-    const onTouchEnd = (): void => {
-      held.clear();
-      setDown(false);
-      button.classList.remove("is-down");
-    };
     button.addEventListener("pointerdown", down);
     button.addEventListener("pointerup", up);
     button.addEventListener("pointercancel", up);
     button.addEventListener("lostpointercapture", up);
-    button.addEventListener("touchend", onTouchEnd);
-    button.addEventListener("touchcancel", onTouchEnd);
   };
 
-  bindHold(left, (down) => {
-    ptr.left = down;
-  });
-  bindHold(right, (down) => {
-    ptr.right = down;
-  });
   bindHold(drift, (down) => {
     ptr.drift = down;
   });
@@ -137,7 +186,6 @@ export function createControls(parent: HTMLElement): ControlsController {
   rear.addEventListener("pointerup", releaseRear);
   rear.addEventListener("pointercancel", releaseRear);
   rear.addEventListener("lostpointercapture", releaseRear);
-  rear.addEventListener("pointerleave", releaseRear);
 
   const onKey = (event: KeyboardEvent, down: boolean): void => {
     if (event.repeat) return;
@@ -145,11 +193,9 @@ export function createControls(parent: HTMLElement): ControlsController {
     if (event.code === "ArrowLeft" || event.code === "KeyA") {
       key.left = down;
       handled = true;
-      left.classList.toggle("is-down", down || ptr.left);
     } else if (event.code === "ArrowRight" || event.code === "KeyD") {
       key.right = down;
       handled = true;
-      right.classList.toggle("is-down", down || ptr.right);
     } else if (event.code === "ShiftLeft" || event.code === "ShiftRight" || event.code === "Space") {
       key.drift = down;
       handled = true;
@@ -178,8 +224,7 @@ export function createControls(parent: HTMLElement): ControlsController {
     ptr.drift = false;
     accelPtr = false;
     rearPointers.clear();
-    left.classList.toggle("is-down", key.left);
-    right.classList.toggle("is-down", key.right);
+    releaseSwipe();
     drift.classList.toggle("is-down", key.drift);
     brake.classList.toggle("is-down", key.brake);
     accel.classList.toggle("is-down", accelKey);
@@ -194,8 +239,6 @@ export function createControls(parent: HTMLElement): ControlsController {
     rearKey = false;
     releasePointers();
     rear.classList.remove("is-down");
-    left.classList.remove("is-down");
-    right.classList.remove("is-down");
     drift.classList.remove("is-down");
     brake.classList.remove("is-down");
     accel.classList.remove("is-down");
@@ -210,17 +253,37 @@ export function createControls(parent: HTMLElement): ControlsController {
   const onGlobalTouchEnd = (event: TouchEvent): void => {
     if (event.touches.length === 0) releasePointers();
   };
+  const onGlobalTouchCancel = (event: TouchEvent): void => {
+    if (swipePointerId !== null) {
+      let swipeAlive = false;
+      for (let i = 0; i < event.touches.length; i += 1) {
+        if (event.touches[i]?.identifier === swipePointerId) swipeAlive = true;
+      }
+      if (!swipeAlive) releaseSwipe();
+    }
+    if (event.touches.length === 0) releasePointers();
+  };
   window.addEventListener("touchend", onGlobalTouchEnd);
-  window.addEventListener("touchcancel", releasePointers);
+  window.addEventListener("touchcancel", onGlobalTouchCancel);
+
+  const currentSteer = (): number => {
+    const keyAxis = (key.left ? 1 : 0) - (key.right ? 1 : 0);
+    if (keyAxis !== 0) return keyAxis;
+    return swipeSteer;
+  };
 
   return {
     root,
-    getInput: () => ({
-      left: key.left || ptr.left,
-      right: key.right || ptr.right,
-      brake: key.brake || ptr.brake,
-      drift: key.drift || ptr.drift,
-    }),
+    getInput: () => {
+      const steerValue = currentSteer();
+      return {
+        left: steerValue > SWIPE_STEER_BOOL_MIN,
+        right: steerValue < -SWIPE_STEER_BOOL_MIN,
+        brake: key.brake || ptr.brake,
+        drift: key.drift || ptr.drift,
+        steer: steerValue,
+      };
+    },
     accelHeld: () => accelKey || accelPtr,
     rearCamHeld: () => rearKey || rearPointers.size > 0,
     setCountdown(on, holdSec) {
@@ -248,7 +311,10 @@ export function createControls(parent: HTMLElement): ControlsController {
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("touchend", onGlobalTouchEnd);
-      window.removeEventListener("touchcancel", releasePointers);
+      window.removeEventListener("touchcancel", onGlobalTouchCancel);
+      window.removeEventListener("pointermove", onSwipeMove);
+      window.removeEventListener("pointerup", onSwipeUp);
+      window.removeEventListener("pointercancel", onSwipeUp);
       root.remove();
     },
   };

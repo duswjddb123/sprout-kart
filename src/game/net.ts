@@ -128,7 +128,7 @@ interface Handlers {
   onStatus: (text: string) => void;
   onRoom: (code: string, host: boolean, self: string) => void;
   onTrack: (id: TrackId) => void;
-  onStart: (id: TrackId, roster: NetRosterSlot[]) => void;
+  onStart: (id: TrackId, roster: NetRosterSlot[], aiDifficulty?: string) => void;
   onRoomState?: (state: NetRoomState) => void;
   onPose: (pose: NetPose) => void;
   onSnap: (karts: NetPose[]) => void;
@@ -146,7 +146,7 @@ export interface RaceNet {
   createRoom: () => void;
   joinRoom: (code: string) => void;
   sendTrack: (id: TrackId) => void;
-  sendStart: (id: TrackId, roster: NetRosterSlot[]) => void;
+  sendStart: (id: TrackId, roster: NetRosterSlot[], aiDifficulty?: string) => void;
   requestRaceSync: () => void;
   sendChar: (character: CharacterId) => void;
   sendReady: (ready: boolean) => void;
@@ -202,10 +202,10 @@ function normalizeRoster(value: unknown): NetRosterSlot[] {
   return roster;
 }
 
-function readStartPayload(msg: { track?: TrackId; trackId?: TrackId; roomId?: string; roster?: unknown; seed?: number; startedAt?: number; aiDifficulty?: string }): { track: TrackId; roster: NetRosterSlot[] } | null {
+function readStartPayload(msg: { track?: TrackId; trackId?: TrackId; roomId?: string; roster?: unknown; seed?: number; startedAt?: number; aiDifficulty?: string }): { track: TrackId; roster: NetRosterSlot[]; aiDifficulty: string } | null {
   const track = msg.trackId ?? msg.track;
   if (track !== "village" && track !== "forest" && track !== "ice" && track !== "mine") return null;
-  return { track, roster: normalizeRoster(msg.roster) };
+  return { track, roster: normalizeRoster(msg.roster), aiDifficulty: typeof msg.aiDifficulty === "string" ? msg.aiDifficulty : "normal" };
 }
 
 export function connectRaceNet(handlers: Handlers): RaceNet {
@@ -314,7 +314,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
       });
       if (msg.status === "racing" && start) {
         const parsed = readStartPayload({ track: start.trackId, trackId: start.trackId, roster: start.roster });
-        if (parsed) handlers.onStart(parsed.track, parsed.roster);
+        if (parsed) handlers.onStart(parsed.track, parsed.roster, start.aiDifficulty);
       }
       return;
     }
@@ -354,7 +354,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     if (msg.t === "track" && msg.track) handlers.onTrack(msg.track);
     if ((msg.t === "start" || msg.t === "race_started") && (msg.track || msg.trackId)) {
       const parsed = readStartPayload(msg);
-      if (parsed) handlers.onStart(parsed.track, parsed.roster);
+      if (parsed) handlers.onStart(parsed.track, parsed.roster, parsed.aiDifficulty);
     }
     if (msg.t === "pose" && msg.id) handlers.onPose(msg as unknown as NetPose);
     if (msg.t === "snap" && Array.isArray(msg.karts)) handlers.onSnap(msg.karts.filter((kart) => kart && typeof kart.id === "string"));
@@ -438,9 +438,10 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
       queue({ t: "join", code: next });
     },
     sendTrack: (id) => send({ t: "track", track: id }),
-    sendStart: (id, roster) => {
-      send({ t: "start_race", track: id, trackId: id, roster });
-      send({ t: "start", track: id, roster });
+    sendStart: (id, roster, aiDifficulty) => {
+      const difficulty = aiDifficulty === "easy" || aiDifficulty === "hard" ? aiDifficulty : "normal";
+      send({ t: "start_race", track: id, trackId: id, roster, aiDifficulty: difficulty });
+      send({ t: "start", track: id, roster, aiDifficulty: difficulty });
     },
     requestRaceSync: () => send({ t: "request_race_sync" }),
     sendChar: (character) => send({ t: "char", character }),
