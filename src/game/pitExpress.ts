@@ -155,9 +155,13 @@ export function beginPitExpress(body: KartBody, track: TrackRuntime, pitId: PitI
 function clampWarpPose(body: KartBody, track: TrackRuntime, lane: PitLaneRoad, kind: "entry" | "exit", u: number): void {
   const entry = frameAt(track, lane.entryTrackT * track.length);
   const exit = frameAt(track, lane.exitTrackT * track.length);
-  const bay = track.pitHub?.bays.find((item) => item.id === lane.id);
-  const from = kind === "entry" ? entry : { x: bay?.x ?? exit.x, y: bay?.y ?? exit.y, z: bay?.z ?? exit.z, tx: exit.tx, tz: exit.tz };
-  const to = kind === "entry" ? { x: bay?.x ?? entry.x, y: bay?.y ?? entry.y, z: bay?.z ?? entry.z } : exit;
+  const hub = track.pitHub;
+  const bay = hub?.bays.find((item) => item.id === lane.id);
+  const bayWorld = bay && hub
+    ? { x: hub.center.x + (bay.x - hub.center.x), y: bay.y, z: hub.center.z + (bay.z - hub.center.z) }
+    : null;
+  const from = kind === "entry" ? entry : { x: bayWorld?.x ?? exit.x, y: bayWorld?.y ?? exit.y, z: bayWorld?.z ?? exit.z, tx: exit.tx, tz: exit.tz };
+  const to = kind === "entry" ? { x: bayWorld?.x ?? entry.x, y: bayWorld?.y ?? entry.y, z: bayWorld?.z ?? entry.z } : exit;
   const blend = Math.max(0, Math.min(1, u));
   body.x = from.x + (to.x - from.x) * blend;
   body.y = from.y + (to.y - from.y) * blend;
@@ -231,11 +235,14 @@ export function stepPitExpress(body: KartBody, track: TrackRuntime, dt: number):
 }
 
 export function snapToBay(body: KartBody, track: TrackRuntime, pitId: PitId): void {
-  const bay = track.pitHub?.bays.find((item) => item.id === pitId);
-  if (!bay) return;
-  body.x = bay.x;
+  const hub = track.pitHub;
+  const bay = hub?.bays.find((item) => item.id === pitId);
+  if (!hub || !bay) return;
+  const localX = bay.x - hub.center.x;
+  const localZ = bay.z - hub.center.z;
+  body.x = hub.center.x + localX;
   body.y = bay.y;
-  body.z = bay.z;
+  body.z = hub.center.z + localZ;
   body.yaw = Math.atan2(bay.forwardX, bay.forwardZ);
   body.pitch = 0;
   body.speed = 0;

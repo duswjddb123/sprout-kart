@@ -4,6 +4,8 @@ import {
   PIT_COUNT,
   PIT_DECK_CLEARANCE_Y,
   PIT_HUB_RADIUS,
+  PIT_HUB_SAFE_GAP,
+  PIT_HUB_SAFE_ORIGIN,
   PIT_MAX_SLOPE_DEG,
   PIT_ROAD_MAX_SEC,
   PIT_ROAD_TARGET_SEC,
@@ -225,39 +227,40 @@ function unsafeBranch(track: TrackRuntime, t: number): boolean {
   return false;
 }
 
-export function chooseHubCenter(track: TrackRuntime): { x: number; y: number; z: number; clearance: number } {
-  let sx = 0;
-  let sz = 0;
+function trackBounds(track: TrackRuntime): { minX: number; maxX: number; minZ: number; maxZ: number } {
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;
   let maxZ = -Infinity;
-  for (const frame of track.samples) {
-    sx += frame.x;
-    sz += frame.z;
-    minX = Math.min(minX, frame.x);
-    maxX = Math.max(maxX, frame.x);
-    minZ = Math.min(minZ, frame.z);
-    maxZ = Math.max(maxZ, frame.z);
-  }
-  const cx = sx / track.samples.length;
-  const cz = sz / track.samples.length;
-  const pick = (need: number): { x: number; y: number; z: number; clearance: number; dist: number } | null => {
-    let best: { x: number; y: number; z: number; clearance: number; dist: number } | null = null;
-    for (let x = minX; x <= maxX; x += 2) {
-      for (let z = minZ; z <= maxZ; z += 2) {
-        if (gridFor(track.samples).nearby(x, z, need + track.def.roadHalfWidth).length > 0) continue;
-        const clearance = roadClearance(track, x, z);
-        if (clearance < need) continue;
-        const dist = Math.hypot(x - cx, z - cz);
-        if (!best || dist < best.dist - 0.01 || (Math.abs(dist - best.dist) <= 0.01 && clearance > best.clearance)) {
-          best = { x, y: DECK_1F_Y, z, clearance, dist };
-        }
-      }
-    }
-    return best;
+  const absorb = (x: number, z: number): void => {
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minZ = Math.min(minZ, z);
+    maxZ = Math.max(maxZ, z);
   };
-  return pick(PIT_HUB_RADIUS + 16) ?? pick(PIT_HUB_RADIUS + 10) ?? pick(PIT_HUB_RADIUS + 4) ?? { x: cx, y: DECK_1F_Y, z: cz, clearance: roadClearance(track, cx, cz) };
+  for (const frame of track.samples) absorb(frame.x, frame.z);
+  if (track.shortcut) {
+    for (const frame of track.shortcut.samples) absorb(frame.x, frame.z);
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+
+/** 피트 허브 원점 기준 로컬 XZ를 월드 좌표로 옮긴다. */
+export function pitLocalToWorld(hub: PitHub, localX: number, localZ: number): { x: number; z: number } {
+  return { x: hub.center.x + localX, z: hub.center.z + localZ };
+}
+
+/** 월드 XZ를 피트 허브 원점 기준 로컬 좌표로 되돌린다. */
+export function pitWorldToLocal(hub: PitHub, x: number, z: number): { x: number; z: number } {
+  return { x: x - hub.center.x, z: z - hub.center.z };
+}
+
+export function chooseHubCenter(track: TrackRuntime): { x: number; y: number; z: number; clearance: number } {
+  const bounds = trackBounds(track);
+  const gap = PIT_HUB_SAFE_GAP + PIT_HUB_RADIUS;
+  const x = Math.max(PIT_HUB_SAFE_ORIGIN, bounds.maxX + gap);
+  const z = Math.max(PIT_HUB_SAFE_ORIGIN, bounds.maxZ + gap);
+  return { x, y: DECK_1F_Y, z, clearance: roadClearance(track, x, z) };
 }
 
 function approachMaxTurnDeg(track: TrackRuntime, entryT: number): number {
@@ -589,7 +592,65 @@ function finishCurve(
   return { curve, samples, length };
 }
 
+function hubLocalPoint(hub: PitHub, bay: PitHubBay, radial: number, lateral = 0): THREE.Vector3 {
+  const sideX = bay.forwardZ;
+  const sideZ = -bay.forwardX;
+  const world = pitLocalToWorld(
+    hub,
+    bay.forwardX * radial + sideX * lateral,
+    bay.forwardZ * radial + sideZ * lateral,
+  );
+  return new THREE.Vector3(world.x, hub.groundY, world.z);
+}
+
+function makeIsolatedLane(track: TrackRuntime, hub: PitHub, pitIndex: number, entryT: number): PitLaneRoad {
+  const pit = track.pits[pitIndex];
+  const exitS = positiveMod(entryT * track.length + EXIT_GAP_METERS, track.length);
+  const exitT = exitS / track.length;
+  const bay = hub.bays[pitIndex];
+  const bayRadial = hub.radius * 0.46;
+  const entryPoints = [
+    hubLocalPoint(hub, bay, hub.radius + 10, 3.6),
+    hubLocalPoint(hub, bay, hub.radius + 4, 3.6),
+    hubLocalPoint(hub, bay, hub.radius, 3.6),
+    hubLocalPoint(hub, bay, bayRadial + 4, 1.2),
+    hubLocalPoint(hub, bay, bayRadial),
+  ];
+  const exitPoints = [
+    hubLocalPoint(hub, bay, bayRadial),
+    hubLocalPoint(hub, bay, bayRadial + 4, -1.2),
+    hubLocalPoint(hub, bay, hub.radius, -3.6),
+    hubLocalPoint(hub, bay, hub.radius + 4, -3.6),
+    hubLocalPoint(hub, bay, hub.radius + 10, -3.6),
+  ];
+  const entryCurve = curveFrom(entryPoints);
+  const exitCurve = curveFrom(exitPoints);
+  const entryLength = entryCurve.getLength();
+  const exitLength = exitCurve.getLength();
+  const entrySamples = sampleCurve(entryCurve, entryLength);
+  const exitSamples = sampleCurve(exitCurve, exitLength);
+  return {
+    id: pit.id,
+    entryTrackT: entryT,
+    exitTrackT: exitT,
+    entrySide: PIT_TUNNEL_SIDE,
+    entryCurve,
+    exitCurve,
+    entryLength,
+    exitLength,
+    entrySamples,
+    exitSamples,
+    bayPos: { x: bay.x, y: bay.y, z: bay.z },
+    bayForward: { x: bay.forwardX, z: bay.forwardZ },
+    sampleEntry: (s: number) => sampleAt(entrySamples, s),
+    sampleExit: (s: number) => sampleAt(exitSamples, s),
+    approachSamples: [],
+    approachLength: PIT_FORK_PREVIEW_M + PIT_FORK_LEAD,
+  };
+}
+
 function makeLane(track: TrackRuntime, hub: PitHub, pitIndex: number, entryT: number): PitLaneRoad {
+  if (USE_BLACKHOLE_PIT_TUNNEL) return makeIsolatedLane(track, hub, pitIndex, entryT);
   const pit = track.pits[pitIndex];
   const exitS = positiveMod(entryT * track.length + EXIT_GAP_METERS, track.length);
   const exitT = exitS / track.length;
@@ -1003,18 +1064,27 @@ export function buildPitNetwork(track: TrackRuntime): PitNetwork {
     const dx = frame.x - hub.center.x;
     const dz = frame.z - hub.center.z;
     const len = Math.hypot(dx, dz) || 1;
+    const localX = (dx / len) * hub.radius * 0.46;
+    const localZ = (dz / len) * hub.radius * 0.46;
+    const world = pitLocalToWorld(hub, localX, localZ);
     hub.bays.push({
       id: track.pits[i].id,
-      x: hub.center.x + (dx / len) * hub.radius * 0.46,
+      x: world.x,
       y: hub.groundY,
-      z: hub.center.z + (dz / len) * hub.radius * 0.46,
+      z: world.z,
       forwardX: dx / len,
       forwardZ: dz / len,
     });
   }
   spreadBays(hub);
+  for (const bay of hub.bays) {
+    const local = pitWorldToLocal(hub, bay.x, bay.z);
+    const world = pitLocalToWorld(hub, local.x, local.z);
+    bay.x = world.x;
+    bay.z = world.z;
+  }
   const lanes = hub.bays.map((_, index) => makeLane(track, hub, index, branchTs[index]));
-  separatePitRoads(track, lanes, hub);
+  if (!USE_BLACKHOLE_PIT_TUNNEL) separatePitRoads(track, lanes, hub);
   lanes.forEach((lane) => attachApproach(track, lane));
   const openings = lanes.flatMap((lane) => {
     const bay = hub.bays.find((item) => item.id === lane.id) ?? hub.bays[0];
@@ -1742,27 +1812,35 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
   const gold = new THREE.MeshStandardMaterial({ color: 0xffd56a, emissive: 0xffc14a, emissiveIntensity: 0.8, roughness: 0.35 });
   const pillarMat = new THREE.MeshStandardMaterial({ color: 0xd5dee6, roughness: 0.55 });
   const deckMat = new THREE.MeshStandardMaterial({ color: 0x8aa0b0, roughness: 0.5 });
+  const interior = new THREE.Group();
+  interior.name = "pitHubInterior";
+  interior.userData.pitHubInterior = true;
+  const apron = new THREE.Mesh(new THREE.CylinderGeometry(network.hub.radius + 74, network.hub.radius + 74, 0.18, 24), floor);
+  apron.position.set(network.hub.center.x, network.hub.groundY + ROAD_SURFACE_LIFT - 0.28, network.hub.center.z);
+  apron.receiveShadow = true;
+  apron.userData.driveSurface = true;
+  interior.add(apron);
   const plaza = new THREE.Mesh(new THREE.CylinderGeometry(network.hub.radius, network.hub.radius, 0.28, 8), floor);
   plaza.position.set(network.hub.center.x, network.hub.groundY + ROAD_SURFACE_LIFT - 0.14, network.hub.center.z);
   plaza.receiveShadow = true;
   plaza.userData.driveSurface = true;
-  root.add(plaza);
+  interior.add(plaza);
   const tower = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.8, 7.2, 10), new THREE.MeshStandardMaterial({ color: 0xf7fbff, roughness: 0.4 }));
   tower.position.set(network.hub.center.x, network.hub.groundY + 3.6, network.hub.center.z);
   tower.castShadow = true;
   tower.material = (tower.material as THREE.MeshStandardMaterial).clone();
   (tower.material as THREE.MeshStandardMaterial).transparent = true;
   tower.userData.pitCinemaHide = true;
-  root.add(tower);
+  interior.add(tower);
   occluders.push(tower);
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 10), gold);
   beacon.position.set(network.hub.center.x, network.hub.groundY + 7.5, network.hub.center.z);
   beacon.userData.pitCinemaHide = true;
-  root.add(beacon);
+  interior.add(beacon);
   const hubSign = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 2.1), new THREE.MeshStandardMaterial({ map: signTexture("CENTRAL PIT", "#ffe08a"), roughness: 0.4, side: THREE.DoubleSide }));
   hubSign.position.set(network.hub.center.x, network.hub.groundY + 6.2, network.hub.center.z + 1.9);
   hubSign.userData.pitCinemaHide = true;
-  root.add(hubSign);
+  interior.add(hubSign);
   for (let i = 0; i < 4; i += 1) {
     const angle = (i / 4) * Math.PI * 2 + 0.4;
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 4.2, 6), pillarMat);
@@ -1771,7 +1849,7 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
     const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.8), new THREE.MeshStandardMaterial({ color: i % 2 === 0 ? 0x39e0d0 : 0xffd56a, side: THREE.DoubleSide }));
     flag.position.set(pole.position.x + 0.7, network.hub.groundY + 3.7, pole.position.z);
     flag.userData.pitCinemaHide = true;
-    root.add(pole, flag);
+    interior.add(pole, flag);
   }
 
   for (const bay of network.hub.bays) {
@@ -1779,15 +1857,15 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
     pad.position.set(bay.x, bay.y + ROAD_SURFACE_LIFT + 0.02, bay.z);
     pad.userData.driveSurface = true;
     pad.rotation.y = Math.atan2(bay.forwardX, bay.forwardZ);
-    root.add(pad);
+    interior.add(pad);
     const box = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.03, 9.2), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 }));
     box.position.set(bay.x, bay.y + 0.21, bay.z);
     box.rotation.y = pad.rotation.y;
-    root.add(box);
+    interior.add(box);
     const stop = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.04, 0.28), gold);
     stop.position.set(bay.x + bay.forwardX * 3.2, bay.y + 0.24, bay.z + bay.forwardZ * 3.2);
     stop.rotation.y = pad.rotation.y;
-    root.add(stop);
+    interior.add(stop);
     const roof = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.22, 8.4), new THREE.MeshStandardMaterial({ color: 0x2f6f86, roughness: 0.45 }));
     roof.position.set(bay.x - bay.forwardX * 1.2, bay.y + 3.3, bay.z - bay.forwardZ * 1.2);
     roof.rotation.y = pad.rotation.y;
@@ -1795,15 +1873,15 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
     (roof.material as THREE.MeshStandardMaterial).transparent = true;
     roof.userData.pitCinemaHide = true;
     roof.userData.pitBay = bay.id;
-    root.add(roof);
+    interior.add(roof);
     occluders.push(roof);
     const bench = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.45, 0.7), new THREE.MeshStandardMaterial({ color: 0xc9844a, roughness: 0.6 }));
     bench.position.set(bay.x + bay.forwardZ * 4.4, bay.y + 0.4, bay.z - bay.forwardX * 4.4);
-    root.add(bench);
+    interior.add(bench);
     for (let seat = 0; seat < 7; seat += 1) {
       const mark = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.32), new THREE.MeshStandardMaterial({ color: 0xf0c27a, roughness: 0.55 }));
       mark.position.set(bench.position.x + (seat - 3) * 0.42 * bay.forwardX, bay.y + 0.72, bench.position.z + (seat - 3) * 0.42 * bay.forwardZ);
-      root.add(mark);
+      interior.add(mark);
     }
   }
 
@@ -1834,9 +1912,10 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
     wall.rotation.y = Math.atan2(x1 - x0, z1 - z0);
     wall.userData.hubFence = true;
     wall.userData.sideFence = true;
-    root.add(wall);
+    interior.add(wall);
     hubFence += 1;
   }
+  root.add(interior);
   console.info(`[pit-hub-fence] walls=${hubFence} openings=${hubOpen} expectedOpenings=${network.pitHubBoundary.openings.length}`);
 
   if (!USE_BLACKHOLE_PIT_TUNNEL) network.lanes.forEach((lane, laneIndex) => {

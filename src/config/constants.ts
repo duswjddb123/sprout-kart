@@ -273,6 +273,10 @@ export const ROSE_RESPAWN_SEC = 2.0;
 export const PITS_PER_LAP = 4;
 export const PIT_COUNT = 4;
 export const PIT_HUB_RADIUS = 22;
+/** 메인 트랙 바운딩 박스와 피트 허브 사이 최소 이격. */
+export const PIT_HUB_SAFE_GAP = 600;
+/** 피트 허브 격리 좌표의 최소 절대값. 예: (1200, 0, 1200). */
+export const PIT_HUB_SAFE_ORIGIN = 1200;
 export const PIT_ROAD_WIDTH = 12;
 export const PIT_GATE_OPEN_WIDTH = PIT_ROAD_WIDTH + 1.84 * 1.2;
 export const KART_TOTAL_CHAR_HEIGHT = 1.53;

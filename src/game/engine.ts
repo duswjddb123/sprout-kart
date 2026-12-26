@@ -621,6 +621,7 @@ class Game {
   private readonly resizeObserver: ResizeObserver;
   private runtime!: TrackRuntime;
   private view: TrackView | null = null;
+  private pitHubInterior: THREE.Object3D | null = null;
   private currentBuiltTrackId: TrackId | null = null;
   private isStartingRace = false;
   private state: GameState = "MENU";
@@ -2128,6 +2129,7 @@ class Game {
     this.syncGhostKart();
     this.syncPitCinema();
     this.syncPitCinemaHide();
+    this.syncPitIsolationView();
     this.dropSkids(dt);
     updatePitCrews(this.crews, this.time, this.crewService);
     if (!this.view) return;
@@ -2241,16 +2243,17 @@ class Game {
     this.forward.set(Math.sin(viewYaw), 0, Math.cos(viewYaw));
     this.left.set(this.forward.z, 0, -this.forward.x);
     if (pitting) {
-      const bay = this.runtime.pitHub?.bays.find((item) => item.id === this.activePit);
+      const hub = this.runtime.pitHub;
+      const bay = hub?.bays.find((item) => item.id === this.activePit);
       const fx = bay?.forwardX ?? Math.sin(body.yaw);
       const fz = bay?.forwardZ ?? Math.cos(body.yaw);
       const sx = fz;
       const sz = -fx;
       const side = this.service?.kind === "character" ? 2.4 : 2.7;
       const ahead = this.service?.kind === "tire" ? 5.4 : 5.8;
-      const x = bay?.x ?? body.x;
+      const x = hub && bay ? hub.center.x + (bay.x - hub.center.x) : body.x;
       const y = bay?.y ?? body.y;
-      const z = bay?.z ?? body.z;
+      const z = hub && bay ? hub.center.z + (bay.z - hub.center.z) : body.z;
       this.desired.set(x + fx * ahead + sx * side, y + 3.35, z + fz * ahead + sz * side);
       this.look.set(x, y + 0.15, z);
       if (this.service?.kind === "character") {
@@ -2554,8 +2557,8 @@ class Game {
         shortcut: this.runtime.shortcut?.samples,
         crossings: this.runtime.crossings,
         pitEntry: this.runtime.pitLanes.map((lane) => lane.approachSamples.length > 0 ? lane.approachSamples : lane.entrySamples),
-        pitExit: this.runtime.pitLanes.map((lane) => lane.exitSamples),
-        hub: this.runtime.pitHub ? { x: this.runtime.pitHub.center.x, z: this.runtime.pitHub.center.z, radius: this.runtime.pitHub.radius } : undefined,
+        pitExit: USE_BLACKHOLE_PIT_TUNNEL ? [] : this.runtime.pitLanes.map((lane) => lane.exitSamples),
+        hub: !USE_BLACKHOLE_PIT_TUNNEL && this.runtime.pitHub ? { x: this.runtime.pitHub.center.x, z: this.runtime.pitHub.center.z, radius: this.runtime.pitHub.radius } : undefined,
         trackId: this.runtime.def.id,
       });
     }
@@ -4856,20 +4859,39 @@ class Game {
     }
   }
 
+  private syncPitIsolationView(): void {
+    const inPit = isPitLocked(this.state);
+    const hub = this.runtime.pitHub;
+    if (this.pitHubInterior) this.pitHubInterior.visible = inPit;
+    if (this.view) {
+      const sky = this.view.sky.object;
+      if (inPit && hub) sky.position.set(hub.center.x, 0, hub.center.z);
+      else sky.position.set(0, 0, 0);
+    }
+    for (const crew of this.crews) {
+      if (!inPit) crew.group.visible = false;
+    }
+    if (inPit) {
+      this.camera.far = mobileCameraFar();
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
   private syncPitCinema(): void {
     const player = this.player();
     const active = isPitLocked(this.state) && this.service && !this.service.done;
-    for (const crew of this.crews) crew.group.visible = !active;
+    for (const crew of this.crews) crew.group.visible = isPitLocked(this.state) && !active;
     if (!active || !this.service) {
       this.pitAnimals.hide();
       this.pitSwap.hide();
       return;
     }
     const body = player.body;
-    const bay = this.runtime.pitHub?.bays.find((item) => item.id === this.activePit);
-    const x = bay?.x ?? body.x;
+    const hub = this.runtime.pitHub;
+    const bay = hub?.bays.find((item) => item.id === this.activePit);
+    const x = hub && bay ? hub.center.x + (bay.x - hub.center.x) : body.x;
     const y = bay?.y ?? body.y;
-    const z = bay?.z ?? body.z;
+    const z = hub && bay ? hub.center.z + (bay.z - hub.center.z) : body.z;
     const yaw = bay ? Math.atan2(bay.forwardX, bay.forwardZ) : body.yaw;
     if (this.service.kind === "tire") {
       this.pitSwap.hide();
@@ -5256,6 +5278,8 @@ class Game {
     const runtime = createTrackRuntime(getTrack(this.trackId));
     this.runtime = runtime;
     this.view = buildTrackView(runtime, false);
+    this.pitHubInterior = this.view.object.getObjectByName("pitHubInterior") ?? null;
+    if (this.pitHubInterior) this.pitHubInterior.visible = false;
     this.pickups = buildPickups(runtime);
     this.crews = buildPitCrews(runtime);
     this.scene.add(this.view.object);
@@ -5266,7 +5290,10 @@ class Game {
       this.tutorialProps = createTutorialProps(runtime);
       this.scene.add(this.tutorialProps.object);
     }
-    for (const crew of this.crews) this.scene.add(crew.group);
+    for (const crew of this.crews) {
+      crew.group.visible = false;
+      this.scene.add(crew.group);
+    }
     this.applyAtmosphere(this.view.atmosphere);
     this.currentBuiltTrackId = this.trackId;
     this.drivingVfx.reset();
@@ -5287,6 +5314,7 @@ class Game {
     this.tutorialProps?.dispose();
     disposePitCrews(this.crews);
     this.view = null;
+    this.pitHubInterior = null;
     this.pickups = null;
     this.tutorialGuides = null;
     this.tutorialProps = null;
