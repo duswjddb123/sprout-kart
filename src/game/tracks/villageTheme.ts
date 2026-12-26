@@ -7,6 +7,7 @@ import type { MeshStore } from "../props";
 import { gridFor } from "../sampleGrid";
 import { decorOutsideWalls } from "../solidWalls";
 import { frameAt, tInRange, type TrackRuntime } from "./trackData";
+import { buildCityPieces, CITY_BUILDING_KEYS, type CityPiece, type CityPieceKey } from "./villageCityscape";
 
 /**
  * Kenney City Kit (Industrial) pieces that actually exist in `public/assets/models/village/`.
@@ -56,15 +57,9 @@ const VILLAGE_COLORMAP_PATH = "models/village/Textures/colormap.png";
 const OUTER_FENCE_OFFSET_M = 0.62;
 const MIN_FENCE_CLEAR_M = 2.55;
 const ARCH_MIN_CLEARANCE_M = 10.8;
-const BUILDING_KEYS = [
-  "buildingA", "buildingB", "buildingC", "buildingD", "buildingE",
-  "buildingF", "buildingG", "buildingH", "buildingI", "buildingJ",
-  "buildingK", "buildingL", "buildingM", "buildingN", "buildingO",
-  "buildingP", "buildingQ", "buildingR", "buildingS", "buildingT",
-] as const;
+const CITY_DRAW_CALL_BUDGET = 15;
 
 type PieceKey = keyof typeof VILLAGE_GLB_MANIFEST;
-type BuildingKey = (typeof BUILDING_KEYS)[number];
 
 export interface VillagePlacementAudit {
   prefabs: Record<string, number>;
@@ -93,6 +88,11 @@ interface OccupiedCircle {
   x: number;
   z: number;
   r: number;
+}
+
+interface PlacedKenney {
+  geometry: THREE.BufferGeometry;
+  matrix: THREE.Matrix4;
 }
 
 function targetScale(nativeHeight: number, targetHeight: number): number {
@@ -180,12 +180,6 @@ function nearPitT(track: TrackRuntime, t: number, padT = 0.055): boolean {
   return track.pits.some((pit) => tInRange(t, pit.t0 - padT, pit.t1 + padT));
 }
 
-function turnCrossAt(track: TrackRuntime, s: number): number {
-  const a = frameAt(track, s - 12);
-  const b = frameAt(track, s + 16);
-  return a.tx * b.tz - a.tz * b.tx;
-}
-
 function minRoadEdgeClearance(
   track: TrackRuntime,
   sampleGrid: ReturnType<typeof gridFor>,
@@ -206,6 +200,38 @@ function minRoadEdgeClearance(
     }
   }
   return minDist - fenceOuter - footprintRadius;
+}
+
+function distPointToObb(px: number, pz: number, x: number, z: number, yaw: number, halfX: number, halfZ: number): number {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  const dx = px - x;
+  const dz = pz - z;
+  const lx = dx * c - dz * s;
+  const lz = dx * s + dz * c;
+  const qx = Math.max(-halfX, Math.min(halfX, lx));
+  const qz = Math.max(-halfZ, Math.min(halfZ, lz));
+  return Math.hypot(lx - qx, lz - qz);
+}
+
+function orientedRoadClearance(
+  track: TrackRuntime,
+  sampleGrid: ReturnType<typeof gridFor>,
+  x: number,
+  z: number,
+  yaw: number,
+  halfX: number,
+  halfZ: number,
+): number {
+  const fenceOuter = track.def.roadHalfWidth + OUTER_FENCE_OFFSET_M;
+  const reach = fenceOuter + Math.hypot(halfX, halfZ) + 18;
+  let minDist = Infinity;
+  const nearby = sampleGrid.nearby(x, z, reach);
+  const samples = nearby.length > 0 ? nearby : track.samples;
+  for (const sample of samples) {
+    minDist = Math.min(minDist, distPointToObb(sample.x, sample.z, x, z, yaw, halfX, halfZ));
+  }
+  return minDist - fenceOuter;
 }
 
 function isSpotFree(occupied: OccupiedCircle[], x: number, z: number, r: number, pad = 1.05): boolean {
@@ -245,10 +271,42 @@ function sampleFootprintGround(
   return { minY, maxY, centerY };
 }
 
+function insideTrack(track: TrackRuntime, x: number, z: number): boolean {
+  let inside = false;
+  const samples = track.samples;
+  for (let i = 0, j = samples.length - 1; i < samples.length; j = i, i += 1) {
+    const zi = samples[i].z;
+    const zj = samples[j].z;
+    if ((zi > z) === (zj > z)) continue;
+    const xi = samples[i].x;
+    const xj = samples[j].x;
+    const atX = ((xj - xi) * (z - zi)) / ((zj - zi) || 1e-6) + xi;
+    if (x < atX) inside = !inside;
+  }
+  return inside;
+}
+
+function cityTint(index: number): THREE.Color {
+  const tone = 0.84 + ((index * 17) % 9) * 0.035;
+  const warm = index % 3 === 0 ? 1.05 : index % 3 === 1 ? 0.96 : 1;
+  const cool = index % 4 === 0 ? 1.06 : 1;
+  return new THREE.Color(tone * warm, tone, tone * cool);
+}
+
 async function loadVillagePiece(path: string): Promise<LoadedModel> {
   const first = await loadGltf(path);
   if (!first.fromFallback) return first;
   return loadGltf(path);
+}
+
+function ensureMergeAttrs(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const geom = geometry.index ? geometry.toNonIndexed() : geometry;
+  if (!geom.getAttribute("normal")) geom.computeVertexNormals();
+  const count = geom.getAttribute("position").count;
+  if (!geom.getAttribute("uv")) geom.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+  if (geom.getAttribute("tangent")) geom.deleteAttribute("tangent");
+  if (geom.getAttribute("color")) geom.deleteAttribute("color");
+  return geom;
 }
 
 export function buildVillageTheme(
@@ -272,12 +330,17 @@ export function buildVillageTheme(
     material: THREE.Material,
     matrices: THREE.Matrix4[],
     name: string,
+    colors?: THREE.Color[],
   ): THREE.InstancedMesh | null => {
     if (!ownedGeos.includes(geometry)) ownedGeos.push(geometry);
     if (matrices.length === 0) return null;
     const inst = new THREE.InstancedMesh(geometry, material, matrices.length);
     inst.name = name;
     matrices.forEach((matrix, index) => inst.setMatrixAt(index, matrix));
+    if (colors) {
+      colors.forEach((color, index) => inst.setColorAt(index, color));
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    }
     inst.instanceMatrix.needsUpdate = true;
     inst.castShadow = false;
     inst.receiveShadow = false;
@@ -298,69 +361,34 @@ export function buildVillageTheme(
 
   const ready = (async (): Promise<VillagePlacementAudit | null> => {
     try {
-      const entries = await Promise.all(
-        (Object.keys(VILLAGE_GLB_MANIFEST) as PieceKey[]).map(async (key) => {
-          const loaded = await loadVillagePiece(VILLAGE_GLB_MANIFEST[key]);
-          return [key, loaded] as const;
-        }),
-      );
-      if (!alive.current) return null;
+      const cityPieces = buildCityPieces();
+      for (const key of Object.keys(cityPieces) as CityPieceKey[]) ownedGeos.push(cityPieces[key].geometry);
 
-      const loadedMap = Object.fromEntries(entries) as Record<PieceKey, LoadedModel>;
-      const failed = (Object.keys(loadedMap) as PieceKey[]).filter((key) => loadedMap[key].fromFallback);
-      if (failed.length > 0) {
-        console.info(`[village-theme] missing ${failed.map((key) => VILLAGE_GLB_MANIFEST[key]).join(",")}`);
-        return null;
-      }
-
-      const paletteFromGltf = extractPalette(loadedMap);
-      const paletteTex = paletteFromGltf ?? (await loadTexture(VILLAGE_COLORMAP_PATH, false));
-      paletteTex.colorSpace = THREE.SRGBColorSpace;
-      paletteTex.magFilter = THREE.NearestFilter;
-      paletteTex.minFilter = THREE.NearestFilter;
-      paletteTex.needsUpdate = true;
-
-      const sharedMat = new THREE.MeshStandardMaterial({
-        map: paletteTex,
-        roughness: 0.62,
+      const cityMat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.64,
         metalness: 0.08,
-        envMapIntensity: 0.38,
+        envMapIntensity: 0.36,
       });
-      ownedMats.push(sharedMat);
-
-      const nativeHeight = (key: PieceKey): number => {
-        const box = new THREE.Box3().setFromObject(loadedMap[key].scene);
-        return Math.max(0.2, box.max.y - box.min.y);
-      };
-
-      const pieces = {} as Record<PieceKey, PieceSpec>;
-      for (const key of Object.keys(VILLAGE_GLB_MANIFEST) as PieceKey[]) {
-        let height = 10.4;
-        if (key.startsWith("building")) height = 8.2 + ((key.charCodeAt(key.length - 1) % 6) * 1.2);
-        else if (key === "waterTower") height = 15.2;
-        else if (key.startsWith("chimney")) height = key === "chimneyLarge" || key === "chimneyMedium" ? 13.2 : 9.6;
-        else if (key.startsWith("tank")) height = key === "tankLarge" ? 7.8 : 5.6;
-        else if (key.startsWith("container")) height = 4.6;
-        else if (key.startsWith("solar")) height = 2.8;
-        else if (key.startsWith("windmill")) height = 12.4;
-        pieces[key] = extractScaledPiece(loadedMap[key], targetScale(nativeHeight(key), height));
-        ownedGeos.push(pieces[key].geometry);
-      }
+      ownedMats.push(cityMat);
 
       const sampleGrid = gridFor(track.samples);
       const occupied: OccupiedCircle[] = [];
       const half = track.def.roadHalfWidth;
-      const matrices = Object.fromEntries(
-        (Object.keys(VILLAGE_GLB_MANIFEST) as PieceKey[]).map((key) => [key, [] as THREE.Matrix4[]]),
-      ) as Record<PieceKey, THREE.Matrix4[]>;
+      const cityMatrices = Object.fromEntries(
+        (Object.keys(cityPieces) as CityPieceKey[]).map((key) => [key, [] as THREE.Matrix4[]]),
+      ) as Record<CityPieceKey, THREE.Matrix4[]>;
+      const cityColors = Object.fromEntries(
+        (Object.keys(cityPieces) as CityPieceKey[]).map((key) => [key, [] as THREE.Color[]]),
+      ) as Record<CityPieceKey, THREE.Color[]>;
       const shadowMatrices: THREE.Matrix4[] = [];
-      const gatePillarMatrices: THREE.Matrix4[] = [];
-      const gateSpanMatrices: THREE.Matrix4[] = [];
+      const kenneyPlaced: PlacedKenney[] = [];
 
       let minWallEdgeClearanceM = Infinity;
       let minArchClearanceM = Infinity;
       let floatingCount = 0;
       let buriedCount = 0;
+      let cityBuildings = 0;
 
       const recordGroundAudit = (placedY: number, centerGroundY: number, minCornerY: number): void => {
         if (placedY - minCornerY > 0.08) floatingCount += 1;
@@ -375,27 +403,25 @@ export function buildVillageTheme(
         s: number,
         side: 1 | -1,
         lateral: number,
-        piece: PieceSpec,
-        yawOffset = 0,
+        piece: PieceSpec | CityPiece,
+        pad = 0.32,
         maxSlope = 1.15,
+        maxLat = half + 54,
       ): { x: number; y: number; z: number; yaw: number } | null => {
         const frame = frameAt(track, s);
         const t = frame.s / track.length;
         if (nearPitT(track, t, 0.05)) return null;
-        const safeLat = Math.max(lateral, half + MIN_FENCE_CLEAR_M + piece.footprintRadius + 0.35);
-        if (safeLat > half + 22.6) return null;
-        const cross = turnCrossAt(track, s);
-        const insideSign = cross > 0 ? -1 : 1;
-        if (Math.abs(cross) > 0.11 && side === insideSign && safeLat < half + 14.5) return null;
+        const towardRoad = Math.max(piece.halfZ, 1.1);
+        const safeLat = Math.max(lateral, half + OUTER_FENCE_OFFSET_M + MIN_FENCE_CLEAR_M + towardRoad + 0.2);
+        if (safeLat > maxLat) return null;
         const x = frame.x + frame.nx * side * safeLat;
         const z = frame.z + frame.nz * side * safeLat;
         if (nearPitZone(track, x, z, piece.footprintRadius + 4.2)) return null;
         if (!decorOutsideWalls(track, x, z, frame.y)) return null;
-        const edgeClear = minRoadEdgeClearance(track, sampleGrid, x, z, piece.footprintRadius);
+        const yaw = Math.atan2(-frame.nx * side, -frame.nz * side);
+        const edgeClear = orientedRoadClearance(track, sampleGrid, x, z, yaw, piece.halfX, piece.halfZ);
         if (edgeClear < MIN_FENCE_CLEAR_M) return null;
-        if (!isSpotFree(occupied, x, z, piece.footprintRadius, 0.85)) return null;
-        const roadYaw = Math.atan2(frame.tx, frame.tz);
-        const yaw = roadYaw + (side > 0 ? -Math.PI / 2 : Math.PI / 2) + yawOffset;
+        if (!isSpotFree(occupied, x, z, piece.footprintRadius, pad)) return null;
         const ground = sampleFootprintGround(groundHeightAt, x, z, yaw, piece.halfX, piece.halfZ);
         if (ground.maxY - ground.minY > maxSlope) return null;
         const y = ground.minY - 0.02;
@@ -415,124 +441,209 @@ export function buildVillageTheme(
         });
       }
 
-      const placeKey = (key: PieceKey, s: number, side: 1 | -1, lateral: number, yawOffset = 0, stack = 1): boolean => {
-        const placed = tryPlace(s, side, lateral, pieces[key], yawOffset);
+      const placeCity = (
+        key: CityPieceKey,
+        s: number,
+        side: 1 | -1,
+        lateral: number,
+        pad = 0.28,
+      ): boolean => {
+        const placed = tryPlace(s, side, lateral, cityPieces[key], pad);
         if (!placed) return false;
-        matrices[key].push(stampMatrix(placed.x, placed.y, placed.z, placed.yaw));
-        for (let level = 1; level < stack; level += 1) {
-          matrices[key].push(stampMatrix(placed.x, placed.y + pieces[key].size.y * level, placed.z, placed.yaw));
-        }
+        cityMatrices[key].push(stampMatrix(placed.x, placed.y, placed.z, placed.yaw));
+        cityColors[key].push(cityTint(cityMatrices[key].length + s));
+        if (CITY_BUILDING_KEYS.includes(key) || key === "lowblock") cityBuildings += 1;
         return true;
       };
 
-      // Start / finish factory row: large plants, orange tanks, chimneys.
-      for (const side of [1, -1] as const) {
-        placeKey(side > 0 ? "buildingF" : "buildingL", 18, side, half + 12.8);
-        placeKey(side > 0 ? "buildingB" : "buildingA", 36, side, half + 13.4);
-        placeKey("tankLarge", 26, side, half + 9.6);
-        placeKey(side > 0 ? "chimneyLarge" : "chimneyMedium", 44, side, half + 10.4);
-        placeKey(side > 0 ? "buildingN" : "buildingE", track.length - 28, side, half + 13.2);
-        placeKey("tank", track.length - 18, side, half + 9.8);
-      }
-
-      // Overhead industrial gates: pillars stay outside the lane, span clearance >= 10.8m.
-      const pillar = pieces.chimneyLarge;
-      const span = pieces.containerB;
-      for (const frac of [0.045, 0.31, 0.63, 0.91]) {
-        const s = frac * track.length;
-        const frame = frameAt(track, s);
-        const t = frame.s / track.length;
-        if (nearPitT(track, t, 0.06)) continue;
-        const lat = half + MIN_FENCE_CLEAR_M + pillar.footprintRadius + 0.55;
-        const lx = frame.x + frame.nx * lat;
-        const lz = frame.z + frame.nz * lat;
-        const rx = frame.x - frame.nx * lat;
-        const rz = frame.z - frame.nz * lat;
-        if (nearPitZone(track, lx, lz, 6) || nearPitZone(track, rx, rz, 6)) continue;
-        const clearL = minRoadEdgeClearance(track, sampleGrid, lx, lz, pillar.footprintRadius);
-        const clearR = minRoadEdgeClearance(track, sampleGrid, rx, rz, pillar.footprintRadius);
-        if (clearL < MIN_FENCE_CLEAR_M || clearR < MIN_FENCE_CLEAR_M) continue;
-        const yaw = Math.atan2(frame.tx, frame.tz);
-        const yL = groundHeightAt(lx, lz) - 0.02;
-        const yR = groundHeightAt(rx, rz) - 0.02;
-        const roadSurfaceY = frame.y + ROAD_SURFACE_LIFT;
-        const spanBottomY = roadSurfaceY + ARCH_MIN_CLEARANCE_M;
-        const neededTop = spanBottomY + span.size.y + 0.35;
-        const syL = Math.max(1, (neededTop - yL) / Math.max(1, pillar.size.y));
-        const syR = Math.max(1, (neededTop - yR) / Math.max(1, pillar.size.y));
-        gatePillarMatrices.push(stampMatrix(lx, yL, lz, yaw, 1, syL, 1));
-        gatePillarMatrices.push(stampMatrix(rx, yR, rz, yaw, 1, syR, 1));
-        const spanYaw = Math.atan2(frame.nx, frame.nz);
-        const spanScaleZ = (lat * 2 + 1.6) / Math.max(0.4, span.size.z);
-        gateSpanMatrices.push(stampMatrix(frame.x, spanBottomY, frame.z, spanYaw, 1.12, 1, spanScaleZ));
-        pushShadow(lx, yL, lz, pillar.footprintRadius);
-        pushShadow(rx, yR, rz, pillar.footprintRadius);
-        occupied.push({ x: lx, z: lz, r: pillar.footprintRadius + 0.8 });
-        occupied.push({ x: rx, z: rz, r: pillar.footprintRadius + 0.8 });
-        minArchClearanceM = Math.min(minArchClearanceM, spanBottomY - roadSurfaceY);
-        minWallEdgeClearanceM = Math.min(minWallEdgeClearanceM, clearL, clearR);
-      }
-
-      // Corner landmarks: water towers, container yards, warehouses, solar pads.
-      const landmarkSpots: [number, 1 | -1, PieceKey, number][] = [
-        [0.18, 1, "waterTower", half + 16.8],
-        [0.27, -1, "containerA", half + 12.4],
-        [0.27, -1, "containerC", half + 16.2],
-        [0.39, 1, "buildingR", half + 13.6],
-        [0.41, 1, "solarLandscapeGroup", half + 10.8],
-        [0.52, -1, "waterTower", half + 17.4],
-        [0.58, 1, "containerB", half + 12.6],
-        [0.59, 1, "containerA", half + 16.4],
-        [0.71, -1, "buildingQ", half + 13.8],
-        [0.73, -1, "solarPortraitGroup", half + 10.6],
-        [0.84, 1, "windmill", half + 18.2],
-        [0.86, -1, "windmillLow", half + 17.6],
-      ];
-      for (const [frac, side, key, lat] of landmarkSpots) {
-        const stack = key.startsWith("container") ? 3 : 1;
-        for (const nudge of [0, 10, -10, 18]) {
-          if (placeKey(key, frac * track.length + nudge, side, lat, 0, stack)) break;
-        }
-      }
-
-      // Dense 2-3 lot industrial blocks on both shoulders.
-      const blockStep = lite ? 28 : 17.5;
-      let blockIdx = 0;
-      for (let s = 52; s < track.length - 48; s += blockStep) {
+      const row1Step = lite ? 10.2 : 8.4;
+      const row2Step = lite ? 12.4 : 10.2;
+      const row3Step = lite ? 15.2 : 12.6;
+      let rowIdx = 0;
+      for (let s = 16; s < track.length - 16; s += row1Step) {
         for (const side of [1, -1] as const) {
-          const keyA = BUILDING_KEYS[blockIdx % BUILDING_KEYS.length] as BuildingKey;
-          const keyB = BUILDING_KEYS[(blockIdx + 7) % BUILDING_KEYS.length] as BuildingKey;
-          const keyC = BUILDING_KEYS[(blockIdx + 13) % BUILDING_KEYS.length] as BuildingKey;
-          placeKey(keyA, s, side, half + 12.2 + (blockIdx % 3) * 0.7);
-          placeKey(keyB, s + 7.4, side, half + 13.1);
-          if (!lite || blockIdx % 2 === 0) placeKey(keyC, s + 3.6, side, half + 18.6);
-          if (blockIdx % 3 === 0) placeKey(blockIdx % 2 === 0 ? "chimneySmall" : "chimneyBasic", s + 5.2, side, half + 10.2);
-          if (blockIdx % 4 === 1) placeKey(blockIdx % 2 === 0 ? "solarFlat" : "solarLandscape", s + 9.2, side, half + 10.6);
-          if (blockIdx % 5 === 2) placeKey("tank", s + 11.4, side, half + 10.4);
-          blockIdx += 1;
+          const key = CITY_BUILDING_KEYS[rowIdx % CITY_BUILDING_KEYS.length];
+          const piece = cityPieces[key];
+          placeCity(key, s, side, half + OUTER_FENCE_OFFSET_M + MIN_FENCE_CLEAR_M + piece.halfZ + 0.2, 0.22);
+          if (rowIdx % 2 === 0) {
+            placeCity("lamp", s + 3.4, side, half + 4.6, 0.4);
+          }
+          rowIdx += 1;
         }
       }
 
-      // Outer skyline row so corners never open onto an empty horizon.
-      const skyStep = lite ? 34 : 22;
-      let skyIdx = 0;
-      for (let s = 30; s < track.length - 30; s += skyStep) {
+      let midIdx = 0;
+      for (let s = 22; s < track.length - 22; s += row2Step) {
         for (const side of [1, -1] as const) {
-          const tall = skyIdx % 2 === 0 ? "buildingF" : "buildingL";
-          placeKey(tall, s, side, half + 20.4 + (skyIdx % 3) * 0.6);
-          if (skyIdx % 2 === 0) placeKey(skyIdx % 4 === 0 ? "chimneyLarge" : "chimneyMedium", s + 8, side, half + 19.6);
-          skyIdx += 1;
+          const key = CITY_BUILDING_KEYS[(midIdx + 2) % CITY_BUILDING_KEYS.length];
+          const piece = cityPieces[key];
+          placeCity(key, s + 4.1, side, half + 22.4 + piece.halfZ * 0.2, 0.34);
+          midIdx += 1;
         }
       }
 
-      // Pit garage warehouses beside the fork, leaving the divider and entry readable.
-      for (const pit of track.pits) {
-        const midT = (pit.t0 + pit.t1) * 0.5;
-        const s = midT * track.length;
-        placeKey("buildingH", s - 16, 1, half + 15.6);
-        placeKey("buildingI", s + 16, -1, half + 15.8);
-        placeKey("buildingK", s, 1, half + 19.4);
-        placeKey("containerC", s + 8, -1, half + 12.2);
+      let highIdx = 0;
+      for (let s = 28; s < track.length - 28; s += row3Step) {
+        for (const side of [1, -1] as const) {
+          const tall: CityPieceKey[] = ["office", "clock", "dome", "spire"];
+          const key = tall[highIdx % tall.length];
+          placeCity(key, s + 6.4, side, half + 34.6 + (highIdx % 3) * 0.8, 0.4);
+          highIdx += 1;
+        }
+      }
+
+      const infieldStep = lite ? 16 : 12;
+      let innerIdx = 0;
+      for (const band of [40, 50, 60, 72]) {
+        for (let s = 28; s < track.length - 28; s += infieldStep) {
+          const frame = frameAt(track, s);
+          for (const side of [1, -1] as const) {
+            const probeLat = half + band;
+            const px = frame.x + frame.nx * side * probeLat;
+            const pz = frame.z + frame.nz * side * probeLat;
+            if (!insideTrack(track, px, pz)) continue;
+            if (innerIdx % 4 === 0) placeCity("park", s, side, probeLat, 0.65);
+            else if (innerIdx % 4 === 1) placeCity("lowblock", s + 1.6, side, probeLat, 0.4);
+            else placeCity("tree", s + 2.2, side, probeLat - 1.4, 0.5);
+            if (innerIdx % 2 === 0) placeCity("lamp", s + 4.4, side, probeLat - 3.2, 0.45);
+            if (innerIdx % 5 === 0) placeCity("tree", s + 6.1, side, probeLat + 3.4, 0.5);
+            innerIdx += 1;
+          }
+        }
+      }
+
+      let kenneyMat: THREE.MeshStandardMaterial | null = null;
+      let pieces: Record<PieceKey, PieceSpec> | null = null;
+      try {
+      const entries = await Promise.all(
+        (Object.keys(VILLAGE_GLB_MANIFEST) as PieceKey[]).map(async (key) => {
+          const loaded = await loadVillagePiece(VILLAGE_GLB_MANIFEST[key]);
+          return [key, loaded] as const;
+        }),
+      );
+      if (!alive.current) return null;
+
+      const loadedMap = Object.fromEntries(entries) as Record<PieceKey, LoadedModel>;
+      const failed = (Object.keys(loadedMap) as PieceKey[]).filter((key) => loadedMap[key].fromFallback);
+      if (failed.length > 0) {
+        console.info(`[village-theme] missing ${failed.map((key) => VILLAGE_GLB_MANIFEST[key]).join(",")}`);
+      } else {
+        const paletteFromGltf = extractPalette(loadedMap);
+        const paletteTex = paletteFromGltf ?? (await loadTexture(VILLAGE_COLORMAP_PATH, false));
+        paletteTex.colorSpace = THREE.SRGBColorSpace;
+        paletteTex.magFilter = THREE.NearestFilter;
+        paletteTex.minFilter = THREE.NearestFilter;
+        paletteTex.needsUpdate = true;
+        kenneyMat = new THREE.MeshStandardMaterial({
+          map: paletteTex,
+          roughness: 0.62,
+          metalness: 0.08,
+          envMapIntensity: 0.38,
+        });
+        ownedMats.push(kenneyMat);
+
+        const nativeHeight = (key: PieceKey): number => {
+          const box = new THREE.Box3().setFromObject(loadedMap[key].scene);
+          return Math.max(0.2, box.max.y - box.min.y);
+        };
+        pieces = {} as Record<PieceKey, PieceSpec>;
+        for (const key of Object.keys(VILLAGE_GLB_MANIFEST) as PieceKey[]) {
+          let height = 10.4;
+          if (key.startsWith("building")) height = 8.2 + ((key.charCodeAt(key.length - 1) % 6) * 1.2);
+          else if (key === "waterTower") height = 15.2;
+          else if (key.startsWith("chimney")) height = key === "chimneyLarge" || key === "chimneyMedium" ? 13.2 : 9.6;
+          else if (key.startsWith("tank")) height = key === "tankLarge" ? 7.8 : 5.6;
+          else if (key.startsWith("container")) height = 4.6;
+          else if (key.startsWith("solar")) height = 2.8;
+          else if (key.startsWith("windmill")) height = 12.4;
+          pieces[key] = extractScaledPiece(loadedMap[key], targetScale(nativeHeight(key), height));
+          ownedGeos.push(pieces[key].geometry);
+        }
+
+        const placeKey = (key: PieceKey, s: number, side: 1 | -1, lateral: number, stack = 1): boolean => {
+          if (!pieces) return false;
+          const placed = tryPlace(s, side, lateral, pieces[key], 0.7);
+          if (!placed) return false;
+          kenneyPlaced.push({ geometry: pieces[key].geometry, matrix: stampMatrix(placed.x, placed.y, placed.z, placed.yaw) });
+          for (let level = 1; level < stack; level += 1) {
+            kenneyPlaced.push({
+              geometry: pieces[key].geometry,
+              matrix: stampMatrix(placed.x, placed.y + pieces[key].size.y * level, placed.z, placed.yaw),
+            });
+          }
+          return true;
+        };
+
+        for (const side of [1, -1] as const) {
+          placeKey(side > 0 ? "buildingF" : "buildingL", 18, side, half + 43.8);
+          placeKey("tankLarge", 26, side, half + 42.6);
+          placeKey(side > 0 ? "chimneyLarge" : "chimneyMedium", 44, side, half + 42.4);
+          placeKey("tank", track.length - 18, side, half + 42.8);
+        }
+
+        const pillar = pieces.chimneyLarge;
+        const span = pieces.containerB;
+        for (const frac of [0.045, 0.31, 0.63, 0.91]) {
+          const s = frac * track.length;
+          const frame = frameAt(track, s);
+          const t = frame.s / track.length;
+          if (nearPitT(track, t, 0.06)) continue;
+          const lat = half + MIN_FENCE_CLEAR_M + pillar.footprintRadius + 0.55;
+          const lx = frame.x + frame.nx * lat;
+          const lz = frame.z + frame.nz * lat;
+          const rx = frame.x - frame.nx * lat;
+          const rz = frame.z - frame.nz * lat;
+          if (nearPitZone(track, lx, lz, 6) || nearPitZone(track, rx, rz, 6)) continue;
+          const clearL = minRoadEdgeClearance(track, sampleGrid, lx, lz, pillar.footprintRadius);
+          const clearR = minRoadEdgeClearance(track, sampleGrid, rx, rz, pillar.footprintRadius);
+          if (clearL < MIN_FENCE_CLEAR_M || clearR < MIN_FENCE_CLEAR_M) continue;
+          const yaw = Math.atan2(frame.tx, frame.tz);
+          const yL = groundHeightAt(lx, lz) - 0.02;
+          const yR = groundHeightAt(rx, rz) - 0.02;
+          const roadSurfaceY = frame.y + ROAD_SURFACE_LIFT;
+          const spanBottomY = roadSurfaceY + ARCH_MIN_CLEARANCE_M;
+          const neededTop = spanBottomY + span.size.y + 0.35;
+          const syL = Math.max(1, (neededTop - yL) / Math.max(1, pillar.size.y));
+          const syR = Math.max(1, (neededTop - yR) / Math.max(1, pillar.size.y));
+          kenneyPlaced.push({ geometry: pillar.geometry, matrix: stampMatrix(lx, yL, lz, yaw, 1, syL, 1) });
+          kenneyPlaced.push({ geometry: pillar.geometry, matrix: stampMatrix(rx, yR, rz, yaw, 1, syR, 1) });
+          const spanYaw = Math.atan2(frame.nx, frame.nz);
+          const spanScaleZ = (lat * 2 + 1.6) / Math.max(0.4, span.size.z);
+          kenneyPlaced.push({ geometry: span.geometry, matrix: stampMatrix(frame.x, spanBottomY, frame.z, spanYaw, 1.12, 1, spanScaleZ) });
+          pushShadow(lx, yL, lz, pillar.footprintRadius);
+          pushShadow(rx, yR, rz, pillar.footprintRadius);
+          occupied.push({ x: lx, z: lz, r: pillar.footprintRadius + 0.8 });
+          occupied.push({ x: rx, z: rz, r: pillar.footprintRadius + 0.8 });
+          minArchClearanceM = Math.min(minArchClearanceM, spanBottomY - roadSurfaceY);
+          minWallEdgeClearanceM = Math.min(minWallEdgeClearanceM, clearL, clearR);
+        }
+
+        const landmarkSpots: [number, 1 | -1, PieceKey, number][] = [
+          [0.18, 1, "waterTower", half + 44.8],
+          [0.27, -1, "containerA", half + 43.4],
+          [0.39, 1, "buildingR", half + 44.6],
+          [0.52, -1, "waterTower", half + 45.4],
+          [0.58, 1, "containerB", half + 43.6],
+          [0.71, -1, "buildingQ", half + 44.8],
+          [0.84, 1, "windmill", half + 46.2],
+          [0.86, -1, "windmillLow", half + 45.6],
+        ];
+        for (const [frac, side, key, lat] of landmarkSpots) {
+          const stack = key.startsWith("container") ? 3 : 1;
+          for (const nudge of [0, 10, -10, 18]) {
+            if (placeKey(key, frac * track.length + nudge, side, lat, stack)) break;
+          }
+        }
+
+        for (const pit of track.pits) {
+          const midT = (pit.t0 + pit.t1) * 0.5;
+          const s = midT * track.length;
+          placeKey("buildingH", s - 16, 1, half + 43.6);
+          placeKey("buildingI", s + 16, -1, half + 43.8);
+        }
+      }
+      } catch (kenneyError) {
+        console.info(`[village-theme] kenney skipped ${kenneyError instanceof Error ? kenneyError.message : "unknown"}`);
       }
 
       const shadowGeo = new THREE.CircleGeometry(1, 18);
@@ -561,20 +672,46 @@ export function buildVillageTheme(
       ownedMats.push(shadowMat);
       bakeInstances(shadowGeo, shadowMat, shadowMatrices, "village-contact-shadows");
 
-      for (const key of Object.keys(VILLAGE_GLB_MANIFEST) as PieceKey[]) {
-        bakeInstances(pieces[key].geometry, sharedMat, matrices[key], `village-${VILLAGE_GLB_MANIFEST[key]}`);
+      for (const key of Object.keys(cityPieces) as CityPieceKey[]) {
+        bakeInstances(cityPieces[key].geometry, cityMat, cityMatrices[key], `village-city-${key}`, cityColors[key]);
       }
-      bakeInstances(pillar.geometry.clone(), sharedMat, gatePillarMatrices, "village-overhead-gate-pillars");
-      bakeInstances(span.geometry.clone(), sharedMat, gateSpanMatrices, "village-overhead-gate-spans");
 
-      const placedCount = (Object.keys(matrices) as PieceKey[]).reduce((sum, key) => sum + matrices[key].length, 0);
+      if (kenneyMat && kenneyPlaced.length > 0) {
+        const baked: THREE.BufferGeometry[] = [];
+        for (const item of kenneyPlaced) {
+          const geom = ensureMergeAttrs(item.geometry.clone());
+          geom.applyMatrix4(item.matrix);
+          baked.push(geom);
+        }
+        const mergedKenney = mergeGeometries(baked, false);
+        for (const geom of baked) geom.dispose();
+        if (mergedKenney) {
+          ownedGeos.push(mergedKenney);
+          const mesh = new THREE.Mesh(mergedKenney, kenneyMat);
+          mesh.name = "village-kenney-merged";
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
+          mesh.userData.visualOnly = true;
+          group.add(mesh);
+        }
+      }
+
+      let drawCalls = 0;
+      group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) drawCalls += 1;
+      });
+
       const audit: VillagePlacementAudit = {
         prefabs: {
-          industrialPieces: placedCount,
-          overheadGates: gateSpanMatrices.length,
+          industrialPieces: kenneyPlaced.length,
+          cityBuildings,
+          cityTrees: cityMatrices.tree.length,
+          cityLamps: cityMatrices.lamp.length,
+          cityParks: cityMatrices.park.length,
           contactShadows: shadowMatrices.length,
-          waterTowers: matrices.waterTower.length,
-          containerYards: matrices.containerA.length + matrices.containerB.length + matrices.containerC.length,
+          drawCalls,
+          drawCallBudget: CITY_DRAW_CALL_BUDGET,
           kartMeterM: KART_METER_M,
         },
         minWallEdgeClearanceM: Number(minWallEdgeClearanceM.toFixed(2)),
@@ -583,6 +720,9 @@ export function buildVillageTheme(
         buriedCount,
       };
       console.info(`[village-theme] ${JSON.stringify(audit)}`);
+      if (drawCalls > CITY_DRAW_CALL_BUDGET) {
+        console.warn(`[village-theme] drawCalls=${drawCalls} budget=${CITY_DRAW_CALL_BUDGET}`);
+      }
       return audit;
     } catch (error) {
       console.info(`[village-theme] assemble failed ${error instanceof Error ? error.message : "unknown"}`);
