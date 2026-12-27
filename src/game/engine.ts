@@ -109,8 +109,6 @@ import {
   TANUKI_EXPLODE_AT,
   TANUKI_EXPLODE_SHAKE_SEC,
   TANUKI_STORM_STUN_SEC,
-  TANUKI_STEAL_FLY_SEC,
-  TANUKI_STEAL_GAIN,
   TANUKI_TORNADO_SPAN_KM,
   TANUKI_TWIN_SPLIT_SEC,
   TANUKI_ULT_SEC,
@@ -717,7 +715,6 @@ class Game {
   private readonly rankField: Racer[] = [];
   private readonly liveRacers: Racer[] = [];
   private readonly aiRacers: Racer[] = [];
-  private readonly rivalRacers: Racer[] = [];
   private readonly racingBodies: KartBody[] = [];
   private readonly rankView: Array<{ place: number; name: string; accent: string; me: boolean }> = [];
   private readonly dupCounts = new Map<CharacterId, number>();
@@ -3391,62 +3388,26 @@ class Game {
   }
 
   private findSkillTarget(caster: KartBody): KartBody | null {
-    const spec = getUniqueSkill(caster.characterId);
-    const fx = Math.sin(caster.yaw);
-    const fz = Math.cos(caster.yaw);
-    this.rivalRacers.length = 0;
+    let best: KartBody | null = null;
+    let bestDist = Infinity;
     for (const racer of this.racers) {
-      if (racer.body.id !== caster.id && !racer.body.asleep && !racer.body.finished && racer.body.x < 4000) this.rivalRacers.push(racer);
-    }
-    const rivals = this.rivalRacers;
-    if (caster.characterId === "bear") {
-      let best: KartBody | null = null;
-      let bestDist = spec.range;
-      let behind: KartBody | null = null;
-      let behindDist = spec.range;
-      for (const racer of rivals) {
-        const dx = racer.body.x - caster.x;
-        const dz = racer.body.z - caster.z;
-        const dist = Math.hypot(dx, dz);
-        const ahead = dx * fx + dz * fz;
-        if (ahead >= 0 && dist <= bestDist) {
-          best = racer.body;
-          bestDist = dist;
-        } else if (ahead < 0 && dist <= behindDist) {
-          behind = racer.body;
-          behindDist = dist;
-        }
+      const body = racer.body;
+      if (body.id === caster.id || body.asleep || body.finished || body.x >= 4000) continue;
+      const dist = Math.hypot(body.x - caster.x, body.z - caster.z);
+      if (dist < bestDist) {
+        best = body;
+        bestDist = dist;
       }
-      return best ?? behind;
     }
-    if (caster.characterId === "tanuki") {
-      const ranked = this.rankedRacers();
-      const index = ranked.findIndex((racer) => racer.body.id === caster.id);
-      if (index < 0) return null;
-      if (index === 0) {
-        if (ranked[1]) return ranked[1].body;
-        return this.racers.find((racer) => racer.body.tutorialDummy && !racer.body.asleep)?.body ?? null;
-      }
-      return ranked[index - 1]?.body ?? null;
-    }
-    if (caster.characterId === "hamster") {
-      const ranked = this.rankedRacers();
-      const first = ranked[0]?.body.id === caster.id;
-      let best: KartBody | null = null;
-      let bestDist = spec.range;
-      for (const racer of rivals) {
-        const dx = racer.body.x - caster.x;
-        const dz = racer.body.z - caster.z;
-        const dist = Math.hypot(dx, dz);
-        const along = dx * fx + dz * fz;
-        if (first ? along < 0 && dist <= bestDist : along > 0 && dist <= bestDist) {
-          best = racer.body;
-          bestDist = dist;
-        }
-      }
-      return best;
-    }
-    return rivals.find((racer) => Math.hypot(racer.body.x - caster.x, racer.body.z - caster.z) <= (spec.radius ?? spec.range))?.body ?? null;
+    return best;
+  }
+
+  private skillAimAt(caster: KartBody, target: KartBody): { dx: number; dz: number } {
+    const dx = target.x - caster.x;
+    const dz = target.z - caster.z;
+    const mag = Math.hypot(dx, dz);
+    if (mag > 0.05) return { dx: dx / mag, dz: dz / mag };
+    return { dx: Math.sin(caster.yaw), dz: Math.cos(caster.yaw) };
   }
 
   private tryCastUniqueSkill(caster: KartBody): boolean {
@@ -3461,7 +3422,7 @@ class Game {
     this.skillCd.set(caster.id, Math.max(0, spec.cooldown - overclockCut));
     this.ultHitCharge.set(caster.id, 0);
     if (caster.isPlayer) this.skillBurstSeq += 1;
-    const fire = this.skillFireDir(caster);
+    const fire = target ? this.skillAimAt(caster, target) : this.skillFireDir(caster);
     this.resolveSkillCast({
       id: caster.id,
       character: caster.characterId,
@@ -3542,7 +3503,7 @@ class Game {
       this.rearWarnIcon = "⚡";
       this.pushToast(`⚠ ${getCharacter(cast.character).name} · ${spec.name} 시전!`);
     }
-    const fire = this.skillFireFromCast(cast);
+    const fire = target && casterRacer ? this.skillAimAt(casterRacer.body, target) : this.skillFireFromCast(cast);
     if (cast.character === "bull") {
       this.skillLaunches.push({ ownerId: cast.id, kind: "bull", targetId: target?.id ?? "", wait: SKILL_CAST_WINDUP_SEC, dx: fire.dx, dz: fire.dz });
       return;
@@ -4032,14 +3993,31 @@ class Game {
         }
         bolt.radius = 1.2 + Math.min(1, bolt.age / 0.5) * 10.8;
         this.resolveSkillBoltHits(bolt);
-        if (bolt.age >= 0.5) bolt.maxDist = 0;
+        if (bolt.age >= 0.5) {
+          this.forceLockedSkillHit(bolt);
+          bolt.maxDist = 0;
+        }
         continue;
       }
+      if (bolt.targetId) this.homeSkillBolt(bolt);
       const step = bolt.speed * dt;
       bolt.x += bolt.dx * step;
       bolt.z += bolt.dz * step;
       bolt.traveled += step;
       this.stickSkillBoltToTrack(bolt);
+      if (bolt.targetId) {
+        const locked = this.resolveSkillTarget(bolt.targetId);
+        const reach = bolt.kind === "hamster" ? 2.4 : 2.2;
+        if (!locked || locked.asleep || locked.finished || locked.id === bolt.ownerId) {
+          bolt.maxDist = 0;
+          continue;
+        }
+        if (Math.hypot(locked.x - bolt.x, locked.z - bolt.z) <= reach || bolt.age >= 3.6) {
+          this.forceLockedSkillHit(bolt);
+          continue;
+        }
+        continue;
+      }
       if (skillProjectileHitsWall(this.runtime, bolt.x, bolt.y, bolt.z) || bolt.traveled >= bolt.maxDist) {
         this.skillVfx.playHit({ kind: "spark", targetId: "", x: bolt.x, y: bolt.y, z: bolt.z });
         bolt.maxDist = 0;
@@ -4050,11 +4028,23 @@ class Game {
     this.skillBolts = this.skillBolts.filter((bolt) => bolt.maxDist > 0);
   }
 
-  private resolveSkillBoltHits(bolt: {
+  private homeSkillBolt(bolt: { targetId: string; ownerId: string; x: number; z: number; dx: number; dz: number }): void {
+    const target = this.resolveSkillTarget(bolt.targetId);
+    if (!target || target.asleep || target.finished || target.id === bolt.ownerId) return;
+    const dx = target.x - bolt.x;
+    const dz = target.z - bolt.z;
+    const mag = Math.hypot(dx, dz);
+    if (mag < 0.001) return;
+    bolt.dx = dx / mag;
+    bolt.dz = dz / mag;
+  }
+
+  private forceLockedSkillHit(bolt: {
     id: string;
     volleyId: string;
     kind: CharacterId;
     ownerId: string;
+    targetId: string;
     x: number;
     y: number;
     z: number;
@@ -4064,14 +4054,43 @@ class Game {
     hit: Set<string>;
     maxDist: number;
   }): void {
+    const target = this.resolveSkillTarget(bolt.targetId);
+    if (!target || target.id === bolt.ownerId || target.asleep || target.finished) {
+      bolt.maxDist = 0;
+      return;
+    }
+    bolt.x = target.x;
+    bolt.z = target.z;
+    this.resolveSkillBoltHits(bolt, true);
+    bolt.maxDist = 0;
+  }
+
+  private resolveSkillBoltHits(bolt: {
+    id: string;
+    volleyId: string;
+    kind: CharacterId;
+    ownerId: string;
+    targetId?: string;
+    x: number;
+    y: number;
+    z: number;
+    dx: number;
+    dz: number;
+    radius: number;
+    hit: Set<string>;
+    maxDist: number;
+  }, forceLocked = false): void {
     if (bolt.maxDist <= 0) return;
     const ownerLocal = bolt.ownerId === this.player().body.id;
     const spec = getUniqueSkill(bolt.kind);
     const castId = bolt.volleyId || bolt.id;
+    const locked = bolt.targetId ? this.resolveSkillTarget(bolt.targetId) : null;
     for (const racer of this.racers) {
       if (racer.body.id === bolt.ownerId || racer.body.asleep || racer.body.finished || bolt.hit.has(racer.body.id)) continue;
+      if (locked && (bolt.kind !== "bull" || forceLocked) && racer.body.id !== locked.id) continue;
       const reach = bolt.kind === "bull" ? bolt.radius : bolt.kind === "hamster" ? 2.4 : 2.2;
-      if (Math.hypot(racer.body.x - bolt.x, racer.body.z - bolt.z) > reach) continue;
+      const lockedHit = forceLocked && locked?.id === racer.body.id;
+      if (!lockedHit && Math.hypot(racer.body.x - bolt.x, racer.body.z - bolt.z) > reach) continue;
       bolt.hit.add(racer.body.id);
       const remoteGhost = this.isNetDriven(racer.body);
       if (brakeGuarding(racer.body)) {
@@ -4340,27 +4359,6 @@ class Game {
     }
   }
 
-  private setClover(body: KartBody, value: number): void {
-    const next = Math.max(0, value);
-    body.cloverCount = next;
-    if (body.isPlayer) this.clovers = next;
-  }
-
-  private grantTanukiClovers(caster: KartBody, amount: number): void {
-    const racer = this.racers.find((item) => item.body.id === caster.id);
-    if (!racer) return;
-    if (caster.isPlayer) {
-      this.clovers += amount;
-      this.cloverGot += amount;
-      this.audio.clover(this.clovers);
-      this.spendCloverRewards(racer, true);
-      caster.cloverCount = this.clovers;
-      return;
-    }
-    caster.cloverCount = Math.max(0, caster.cloverCount + amount);
-    this.spendCloverRewards(racer, false);
-  }
-
   private netKartId(body: KartBody): string {
     if (body.isPlayer) return this.netSelfId || body.id;
     return body.id;
@@ -4369,68 +4367,6 @@ class Game {
   private kartByNetId(id: string): KartBody | undefined {
     if (id === this.netSelfId || id === this.player().body.id) return this.player().body;
     return this.racers.find((item) => item.body.id === id)?.body;
-  }
-
-  private spawnTanukiStealFx(from: KartBody, to: KartBody, bonus: boolean): void {
-    this.tanukiSteals.push({
-      ownerId: to.id,
-      fromId: from.id,
-      fromX: from.x,
-      fromY: from.y + 1.15,
-      fromZ: from.z,
-      toX: to.x,
-      toY: to.y + 1.05,
-      toZ: to.z,
-      age: 0,
-      bonus,
-    });
-  }
-
-  private applyTanukiSteal(casterId: string): { stolen: string[]; casterClover: number } {
-    const caster = this.racers.find((item) => item.body.id === casterId)?.body;
-    const stolen: string[] = [];
-    if (!caster) return { stolen, casterClover: 0 };
-    for (const rival of this.racers) {
-      if (rival.body.id === caster.id || rival.body.asleep || rival.body.finished) continue;
-      if (pitExitBuffActive(rival.body)) continue;
-      const have = this.cloverOf(rival.body);
-      if (have <= 0) {
-        this.setClover(rival.body, 0);
-        continue;
-      }
-      this.setClover(rival.body, have - 1);
-      stolen.push(this.netKartId(rival.body));
-      this.spawnTanukiStealFx(rival.body, caster, false);
-      if (rival.body.isPlayer) {
-        this.skillHitText = "-1 🍀";
-        this.skillHitUntil = this.time + 1.05;
-        this.skillHitSeq += 1;
-      }
-    }
-    this.grantTanukiClovers(caster, TANUKI_STEAL_GAIN);
-    const bonus = Math.max(0, TANUKI_STEAL_GAIN - stolen.length);
-    for (let i = 0; i < bonus; i += 1) {
-      const ang = (i / Math.max(1, bonus)) * Math.PI * 2;
-      this.tanukiSteals.push({
-        ownerId: caster.id,
-        fromId: caster.id,
-        fromX: caster.x + Math.cos(ang) * 1.35,
-        fromY: caster.y + 0.35,
-        fromZ: caster.z + Math.sin(ang) * 1.35,
-        toX: caster.x,
-        toY: caster.y + 1.05,
-        toZ: caster.z,
-        age: 0,
-        bonus: true,
-      });
-    }
-    if (caster.isPlayer) {
-      this.skillHitText = "🍀 클로버 강탈! +5";
-      this.skillHitUntil = this.time + 1.2;
-      this.skillHitSeq += 1;
-    }
-    // SFX_HOOK: ult_raccoon_steal
-    return { stolen, casterClover: this.cloverOf(caster) };
   }
 
   private startTanukiUltimate(cast: { id: string; s?: number; x: number; z: number; y: number; yaw: number }): void {
@@ -4446,7 +4382,6 @@ class Game {
       // SFX_HOOK: ult_raccoon_tornado_start
     }
     if (!this.meteorAuthority(cast.id) || storm.stealApplied) return;
-    const result = this.applyTanukiSteal(cast.id);
     storm.stealApplied = true;
     if (this.roomCode) {
       this.net?.sendUltTanuki({
@@ -4456,8 +4391,8 @@ class Game {
         endS: storm.endS,
         startTime: this.raceTime,
         duration: TANUKI_ULT_SEC,
-        stolen: result.stolen.join(","),
-        casterClover: result.casterClover,
+        stolen: "",
+        casterClover: owner ? this.cloverOf(owner) : 0,
       });
     }
   }
@@ -4478,52 +4413,7 @@ class Game {
       }
       this.tanukiStorms.push(storm);
     }
-    if (storm.stealApplied) return;
-    const caster = this.racers.find((item) => item.body.id === cast.id)?.body;
-    const stolen = cast.stolen.split(",").map((id) => id.trim()).filter(Boolean);
-    for (const id of stolen) {
-      const victim = this.kartByNetId(id);
-      if (!victim || pitExitBuffActive(victim)) continue;
-      this.setClover(victim, this.cloverOf(victim) - 1);
-      if (caster) this.spawnTanukiStealFx(victim, caster, false);
-      if (victim.isPlayer) {
-        this.skillHitText = "-1 🍀";
-        this.skillHitUntil = this.time + 1.05;
-        this.skillHitSeq += 1;
-      }
-    }
-    if (caster) {
-      if (caster.isPlayer) this.grantTanukiClovers(caster, TANUKI_STEAL_GAIN);
-      else {
-        const before = caster.cloverCount;
-        caster.cloverCount = Math.max(0, cast.casterClover);
-        const racer = this.racers.find((item) => item.body.id === caster.id);
-        if (racer && before < this.cloverGoalOf(caster) && before + TANUKI_STEAL_GAIN >= this.cloverGoalOf(caster)) this.triggerAwaken(racer);
-      }
-      const bonus = Math.max(0, TANUKI_STEAL_GAIN - stolen.length);
-      for (let i = 0; i < bonus; i += 1) {
-        const ang = (i / Math.max(1, bonus)) * Math.PI * 2;
-        this.tanukiSteals.push({
-          ownerId: caster.id,
-          fromId: caster.id,
-          fromX: caster.x + Math.cos(ang) * 1.35,
-          fromY: caster.y + 0.35,
-          fromZ: caster.z + Math.sin(ang) * 1.35,
-          toX: caster.x,
-          toY: caster.y + 1.05,
-          toZ: caster.z,
-          age: 0,
-          bonus: true,
-        });
-      }
-      if (caster.isPlayer) {
-        this.skillHitText = "🍀 클로버 강탈! +5";
-        this.skillHitUntil = this.time + 1.2;
-        this.skillHitSeq += 1;
-      }
-    }
     storm.stealApplied = true;
-    // SFX_HOOK: ult_raccoon_steal
   }
 
   private tickTanukiTornado(dt: number): void {
@@ -4595,22 +4485,7 @@ class Game {
       if (storm.exploded) this.tanukiExplodeEvents.push(tornadoExplodeEvent(this.runtime, storm));
     }
     this.tanukiStorms = this.tanukiStorms.filter(tornadoLive);
-    for (const steal of this.tanukiSteals) {
-      steal.age += dt;
-      const caster = this.racers.find((item) => item.body.id === steal.ownerId)?.body;
-      const from = steal.bonus ? caster : this.racers.find((item) => item.body.id === steal.fromId)?.body;
-      if (from && !steal.bonus) {
-        steal.fromX = from.x;
-        steal.fromY = from.y + 1.15;
-        steal.fromZ = from.z;
-      }
-      if (caster) {
-        steal.toX = caster.x;
-        steal.toY = caster.y + 1.05;
-        steal.toZ = caster.z;
-      }
-    }
-    this.tanukiSteals = this.tanukiSteals.filter((item) => item.age < TANUKI_STEAL_FLY_SEC);
+    this.tanukiSteals = [];
   }
 
   private onTornadoExplode(event: TornadoExplodeEvent): void {

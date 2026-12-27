@@ -894,7 +894,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "tanuki",
     name: "클로버너구리",
     number: "04",
-    concept: `${TANUKI_TARGET_KMH} km/h · 15초 타이어 -8% · 클로버 6개 보상 · 밟기 1초 +20%(쿨 2초) · 장미 -30% · A 토네이도 17초 · Z 강탈 +5`,
+    concept: `${TANUKI_TARGET_KMH} km/h · 15초 타이어 -8% · 클로버 6개 보상 · 밟기 1초 +20%(쿨 2초) · 장미 -30% · A 토네이도 17초 · Z 에메랄드 태풍`,
     scale: 1,
     speed: speedMulForHudKmh(TANUKI_TARGET_KMH),
     speedGrade: "민첩",
@@ -1290,7 +1290,6 @@ export const TANUKI_AIRBORNE_SEC = 1.5;
 export const TANUKI_AIRBORNE_HEIGHT = 4;
 export const TANUKI_TORNADO_HIT_CD = 2;
 export const TANUKI_STORM_STUN_SEC = 1;
-export const TANUKI_STEAL_GAIN = 5;
 export const TANUKI_PULL_MIN_KMH = 35;
 export const TANUKI_STEAL_FLY_SEC = 0.3;
 
@@ -1298,7 +1297,7 @@ export const ULTIMATES: Record<CharacterId, UltimateSpec> = {
   bear: { id: "bear", name: "대지 강타 빙하 장판", duration: BEAR_SLAB_DEPLOY_SEC + BEAR_SLAB_ACTIVE_SEC, speedMul: 1, theme: "#38D9FF" },
   hamster: { id: "hamster", name: "황금 도토리 유성 폭격", duration: HAMSTER_ULT_SEC, speedMul: 1, theme: "#FFD84D" },
   bull: { id: "bull", name: "붉은 뿔 폭주", duration: BULL_ULT_SEC, speedMul: BULL_ULT_SPEED_MUL, theme: "#FF2A2A" },
-  tanuki: { id: "tanuki", name: "클로버 대강탈 에메랄드 태풍", duration: TANUKI_ULT_SEC, speedMul: 1, theme: "#22E58B" },
+  tanuki: { id: "tanuki", name: "에메랄드 자석 태풍", duration: TANUKI_ULT_SEC, speedMul: 1, theme: "#22E58B" },
 };
 
 export function getUltimate(id: CharacterId): UltimateSpec {
@@ -1326,8 +1325,8 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
     id: "bear",
     role: "밸런스 · 올라운더 · 지형 장악",
     skillTitle: UNIQUE_SKILLS.bear.name,
-    skillDetail: `쿨 ${UNIQUE_SKILLS.bear.cooldown}초 · 카메라 시선 ${SKILL_A_RANGE_KM}카트미터 푸른 얼음 창 · ${UNIQUE_SKILLS.bear.slowSec}초 속도 -${Math.round((1 - UNIQUE_SKILLS.bear.slowFactor) * 100)}% · 타이어 피해 0%`,
-    skillPractice: `A는 ${UNIQUE_SKILLS.bear.name}! 카메라가 보는 쪽으로 ${SKILL_A_RANGE_KM}카트미터 얼음 창을 쏴. 더미를 맞히면 ${UNIQUE_SKILLS.bear.slowSec}초 동안 느려져.`,
+    skillDetail: `쿨 ${UNIQUE_SKILLS.bear.cooldown}초 · 상대 카트 자동 락온 푸른 얼음 창 · ${UNIQUE_SKILLS.bear.slowSec}초 속도 -${Math.round((1 - UNIQUE_SKILLS.bear.slowFactor) * 100)}% · 브레이크 방어 가능 · 타이어 피해 0%`,
+    skillPractice: `A는 ${UNIQUE_SKILLS.bear.name}! 가까운 상대를 자동으로 쫓아가. 브레이크를 밟지 않으면 맞고, 막으면 방어돼.`,
     ultTitle: ULTIMATES.bear.name,
     ultDetail: `전방 ${BEAR_SLAB_WIDTH_KM}×${BEAR_SLAB_LENGTH_KM} 카트미터 빙하 장판 · 활성 ${BEAR_SLAB_ACTIVE_SEC}초 · 시전자 +${Math.round((BEAR_SLAB_OWNER_MUL - 1) * 100)}% · 다른 카트 -${Math.round((1 - BEAR_SLAB_RIVAL_MUL) * 100)}% · BRAKE 방어 불가(관통)`,
     ultPractice: `Z는 ${ULTIMATES.bear.name}! 전방 ${BEAR_SLAB_WIDTH_KM}×${BEAR_SLAB_LENGTH_KM} 카트미터 빙하 장판이 깔리고, 장판 위 너는 +${Math.round((BEAR_SLAB_OWNER_MUL - 1) * 100)}%, 다른 카트는 -${Math.round((1 - BEAR_SLAB_RIVAL_MUL) * 100)}%야. BRAKE로 막을 수 없어!`,
@@ -1338,8 +1337,8 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
     id: "hamster",
     role: "최고속 · 최단 쿨 화력",
     skillTitle: UNIQUE_SKILLS.hamster.name,
-    skillDetail: `쿨 ${UNIQUE_SKILLS.hamster.cooldown}초 · 양옆 2발 · 카메라 시선 ${SKILL_A_RANGE_KM}카트미터 · 발당 ${UNIQUE_SKILLS.hamster.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.hamster.slowFactor) * 100)}% · 타이어 피해 0%`,
-    skillPractice: `A는 ${UNIQUE_SKILLS.hamster.name}! 카메라가 보는 쪽으로 양옆 도토리를 ${SKILL_A_RANGE_KM}카트미터 쏴. 후방을 보면 뒤로 나가.`,
+    skillDetail: `쿨 ${UNIQUE_SKILLS.hamster.cooldown}초 · 양옆 2발 · 상대 카트 자동 락온 · 발당 ${UNIQUE_SKILLS.hamster.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.hamster.slowFactor) * 100)}% · 브레이크 방어 가능 · 타이어 피해 0%`,
+    skillPractice: `A는 ${UNIQUE_SKILLS.hamster.name}! 양옆 도토리가 가까운 상대를 쫓아가. 브레이크를 밟지 않으면 맞고, 막으면 방어돼.`,
     ultTitle: ULTIMATES.hamster.name,
     ultDetail: `${HAMSTER_ULT_SEC}초 · 유성 ${HAMSTER_METEOR_COUNT}발 · 폭 ${HAMSTER_METEOR_WIDTH_KM}×전후 ${HAMSTER_METEOR_SPAN_KM} 카트미터 · 적중 ${HAMSTER_METEOR_SLOW_SEC}초 -${Math.round((1 - HAMSTER_METEOR_SLOW) * 100)}% · BRAKE 방어 불가(관통)`,
     ultPractice: `Z는 ${ULTIMATES.hamster.name}! ${HAMSTER_ULT_SEC}초 동안 유성 ${HAMSTER_METEOR_COUNT}발이 떨어져. 맞으면 ${HAMSTER_METEOR_SLOW_SEC}초 -${Math.round((1 - HAMSTER_METEOR_SLOW) * 100)}%이고 BRAKE로 막을 수 없어!`,
@@ -1350,8 +1349,8 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
     id: "bull",
     role: "돌파형 · 근접 몸싸움",
     skillTitle: UNIQUE_SKILLS.bull.name,
-    skillDetail: `쿨 ${UNIQUE_SKILLS.bull.cooldown}초 · 반경 ${UNIQUE_SKILLS.bull.radius ?? UNIQUE_SKILLS.bull.range}m 충격파 · ${UNIQUE_SKILLS.bull.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.bull.slowFactor) * 100)}% · 밀침 ×${UNIQUE_SKILLS.bull.shoveMul ?? 1.2} · 타이어 피해 0%`,
-    skillPractice: `A는 ${UNIQUE_SKILLS.bull.name}! 반경 ${UNIQUE_SKILLS.bull.radius ?? UNIQUE_SKILLS.bull.range}m 충격파로 더미를 밀어내며 맞춰 봐.`,
+    skillDetail: `쿨 ${UNIQUE_SKILLS.bull.cooldown}초 · 반경 ${UNIQUE_SKILLS.bull.radius ?? UNIQUE_SKILLS.bull.range}m 충격파 · 락온 상대는 거리와 관계없이 적중 · ${UNIQUE_SKILLS.bull.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.bull.slowFactor) * 100)}% · 밀침 ×${UNIQUE_SKILLS.bull.shoveMul ?? 1.2} · 브레이크 방어 가능 · 타이어 피해 0%`,
+    skillPractice: `A는 ${UNIQUE_SKILLS.bull.name}! 충격파가 가까운 상대를 자동으로 맞춰. 브레이크를 밟지 않으면 맞고, 막으면 방어돼.`,
     ultTitle: ULTIMATES.bull.name,
     ultDetail: `${BULL_ULT_SEC}초 · 속도 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}% · CC 면역 · 충돌 시 상대를 Y축 ${BULL_SQUASH_HEIGHT_KM} 카트미터로 ${BULL_SQUASH_STUN_SEC}초 압착 · 두 손 세레모니 · BRAKE 방어 불가(관통)`,
     ultPractice: `Z는 ${ULTIMATES.bull.name}! ${BULL_ULT_SEC}초 동안 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}%로 달리고, 부딪히면 상대를 ${BULL_SQUASH_STUN_SEC}초 납작하게 만들어. BRAKE로 막을 수 없어!`,
@@ -1362,13 +1361,13 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
     id: "tanuki",
     role: "민첩 · 수집 · 기교",
     skillTitle: UNIQUE_SKILLS.tanuki.name,
-    skillDetail: `쿨 ${UNIQUE_SKILLS.tanuki.cooldown}초 · 카메라 시선 ${SKILL_A_RANGE_KM}카트미터 미니 토네이도 · ${UNIQUE_SKILLS.tanuki.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.tanuki.slowFactor) * 100)}% · 잎사귀 ${UNIQUE_SKILLS.tanuki.leafSec ?? 2}초 · 타이어 피해 0%`,
-    skillPractice: `A는 ${UNIQUE_SKILLS.tanuki.name}! 카메라가 보는 쪽으로 ${SKILL_A_RANGE_KM}카트미터 초록 회오리를 쏴. 더미를 감싸 봐.`,
+    skillDetail: `쿨 ${UNIQUE_SKILLS.tanuki.cooldown}초 · 상대 카트 자동 락온 미니 토네이도 · ${UNIQUE_SKILLS.tanuki.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.tanuki.slowFactor) * 100)}% · 잎사귀 ${UNIQUE_SKILLS.tanuki.leafSec ?? 2}초 · 브레이크 방어 가능 · 타이어 피해 0%`,
+    skillPractice: `A는 ${UNIQUE_SKILLS.tanuki.name}! 초록 회오리가 가까운 상대를 쫓아가. 브레이크를 밟지 않으면 맞고, 막으면 방어돼.`,
     ultTitle: ULTIMATES.tanuki.name,
-    ultDetail: `${TANUKI_ULT_SEC}초 · 라이벌 클로버 각 1개 강탈 · 확정 +${TANUKI_STEAL_GAIN} · 자석 태풍 ${TANUKI_TORNADO_WIDTH_KM}×${TANUKI_TORNADO_LENGTH_KM} 카트미터 · ±${TANUKI_TORNADO_SPAN_KM} KM 후진 스윕 · BRAKE 방어 불가(관통)`,
-    ultPractice: `Z는 ${ULTIMATES.tanuki.name}! 상대 클로버를 뺏고 너는 +${TANUKI_STEAL_GAIN}개를 받아. ${TANUKI_TORNADO_WIDTH_KM}×${TANUKI_TORNADO_LENGTH_KM} 카트미터 태풍이 트랙 중앙을 쓸어. BRAKE로 막을 수 없어!`,
+    ultDetail: `${TANUKI_ULT_SEC}초 · 자석 태풍 ${TANUKI_TORNADO_WIDTH_KM}×${TANUKI_TORNADO_LENGTH_KM} 카트미터 · ±${TANUKI_TORNADO_SPAN_KM} KM 후진 스윕 · BRAKE 방어 불가(관통)`,
+    ultPractice: `Z는 ${ULTIMATES.tanuki.name}! ${TANUKI_TORNADO_WIDTH_KM}×${TANUKI_TORNADO_LENGTH_KM} 카트미터 태풍이 트랙 중앙을 쓸어. BRAKE로 막을 수 없어!`,
     traitTitle: "행운의 잎사귀 질주",
-    traitDetail: `기본 ${TANUKI_TARGET_KMH} km/h · 15초 타이어 -${TIRE_WEAR_PER_15S_BY_CHAR.tanuki}% · 클로버 ${TANUKI_CLOVER_GOAL_COUNT}개로 보상 선택 · 트랙 클로버를 직접 주우면 ${TANUKI_CLOVER_BOOST_SEC}초 속도 +${Math.round((TANUKI_CLOVER_BOOST_MUL - 1) * 100)}% (쿨 ${TANUKI_CLOVER_BOOST_COOLDOWN_SEC}초, Z 강탈 +${TANUKI_STEAL_GAIN}는 제외) · 장미 감속 강도·시간 ${Math.round(TANUKI_ROSE_RELIEF * 100)}% 경감 · 충돌 타이어는 기본 -${WALL_COLLISION_TIRE_DAMAGE}%`,
+    traitDetail: `기본 ${TANUKI_TARGET_KMH} km/h · 15초 타이어 -${TIRE_WEAR_PER_15S_BY_CHAR.tanuki}% · 클로버 ${TANUKI_CLOVER_GOAL_COUNT}개로 보상 선택 · 트랙 클로버를 직접 주우면 ${TANUKI_CLOVER_BOOST_SEC}초 속도 +${Math.round((TANUKI_CLOVER_BOOST_MUL - 1) * 100)}% (쿨 ${TANUKI_CLOVER_BOOST_COOLDOWN_SEC}초) · 장미 감속 강도·시간 ${Math.round(TANUKI_ROSE_RELIEF * 100)}% 경감 · 충돌 타이어는 기본 -${WALL_COLLISION_TIRE_DAMAGE}%`,
   },
 ];
 

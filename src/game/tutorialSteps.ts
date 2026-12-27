@@ -121,12 +121,12 @@ export function stepMissionCard(
 export function skillResultCopy(id: CharacterId): { title: string; detail: string } {
   const skill = getUniqueSkill(id);
   const detail = id === "bear"
-    ? `카메라 시선 7카트미터 얼음 창 · ${skill.slowSec}초 감속`
+    ? `상대 자동 락온 얼음 창 · ${skill.slowSec}초 감속`
     : id === "hamster"
-      ? `양옆 도토리 · 카메라 시선 7카트미터 · 감속`
+      ? `양옆 도토리 · 상대 자동 락온 · 감속`
       : id === "bull"
-        ? `반경 ${skill.radius ?? skill.range}m 충격파 · 밀침`
-        : `카메라 시선 7카트미터 회오리 · 감속`;
+        ? `반경 ${skill.radius ?? skill.range}m 충격파 · 락온 적중 · 밀침`
+        : `상대 자동 락온 회오리 · 감속`;
   return { title: `[A 스킬 발동!] ${skill.name}`, detail };
 }
 
@@ -138,7 +138,7 @@ export function ultResultCopy(id: CharacterId): { title: string; detail: string 
       ? "유성 폭격 · 맞으면 크게 감속"
       : id === "bull"
         ? "속도 +40% · 충돌 시 상대 압착"
-        : "클로버 강탈 +5 · 에메랄드 태풍";
+        : "에메랄드 태풍 · 트랙 중앙 스윕";
   return { title: `[Z 필살기 발동!] ${ult.name}`, detail };
 }
 
