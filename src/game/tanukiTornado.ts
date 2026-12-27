@@ -1,17 +1,18 @@
 import {
   HUD_KMH_PER_MPS,
+  KART_METER,
   TANUKI_CHARGE_SEC,
   TANUKI_EXPLODE_AT,
   TANUKI_EXPLODE_FX_SEC,
   TANUKI_EXPLODE_RADIUS,
   TANUKI_GIANT_RADIUS_MAX,
   TANUKI_GIANT_RADIUS_MIN,
-  TANUKI_GIANT_SWEEP_SEC,
-  TANUKI_GIANT_SWEEP_TRAVEL,
+  TANUKI_HOLD_SEC,
+  TANUKI_LOCK_FORWARD_KM,
   TANUKI_PULL_MIN_KMH,
+  TANUKI_SPAWN_FORWARD_KM,
+  TANUKI_SPAWN_LATERAL_KM,
   TANUKI_SPLIT_RADIUS,
-  TANUKI_TWIN_MERGE_TRAVEL,
-  TANUKI_TWIN_SPAWN_AHEAD,
   TANUKI_TWIN_SPLIT_SEC,
 } from "../config/constants";
 import type { KartBody } from "./physics";
@@ -25,14 +26,31 @@ export const TANUKI_STORM_LIVE_SEC = TANUKI_EXPLODE_AT + TANUKI_EXPLODE_FX_SEC;
 export type TanukiHitPhase = "split" | "merged";
 export type TanukiStormPhase = "split" | "merged" | "charge" | "explode";
 
+export interface TornadoAxis {
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface TornadoHitCircle {
   phase: TanukiHitPhase;
   position: { x: number; y: number; z: number };
+  tangent: TornadoAxis;
+  right: TornadoAxis;
   radius: number;
   casterId: string;
 }
 
 export interface TornadoExplodeEvent {
+  position: { x: number; y: number; z: number };
+  tangent: TornadoAxis;
+  right: TornadoAxis;
+  radius: number;
+  casterId: string;
+}
+
+export interface TornadoSplitSample {
+  side: -1 | 1;
   position: { x: number; y: number; z: number };
   radius: number;
   casterId: string;
@@ -43,6 +61,8 @@ export interface TanukiTornado {
   castS: number;
   startS: number;
   endS: number;
+  anchorS: number;
+  anchorD: number;
   age: number;
   stealApplied: boolean;
   riseShaken: boolean;
@@ -68,15 +88,16 @@ export function wrapTrackS(s: number, length: number): number {
   return ((s % length) + length) % length;
 }
 
-export function spawnTanukiTornado(ownerId: string, castS: number, length: number): TanukiTornado {
+export function spawnTanukiTornado(ownerId: string, castS: number, length: number, lateral = 0): TanukiTornado {
   const wrapped = wrapTrackS(castS, length);
-  const startS = wrapTrackS(wrapped + TANUKI_TWIN_SPAWN_AHEAD, length);
-  const endS = wrapTrackS(startS - TANUKI_TWIN_MERGE_TRAVEL - TANUKI_GIANT_SWEEP_TRAVEL, length);
+  const lockS = wrapTrackS(wrapped + TANUKI_LOCK_FORWARD_KM * KART_METER, length);
   return {
     ownerId,
     castS: wrapped,
-    startS,
-    endS,
+    startS: lockS,
+    endS: lockS,
+    anchorS: wrapped,
+    anchorD: lateral,
     age: 0,
     stealApplied: false,
     riseShaken: false,
@@ -86,46 +107,58 @@ export function spawnTanukiTornado(ownerId: string, castS: number, length: numbe
   };
 }
 
+export function trackTornadoAnchor(storm: TanukiTornado, s: number, lateral: number, dt: number): void {
+  storm.anchorS = s;
+  const follow = 1 - Math.exp(-8 * Math.max(0, dt));
+  storm.anchorD += (lateral - storm.anchorD) * follow;
+}
+
 export function stormPhase(storm: TanukiTornado): TanukiStormPhase {
   if (storm.age < TANUKI_TWIN_SPLIT_SEC) return "split";
-  if (storm.age < TANUKI_TWIN_SPLIT_SEC + TANUKI_GIANT_SWEEP_SEC) return "merged";
   if (storm.age < TANUKI_EXPLODE_AT) return "charge";
   return "explode";
 }
 
-export function tornadoS(track: TrackRuntime, storm: TanukiTornado): number {
-  const spawnS = storm.startS;
-  if (storm.age <= TANUKI_TWIN_SPLIT_SEC) {
-    const u = clamp(storm.age / TANUKI_TWIN_SPLIT_SEC, 0, 1);
-    return wrapTrackS(spawnS - TANUKI_TWIN_MERGE_TRAVEL * u, track.length);
-  }
-  const mergeS = wrapTrackS(spawnS - TANUKI_TWIN_MERGE_TRAVEL, track.length);
-  if (storm.age <= TANUKI_TWIN_SPLIT_SEC + TANUKI_GIANT_SWEEP_SEC) {
-    const u = clamp((storm.age - TANUKI_TWIN_SPLIT_SEC) / TANUKI_GIANT_SWEEP_SEC, 0, 1);
-    return wrapTrackS(mergeS - TANUKI_GIANT_SWEEP_TRAVEL * u, track.length);
-  }
-  return wrapTrackS(mergeS - TANUKI_GIANT_SWEEP_TRAVEL, track.length);
+function rush(u: number): number {
+  const t = clamp(u, 0, 1);
+  return 1 - (1 - t) * (1 - t);
+}
+
+export function tornadoForward(storm: TanukiTornado): number {
+  if (storm.age >= TANUKI_TWIN_SPLIT_SEC) return TANUKI_LOCK_FORWARD_KM * KART_METER;
+  const u = rush(storm.age / TANUKI_TWIN_SPLIT_SEC);
+  return (TANUKI_SPAWN_FORWARD_KM + (TANUKI_LOCK_FORWARD_KM - TANUKI_SPAWN_FORWARD_KM) * u) * KART_METER;
 }
 
 export function splitLateral(track: TrackRuntime, storm: TanukiTornado, side: -1 | 1): number {
-  const edge = Math.max(1.6, track.def.roadHalfWidth - 1.35);
-  const u = clamp(storm.age / TANUKI_TWIN_SPLIT_SEC, 0, 1);
+  const half = Math.max(1.4, track.def.roadHalfWidth - 0.85);
+  const edge = Math.min(TANUKI_SPAWN_LATERAL_KM * KART_METER, half);
+  const u = rush(storm.age / TANUKI_TWIN_SPLIT_SEC);
   return side * edge * (1 - u);
+}
+
+function holdLateral(track: TrackRuntime, storm: TanukiTornado): number {
+  const half = Math.max(1.2, track.def.roadHalfWidth - 1.15);
+  const lane = clamp(storm.anchorD, -half, half);
+  if (storm.age <= TANUKI_TWIN_SPLIT_SEC) return 0;
+  const u = clamp((storm.age - TANUKI_TWIN_SPLIT_SEC) / TANUKI_HOLD_SEC, 0, 1);
+  const ease = u * u * (3 - 2 * u);
+  return lane * ease;
+}
+
+export function tornadoS(track: TrackRuntime, storm: TanukiTornado): number {
+  return wrapTrackS(storm.anchorS + tornadoForward(storm), track.length);
 }
 
 export function giantScale(storm: TanukiTornado): number {
   if (storm.age < TANUKI_TWIN_SPLIT_SEC) return 1;
-  if (storm.age < TANUKI_TWIN_SPLIT_SEC + TANUKI_GIANT_SWEEP_SEC) {
-    return 1 + clamp((storm.age - TANUKI_TWIN_SPLIT_SEC) / TANUKI_GIANT_SWEEP_SEC, 0, 1);
-  }
-  return 2;
+  const u = clamp((storm.age - TANUKI_TWIN_SPLIT_SEC) / TANUKI_HOLD_SEC, 0, 1);
+  return 1 + u * 0.85;
 }
 
 export function giantRadius(storm: TanukiTornado): number {
   if (storm.age < TANUKI_TWIN_SPLIT_SEC) return TANUKI_SPLIT_RADIUS;
-  const u = storm.age < TANUKI_TWIN_SPLIT_SEC + TANUKI_GIANT_SWEEP_SEC
-    ? clamp((storm.age - TANUKI_TWIN_SPLIT_SEC) / TANUKI_GIANT_SWEEP_SEC, 0, 1)
-    : 1;
+  const u = clamp((storm.age - TANUKI_TWIN_SPLIT_SEC) / TANUKI_HOLD_SEC, 0, 1);
   return TANUKI_GIANT_RADIUS_MIN + (TANUKI_GIANT_RADIUS_MAX - TANUKI_GIANT_RADIUS_MIN) * u;
 }
 
@@ -145,8 +178,15 @@ function poseAt(track: TrackRuntime, s: number, d: number): TornadoPose {
   };
 }
 
+function axesOf(pose: TornadoPose): { tangent: TornadoAxis; right: TornadoAxis } {
+  return {
+    tangent: { x: pose.tx, y: 0, z: pose.tz },
+    right: { x: pose.nx, y: 0, z: pose.nz },
+  };
+}
+
 export function tornadoWorld(track: TrackRuntime, storm: TanukiTornado): TornadoPose {
-  return poseAt(track, tornadoS(track, storm), 0);
+  return poseAt(track, tornadoS(track, storm), holdLateral(track, storm));
 }
 
 export function splitWorld(track: TrackRuntime, storm: TanukiTornado, side: -1 | 1): TornadoPose {
@@ -159,24 +199,38 @@ export function tornadoHitCircles(track: TrackRuntime, storm: TanukiTornado): To
   if (phase === "split") {
     const left = splitWorld(track, storm, 1);
     const right = splitWorld(track, storm, -1);
+    const leftAxes = axesOf(left);
+    const rightAxes = axesOf(right);
     return [
-      { phase: "split", position: { x: left.x, y: left.y, z: left.z }, radius: TANUKI_SPLIT_RADIUS, casterId: storm.ownerId },
-      { phase: "split", position: { x: right.x, y: right.y, z: right.z }, radius: TANUKI_SPLIT_RADIUS, casterId: storm.ownerId },
+      { phase: "split", position: { x: left.x, y: left.y, z: left.z }, ...leftAxes, radius: TANUKI_SPLIT_RADIUS, casterId: storm.ownerId },
+      { phase: "split", position: { x: right.x, y: right.y, z: right.z }, ...rightAxes, radius: TANUKI_SPLIT_RADIUS, casterId: storm.ownerId },
     ];
   }
   const world = tornadoWorld(track, storm);
   return [{
     phase: "merged",
     position: { x: world.x, y: world.y, z: world.z },
+    ...axesOf(world),
     radius: giantRadius(storm),
     casterId: storm.ownerId,
   }];
+}
+
+export function tornadoSplitSamples(track: TrackRuntime, storm: TanukiTornado): TornadoSplitSample[] {
+  if (stormPhase(storm) !== "split") return [];
+  const left = splitWorld(track, storm, 1);
+  const right = splitWorld(track, storm, -1);
+  return [
+    { side: 1, position: { x: left.x, y: left.y, z: left.z }, radius: TANUKI_SPLIT_RADIUS, casterId: storm.ownerId },
+    { side: -1, position: { x: right.x, y: right.y, z: right.z }, radius: TANUKI_SPLIT_RADIUS, casterId: storm.ownerId },
+  ];
 }
 
 export function tornadoExplodeEvent(track: TrackRuntime, storm: TanukiTornado): TornadoExplodeEvent {
   const world = tornadoWorld(track, storm);
   return {
     position: { x: world.x, y: world.y, z: world.z },
+    ...axesOf(world),
     radius: TANUKI_EXPLODE_RADIUS,
     casterId: storm.ownerId,
   };

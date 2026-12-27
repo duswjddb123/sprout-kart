@@ -288,6 +288,11 @@ export const TERRAIN_CARVE_DEPTH = 1.5;
 export const KART_BODY_WIDTH = 1.84;
 export const KART_BODY_LENGTH = 2.24;
 /**
+ * 1 KartMeter = 클로버너구리 절차 카트의 bounding Z.
+ * 앞 범퍼 z≈1.32, 꼬리 끝 z≈-1.14, scale 1. 길이 2.46.
+ */
+export const KART_METER = 2.46;
+/**
  * 1 KartMeter. 물리 충돌 직경 `KART_BODY_WIDTH`(반경 0.92)와 동일.
  * 절차 카트 바퀴 외곽은 bear 1.24m / bull 1.54m, GLB는 max span 1.75m로 정규화된다.
  * 트랙 클리어런스·충돌과 같은 설계 폭을 필살기 규격의 기준으로 쓴다. 20 KM ≈ 36.8m.
@@ -1229,17 +1234,23 @@ export const TANUKI_TORNADO_SPAN_KM = 13;
 export const TANUKI_TORNADO_RISE_SEC = 0.55;
 export const TANUKI_TORNADO_OUTRO_SEC = 0.4;
 export const TANUKI_TWIN_SPAWN_AHEAD = 39;
-export const TANUKI_TWIN_SPLIT_SEC = 1.2;
+export const TANUKI_TWIN_SPLIT_SEC = 1.3;
+export const TANUKI_HOLD_SEC = 1;
 export const TANUKI_TWIN_MERGE_TRAVEL = 20;
 export const TANUKI_GIANT_SWEEP_SEC = 2;
 export const TANUKI_GIANT_SWEEP_TRAVEL = 26;
 export const TANUKI_CHARGE_SEC = 1;
-export const TANUKI_EXPLODE_AT = 4.2;
-export const TANUKI_EXPLODE_FX_SEC = 0.45;
-export const TANUKI_SPLIT_RADIUS = 2.35;
-export const TANUKI_GIANT_RADIUS_MIN = 4.8;
-export const TANUKI_GIANT_RADIUS_MAX = 8.4;
-export const TANUKI_EXPLODE_RADIUS = 12.5;
+export const TANUKI_EXPLODE_AT = TANUKI_TWIN_SPLIT_SEC + TANUKI_HOLD_SEC;
+export const TANUKI_EXPLODE_FX_SEC = 0.2;
+export const TANUKI_STORM_TOTAL_SEC = TANUKI_EXPLODE_AT + TANUKI_EXPLODE_FX_SEC;
+export const TANUKI_SPAWN_FORWARD_KM = 1;
+export const TANUKI_LOCK_FORWARD_KM = 4;
+export const TANUKI_SPAWN_LATERAL_KM = 2.2;
+export const TANUKI_SPLIT_RADIUS = 0.9 * KART_METER;
+export const TANUKI_GIANT_RADIUS_MIN = 1.15 * KART_METER;
+export const TANUKI_GIANT_RADIUS_MAX = 2.05 * KART_METER;
+export const TANUKI_EXPLODE_RADIUS = 3.1 * KART_METER;
+export const TANUKI_EXPLODE_SHAKE_SEC = 0.45;
 export const TANUKI_AIRBORNE_SEC = 1.5;
 export const TANUKI_AIRBORNE_HEIGHT = 4;
 export const TANUKI_TORNADO_HIT_CD = 2;

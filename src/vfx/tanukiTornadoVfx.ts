@@ -253,12 +253,12 @@ function spinFunnel(funnel: FunnelView, age: number, spinMul: number, scale: num
   funnel.funnelC.rotation.y = spin * 1.62;
   funnel.core.rotation.y = -spin * 1.9;
   funnel.root.scale.set(scale, heightMul * scale, scale);
-  const flash = 0.55 + 0.45 * Math.sin(age * (10 + spinMul * 8));
-  (funnel.funnelA.material as THREE.MeshBasicMaterial).opacity = 0.42;
-  (funnel.funnelB.material as THREE.MeshBasicMaterial).opacity = 0.34;
-  (funnel.funnelC.material as THREE.MeshBasicMaterial).opacity = 0.28;
-  (funnel.core.material as THREE.MeshBasicMaterial).opacity = coreOn ? (0.28 + pulse * 0.45) * flash : 0;
-  (funnel.core.material as THREE.MeshBasicMaterial).color.setHex(pulse > 0.45 ? 0xf87171 : CORE_ORANGE);
+  (funnel.funnelA.material as THREE.MeshBasicMaterial).opacity = 0.56;
+  (funnel.funnelB.material as THREE.MeshBasicMaterial).opacity = 0.5;
+  (funnel.funnelC.material as THREE.MeshBasicMaterial).opacity = 0.45;
+  (funnel.core.material as THREE.MeshBasicMaterial).opacity = coreOn ? 0.34 + pulse * 0.48 : 0.12;
+  const coreHex = pulse > 0.72 ? 0xfff7d6 : pulse > 0.35 ? CORE_GOLD : CORE_ORANGE;
+  (funnel.core.material as THREE.MeshBasicMaterial).color.setHex(coreHex);
   for (let i = 0; i < funnel.dust.length; i += 1) {
     const puff = funnel.dust[i];
     const t = age * 2.4 + i;
@@ -504,10 +504,10 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
           const u = Math.min(1, (storm.age - TANUKI_EXPLODE_AT) / TANUKI_EXPLODE_FX_SEC);
           const fade = 1 - u;
           view.flash.position.set(world.x, world.y + 2.2, world.z);
-          view.flash.scale.setScalar(1.2 + u * 11);
-          (view.flash.material as THREE.MeshBasicMaterial).opacity = 0.92 * fade;
-          (view.flash.material as THREE.MeshBasicMaterial).color.setHex(u < 0.35 ? 0xffffff : 0x6ee7b7);
-          for (let b = 0; b < SKY_BOLTS; b += 1) {
+          view.flash.scale.setScalar(1.4 + u * 9.5);
+          (view.flash.material as THREE.MeshBasicMaterial).opacity = 0.88 * fade * fade;
+          (view.flash.material as THREE.MeshBasicMaterial).color.setHex(u < 0.28 ? 0xfffce8 : 0x34d399);
+          for (let b = 0; fade > 0.08 && b < SKY_BOLTS; b += 1) {
             const ang = (b / SKY_BOLTS) * Math.PI * 2 + storm.age;
             let px = world.x;
             let py = world.y + 1.2;
@@ -527,7 +527,7 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
             const ang = (i / STREAK_POOL) * Math.PI * 2 + i * 0.17;
             const dist = 0.8 + u * (7 + (i % 5));
             dummy.position.set(world.x + Math.cos(ang) * dist, world.y + 1.1 + Math.sin(i) * 1.4 + u * 2.2, world.z + Math.sin(ang) * dist);
-            dummy.scale.set(1, 1, 1.1 + fade);
+            dummy.scale.set(fade, fade, fade * (1.1 + fade));
             dummy.rotation.set(0.4, ang, 0.2);
             dummy.updateMatrix();
             streakMesh.setMatrixAt(streakCursor, dummy.matrix);
@@ -537,7 +537,7 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
             const ang = (i / SMOKE_POOL) * Math.PI * 2;
             const dist = 0.6 + u * 4.2;
             dummy.position.set(world.x + Math.cos(ang) * dist, world.y + 0.8 + u * 2.4 + (i % 3) * 0.3, world.z + Math.sin(ang) * dist);
-            dummy.scale.setScalar((1.1 + u * 1.8) * fade + 0.2);
+            dummy.scale.setScalar(fade < 0.04 ? 0 : (1.1 + u * 1.8) * fade);
             dummy.rotation.set(0, 0, 0);
             dummy.updateMatrix();
             smokeMesh.setMatrixAt(smokeCursor, dummy.matrix);

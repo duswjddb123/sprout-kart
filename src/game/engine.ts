@@ -113,6 +113,7 @@ import {
   BULL_AI_HUNT_MAX_M,
   TANUKI_AIRBORNE_SEC,
   TANUKI_EXPLODE_AT,
+  TANUKI_EXPLODE_SHAKE_SEC,
   TANUKI_STORM_STUN_SEC,
   TANUKI_STEAL_FLY_SEC,
   TANUKI_STEAL_GAIN,
@@ -215,7 +216,7 @@ import { createBearSlabVfx, type BearSlabCaster, type BearSlabVfx } from "../vfx
 import { kartHitByMeteor, meteorHitRadius, pickGiantMeteorTarget, pickSmallMeteorTarget, rivalInMeteorRange, spawnMeteor, startBarrage, type HamsterBarrage, type HamsterMeteor, type MeteorImpactEvent } from "./hamsterMeteor";
 import { createHamsterMeteorVfx, type HamsterConfuseView, type HamsterMeteorVfx } from "../vfx/hamsterMeteorVfx";
 import { createBullHornVfx, type BullHornVfx } from "../vfx/bullHornVfx";
-import { kartInExplode, kartInTornado, spawnTanukiTornado, tornadoExplodeEvent, tornadoHitCircles, tornadoLive, tornadoWorld, type TanukiTornado, type TornadoExplodeEvent, type TornadoHitCircle } from "./tanukiTornado";
+import { kartInExplode, kartInTornado, spawnTanukiTornado, tornadoExplodeEvent, tornadoHitCircles, tornadoLive, tornadoSplitSamples, tornadoWorld, trackTornadoAnchor, type TanukiTornado, type TornadoExplodeEvent, type TornadoHitCircle, type TornadoSplitSample } from "./tanukiTornado";
 import { createTanukiTornadoVfx, type TanukiPullView, type TanukiStealFx, type TanukiTornadoVfx } from "../vfx/tanukiTornadoVfx";
 import { buildPickups, getCloverPickupBonusRadius, type PickupField } from "./pickups";
 import { createTutorialGuides, type TutorialGuideSystem } from "./tutorialGuides";
@@ -812,6 +813,7 @@ class Game {
   private tanukiStorms: TanukiTornado[] = [];
   private tanukiSteals: TanukiStealFx[] = [];
   private readonly tanukiHitCircles: TornadoHitCircle[] = [];
+  private readonly tanukiSplitSamples: TornadoSplitSample[] = [];
   private readonly tanukiExplodeEvents: TornadoExplodeEvent[] = [];
   private tanukiTornadoVfx!: TanukiTornadoVfx;
   private readonly tanukiPullScratch: TanukiPullView[] = [];
@@ -4421,7 +4423,7 @@ class Game {
     const castS = typeof cast.s === "number" ? cast.s : proj.s;
     let storm = this.tanukiStorms.find((item) => item.ownerId === cast.id);
     if (!storm) {
-      storm = spawnTanukiTornado(cast.id, castS, this.runtime.length);
+      storm = spawnTanukiTornado(cast.id, castS, this.runtime.length, proj.lateral);
       this.tanukiStorms.push(storm);
       // SFX_HOOK: ult_raccoon_tornado_start
     }
@@ -4533,6 +4535,10 @@ class Game {
         storm.age = TANUKI_ULT_SEC + 1;
         continue;
       }
+      if (owner) {
+        const proj = projectNear(this.runtime, owner.x, owner.z, owner.s, owner.y, Math.sin(owner.yaw), Math.cos(owner.yaw));
+        trackTornadoAnchor(storm, proj.s, proj.lateral, dt);
+      }
       const prev = storm.age;
       storm.age += dt;
       if (!storm.riseShaken && prev < 0.3 && storm.age >= 0.3) {
@@ -4557,9 +4563,11 @@ class Game {
       }
     }
     this.tanukiHitCircles.length = 0;
+    this.tanukiSplitSamples.length = 0;
     this.tanukiExplodeEvents.length = 0;
     for (const storm of this.tanukiStorms) {
       this.tanukiHitCircles.push(...tornadoHitCircles(this.runtime, storm));
+      this.tanukiSplitSamples.push(...tornadoSplitSamples(this.runtime, storm));
       if (storm.exploded) this.tanukiExplodeEvents.push(tornadoExplodeEvent(this.runtime, storm));
     }
     this.tanukiStorms = this.tanukiStorms.filter(tornadoLive);
@@ -4584,8 +4592,8 @@ class Game {
   private onTornadoExplode(event: TornadoExplodeEvent): void {
     const player = this.player().body;
     const caster = this.racers.find((item) => item.body.id === event.casterId)?.body;
-    this.camShake.trigger(1.15, 0.55, event.position, { x: player.x, z: player.z });
-    if (caster?.isPlayer) this.camShake.trigger(0.72, 0.42);
+    const nearBoom = Math.hypot(player.x - event.position.x, player.z - event.position.z) <= event.radius + 6;
+    if (caster?.isPlayer || nearBoom) this.camShake.trigger(2.15, TANUKI_EXPLODE_SHAKE_SEC);
     this.audio.tanukiExplode();
     for (const racer of this.racers) {
       const body = racer.body;
