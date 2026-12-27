@@ -1,19 +1,24 @@
 import * as THREE from "three";
-import { DRIVE_SPEED, ROAD_SURFACE_LIFT } from "../../config/constants";
+import { HUD_KMH_PER_MPS, ROAD_SURFACE_LIFT } from "../../config/constants";
 import { positiveMod } from "../math";
 import type { DriveInput, KartBody } from "../physics";
 import type { Frame, TrackRuntime } from "./trackData";
 
 export const ICE_LOOP_RADIUS = 30;
-export const ICE_LOOP_HELICAL = 17.5;
+export const ICE_LOOP_HELICAL = 23.5;
 export const ICE_LOOP_APPROACH = 28;
 export const ICE_LOOP_EXIT = 30;
 export const ICE_LOOP_LEAD = 78;
 export const ICE_LOOP_REJOIN = 26;
-export const ICE_LOOP_MIN_SPEED = Math.max(16, DRIVE_SPEED * 0.58);
+export const ICE_LOOP_MIN_KMH = 202;
+export const ICE_LOOP_MIN_SPEED = ICE_LOOP_MIN_KMH / HUD_KMH_PER_MPS;
+export const ICE_LOOP_EXIT_BLEND_SEC = 0.6;
 export const ICE_LOOP_WHEEL_RADIUS = 0.32;
-export const ICE_LOOP_KART_LIFT = ICE_LOOP_WHEEL_RADIUS + 0.35;
+export const ICE_LOOP_KART_LIFT = 0.5;
 export const ICE_LOOP_SURFACE_LIFT = ROAD_SURFACE_LIFT;
+export const ICE_LOOP_SEAM_PAD = 1.4;
+const ICE_LOOP_FRAME_STEPS = 240;
+const frameCache = new WeakMap<IceLoopSpec, LoopFrame[]>();
 
 export interface IceLoopSpec {
   s0: number;
@@ -86,6 +91,16 @@ export function inIceLoopRail(track: TrackRuntime, s: number): boolean {
   return dist <= span + 0.08;
 }
 
+export function nearIceLoopRail(track: TrackRuntime, s: number, pad = ICE_LOOP_SEAM_PAD): boolean {
+  const loop = track.iceLoop;
+  if (!loop) return false;
+  if (inIceLoopRail(track, s)) return true;
+  const wrapped = positiveMod(s, track.length);
+  const before = positiveMod(loop.railS0 - wrapped, track.length);
+  const after = positiveMod(wrapped - loop.railS1, track.length);
+  return before <= pad || after <= pad;
+}
+
 export function iceLoopRailSpan(track: TrackRuntime): number {
   const loop = track.iceLoop;
   if (!loop) return 0;
@@ -102,15 +117,12 @@ function loopPoint(loop: IceLoopSpec, dist: number): PathPoint {
   const tx0 = loop.tx;
   const tz0 = loop.tz;
   if (d <= approach) {
-    const ease = smooth01(d / Math.max(approach, 1e-4));
-    const climb = ease * 0.85;
-    const pitch = ease * 0.16;
     return {
       x: loop.entryX + tx0 * (d - approach),
-      y: loop.entryY + climb,
+      y: loop.entryY,
       z: loop.entryZ + tz0 * (d - approach),
       tx: tx0,
-      ty: pitch,
+      ty: 0,
       tz: tz0,
     };
   }
@@ -126,7 +138,7 @@ function loopPoint(loop: IceLoopSpec, dist: number): PathPoint {
     const tangent = norm3(tx, ty, tz);
     return {
       x: loop.entryX + tx0 * radius * st + loop.bx * side,
-      y: loop.entryY + 0.85 + radius * (1 - ct),
+      y: loop.entryY + radius * (1 - ct),
       z: loop.entryZ + tz0 * radius * st + loop.bz * side,
       tx: tangent.x,
       ty: tangent.y,
@@ -134,16 +146,18 @@ function loopPoint(loop: IceLoopSpec, dist: number): PathPoint {
     };
   }
   const after = d - approach - circle;
-  const ease = smooth01(after / Math.max(exit, 1e-4));
+  const u = Math.max(0, Math.min(1, after / Math.max(exit, 1e-4)));
+  const ease = smooth01(u);
+  const easeDeriv = (6 * u * (1 - u)) / Math.max(exit, 1e-4);
   const side = loop.helical * (1 - ease);
-  const drop = (1 - ease) * 0.85;
+  const tangent = norm3(tx0 - loop.bx * loop.helical * easeDeriv, 0, tz0 - loop.bz * loop.helical * easeDeriv);
   return {
     x: loop.entryX + tx0 * after + loop.bx * side,
-    y: loop.entryY + drop,
+    y: loop.entryY,
     z: loop.entryZ + tz0 * after + loop.bz * side,
-    tx: tx0,
-    ty: -0.12 * (1 - ease),
-    tz: tz0,
+    tx: tangent.x,
+    ty: 0,
+    tz: tangent.z,
   };
 }
 
@@ -152,45 +166,36 @@ function loopUp(loop: IceLoopSpec, dist: number): { x: number; y: number; z: num
   const radius = loop.radius;
   const circle = Math.PI * 2 * radius;
   const d = Math.max(0, Math.min(approach + circle + loop.exit, dist));
-  if (d <= approach) {
-    const ease = smooth01(d / Math.max(approach, 1e-4));
-    return { x: -loop.tx * ease * 0.16, y: 1, z: -loop.tz * ease * 0.16 };
-  }
+  if (d <= approach) return { x: 0, y: 1, z: 0 };
   if (d <= approach + circle) {
     const theta = ((d - approach) / circle) * Math.PI * 2;
     return { x: -loop.tx * Math.sin(theta), y: Math.cos(theta), z: -loop.tz * Math.sin(theta) };
   }
-  const after = d - approach - circle;
-  const ease = smooth01(after / Math.max(loop.exit, 1e-4));
-  return { x: loop.tx * (1 - ease) * 0.12, y: 1, z: loop.tz * (1 - ease) * 0.12 };
+  return { x: 0, y: 1, z: 0 };
 }
 
-export function iceLoopFrameAt(track: TrackRuntime, s: number): LoopFrame | null {
-  const loop = track.iceLoop;
-  if (!loop || !inIceLoopRail(track, s)) return null;
-  const wrapped = positiveMod(s, track.length);
-  const span = iceLoopRailSpan(track);
-  const dist = positiveMod(wrapped - loop.railS0, track.length);
+function rawLoopFrame(loop: IceLoopSpec, dist: number, s: number, t: number): LoopFrame {
   const point = loopPoint(loop, dist);
   const tangent = norm3(point.tx, point.ty, point.tz);
   const rawUp = loopUp(loop, dist);
-  const up = norm3(rawUp.x, rawUp.y, rawUp.z);
-  let bx = tangent.y * up.z - tangent.z * up.y;
-  let by = tangent.z * up.x - tangent.x * up.z;
-  let bz = tangent.x * up.y - tangent.y * up.x;
-  const side = bx * loop.bx + bz * loop.bz >= 0 ? 1 : -1;
-  bx *= side;
-  by *= side;
-  bz *= side;
+  const upHint = norm3(rawUp.x, rawUp.y, rawUp.z);
+  let bx = tangent.y * upHint.z - tangent.z * upHint.y;
+  let by = tangent.z * upHint.x - tangent.x * upHint.z;
+  let bz = tangent.x * upHint.y - tangent.y * upHint.x;
+  if (Math.hypot(bx, by, bz) < 1e-4) {
+    bx = loop.bx;
+    by = 0;
+    bz = loop.bz;
+  }
   const binormal = norm3(bx, by, bz);
   const nx = binormal.y * tangent.z - binormal.z * tangent.y;
   const ny = binormal.z * tangent.x - binormal.x * tangent.z;
   const nz = binormal.x * tangent.y - binormal.y * tangent.x;
   const normal = norm3(nx, ny, nz);
-  const flip = normal.x * up.x + normal.y * up.y + normal.z * up.z >= 0 ? 1 : -1;
+  const flip = normal.x * upHint.x + normal.y * upHint.y + normal.z * upHint.z >= 0 ? 1 : -1;
   return {
-    s: wrapped,
-    t: span > 0 ? dist / span : 0,
+    s,
+    t,
     x: point.x,
     y: point.y,
     z: point.z,
@@ -204,6 +209,85 @@ export function iceLoopFrameAt(track: TrackRuntime, s: number): LoopFrame | null
     ny: normal.y * flip,
     nz: normal.z * flip,
   };
+}
+
+function stabilizeFrames(frames: LoopFrame[], loop: IceLoopSpec): void {
+  if (frames.length === 0) return;
+  const first = frames[0];
+  if (first.bx * loop.bx + first.bz * loop.bz < 0) {
+    first.bx *= -1;
+    first.by *= -1;
+    first.bz *= -1;
+    first.nx *= -1;
+    first.ny *= -1;
+    first.nz *= -1;
+  }
+  for (let i = 1; i < frames.length; i += 1) {
+    const prev = frames[i - 1];
+    const cur = frames[i];
+    if (cur.bx * prev.bx + cur.by * prev.by + cur.bz * prev.bz < 0) {
+      cur.bx *= -1;
+      cur.by *= -1;
+      cur.bz *= -1;
+      cur.nx *= -1;
+      cur.ny *= -1;
+      cur.nz *= -1;
+    }
+  }
+}
+
+function loopFramesOf(track: TrackRuntime): LoopFrame[] | null {
+  const loop = track.iceLoop;
+  if (!loop) return null;
+  const cached = frameCache.get(loop);
+  if (cached) return cached;
+  const span = iceLoopRailSpan(track);
+  const frames: LoopFrame[] = [];
+  for (let i = 0; i <= ICE_LOOP_FRAME_STEPS; i += 1) {
+    const t = i / ICE_LOOP_FRAME_STEPS;
+    const s = positiveMod(loop.railS0 + span * t, track.length);
+    frames.push(rawLoopFrame(loop, span * t, s, t));
+  }
+  stabilizeFrames(frames, loop);
+  frameCache.set(loop, frames);
+  return frames;
+}
+
+function lerpFrame(a: LoopFrame, b: LoopFrame, u: number, s: number, t: number): LoopFrame {
+  const mix = (x: number, y: number): number => x + (y - x) * u;
+  const tangent = norm3(mix(a.tx, b.tx), mix(a.ty, b.ty), mix(a.tz, b.tz));
+  const binormal = norm3(mix(a.bx, b.bx), mix(a.by, b.by), mix(a.bz, b.bz));
+  const normal = norm3(mix(a.nx, b.nx), mix(a.ny, b.ny), mix(a.nz, b.nz));
+  return {
+    s,
+    t,
+    x: mix(a.x, b.x),
+    y: mix(a.y, b.y),
+    z: mix(a.z, b.z),
+    tx: tangent.x,
+    ty: tangent.y,
+    tz: tangent.z,
+    bx: binormal.x,
+    by: binormal.y,
+    bz: binormal.z,
+    nx: normal.x,
+    ny: normal.y,
+    nz: normal.z,
+  };
+}
+
+export function iceLoopFrameAt(track: TrackRuntime, s: number): LoopFrame | null {
+  const loop = track.iceLoop;
+  if (!loop || !inIceLoopRail(track, s)) return null;
+  const wrapped = positiveMod(s, track.length);
+  const span = iceLoopRailSpan(track);
+  const dist = positiveMod(wrapped - loop.railS0, track.length);
+  const frames = loopFramesOf(track);
+  if (!frames || frames.length < 2) return rawLoopFrame(loop, dist, wrapped, span > 0 ? dist / span : 0);
+  const u = span > 0 ? Math.max(0, Math.min(1, dist / span)) : 0;
+  const f = u * (frames.length - 1);
+  const i = Math.min(frames.length - 2, Math.floor(f));
+  return lerpFrame(frames[i], frames[i + 1], f - i, wrapped, u);
 }
 
 export function iceLoopWorldPoint(
@@ -408,6 +492,7 @@ export function installIceLoop(samples: Frame[], sampleCount: number): { samples
   loop.railS1 = railS1;
   loop.s0 = positiveMod(railS0 + loop.approach, rebuilt.length);
   loop.s1 = positiveMod(loop.s0 + Math.PI * 2 * loop.radius, rebuilt.length);
+  frameCache.delete(loop);
   return { samples: rebuilt.samples, length: rebuilt.length, loop };
 }
 
@@ -436,6 +521,7 @@ export function applyIceLoopRail(body: KartBody, input: DriveInput, track: Track
   if (!inIceLoopRail(track, body.s) && body.loopLocked) {
     body.loopLocked = false;
     body.loopLat = 0;
+    body.loopBoostLeft = ICE_LOOP_EXIT_BLEND_SEC;
     return false;
   }
   if (!inIceLoopRail(track, body.s)) return false;
@@ -447,7 +533,8 @@ export function applyIceLoopRail(body: KartBody, input: DriveInput, track: Track
   body.loopLat = Math.max(-half, Math.min(half, body.loopLat));
   if (Math.abs(steer) < 0.05) body.loopLat *= Math.exp(-3.8 * dt);
   const floor = ICE_LOOP_MIN_SPEED;
-  if (body.speed < floor) body.speed += (floor - body.speed) * (1 - Math.exp(-8 * dt));
+  body.loopBoostLeft = ICE_LOOP_EXIT_BLEND_SEC;
+  if (body.speed < floor) body.speed += (floor - body.speed) * (1 - Math.exp(-10 * dt));
   if (body.speed < floor) body.speed = floor;
   if (input.brake) body.speed = Math.max(floor, Math.min(body.speed, floor + 5));
   const prevS = body.s;
@@ -483,6 +570,23 @@ export function applyIceLoopRail(body: KartBody, input: DriveInput, track: Track
     body.loopTz = Math.cos(body.yaw);
   }
   return true;
+}
+
+export function applyIceLoopExitBlend(body: KartBody, cruiseSpeed: number, dt: number): void {
+  if (body.loopLocked || body.loopBoostLeft <= 0) return;
+  const remain = body.loopBoostLeft;
+  body.loopBoostLeft = Math.max(0, remain - dt);
+  const target = Math.max(0, cruiseSpeed);
+  const u = Math.min(1, dt / Math.max(remain, 1e-4));
+  body.speed += (target - body.speed) * u;
+}
+
+export function iceLoopFovBoost(body: KartBody): number {
+  if (body.loopLocked || body.loopBoostLeft > 0) {
+    if (body.loopLocked) return 6;
+    return 6 * Math.max(0, Math.min(1, body.loopBoostLeft / ICE_LOOP_EXIT_BLEND_SEC));
+  }
+  return 0;
 }
 
 export function syncKartToIceLoop(body: KartBody, track: TrackRuntime): boolean {
@@ -590,7 +694,7 @@ export function buildIceLoopView(track: TrackRuntime): THREE.Group | null {
   if (!loop) return null;
   const frames: LoopFrame[] = [];
   const span = iceLoopRailSpan(track);
-  const steps = 160;
+  const steps = 220;
   for (let i = 0; i <= steps; i += 1) {
     const frame = iceLoopFrameAt(track, positiveMod(loop.railS0 + (span * i) / steps, track.length));
     if (frame) frames.push(frame);
@@ -606,9 +710,50 @@ export function buildIceLoopView(track: TrackRuntime): THREE.Group | null {
   roadMat.polygonOffsetFactor = -2;
   roadMat.polygonOffsetUnits = -2;
   root.add(road);
-  root.add(pushRibbon(frames, half + 0.08, half - 0.72, ROAD_SURFACE_LIFT + 0.02, asphalt, true));
-  root.add(pushRibbon(frames, -(half - 0.72), -(half + 0.08), ROAD_SURFACE_LIFT + 0.02, asphalt, true));
+  const curbL = pushRibbon(frames, half + 0.18, half - 0.86, ROAD_SURFACE_LIFT + 0.03, asphalt, true);
+  const curbR = pushRibbon(frames, -(half - 0.86), -(half + 0.18), ROAD_SURFACE_LIFT + 0.03, asphalt, true);
+  root.add(curbL);
+  root.add(curbR);
+  const neonMat = new THREE.MeshStandardMaterial({
+    color: 0x7af6ff,
+    emissive: 0x3ad4ff,
+    emissiveIntensity: 1.35,
+    roughness: 0.22,
+    metalness: 0.18,
+  });
+  root.add(pushRibbon(frames, half + 0.28, half + 0.08, ROAD_SURFACE_LIFT + 0.05, new THREE.Color(0x7af6ff), false));
+  root.add(pushRibbon(frames, -(half + 0.08), -(half + 0.28), ROAD_SURFACE_LIFT + 0.05, new THREE.Color(0x7af6ff), false));
+  const neonL = root.children[root.children.length - 2] as THREE.Mesh;
+  const neonR = root.children[root.children.length - 1] as THREE.Mesh;
+  neonL.material = neonMat;
+  neonR.material = neonMat;
   root.add(railLine(frames, 1, half));
   root.add(railLine(frames, -1, half));
+  const archCount = 4;
+  const circle0 = loop.approach / Math.max(span, 1);
+  const circle1 = (loop.approach + Math.PI * 2 * loop.radius) / Math.max(span, 1);
+  for (let i = 0; i < archCount; i += 1) {
+    const t = circle0 + ((i + 0.5) / archCount) * Math.max(0.08, circle1 - circle0);
+    const frame = frames[Math.max(0, Math.min(frames.length - 1, Math.round(t * (frames.length - 1))))];
+    if (!frame) continue;
+    const arch = new THREE.Mesh(
+      new THREE.TorusGeometry(half + 0.55, 0.11, 8, 22, Math.PI),
+      new THREE.MeshStandardMaterial({ color: 0x9af7ff, emissive: 0x4ad8ff, emissiveIntensity: 1.5, roughness: 0.2 }),
+    );
+    const basis = new THREE.Matrix4().makeBasis(
+      new THREE.Vector3(frame.bx, frame.by, frame.bz),
+      new THREE.Vector3(frame.nx, frame.ny, frame.nz),
+      new THREE.Vector3(frame.tx, frame.ty, frame.tz),
+    );
+    arch.quaternion.setFromRotationMatrix(basis);
+    arch.rotateZ(Math.PI);
+    arch.position.set(
+      frame.x + frame.nx * (ROAD_SURFACE_LIFT + 0.2),
+      frame.y + frame.ny * (ROAD_SURFACE_LIFT + 0.2),
+      frame.z + frame.nz * (ROAD_SURFACE_LIFT + 0.2),
+    );
+    arch.userData.visualOnly = true;
+    root.add(arch);
+  }
   return root;
 }

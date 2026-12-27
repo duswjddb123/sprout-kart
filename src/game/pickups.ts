@@ -640,7 +640,7 @@ function lateralOf(track: TrackRuntime, x: number, z: number, s: number): number
 function giftPose(track: TrackRuntime, s: number, lateral: number): { x: number; y: number; z: number; upX: number; upY: number; upZ: number; tx?: number; ty?: number; tz?: number } {
   const loop = iceLoopWorldPoint(track, s, lateral, 0);
   if (loop) {
-    const lift = 0.08;
+    const lift = 0.11;
     return {
       x: loop.x + loop.frame.nx * lift,
       y: loop.y + loop.frame.ny * lift,

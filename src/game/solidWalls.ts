@@ -23,7 +23,7 @@ import type { KartBody } from "./physics";
 import { driveCorridor, pitForkShift, pitRailBlocked } from "./pitHub";
 import { gridFor } from "./sampleGrid";
 import { frameAt, loopDelta, projectNear, safeFenceLateral, type Frame, type TrackRuntime } from "./tracks/trackData";
-import { inIceLoopRail } from "./tracks/iceLoop";
+import { nearIceLoopRail } from "./tracks/iceLoop";
 
 const sampleIndexMaps = new WeakMap<Frame[], Map<Frame, number>>();
 
@@ -168,7 +168,7 @@ function addMainWalls(track: TrackRuntime, segments: SolidWallSegment[]): void {
         continue;
       }
       const frame = track.samples[i];
-      if (inIceLoopRail(track, frame.s)) {
+      if (nearIceLoopRail(track, frame.s)) {
         prev = null;
         run += 1;
         continue;

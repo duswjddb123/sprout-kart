@@ -19,6 +19,7 @@ import { decorOutsideSlot, loadHdrEnvironment } from "../assetLoader";
 import { surfaceAt } from "./trackLayouts";
 import { buildDesertTheme, type DesertThemeView } from "./desertTheme";
 import { buildMineTheme, type MineThemeView } from "./mineTheme";
+import { buildIceTheme, cullIceAirDebris, ICE_DECOR_CLEAR_M, type IceThemeView } from "./iceTheme";
 import { buildVillageTheme, type VillageThemeView } from "./villageTheme";
 import { updateYBillboards } from "../assetLoader";
 import { DECOR_WALL_CLEAR_M, START_LINE_S } from "../../config/constants";
@@ -39,7 +40,7 @@ import {
 import { rampHeightAt, type BoostRamp } from "../ramps";
 import { buildPitHubView, pitApproachVisible, pitForkShift, pitGateOpen, pitOuterWiden } from "../pitHub";
 import { frameAt, loopDelta, projectNear, safeFenceLateral, tInRange, type CrossingMark, type Frame, type PitLane, type TrackRuntime } from "./trackData";
-import { buildIceLoopView, frameFromIceLoop, iceLoopFrameAt, inIceLoopRail } from "./iceLoop";
+import { buildIceLoopView, frameFromIceLoop, iceLoopFrameAt, nearIceLoopRail } from "./iceLoop";
 import { buildDesertHighway } from "./desertHighway";
 import { alignDesertBox, alignDesertDecal, desertRoadBasis, desertResolveDecor } from "./desertDecor";
 
@@ -205,7 +206,7 @@ function openRuns(track: TrackRuntime, side: number): Frame[][] {
     const frame = track.samples[i];
     const bound = track.boundaries[i];
     const t = frame.s / track.length;
-    const open = inIceLoopRail(track, frame.s) || (side > 0 ? !bound.hasLeftWall : !bound.hasRightWall) || pitApproachVisible(track, t, side > 0 ? 1 : -1);
+    const open = nearIceLoopRail(track, frame.s) || (side > 0 ? !bound.hasLeftWall : !bound.hasRightWall) || pitApproachVisible(track, t, side > 0 ? 1 : -1);
     if (open) {
       if (current.length > 1) runs.push(current);
       current = [];
@@ -266,7 +267,7 @@ function zoneRuns(track: TrackRuntime): { frames: Frame[]; zone: "tunnel" | "dec
   let zone = roadZone(track, track.samples[0]);
   let prevLoop = false;
   for (const frame of track.samples) {
-    const onLoop = inIceLoopRail(track, frame.s);
+    const onLoop = nearIceLoopRail(track, frame.s);
     if (onLoop) {
       if (current.length > 0 && track.iceLoop) {
         const mouth = iceLoopFrameAt(track, track.iceLoop.railS0);
@@ -403,7 +404,7 @@ function addCourse(store: Store, root: THREE.Group, track: TrackRuntime, ground:
     let skirtRun: Frame[] = [];
     let prevLoop = false;
     for (const frame of track.samples) {
-      if (inIceLoopRail(track, frame.s)) {
+      if (nearIceLoopRail(track, frame.s)) {
         if (skirtRun.length > 0 && track.iceLoop) {
           const mouth = iceLoopFrameAt(track, track.iceLoop.railS0);
           if (mouth) skirtRun.push(frameFromIceLoop(mouth));
@@ -619,7 +620,13 @@ function addCrossings(store: Store, root: THREE.Group, track: TrackRuntime, road
       store.textures.push(texture);
       const sign = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(4.6, 2.1)), mat(store, new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide })));
       const frame = frameAt(track, mark.s);
-      sign.position.set(mark.x + track.def.roadHalfWidth + 3.4, mark.y + SIDE_FENCE_HEIGHT + 1.2, mark.z);
+      if (track.def.id === "ice") {
+        const crossClear = ICE_DECOR_CLEAR_M + 2.3;
+        sign.position.set(frame.x + frame.nx * (track.def.roadHalfWidth + crossClear), mark.y + SIDE_FENCE_HEIGHT + 1.2, frame.z + frame.nz * (track.def.roadHalfWidth + crossClear));
+        sign.userData.visualOnly = true;
+      } else {
+        sign.position.set(mark.x + track.def.roadHalfWidth + 3.4, mark.y + SIDE_FENCE_HEIGHT + 1.2, mark.z);
+      }
       sign.rotation.y = Math.atan2(-frame.tx, -frame.tz);
       root.add(sign);
     }
@@ -969,8 +976,10 @@ function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime):
       geo(store, new THREE.PlaneGeometry(4.4, 2.1)),
       mat(store, new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide })),
     );
-    const signX = frame.x + frame.nx * outside * decorOutsideSlot(track.def.roadHalfWidth, 0.7);
-    const signZ = frame.z + frame.nz * outside * decorOutsideSlot(track.def.roadHalfWidth, 0.7);
+    const iceSignLat = track.def.roadHalfWidth + ICE_DECOR_CLEAR_M + 2.2;
+    const signLat = track.def.id === "ice" ? iceSignLat : decorOutsideSlot(track.def.roadHalfWidth, 0.7);
+    const signX = frame.x + frame.nx * outside * signLat;
+    const signZ = frame.z + frame.nz * outside * signLat;
     const signSeat = track.def.id === "forest" ? desertResolveDecor(track, signX, signZ, 2.3) : { x: signX, z: signZ };
     if (!signSeat) continue;
     sign.position.set(
@@ -981,6 +990,10 @@ function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime):
     sign.rotation.y = Math.atan2(-frame.tx, -frame.tz);
     sign.userData.signKind = kind;
     sign.userData.curveCross = sideDot;
+    if (track.def.id === "ice") {
+      sign.userData.visualOnly = true;
+      sign.userData.curveChevron = true;
+    }
     root.add(sign);
     placed += 1;
     const ahead = frameAt(track, frame.s - 25);
@@ -1064,7 +1077,8 @@ function addChevronRails(store: Store, root: THREE.Group, track: TrackRuntime, l
     store.textures.push(texture);
     maps.push(texture);
     const material = mat(store, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, transparent: false, depthWrite: true }));
-    const mesh = new THREE.Mesh(geo(store, chevronStrip(run, runSide, track.def.roadHalfWidth)), material);
+    const railHalf = track.def.id === "ice" ? track.def.roadHalfWidth + ICE_DECOR_CLEAR_M - DECOR_WALL_CLEAR_M : track.def.roadHalfWidth;
+    const mesh = new THREE.Mesh(geo(store, chevronStrip(run, runSide, railHalf)), material);
     mesh.userData.visualOnly = true;
     mesh.userData.chevronRail = true;
     mesh.castShadow = false;
@@ -1283,7 +1297,7 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       for (let i = 0; i < outerFrames.length; i += 1) {
         const frame = outerFrames[i];
         const along = Math.min(lane.approachLength, Math.max(0, loopDelta(frame.s, mouthS, track.length)));
-        const widen = pitOuterWiden(along) + pitForkShift(track);
+        const widen = pitOuterWiden(along, track) + pitForkShift(track);
         const lat = side * (half + widen + 0.18);
         positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT + 0.28, frame.z + frame.nz * lat);
         positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT, frame.z + frame.nz * lat);
@@ -1384,7 +1398,7 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     root.add(pitArrow);
 
     const gantryAhead = Math.max(0, PIT_DIVIDER_START_AHEAD - PIT_SIGN_GANTRY_AHEAD);
-    const gantryWiden = pitOuterWiden(gantryAhead);
+    const gantryWiden = pitOuterWiden(gantryAhead, track);
     const gantryFrame = frameAt(track, forkS - PIT_SIGN_GANTRY_AHEAD);
     const gantry = new THREE.Group();
     gantry.userData.pitForkKeep = true;
@@ -1392,8 +1406,9 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     gantry.rotation.y = Math.atan2(gantryFrame.tx, gantryFrame.tz);
     const postMat = post;
     const forkShift = pitForkShift(track);
-    const leftPillarX = side > 0 ? half + forkShift + gantryWiden + 0.95 : half + 1.15;
-    const rightPillarX = side < 0 ? -(half + forkShift + gantryWiden + 0.95) : -(half + 1.15);
+    const iceInner = track.def.id === "ice" ? ICE_DECOR_CLEAR_M : 1.15;
+    const leftPillarX = side > 0 ? half + forkShift + gantryWiden + 0.95 : half + iceInner;
+    const rightPillarX = side < 0 ? -(half + forkShift + gantryWiden + 0.95) : -(half + iceInner);
     const span = leftPillarX - rightPillarX;
     const centerX = (leftPillarX + rightPillarX) * 0.5;
     for (const px of [rightPillarX, leftPillarX]) {
@@ -1415,7 +1430,7 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       new THREE.PlaneGeometry(5.6, 1.2),
       new THREE.MeshBasicMaterial({ map: previewMap, side: THREE.DoubleSide }),
     );
-    const previewLat = -(half + 1.8);
+    const previewLat = -(half + (track.def.id === "ice" ? ICE_DECOR_CLEAR_M + 2.8 : 1.8));
     preview.position.set(
       previewFrame.x + previewFrame.nx * previewLat,
       previewFrame.y + SIDE_FENCE_HEIGHT + 1.15,
@@ -1557,7 +1572,7 @@ function clearForkMainLaneVisuals(track: TrackRuntime, root: THREE.Object3D): vo
         mesh.visible = false;
         break;
       }
-      const outer = half + pitForkShift(track) + pitOuterWiden(Math.max(0, ahead)) - 0.55;
+      const outer = half + pitForkShift(track) + pitOuterWiden(Math.max(0, ahead), track) - 0.55;
       if (ahead < PIT_FORK_PREVIEW_M - 1.2 && proj.lateral * pitSide >= half - 0.7 && proj.lateral * pitSide <= outer) {
         mesh.visible = false;
         break;
@@ -1682,6 +1697,8 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const desertTheme: DesertThemeView | null = id === "forest" ? buildDesertTheme(store, root, track, world.groundHeightAt, lite) : null;
   if (id === "forest") buildDesertHighway(store, root, track);
   const mineTheme: MineThemeView | null = id === "mine" ? buildMineTheme(store, root, track, lite) : null;
+  const iceTheme: IceThemeView | null = id === "ice" ? buildIceTheme(store, root, track, lite) : null;
+  if (id === "ice") cullIceAirDebris(root, track);
   addJumpLips(store, root, track);
   const ramps = addBoostRamps(store, root, track);
   const cinemaHide: THREE.Object3D[] = [];
@@ -1706,6 +1723,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
     villageTheme?.update(time);
     desertTheme?.update(time, camera);
     mineTheme?.update(time);
+    iceTheme?.update(time, camera);
     if (camera) updateYBillboards(root, camera);
     // U increases with travel distance, so decreasing offset.x moves the >>> / <<< glyphs forward along the rail.
     const scroll = -time * 0.62;
@@ -1716,6 +1734,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
     villageTheme?.dispose();
     desertTheme?.dispose();
     mineTheme?.dispose();
+    iceTheme?.dispose();
     root.removeFromParent();
     sky.dispose();
     const shared = sharedSurfaceTextures();

@@ -26,7 +26,7 @@ import { buildPitNetwork, pitGateOpen, verifyPitNetwork, type PitNetwork } from 
 import { planStairs, type BoostRamp, type StairSpec } from "../ramps";
 import { buildSolidWalls, type SolidWallWorld } from "../solidWalls";
 import { countLayoutCorners, layoutFor, restampSharedStartFinish, warpSharedBodyToLength, type TrackLayout, type TrackZone } from "./trackLayouts";
-import { frameFromIceLoop, iceLoopFrameAt, inIceLoopRail, installIceLoop, type IceLoopSpec } from "./iceLoop";
+import { frameFromIceLoop, iceLoopFrameAt, inIceLoopRail, installIceLoop, nearIceLoopRail, type IceLoopSpec } from "./iceLoop";
 
 export interface Frame {
   s: number;
@@ -617,7 +617,7 @@ function buildBoundaries(track: TrackRuntime): TrackBoundary[] {
     const t = frame.s / track.length;
     let hasLeftWall = !pitGateOpen(track, t, 1);
     let hasRightWall = !pitGateOpen(track, t, -1);
-    if (inIceLoopRail(track, frame.s)) {
+    if (nearIceLoopRail(track, frame.s)) {
       hasLeftWall = false;
       hasRightWall = false;
     }

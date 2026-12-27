@@ -140,7 +140,7 @@ import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachHit, pi
 import { rampAt, rampSidePush, rampSurfaceY, straightRunway } from "./ramps";
 import { resolveSolidWalls, substepCount, wallPenetration } from "./solidWalls";
 import { boundaryAt, checkpointCursor, frameAt, loopDelta, onShortcut, pitApproach, pitAt, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
-import { applyIceLoopRail, ICE_LOOP_KART_LIFT, ICE_LOOP_SURFACE_LIFT, iceLoopWorldPoint, inIceLoopRail } from "./tracks/iceLoop";
+import { applyIceLoopExitBlend, applyIceLoopRail, ICE_LOOP_KART_LIFT, ICE_LOOP_SURFACE_LIFT, iceLoopWorldPoint, inIceLoopRail } from "./tracks/iceLoop";
 
 export interface DriveInput {
   left: boolean;
@@ -378,6 +378,7 @@ export interface KartBody {
   skillOverclock: boolean;
   roseDropImmuneTimer: number;
   loopLocked: boolean;
+  loopBoostLeft: number;
   loopLat: number;
   loopUpX: number;
   loopUpY: number;
@@ -622,6 +623,7 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     skillOverclock: false,
     roseDropImmuneTimer: 0,
     loopLocked: false,
+    loopBoostLeft: 0,
     loopLat: 0,
     loopUpX: 0,
     loopUpY: 1,
@@ -816,6 +818,7 @@ export function resetRaceState(body: KartBody): void {
   body.wrongWayTime = 0;
   body.wrongWay = false;
   body.loopLocked = false;
+  body.loopBoostLeft = 0;
   body.loopLat = 0;
   body.loopUpX = 0;
   body.loopUpY = 1;
@@ -1835,6 +1838,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     syncCruiseFromTires(body);
     return;
   }
+  applyIceLoopExitBlend(body, target, dt);
 
   const isIce = track.def.id === "ice";
   const speedScale = clamp(0.7 + body.speed / (DRIVE_SPEED * 1.5), 0.6, 1.2);

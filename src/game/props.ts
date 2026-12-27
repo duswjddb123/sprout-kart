@@ -118,7 +118,7 @@ function seatNearRoad(track: TrackRuntime, frame: Frame, side: number, extra: nu
 }
 
 function iceRoadBlocked(track: TrackRuntime, x: number, z: number): boolean {
-  const clear = track.def.roadHalfWidth + 6;
+  const clear = track.def.roadHalfWidth + 4.5;
   for (const sample of track.samples) {
     if (Math.hypot(sample.x - x, sample.z - z) < clear) return true;
   }
@@ -266,7 +266,7 @@ export function dressCircuit(store: MeshStore, root: THREE.Object3D, track: Trac
     if (Math.abs(intoLeft) > 0.14 && i % 2 === 0) {
       const outside = intoLeft > 0 ? -1 : 1;
       if (!(outside === 1 && blocked(track, t))) {
-        const lat = outside * (half + 3.25);
+        const lat = outside * (half + (track.def.id === "ice" ? 6.7 : 3.25));
         const placedSign = nudgeDecorOutside(track, frame.x + frame.nx * lat, frame.z + frame.nz * lat, frame.y);
         const sx = placedSign.x;
         const sz = placedSign.z;
@@ -1201,20 +1201,6 @@ function addSeaSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, 
     emissive: 0x38d9ff,
     emissiveIntensity: 0.75,
   })), 12.5);
-  const glass = keepMat(store, new THREE.MeshStandardMaterial({
-    color: 0xc6f4ff,
-    roughness: 0.18,
-    metalness: 0.08,
-    transparent: false,
-    opacity: 1,
-    emissive: 0x7ad7ef,
-    emissiveIntensity: 0.22,
-  }));
-  const span = frameAt(track, track.length * 0.58);
-  const panel = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(track.def.roadHalfWidth * 2.2, 0.2, 22)), glass);
-  panel.position.set(span.x, span.y + 11, span.z);
-  panel.rotation.y = Math.atan2(span.tx, span.tz);
-  root.add(panel);
   // Distant monumental aurora glacier peaks on horizon (Image 2 mountain silhouette)
   const peakMat = keepMat(store, new THREE.MeshStandardMaterial({
     color: 0x1c2d5a,

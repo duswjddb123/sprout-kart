@@ -49,6 +49,7 @@ import { guideAsphalt } from "../visuals/trackTextures";
 import { positiveMod } from "./math";
 import { gridFor } from "./sampleGrid";
 import { frameAt, loopDelta, projectNear, type Frame, type PitId, type TrackRuntime } from "./tracks/trackData";
+import { inIceLoopRail, nearIceLoopRail } from "./tracks/iceLoop";
 
 export interface PitSpeedDecayTarget {
   speedDecayTimer: number;
@@ -383,6 +384,34 @@ function chooseDesertBranchT(track: TrackRuntime, _hubX: number, _hubZ: number):
   return bestT;
 }
 
+function chooseIceBranchT(track: TrackRuntime): number {
+  let bestT = 0.52;
+  let bestScore = Infinity;
+  for (let t = 0.2; t <= 0.86; t += 0.002) {
+    const entryS = t * track.length;
+    const mouthS = entryS - (PIT_FORK_PREVIEW_M + PIT_FORK_LANE_M);
+    if (mouthS < 56) continue;
+    if (nearIceLoopRail(track, entryS, 36) || nearIceLoopRail(track, mouthS, 36) || inIceLoopRail(track, entryS)) continue;
+    if (unsafeBranch(track, t)) continue;
+    const frame = frameAt(track, entryS);
+    const mouth = frameAt(track, mouthS);
+    const localTurn = approachLocalTurnDeg(track, t);
+    if (localTurn > 6.5) continue;
+    const score =
+      localTurn * 3.2 +
+      turnDeg(track, t) * 2.4 +
+      Math.abs(frame.ty) * 48 +
+      Math.abs(mouth.ty) * 36 +
+      Math.abs(frame.y) * 6 +
+      Math.abs(mouth.y) * 4;
+    if (score < bestScore) {
+      bestScore = score;
+      bestT = t;
+    }
+  }
+  return bestT;
+}
+
 function chooseBranchT(
   track: TrackRuntime,
   hubX: number,
@@ -574,6 +603,7 @@ function applyHeightProfile(track: TrackRuntime, samples: PitRoadSample[], y0: n
     for (const sample of samples) {
       if (sample.s < 16 || sample.s > length - 16) continue;
       const near = nearestMain(track, sample.x, sample.z);
+      if (track.def.id === "ice" && inIceLoopRail(track, near.frame.s)) continue;
       if (Math.abs(loopDelta(near.frame.s, ignoreS, track.length)) < 70 || Math.abs(loopDelta(near.frame.s, ignoreS2, track.length)) < 70) continue;
       const gap = track.def.roadHalfWidth + ROAD_HALF + 0.8;
       if (near.dist > gap) continue;
@@ -806,8 +836,13 @@ export function pitForkShift(track: TrackRuntime): number {
   return 0;
 }
 
-export function pitOuterWiden(along: number): number {
-  const full = PIT_APPROACH_GAP + PIT_APPROACH_WIDTH;
+export function pitApproachWidthOf(track: TrackRuntime): number {
+  return PIT_APPROACH_WIDTH + (track.def.id === "ice" ? 2.6 : 0);
+}
+
+export function pitOuterWiden(along: number, track?: TrackRuntime): number {
+  const width = track ? pitApproachWidthOf(track) : PIT_APPROACH_WIDTH;
+  const full = PIT_APPROACH_GAP + width;
   const ramp = Math.max(1, PIT_FORK_PREVIEW_M * 0.72);
   if (along >= ramp) return full;
   const u = Math.max(0, Math.min(1, along / ramp));
@@ -815,11 +850,18 @@ export function pitOuterWiden(along: number): number {
   return full * ease;
 }
 
+let icePitGuideOn = false;
+
+export function setIcePitGuideActive(on: boolean): void {
+  icePitGuideOn = on;
+}
+
 function pitLaneCenterLat(track: TrackRuntime, along: number, _total: number): number {
   const half = track.def.roadHalfWidth;
   const shift = pitForkShift(track);
-  const target = half + shift + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH * 0.5 + PIT_APPROACH_CLEAR_OFFSET;
-  const start = track.def.id === "ice" ? half + shift - 0.6 : half - PIT_APPROACH_WIDTH * 0.35;
+  const width = pitApproachWidthOf(track);
+  const target = half + shift + PIT_APPROACH_GAP + width * 0.5 + PIT_APPROACH_CLEAR_OFFSET;
+  const start = track.def.id === "ice" ? half + shift - 0.6 : half - width * 0.35;
   const ramp = Math.max(1, PIT_FORK_PREVIEW_M * 0.72);
   if (along >= ramp) return target;
   const u = Math.max(0, Math.min(1, along / ramp));
@@ -837,10 +879,22 @@ function attachApproach(track: TrackRuntime, lane: PitLaneRoad): void {
     const along = (i / steps) * total;
     const frame = frameAt(track, mouthS + along);
     const lat = pitLaneCenterLat(track, along, total);
+    let seatY = frame.y;
+    if (track.def.id === "ice" && inIceLoopRail(track, frame.s)) {
+      let best = Infinity;
+      for (const sample of track.samples) {
+        if (inIceLoopRail(track, sample.s)) continue;
+        const dist = Math.hypot(sample.x - frame.x, sample.z - frame.z);
+        if (dist < best) {
+          best = dist;
+          seatY = sample.y;
+        }
+      }
+    }
     samples.push({
       s: along,
       x: frame.x + frame.nx * side * lat,
-      y: frame.y,
+      y: seatY,
       z: frame.z + frame.nz * side * lat,
       tx: frame.tx,
       ty: frame.ty,
@@ -884,7 +938,7 @@ export function driveCorridor(track: TrackRuntime, s: number): DriveCorridor {
     if (ahead < -0.4 || ahead > lane.approachLength + 0.6) continue;
     const side = lane.entrySide === "left" ? 1 : -1;
     const preview = ahead < PIT_DIVIDER_START_AHEAD;
-    const widen = pitOuterWiden(ahead) + shift;
+    const widen = pitOuterWiden(ahead, track) + shift;
     const split = ahead >= PIT_DIVIDER_START_AHEAD;
     if (side < 0) {
       base.rightWall = half + widen;
@@ -932,13 +986,13 @@ export function pitTunnelTrigger(track: TrackRuntime, x: number, z: number, hint
     const dz = z - end.z;
     const along = dx * end.tx + dz * end.tz;
     const lat = dx * end.nx + dz * end.nz;
-    if (along >= -PIT_TRIGGER_DEPTH && along <= PIT_TRIGGER_INSIDE && Math.abs(lat) <= PIT_APPROACH_WIDTH * 0.5 + PIT_TRIGGER_WIDTH_PAD) return lane;
+    if (along >= -PIT_TRIGGER_DEPTH && along <= PIT_TRIGGER_INSIDE && Math.abs(lat) <= pitApproachWidthOf(track) * 0.5 + PIT_TRIGGER_WIDTH_PAD) return lane;
   }
   return null;
 }
 
 export function pitApproachHit(track: TrackRuntime, x: number, z: number, hintS?: number, kartY?: number): { lane: PitLaneRoad; sample: PitRoadSample; lateral: number } | null {
-  const half = PIT_APPROACH_WIDTH * 0.5;
+  const half = pitApproachWidthOf(track) * 0.5;
   let best: { lane: PitLaneRoad; sample: PitRoadSample; lateral: number; dist: number } | null = null;
   for (const lane of track.pitLanes) {
     if (hintS !== undefined && !approachSWindow(track, lane, hintS)) continue;
@@ -1127,6 +1181,8 @@ export function buildPitNetwork(track: TrackRuntime): PitNetwork {
   const branchTs: number[] = [];
   if (track.def.id === "forest") {
     branchTs.push(chooseDesertBranchT(track, hub.center.x, hub.center.z));
+  } else if (track.def.id === "ice") {
+    branchTs.push(chooseIceBranchT(track));
   } else {
     const deferredWindows: typeof BRANCH_WINDOWS = [];
     for (const window of BRANCH_WINDOWS) {
@@ -1140,7 +1196,7 @@ export function buildPitNetwork(track: TrackRuntime): PitNetwork {
     }
     branchTs.sort((a, b) => a - b);
   }
-  const pitCount = track.def.id === "forest" ? 1 : PIT_COUNT;
+  const pitCount = track.def.id === "forest" || track.def.id === "ice" ? 1 : PIT_COUNT;
   for (let i = 0; i < pitCount; i += 1) {
     const frame = frameAt(track, branchTs[i] * track.length);
     const dx = frame.x - hub.center.x;
@@ -1292,7 +1348,7 @@ export function pitSurfaceY(track: TrackRuntime, x: number, z: number, hintS?: n
       if (hintS !== undefined && !approachSWindow(track, lane, hintS)) continue;
       const near = nearestRoad(lane.approachSamples, x, z);
       if (kartY !== undefined && Math.abs(near.sample.y - kartY) > 2.6) continue;
-      if (near.dist <= PIT_APPROACH_WIDTH * 0.5 + 1.6) return near.sample.y;
+      if (near.dist <= pitApproachWidthOf(track) * 0.5 + 1.6) return near.sample.y;
     }
     return null;
   }
@@ -1336,7 +1392,7 @@ export function containPitNetwork(track: TrackRuntime, x: number, z: number, y: 
     return { x, z, y: network.hub.groundY };
   }
   let best: { sample: PitRoadSample; lateral: number; dist: number } | null = null;
-  const roadHalf = USE_BLACKHOLE_PIT_TUNNEL ? PIT_APPROACH_WIDTH * 0.5 : ROAD_HALF;
+  const roadHalf = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachWidthOf(track) * 0.5 : ROAD_HALF;
   for (const lane of network.lanes) {
     const roads = USE_BLACKHOLE_PIT_TUNNEL ? [lane.approachSamples] : [lane.entrySamples, lane.exitSamples];
     for (const samples of roads) {
@@ -1612,7 +1668,7 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
     depthWrite: false,
   });
   const curbMat = new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.42, metalness: 0.12, emissive: 0x8a6420, emissiveIntensity: 0.18 });
-  const innerW = PIT_APPROACH_WIDTH;
+  const innerW = pitApproachWidthOf(track);
   const innerH = PIT_ARCH_INNER_HEIGHT;
   const frameT = 0.42;
   for (const lane of network.lanes) {
@@ -1636,8 +1692,8 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
         const along = (w / wedgeSteps) * (PIT_DIVIDER_START_AHEAD + 4);
         const f = frameAt(track, mouthS + along);
         const innerLat = side * (half - 1.2);
-        const outerLat = side * (half + pitForkShift(track) + pitOuterWiden(along) + 0.16);
-        const wedgeLift = ROAD_SURFACE_LIFT + (track.def.id === "forest" ? 0.03 : -0.003);
+        const outerLat = side * (half + pitForkShift(track) + pitOuterWiden(along, track) + 0.16);
+        const wedgeLift = ROAD_SURFACE_LIFT + (track.def.id === "forest" || track.def.id === "ice" ? 0.03 : -0.003);
         wedgePos.push(
           f.x + f.nx * innerLat, f.y + wedgeLift, f.z + f.nz * innerLat,
           f.x + f.nx * outerLat, f.y + wedgeLift, f.z + f.nz * outerLat,
@@ -1728,9 +1784,30 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
       spentGroup.add(spentSign);
       root.add(spentGroup);
     }
-    const pitLift = ROAD_SURFACE_LIFT + (track.def.id === "forest" ? 0.03 : 0);
-    addRoadRibbon(root, lane.approachSamples, PIT_APPROACH_WIDTH * 0.5, roadMat, pitLift);
-    addRoadRibbon(root, lane.approachSamples, PIT_APPROACH_WIDTH * 0.42, pitStripeMat, pitLift + 0.015);
+    const pitWidth = pitApproachWidthOf(track);
+    const pitLift = ROAD_SURFACE_LIFT + (track.def.id === "forest" || track.def.id === "ice" ? 0.03 : 0);
+    if (track.def.id === "ice") {
+      const side = lane.entrySide === "left" ? 1 : -1;
+      const mouthS = lane.entryTrackT * track.length - lane.approachLength;
+      for (let back = 150; back >= 6; back -= 8) {
+        const frame = frameAt(track, mouthS - back);
+        if (nearIceLoopRail(track, frame.s, 8)) continue;
+        const guide = new THREE.Mesh(
+          new THREE.ConeGeometry(0.38, 0.95, 3),
+          new THREE.MeshBasicMaterial({ color: back % 16 < 8 ? 0xc084fc : 0x5eead4, transparent: true, opacity: 0.9 }),
+        );
+        guide.rotation.x = Math.PI / 2;
+        guide.rotation.y = Math.atan2(frame.tx, frame.tz);
+        const lat = side * (track.def.roadHalfWidth - 1.55);
+        guide.position.set(frame.x + frame.nx * lat, frame.y + pitLift + 0.04, frame.z + frame.nz * lat);
+        guide.userData.icePitGuide = true;
+        guide.userData.visualOnly = true;
+        guide.visible = false;
+        root.add(guide);
+      }
+    }
+    addRoadRibbon(root, lane.approachSamples, pitWidth * 0.5, roadMat, pitLift);
+    addRoadRibbon(root, lane.approachSamples, pitWidth * 0.42, pitStripeMat, pitLift + 0.015);
     for (let i = 1; i < lane.approachSamples.length; i += 1) {
       const a = lane.approachSamples[i - 1];
       const b = lane.approachSamples[i];
@@ -1739,9 +1816,9 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
       if (a.s >= PIT_DIVIDER_START_AHEAD && a.s < lane.approachLength - PIT_PORTAL_OPEN_M) {
         const curb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, span + 0.08), curbMat);
         curb.position.set(
-          (a.x + b.x) * 0.5 + a.nx * inner * (PIT_APPROACH_WIDTH * 0.5 - 0.12),
+          (a.x + b.x) * 0.5 + a.nx * inner * (pitWidth * 0.5 - 0.12),
           (a.y + b.y) * 0.5 + ROAD_SURFACE_LIFT + 0.12,
-          (a.z + b.z) * 0.5 + a.nz * inner * (PIT_APPROACH_WIDTH * 0.5 - 0.12),
+          (a.z + b.z) * 0.5 + a.nz * inner * (pitWidth * 0.5 - 0.12),
         );
         curb.rotation.y = Math.atan2(b.tx, b.tz);
         curb.userData.pitDivider = true;
@@ -1755,6 +1832,19 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
         arrow.userData.driveSurface = true;
         arrow.userData.visualOnly = true;
         root.add(arrow);
+      }
+      if (track.def.id === "ice" && a.s >= 4 && i % 2 === 0) {
+        const guide = new THREE.Mesh(
+          new THREE.ConeGeometry(0.42, 1.05, 3),
+          new THREE.MeshBasicMaterial({ color: i % 4 === 0 ? 0xc084fc : 0x5eead4, transparent: true, opacity: 0.92 }),
+        );
+        guide.rotation.x = Math.PI / 2;
+        guide.rotation.y = Math.atan2(b.tx, b.tz);
+        guide.position.set((a.x + b.x) * 0.5, (a.y + b.y) * 0.5 + pitLift + 0.04, (a.z + b.z) * 0.5);
+        guide.userData.icePitGuide = true;
+        guide.userData.visualOnly = true;
+        guide.visible = false;
+        root.add(guide);
       }
     }
     const postH = innerH;
@@ -2083,6 +2173,12 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
       root.traverse((obj) => {
         if (obj.userData.spentPitBarrier) {
           obj.visible = pitPortalSpent;
+        }
+        if (obj.userData.icePitGuide) {
+          obj.visible = icePitGuideOn;
+          const mesh = obj as THREE.Mesh;
+          const material = mesh.material as THREE.MeshBasicMaterial;
+          material.opacity = 0.55 + Math.sin(time * 7 + mesh.position.x * 0.08) * 0.35;
         }
         const mesh = obj as THREE.Mesh;
         if (mesh.userData.portalDisk) {

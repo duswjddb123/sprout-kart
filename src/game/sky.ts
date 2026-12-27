@@ -208,7 +208,7 @@ export function createArcadeSky(style: SkyStyle, radius: number): ArcadeSky {
 
   const clouds: THREE.Object3D[] = [];
   const cloudBases: THREE.Vector3[] = [];
-  if (look.clouds > 0.2) {
+  if (look.clouds > 0.2 && style !== "sea") {
     const puffMat = new THREE.MeshStandardMaterial({
       color: look.puff,
       roughness: 1,

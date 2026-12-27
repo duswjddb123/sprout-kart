@@ -238,7 +238,7 @@ import {
   snapToBay,
   stepPitExpress,
 } from "./pitExpress";
-import { createPitCutscene, driveCorridor, pitApproachHit, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, resetUniqueSkillOnBaton, setPitPortalSpent, type PitCutsceneController } from "./pitHub";
+import { createPitCutscene, driveCorridor, pitApproachHit, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, resetUniqueSkillOnBaton, setIcePitGuideActive, setPitPortalSpent, type PitCutsceneController } from "./pitHub";
 import { createPitBlackholeScene, type PitBlackholeScene } from "./pitBlackholeScene";
 import { aiDifficultyPreset, getAiDifficulty, readStoredAiDifficulty, setAiDifficulty } from "./aiDifficulty";
 import {
@@ -315,7 +315,7 @@ import {
 } from "./physics";
 import { buildTrackView, getTrackAtmosphere, type TrackView } from "./tracks/trackBuilder";
 import { boundaryAt, createTrackRuntime, frameAt, inTunnel, loopDelta, pitApproach, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
-import { iceLoopFrameAt, inIceLoopRail, syncKartToIceLoop } from "./tracks/iceLoop";
+import { iceLoopFovBoost, iceLoopFrameAt, inIceLoopRail, syncKartToIceLoop } from "./tracks/iceLoop";
 import { surfaceAt } from "./tracks/trackLayouts";
 import { createAutopilot, snapshotKart, type AutopilotController } from "./autopilot";
 
@@ -2067,7 +2067,8 @@ class Game {
         this.drivingVfx.landDust(racer.body.x, racer.body.y, racer.body.z);
       }
       const parked = USE_BLACKHOLE_PIT_TUNNEL && racer.body.isPlayer && isPitExpress(this.state);
-      const surfaceLift = racer.body.flying || racer.body.airTime > 0 || racer.body.loopLocked ? 0 : ROAD_SURFACE_LIFT;
+      const onLoop = racer.body.loopLocked || inIceLoopRail(this.runtime, racer.body.s);
+      const surfaceLift = racer.body.flying || racer.body.airTime > 0 || onLoop ? 0 : ROAD_SURFACE_LIFT;
       const pose = racer.body.isPlayer ? this.chasePose() : { x: racer.body.x, y: racer.body.y, z: racer.body.z, yaw: racer.body.yaw, pitch: racer.body.pitch };
       const targetY = pose.y + raised + hop + surfaceLift - racer.landDip;
       const rollDeg = racer.body.mode === "DRIFTING" ? VISUAL_ROLL_DRIFT_DEG : VISUAL_ROLL_STEER_DEG;
@@ -2092,12 +2093,16 @@ class Game {
       }
       const squashY = this.kartSquashScale(racer);
       const squashLift = squashGroundLift(racer.visual, squashY);
-      if (!parked && racer.body.loopLocked) {
-        const lift = racer.visY - pose.y + hitHop + racer.body.impactHop * 0.85 + cheer + squashLift + stormLift;
+      if (!parked && onLoop) {
+        const loopFrame = iceLoopFrameAt(this.runtime, racer.body.s);
+        const upX = loopFrame?.nx ?? racer.body.loopUpX;
+        const upY = loopFrame?.ny ?? racer.body.loopUpY;
+        const upZ = loopFrame?.nz ?? racer.body.loopUpZ;
+        const lift = 0.04 + hitHop + racer.body.impactHop * 0.85 + cheer + squashLift + stormLift;
         racer.visual.root.position.set(
-          pose.x + racer.body.loopUpX * lift,
-          pose.y + racer.body.loopUpY * lift,
-          pose.z + racer.body.loopUpZ * lift,
+          pose.x + upX * lift,
+          pose.y + upY * lift,
+          pose.z + upZ * lift,
         );
       } else if (!parked) {
         racer.visual.root.position.set(
@@ -2109,7 +2114,7 @@ class Game {
       racer.visual.root.scale.set(1, squashY, 1);
       this.syncBlob(racer);
       if (!parked) {
-        if (racer.body.loopLocked) this.applyLoopKartPose(racer, racer.visRoll);
+        if (onLoop) this.applyLoopKartPose(racer, racer.visRoll);
         else {
           const meteorSpinU = racer.body.meteorSpinSec > 0 && racer.body.meteorSpinTimer > 0
             ? 1 - racer.body.meteorSpinTimer / racer.body.meteorSpinSec
@@ -2231,6 +2236,15 @@ class Game {
       flag.rotation.z = Math.sin(this.time * 3 + index) * 0.18;
     });
     setPitPortalSpent(pitUsedThisLap(this.player().body));
+    const pitGuideKart = this.player().body;
+    const pitLane = this.runtime.pitLanes[0];
+    let pitGuideOn = false;
+    if (this.runtime.def.id === "ice" && pitLane && pitGuideKart.tireHealth <= 30) {
+      const mouthS = pitLane.entryTrackT * this.runtime.length - pitLane.approachLength;
+      const toMouth = (mouthS - pitGuideKart.s + this.runtime.length) % this.runtime.length;
+      pitGuideOn = toMouth <= 150 || (pitGuideKart.s - mouthS + this.runtime.length) % this.runtime.length <= pitLane.approachLength + 4;
+    }
+    setIcePitGuideActive(pitGuideOn);
     this.view.update(this.time, this.camera);
     const guideKart = this.player().body;
     this.tutorialGuides?.update(this.time, { x: guideKart.x, z: guideKart.z, s: guideKart.s, y: guideKart.y });
@@ -2433,6 +2447,7 @@ class Game {
     const bearUlt = body.characterId === "bear" && ultimateActive(body);
     const ultFov = ultimateActive(body) && !bearUlt ? CAMERA.fov + ULTIMATE_VFX.fovAdd : cruiseFov;
     let targetFov = punch ? CAM_BASE_FOV - 4 : expressing ? expressFov : ultimateActive(body) && !bearUlt ? ultFov : boosting ? CAM_BOOST_FOV : cruiseFov;
+    targetFov += iceLoopFovBoost(body);
     if (this.bearCamAge >= 0) {
       const prevCam = this.bearCamAge;
       this.bearCamAge += dt;
@@ -6735,8 +6750,8 @@ class Game {
     const up = new THREE.Vector3(nx, ny, nz).normalize();
     if (this.loopCamUp.dot(up) < 0.15) this.snapCam = true;
     this.loopCamUp.lerp(up, this.snapCam ? 1 : 1 - Math.exp(-12 * dt)).normalize();
-    const back = CHASE_CAM_DIST + 2.8;
-    const height = CHASE_CAM_HEIGHT + 1.85;
+    const back = CHASE_CAM_DIST + 4.4;
+    const height = CHASE_CAM_HEIGHT + 2.7;
     const tangent = new THREE.Vector3(tx, ty, tz).normalize();
     this.desired.set(pose.x, pose.y, pose.z);
     this.desired.addScaledVector(tangent, -back);
@@ -6757,6 +6772,7 @@ class Game {
     this.camera.up.copy(this.loopCamUp);
     this.camera.lookAt(this.lookTarget);
     this.fadeOccluders();
+    this.fov += ((CAMERA.fov + iceLoopFovBoost(body)) - this.fov) * (1 - Math.exp(-6 * dt));
     this.camera.fov = horizontalFov(this.fov, this.camera.aspect);
     this.camera.updateProjectionMatrix();
   }

@@ -49,7 +49,7 @@ function seat(track: TrackRuntime, s: number, side: number, extra: number, objRa
   const lat = track.def.roadHalfWidth + Math.max(extra, track.def.id === "forest" ? objRadius + 6 : extra);
   const placed = nudgeDecorOutside(track, frame.x + frame.nx * side * lat, frame.z + frame.nz * side * lat, frame.y);
   if (!decorOutsideWalls(track, placed.x, placed.z, frame.y)) return null;
-  const projClear = track.def.roadHalfWidth + (track.def.id === "ice" ? 6 : 8);
+  const projClear = track.def.roadHalfWidth + (track.def.id === "ice" ? 4.5 : 8);
   const dx = placed.x - frame.x;
   const dz = placed.z - frame.z;
   if (Math.hypot(dx, dz) < projClear) return null;
@@ -63,7 +63,7 @@ function seat(track: TrackRuntime, s: number, side: number, extra: number, objRa
 }
 
 function iceDecorBlocked(track: TrackRuntime, x: number, z: number): boolean {
-  const clear = track.def.roadHalfWidth + 6;
+  const clear = track.def.roadHalfWidth + 4.5;
   for (const sample of track.samples) {
     if (Math.hypot(sample.x - x, sample.z - z) < clear) return true;
   }
