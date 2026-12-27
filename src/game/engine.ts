@@ -2020,7 +2020,7 @@ class Game {
       const hitHop = racer.hitSpin > 0 ? Math.sin(hitU * Math.PI) * ITEM_HIT_HOP_M : 0;
       if (racer.hitSpin > 0) racer.hitSpin = Math.max(0, racer.hitSpin - dt);
       const parked = USE_BLACKHOLE_PIT_TUNNEL && racer.body.isPlayer && isPitExpress(this.state);
-      const surfaceLift = racer.body.flying || racer.body.airTime > 0 ? 0 : ROAD_SURFACE_LIFT;
+      const surfaceLift = racer.body.flying || racer.body.airTime > 0 || racer.body.loopLocked ? 0 : ROAD_SURFACE_LIFT;
       const pose = racer.body.isPlayer ? this.chasePose() : { x: racer.body.x, y: racer.body.y, z: racer.body.z, yaw: racer.body.yaw, pitch: racer.body.pitch };
       const targetY = pose.y + raised + hop + surfaceLift - racer.landDip;
       const rollDeg = racer.body.mode === "DRIFTING" ? VISUAL_ROLL_DRIFT_DEG : VISUAL_ROLL_STEER_DEG;
@@ -2045,7 +2045,14 @@ class Game {
       }
       const squashY = this.kartSquashScale(racer);
       const squashLift = squashGroundLift(racer.visual, squashY);
-      if (!parked) racer.visual.root.position.set(pose.x, racer.visY + hitHop + racer.body.impactHop * 0.85 + cheer + squashLift, pose.z);
+      if (!parked && racer.body.loopLocked) {
+        const lift = racer.visY - pose.y + hitHop + racer.body.impactHop * 0.85 + cheer + squashLift;
+        racer.visual.root.position.set(
+          pose.x + racer.body.loopUpX * lift,
+          pose.y + racer.body.loopUpY * lift,
+          pose.z + racer.body.loopUpZ * lift,
+        );
+      } else if (!parked) racer.visual.root.position.set(pose.x, racer.visY + hitHop + racer.body.impactHop * 0.85 + cheer + squashLift, pose.z);
       racer.visual.root.scale.set(1, squashY, 1);
       this.syncBlob(racer);
       if (!parked) {
@@ -6304,15 +6311,17 @@ class Game {
     const ny = frame?.ny ?? body.loopUpY;
     const nz = frame?.nz ?? body.loopUpZ;
     const up = new THREE.Vector3(nx, ny, nz).normalize();
-    this.loopCamUp.lerp(up, this.snapCam ? 1 : 1 - Math.exp(-10 * dt)).normalize();
-    const back = Math.max(CAM_MIN_BACK, Math.min(CAM_MAX_BACK, CHASE_CAM_DIST));
-    const height = Math.max(CAM_MIN_HEIGHT, Math.min(CAM_MAX_HEIGHT, CHASE_CAM_HEIGHT));
+    if (this.loopCamUp.dot(up) < 0.15) this.snapCam = true;
+    this.loopCamUp.lerp(up, this.snapCam ? 1 : 1 - Math.exp(-12 * dt)).normalize();
+    const back = CHASE_CAM_DIST + 2.8;
+    const height = CHASE_CAM_HEIGHT + 1.85;
+    const tangent = new THREE.Vector3(tx, ty, tz).normalize();
     this.desired.set(pose.x, pose.y, pose.z);
-    this.desired.addScaledVector(new THREE.Vector3(tx, ty, tz).normalize(), -back);
+    this.desired.addScaledVector(tangent, -back);
     this.desired.addScaledVector(this.loopCamUp, height);
     this.look.set(pose.x, pose.y, pose.z);
-    this.look.addScaledVector(new THREE.Vector3(tx, ty, tz).normalize(), CAM_LOOK_FORWARD);
-    this.look.addScaledVector(this.loopCamUp, CAM_LOOK_LIFT);
+    this.look.addScaledVector(tangent, CAM_LOOK_FORWARD + 7);
+    this.look.addScaledVector(this.loopCamUp, CAM_LOOK_LIFT + 0.35);
     if (this.snapCam) {
       this.camera.position.copy(this.desired);
       this.lookTarget.copy(this.look);

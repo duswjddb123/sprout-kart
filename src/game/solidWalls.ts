@@ -20,7 +20,7 @@ import {
 } from "../config/constants";
 import { clamp } from "./math";
 import type { KartBody } from "./physics";
-import { driveCorridor, pitRailBlocked } from "./pitHub";
+import { driveCorridor, pitForkShift, pitRailBlocked } from "./pitHub";
 import { gridFor } from "./sampleGrid";
 import { frameAt, loopDelta, projectNear, safeFenceLateral, type Frame, type TrackRuntime } from "./tracks/trackData";
 import { inIceLoopRail } from "./tracks/iceLoop";
@@ -363,7 +363,7 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
       const cb = driveCorridor(track, mouthS + b.s);
       const outerA = side < 0 ? -(ca.rightWall + 0.12) : ca.leftWall + 0.12;
       const outerB = side < 0 ? -(cb.rightWall + 0.12) : cb.leftWall + 0.12;
-      const pitLat = side * (half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH * 0.5);
+      const pitLat = side * (half + pitForkShift(track) + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH * 0.5);
       const insideLat = ca.split ? pitLat : 0;
       pushSegment(
         segments,
@@ -406,8 +406,9 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
     const endS = mouthS + lane.approachLength;
     const endF = frameAt(track, endS);
     const postF = frameAt(track, endS + 2.4);
-    const endDivLat = side * (half + PIT_APPROACH_GAP * 0.5);
-    const endOuterLat = side * (half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH + 0.12);
+    const forkShift = pitForkShift(track);
+    const endDivLat = side * (half + forkShift + PIT_APPROACH_GAP * 0.5);
+    const endOuterLat = side * (half + forkShift + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH + 0.12);
     pushSegment(
       segments,
       endF.x + endF.nx * endDivLat + endF.tx * 2.2,
@@ -440,7 +441,7 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
     const noseS = mouthS + PIT_DIVIDER_START_AHEAD;
     const tipF = frameAt(track, noseS - 3.2);
     const noseF = frameAt(track, noseS + 0.4);
-    const noseLat = side * (half + PIT_APPROACH_GAP * 0.5);
+    const noseLat = side * (half + pitForkShift(track) + PIT_APPROACH_GAP * 0.5);
     const tipX = tipF.x + tipF.nx * noseLat;
     const tipZ = tipF.z + tipF.nz * noseLat;
     for (const wing of [-0.68, 0.68]) {

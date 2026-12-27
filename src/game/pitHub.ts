@@ -732,6 +732,10 @@ function chooseApproachLength(_track: TrackRuntime, _lane: PitLaneRoad): number 
   return PIT_FORK_PREVIEW_M + PIT_FORK_LANE_M;
 }
 
+export function pitForkShift(track: TrackRuntime): number {
+  return track.def.id === "ice" ? 3.6 : 0;
+}
+
 export function pitOuterWiden(along: number): number {
   const full = PIT_APPROACH_GAP + PIT_APPROACH_WIDTH;
   const ramp = Math.max(1, PIT_FORK_PREVIEW_M * 0.72);
@@ -743,8 +747,9 @@ export function pitOuterWiden(along: number): number {
 
 function pitLaneCenterLat(track: TrackRuntime, along: number, _total: number): number {
   const half = track.def.roadHalfWidth;
-  const target = half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH * 0.5 + PIT_APPROACH_CLEAR_OFFSET;
-  const start = half - PIT_APPROACH_WIDTH * 0.35;
+  const shift = pitForkShift(track);
+  const target = half + shift + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH * 0.5 + PIT_APPROACH_CLEAR_OFFSET;
+  const start = track.def.id === "ice" ? half + shift - 0.6 : half - PIT_APPROACH_WIDTH * 0.35;
   const ramp = Math.max(1, PIT_FORK_PREVIEW_M * 0.72);
   if (along >= ramp) return target;
   const u = Math.max(0, Math.min(1, along / ramp));
@@ -800,6 +805,7 @@ export interface DriveCorridor {
 
 export function driveCorridor(track: TrackRuntime, s: number): DriveCorridor {
   const half = track.def.roadHalfWidth;
+  const shift = pitForkShift(track);
   const base: DriveCorridor = { leftWall: half, rightWall: half, split: false, preview: false, dividerLat: null, lane: null };
   if (!USE_BLACKHOLE_PIT_TUNNEL) return base;
   for (const lane of track.pitLanes) {
@@ -808,19 +814,19 @@ export function driveCorridor(track: TrackRuntime, s: number): DriveCorridor {
     if (ahead < -0.4 || ahead > lane.approachLength + 0.6) continue;
     const side = lane.entrySide === "left" ? 1 : -1;
     const preview = ahead < PIT_DIVIDER_START_AHEAD;
-    const widen = pitOuterWiden(ahead);
+    const widen = pitOuterWiden(ahead) + shift;
     const split = ahead >= PIT_DIVIDER_START_AHEAD;
     if (side < 0) {
       base.rightWall = half + widen;
       if (split) {
         base.split = true;
-        base.dividerLat = -(half + PIT_APPROACH_GAP * 0.5);
+        base.dividerLat = -(half + shift + PIT_APPROACH_GAP * 0.5);
       }
     } else {
       base.leftWall = half + widen;
       if (split) {
         base.split = true;
-        base.dividerLat = half + PIT_APPROACH_GAP * 0.5;
+        base.dividerLat = half + shift + PIT_APPROACH_GAP * 0.5;
       }
     }
     base.preview = preview;
@@ -882,8 +888,9 @@ export function pitApproachHit(track: TrackRuntime, x: number, z: number, hintS?
   const mouthS = best.lane.entryTrackT * track.length - best.lane.approachLength;
   const ahead = loopDelta(proj.s, mouthS, track.length);
   const onPreview = ahead >= -0.4 && ahead <= PIT_FORK_PREVIEW_M + 0.4;
-  if (!onPreview && proj.lateral * side < track.def.roadHalfWidth - 1.4) return null;
-  if (onPreview && proj.lateral * side < track.def.roadHalfWidth * 0.08) return null;
+  const laneKeep = track.def.roadHalfWidth + pitForkShift(track);
+  if (!onPreview && proj.lateral * side < laneKeep - 1.4) return null;
+  if (onPreview && proj.lateral * side < laneKeep * 0.08) return null;
   return { lane: best.lane, sample: best.sample, lateral: best.lateral };
 }
 
@@ -1554,7 +1561,7 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
         const along = (w / wedgeSteps) * (PIT_DIVIDER_START_AHEAD + 4);
         const f = frameAt(track, mouthS + along);
         const innerLat = side * (half - 1.2);
-        const outerLat = side * (half + pitOuterWiden(along) + 0.16);
+        const outerLat = side * (half + pitForkShift(track) + pitOuterWiden(along) + 0.16);
         wedgePos.push(
           f.x + f.nx * innerLat, f.y + ROAD_SURFACE_LIFT - 0.003, f.z + f.nz * innerLat,
           f.x + f.nx * outerLat, f.y + ROAD_SURFACE_LIFT - 0.003, f.z + f.nz * outerLat,
@@ -1578,10 +1585,10 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
       // Slanted 3D sliding guide barrier shown ONLY when pit has already been used this lap (비스듬한 슬라이딩 유도벽).
       const startF = frameAt(track, mouthS + 0.6);
       const endF = frameAt(track, mouthS + PIT_DIVIDER_START_AHEAD);
-      const sx = startF.x + startF.nx * side * (half + 0.25);
-      const sz = startF.z + startF.nz * side * (half + 0.25);
-      const ex = endF.x + endF.nx * side * (half + PIT_APPROACH_GAP * 0.5);
-      const ez = endF.z + endF.nz * side * (half + PIT_APPROACH_GAP * 0.5);
+      const sx = startF.x + startF.nx * side * (half + pitForkShift(track) + 0.25);
+      const sz = startF.z + startF.nz * side * (half + pitForkShift(track) + 0.25);
+      const ex = endF.x + endF.nx * side * (half + pitForkShift(track) + PIT_APPROACH_GAP * 0.5);
+      const ez = endF.z + endF.nz * side * (half + pitForkShift(track) + PIT_APPROACH_GAP * 0.5);
       const barrierLen = Math.hypot(ex - sx, ez - sz) || 1;
       const barrierYaw = Math.atan2(ex - sx, ez - sz);
       const midY = (startF.y + endF.y) * 0.5 + ROAD_SURFACE_LIFT;

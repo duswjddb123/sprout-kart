@@ -37,9 +37,9 @@ import {
   USE_BLACKHOLE_PIT_TUNNEL,
 } from "../../config/constants";
 import { rampHeightAt } from "../ramps";
-import { buildPitHubView, pitApproachVisible, pitGateOpen, pitOuterWiden } from "../pitHub";
+import { buildPitHubView, pitApproachVisible, pitForkShift, pitGateOpen, pitOuterWiden } from "../pitHub";
 import { frameAt, loopDelta, projectNear, safeFenceLateral, tInRange, type CrossingMark, type Frame, type PitLane, type TrackRuntime } from "./trackData";
-import { buildIceLoopView, inIceLoopRail } from "./iceLoop";
+import { buildIceLoopView, frameFromIceLoop, iceLoopFrameAt, inIceLoopRail } from "./iceLoop";
 import { buildDesertHighway } from "./desertHighway";
 
 export interface Atmosphere {
@@ -204,7 +204,7 @@ function openRuns(track: TrackRuntime, side: number): Frame[][] {
     const frame = track.samples[i];
     const bound = track.boundaries[i];
     const t = frame.s / track.length;
-    const open = (side > 0 ? !bound.hasLeftWall : !bound.hasRightWall) || pitApproachVisible(track, t, side > 0 ? 1 : -1);
+    const open = inIceLoopRail(track, frame.s) || (side > 0 ? !bound.hasLeftWall : !bound.hasRightWall) || pitApproachVisible(track, t, side > 0 ? 1 : -1);
     if (open) {
       if (current.length > 1) runs.push(current);
       current = [];
@@ -263,12 +263,24 @@ function zoneRuns(track: TrackRuntime): { frames: Frame[]; zone: "tunnel" | "dec
   const runs: { frames: Frame[]; zone: "tunnel" | "deck" | "ground" | "stone" | "dirt" | "wood" }[] = [];
   let current: Frame[] = [];
   let zone = roadZone(track, track.samples[0]);
+  let prevLoop = false;
   for (const frame of track.samples) {
-    if (inIceLoopRail(track, frame.s)) {
+    const onLoop = inIceLoopRail(track, frame.s);
+    if (onLoop) {
+      if (current.length > 0 && track.iceLoop) {
+        const mouth = iceLoopFrameAt(track, track.iceLoop.railS0);
+        if (mouth) current.push(frameFromIceLoop(mouth));
+      }
       if (current.length > 1) runs.push({ frames: current, zone });
       current = [];
+      prevLoop = true;
       continue;
     }
+    if (prevLoop && track.iceLoop) {
+      const exit = iceLoopFrameAt(track, track.iceLoop.railS1);
+      if (exit) current.push(frameFromIceLoop(exit));
+    }
+    prevLoop = false;
     const next = roadZone(track, frame);
     if (current.length === 0) zone = next;
     if (next !== zone && current.length > 0) {
@@ -386,9 +398,33 @@ function addCourse(store: Store, root: THREE.Group, track: TrackRuntime, ground:
     addSurface(store, root, run.frames, half, -half, ROAD_SURFACE_LIFT, false, material);
   }
   for (const side of [1, -1] as const) {
-    const skirtMesh = new THREE.Mesh(geo(store, skirtGeometry(track.samples.filter((frame) => !inIceLoopRail(track, frame.s)), side, half, false)), skirt);
-    skirtMesh.userData.driveSurface = true;
-    root.add(skirtMesh);
+    const skirtRuns: Frame[][] = [];
+    let skirtRun: Frame[] = [];
+    let prevLoop = false;
+    for (const frame of track.samples) {
+      if (inIceLoopRail(track, frame.s)) {
+        if (skirtRun.length > 0 && track.iceLoop) {
+          const mouth = iceLoopFrameAt(track, track.iceLoop.railS0);
+          if (mouth) skirtRun.push(frameFromIceLoop(mouth));
+        }
+        if (skirtRun.length > 1) skirtRuns.push(skirtRun);
+        skirtRun = [];
+        prevLoop = true;
+        continue;
+      }
+      if (prevLoop && track.iceLoop) {
+        const exit = iceLoopFrameAt(track, track.iceLoop.railS1);
+        if (exit) skirtRun.push(frameFromIceLoop(exit));
+      }
+      prevLoop = false;
+      skirtRun.push(frame);
+    }
+    if (skirtRun.length > 1) skirtRuns.push(skirtRun);
+    for (const run of skirtRuns) {
+      const skirtMesh = new THREE.Mesh(geo(store, skirtGeometry(run, side, half, false)), skirt);
+      skirtMesh.userData.driveSurface = true;
+      root.add(skirtMesh);
+    }
     const runs = openRuns(track, side);
     for (const frames of runs) {
       const closed = false;
@@ -1138,7 +1174,7 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       for (let i = 0; i < outerFrames.length; i += 1) {
         const frame = outerFrames[i];
         const along = Math.min(lane.approachLength, Math.max(0, loopDelta(frame.s, mouthS, track.length)));
-        const widen = pitOuterWiden(along);
+        const widen = pitOuterWiden(along) + pitForkShift(track);
         const lat = side * (half + widen + 0.18);
         positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT + 0.28, frame.z + frame.nz * lat);
         positions.push(frame.x + frame.nx * lat, frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT, frame.z + frame.nz * lat);
@@ -1158,7 +1194,7 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
 
     const dividerStartS = mouthS + PIT_DIVIDER_START_AHEAD;
     const nose = frameAt(track, dividerStartS);
-    const noseLat = side * (half + PIT_APPROACH_GAP * 0.5);
+    const noseLat = side * (half + pitForkShift(track) + PIT_APPROACH_GAP * 0.5);
     const stripeMap = signTexture((ctx, width, height) => {
       ctx.fillStyle = "#F5C542";
       ctx.fillRect(0, 0, width, height);
@@ -1246,8 +1282,9 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     gantry.position.set(gantryFrame.x, gantryFrame.y, gantryFrame.z);
     gantry.rotation.y = Math.atan2(gantryFrame.tx, gantryFrame.tz);
     const postMat = post;
-    const leftPillarX = side > 0 ? half + gantryWiden + 0.95 : half + 1.15;
-    const rightPillarX = side < 0 ? -(half + gantryWiden + 0.95) : -(half + 1.15);
+    const forkShift = pitForkShift(track);
+    const leftPillarX = side > 0 ? half + forkShift + gantryWiden + 0.95 : half + 1.15;
+    const rightPillarX = side < 0 ? -(half + forkShift + gantryWiden + 0.95) : -(half + 1.15);
     const span = leftPillarX - rightPillarX;
     const centerX = (leftPillarX + rightPillarX) * 0.5;
     for (const px of [rightPillarX, leftPillarX]) {
@@ -1324,7 +1361,7 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     const railMat = mat(store, new THREE.MeshStandardMaterial({ map: railMap, roughness: 0.42, metalness: 0.08, side: THREE.DoubleSide }));
     const postMatStripe = mat(store, new THREE.MeshStandardMaterial({ color: 0xffe14a, emissive: 0xaa8800, emissiveIntensity: 0.42, roughness: 0.38 }));
     const lampMat = mat(store, new THREE.MeshBasicMaterial({ color: 0xffe14a }));
-    const divLat = side * (half + PIT_APPROACH_GAP * 0.5);
+    const divLat = side * (half + pitForkShift(track) + PIT_APPROACH_GAP * 0.5);
     if (dividerFrames.length >= 2) {
       const positions: number[] = [];
       const indices: number[] = [];
@@ -1412,7 +1449,7 @@ function clearForkMainLaneVisuals(track: TrackRuntime, root: THREE.Object3D): vo
         mesh.visible = false;
         break;
       }
-      const outer = half + pitOuterWiden(Math.max(0, ahead)) - 0.55;
+      const outer = half + pitForkShift(track) + pitOuterWiden(Math.max(0, ahead)) - 0.55;
       if (ahead < PIT_FORK_PREVIEW_M - 1.2 && proj.lateral * pitSide >= half - 0.7 && proj.lateral * pitSide <= outer) {
         mesh.visible = false;
         break;

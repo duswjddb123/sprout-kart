@@ -91,9 +91,20 @@ function seatOutside(track: TrackRuntime, frame: Frame, side: number, extra: num
   const proj = projectNear(track, x, z, frame.s);
   if (Math.abs(proj.lateral) < min) {
     const fix = (proj.lateral >= 0 ? 1 : -1) * (min + extra);
-    return new THREE.Vector3(proj.frame.x + proj.frame.nx * fix, proj.frame.y + lift, proj.frame.z + proj.frame.nz * fix);
+    const placed = new THREE.Vector3(proj.frame.x + proj.frame.nx * fix, proj.frame.y + lift, proj.frame.z + proj.frame.nz * fix);
+    if (track.def.id === "ice" && iceRoadBlocked(track, placed.x, placed.z)) {
+      placed.x = proj.frame.x + proj.frame.nx * (proj.lateral >= 0 ? 1 : -1) * (track.def.roadHalfWidth + 22 + extra);
+      placed.z = proj.frame.z + proj.frame.nz * (proj.lateral >= 0 ? 1 : -1) * (track.def.roadHalfWidth + 22 + extra);
+    }
+    return placed;
   }
-  return new THREE.Vector3(x, frame.y + lift, z);
+  const placed = new THREE.Vector3(x, frame.y + lift, z);
+  if (track.def.id === "ice" && iceRoadBlocked(track, placed.x, placed.z)) {
+    const sideSign = proj.lateral >= 0 ? 1 : -1;
+    placed.x = proj.frame.x + proj.frame.nx * sideSign * (track.def.roadHalfWidth + 22 + extra);
+    placed.z = proj.frame.z + proj.frame.nz * sideSign * (track.def.roadHalfWidth + 22 + extra);
+  }
+  return placed;
 }
 
 function seatNearRoad(track: TrackRuntime, frame: Frame, side: number, extra: number): THREE.Vector3 | null {
@@ -105,12 +116,30 @@ function seatNearRoad(track: TrackRuntime, frame: Frame, side: number, extra: nu
   return new THREE.Vector3(placed.x, frame.y, placed.z);
 }
 
+function iceRoadBlocked(track: TrackRuntime, x: number, z: number): boolean {
+  const clear = track.def.roadHalfWidth + 6;
+  for (const sample of track.samples) {
+    if (Math.hypot(sample.x - x, sample.z - z) < clear) return true;
+  }
+  for (const lane of track.pitLanes) {
+    for (const list of [lane.approachSamples, lane.entrySamples, lane.exitSamples]) {
+      for (const sample of list) {
+        if (Math.hypot(sample.x - x, sample.z - z) < clear) return true;
+      }
+    }
+  }
+  return false;
+}
+
 function nearPitWorks(track: TrackRuntime, x: number, z: number, pad: number): boolean {
   const hub = track.pitHub;
   if (hub && Math.hypot(x - hub.center.x, z - hub.center.z) < hub.radius + pad) return true;
   if (pitSurfaceY(track, x, z) !== null) return true;
   for (const lane of track.pitLanes) {
-    for (const samples of [lane.entrySamples, lane.exitSamples]) {
+    const lists = track.def.id === "ice"
+      ? [lane.approachSamples, lane.entrySamples, lane.exitSamples]
+      : [lane.entrySamples, lane.exitSamples];
+    for (const samples of lists) {
       for (const sample of samples) {
         if (Math.hypot(x - sample.x, z - sample.z) < pad) return true;
       }
@@ -1099,7 +1128,8 @@ function addSeaSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, 
   for (let i = 0; i < 44; i += 1) {
     const frame = frameAt(track, i * stride + 24);
     const seat = seatOutside(track, frame, i % 2 === 0 ? -1 : 1, 5 + (i % 4) * 2.2, 0);
-    if (nearPitWorks(track, seat.x, seat.z, 8)) continue;
+    if (nearPitWorks(track, seat.x, seat.z, track.def.id === "ice" ? track.def.roadHalfWidth + 6 : 8)) continue;
+    if (track.def.id === "ice" && iceRoadBlocked(track, seat.x, seat.z)) continue;
     if (i % 3 === 0) pinkCrystals.push(place(seat.x, seat.y + 2.2, seat.z, i * 0.6, 1.3, 3.6 + (i % 3), 1.3));
     else cyanSpires.push(place(seat.x, seat.y + 3.0, seat.z, i * 0.5, 1.8, 5.4 + (i % 4) * 1.4, 1.8));
   }

@@ -11,6 +11,9 @@ export const ICE_LOOP_EXIT = 30;
 export const ICE_LOOP_LEAD = 78;
 export const ICE_LOOP_REJOIN = 26;
 export const ICE_LOOP_MIN_SPEED = Math.max(16, DRIVE_SPEED * 0.58);
+export const ICE_LOOP_WHEEL_RADIUS = 0.32;
+export const ICE_LOOP_KART_LIFT = ICE_LOOP_WHEEL_RADIUS + 0.35;
+export const ICE_LOOP_SURFACE_LIFT = ROAD_SURFACE_LIFT;
 
 export interface IceLoopSpec {
   s0: number;
@@ -425,13 +428,10 @@ function steerOf(input: DriveInput): number {
 
 export function applyIceLoopRail(body: KartBody, input: DriveInput, track: TrackRuntime, dt: number): boolean {
   if (!track.iceLoop) return false;
-  const lookAhead = positiveMod(body.s + Math.max(3.2, body.speed * dt + 1.4), track.length);
-  const entering = !inIceLoopRail(track, body.s) && inIceLoopRail(track, lookAhead);
-  if (!body.loopLocked && !inIceLoopRail(track, body.s) && !entering) return false;
-  if (entering) {
-    const entry = frameAtSafe(track, track.iceLoop.railS0);
+  if (!body.loopLocked && !inIceLoopRail(track, body.s)) return false;
+  if (!body.loopLocked && inIceLoopRail(track, body.s)) {
+    const entry = frameAtSafe(track, body.s);
     body.loopLat = (body.x - entry.x) * entry.nx + (body.z - entry.z) * entry.nz;
-    body.s = track.iceLoop.railS0;
   }
   if (!inIceLoopRail(track, body.s) && body.loopLocked) {
     body.loopLocked = false;
@@ -439,7 +439,7 @@ export function applyIceLoopRail(body: KartBody, input: DriveInput, track: Track
     return false;
   }
   if (!inIceLoopRail(track, body.s)) return false;
-  const half = Math.max(1.2, track.def.roadHalfWidth - body.radius - 0.45);
+  const half = Math.max(1.2, track.def.roadHalfWidth - body.radius - 0.08);
   const steer = steerOf(input);
   body.steerVisual = steer;
   const latRate = body.mode === "DRIFTING" ? 12.4 : 8.6;
@@ -452,7 +452,7 @@ export function applyIceLoopRail(body: KartBody, input: DriveInput, track: Track
   if (input.brake) body.speed = Math.max(floor, Math.min(body.speed, floor + 5));
   const prevS = body.s;
   body.s = positiveMod(body.s + body.speed * dt, track.length);
-  const placed = iceLoopWorldPoint(track, inIceLoopRail(track, body.s) ? body.s : track.iceLoop.railS1, body.loopLat, 0);
+  const placed = iceLoopWorldPoint(track, inIceLoopRail(track, body.s) ? body.s : track.iceLoop.railS1, body.loopLat, ICE_LOOP_SURFACE_LIFT + ICE_LOOP_KART_LIFT);
   if (!placed) {
     body.loopLocked = false;
     return false;
@@ -585,21 +585,6 @@ function railLine(frames: LoopFrame[], side: number, half: number): THREE.Mesh {
   );
 }
 
-function platform(frame: LoopFrame, half: number, back: number): THREE.Mesh {
-  const mesh = new THREE.Mesh(
-    new THREE.BoxGeometry(half * 2 + 4.4, 0.48, 18),
-    new THREE.MeshStandardMaterial({ color: 0xd9e8f1, roughness: 0.62, metalness: 0.08 }),
-  );
-  const yaw = Math.atan2(frame.tx, frame.tz);
-  mesh.position.set(
-    frame.x - frame.tx * back,
-    frame.y - 0.32,
-    frame.z - frame.tz * back,
-  );
-  mesh.rotation.y = yaw;
-  return mesh;
-}
-
 export function buildIceLoopView(track: TrackRuntime): THREE.Group | null {
   const loop = track.iceLoop;
   if (!loop) return null;
@@ -615,27 +600,15 @@ export function buildIceLoopView(track: TrackRuntime): THREE.Group | null {
   root.userData.iceLoop = true;
   const half = track.def.roadHalfWidth;
   const asphalt = new THREE.Color(0x4a4f57);
-  root.add(pushRibbon(frames, half, -half, ROAD_SURFACE_LIFT, asphalt, false));
-  root.add(pushRibbon(frames, half + 0.08, half - 0.72, ROAD_SURFACE_LIFT + 0.05, asphalt, true));
-  root.add(pushRibbon(frames, -(half - 0.72), -(half + 0.08), ROAD_SURFACE_LIFT + 0.05, asphalt, true));
+  const road = pushRibbon(frames, half, -half, ROAD_SURFACE_LIFT, asphalt, false);
+  const roadMat = road.material as THREE.MeshStandardMaterial;
+  roadMat.polygonOffset = true;
+  roadMat.polygonOffsetFactor = -2;
+  roadMat.polygonOffsetUnits = -2;
+  root.add(road);
+  root.add(pushRibbon(frames, half + 0.08, half - 0.72, ROAD_SURFACE_LIFT + 0.02, asphalt, true));
+  root.add(pushRibbon(frames, -(half - 0.72), -(half + 0.08), ROAD_SURFACE_LIFT + 0.02, asphalt, true));
   root.add(railLine(frames, 1, half));
   root.add(railLine(frames, -1, half));
-  const entry = frames[0];
-  const exit = frames[frames.length - 1];
-  root.add(platform(entry, half, 7));
-  root.add(platform(exit, half, -7));
-  const skirt = new THREE.Mesh(
-    new THREE.CylinderGeometry(loop.radius + 1.2, loop.radius + 3.4, 1.1, 28, 1, true),
-    new THREE.MeshStandardMaterial({ color: 0xc5d8e6, roughness: 0.7, metalness: 0.06, side: THREE.DoubleSide }),
-  );
-  skirt.position.set(
-    loop.entryX + loop.tx * 0 + loop.bx * loop.helical * 0.5,
-    loop.entryY - 0.2,
-    loop.entryZ + loop.tz * 0 + loop.bz * loop.helical * 0.5,
-  );
-  skirt.rotation.z = Math.PI / 2;
-  skirt.rotation.y = Math.atan2(loop.tx, loop.tz);
-  skirt.scale.set(1, 0.18, 1);
-  root.add(skirt);
   return root;
 }

@@ -126,11 +126,11 @@ import {
 } from "../config/constants";
 import { clamp, damp, lerp, positiveMod, wrapAngle } from "./math";
 import { aiDifficultyPreset } from "./aiDifficulty";
-import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachHit, pitApproachOpen, pitSurfaceY, pitTunnelTrigger } from "./pitHub";
+import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachHit, pitApproachOpen, pitForkShift, pitSurfaceY, pitTunnelTrigger } from "./pitHub";
 import { rampAt, rampSidePush, rampSurfaceY, straightRunway } from "./ramps";
 import { resolveSolidWalls, substepCount, wallPenetration } from "./solidWalls";
 import { boundaryAt, checkpointCursor, frameAt, loopDelta, onShortcut, pitApproach, pitAt, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
-import { applyIceLoopRail, iceLoopWorldPoint, inIceLoopRail } from "./tracks/iceLoop";
+import { applyIceLoopRail, ICE_LOOP_KART_LIFT, ICE_LOOP_SURFACE_LIFT, iceLoopWorldPoint, inIceLoopRail } from "./tracks/iceLoop";
 
 export interface DriveInput {
   left: boolean;
@@ -810,7 +810,7 @@ export function placeKart(body: KartBody, track: TrackRuntime, travel: number, l
   body.lastValidS = s;
   body.flying = false;
   body.flightTime = 0;
-  const loopPlace = iceLoopWorldPoint(track, s, lat, 0);
+  const loopPlace = iceLoopWorldPoint(track, s, lat, ICE_LOOP_SURFACE_LIFT + ICE_LOOP_KART_LIFT);
   body.x = loopPlace ? loopPlace.x : frame.x + frame.nx * lat;
   body.z = loopPlace ? loopPlace.z : frame.z + frame.nz * lat;
   body.y = loopPlace ? loopPlace.y : frame.y;
@@ -2044,12 +2044,12 @@ function dividerNoseNormal(body: KartBody, track: TrackRuntime): { nx: number; n
     const noseS = mouthS + PIT_DIVIDER_START_AHEAD;
     const noseF = frameAt(track, noseS - 1.2);
     if (Math.abs(body.y - noseF.y) > 2.4) continue;
-    const noseLat = side * (half + PIT_APPROACH_GAP * 0.5);
+    const noseLat = side * (half + pitForkShift(track) + PIT_APPROACH_GAP * 0.5);
     const nx0 = noseF.x + noseF.nx * noseLat;
     const nz0 = noseF.z + noseF.nz * noseLat;
     if (Math.hypot(body.x - nx0, body.z - nz0) > 4.2) continue;
     const kartLat = (body.x - noseF.x) * noseF.nx + (body.z - noseF.z) * noseF.nz;
-    const goPit = !body.pitUsedThisLap && (body.isPlayer || Boolean(body.wantPit)) && kartLat * side >= (half + PIT_APPROACH_GAP * 0.5 - 0.15);
+    const goPit = !body.pitUsedThisLap && (body.isPlayer || Boolean(body.wantPit)) && kartLat * side >= (half + pitForkShift(track) + PIT_APPROACH_GAP * 0.5 - 0.15);
     const pushSign = goPit ? side : -side;
     const wx = noseF.nx * pushSign * 0.9 + noseF.tx * 0.44;
     const wz = noseF.nz * pushSign * 0.9 + noseF.tz * 0.44;
@@ -2093,6 +2093,10 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
     nextDelta = inwardSign * Math.min(maxYaw, 0.08);
   }
   body.yaw = wrapAngle(tangent + clamp(nextDelta, -maxYaw, maxYaw));
+  if (track.def.id === "ice" && (noseDeflect || driveCorridor(track, body.s).split)) {
+    const slide = wrapAngle(body.yaw - tangent);
+    body.yaw = wrapAngle(tangent + clamp(slide * 0.18, -maxYaw * 0.35, maxYaw * 0.35));
+  }
 
   if (track.def.id === "ice") {
     body.iceVx = Math.sin(body.yaw);
@@ -2392,7 +2396,7 @@ function clampDriveCorridor(body: KartBody, track: TrackRuntime, s: number): { n
   const margin = body.radius + Math.max(PIT_WALL_MARGIN, WALL_SAFE_INSET);
   const pit = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z, body.s, body.y) : null;
   const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
-  const onPitSide = pit !== null || (corridor.lane !== null && proj.lateral * pitSide > track.def.roadHalfWidth - 0.8);
+  const onPitSide = pit !== null || (corridor.lane !== null && proj.lateral * pitSide > track.def.roadHalfWidth + pitForkShift(track) - 0.8);
   if (body.pitUsedThisLap && corridor.lane && onPitSide) {
     const slide = pitSide > 0 ? Math.min(proj.lateral, track.def.roadHalfWidth - margin) : Math.max(proj.lateral, -(track.def.roadHalfWidth - margin));
     const delta = slide - proj.lateral;
@@ -2482,8 +2486,8 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   const pitHitNow = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z, body.s, body.y) : null;
   const corridorNow = driveCorridor(track, proj.s);
   const pitSideNow = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
-  const onApproach = USE_BLACKHOLE_PIT_TUNNEL && (pitHitNow !== null || (corridorNow.lane !== null && proj.lateral * pitSideNow > half - 0.6));
-  const pitOuter = half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH + PIT_APPROACH_CLEAR_OFFSET - body.radius * 0.35;
+  const onApproach = USE_BLACKHOLE_PIT_TUNNEL && (pitHitNow !== null || (corridorNow.lane !== null && proj.lateral * pitSideNow > half + pitForkShift(track) - 0.6));
+  const pitOuter = half + pitForkShift(track) + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH + PIT_APPROACH_CLEAR_OFFSET - body.radius * 0.35;
   const leftPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, 1);
   const rightPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, -1);
   if (!onApproach && leftCommitted && proj.lateral > positiveOuter) {
@@ -2559,7 +2563,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
       const ahead = loopDelta(proj.s, mouthS, track.length);
       return ahead >= -1 && ahead <= lane.approachLength + 1.2;
     });
-    const outer = inTunnelMouth && side === tunnelSide ? half + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH + PIT_APPROACH_CLEAR_OFFSET - body.radius * 0.35 : limit;
+    const outer = inTunnelMouth && side === tunnelSide ? half + pitForkShift(track) + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH + PIT_APPROACH_CLEAR_OFFSET - body.radius * 0.35 : limit;
     if ((closed || (inTunnelMouth && side === tunnelSide)) && dist > outer + 0.02) {
       const pull = dist - outer;
       body.x -= (dx / dist) * pull;

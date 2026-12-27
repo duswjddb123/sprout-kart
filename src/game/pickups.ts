@@ -483,7 +483,8 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
         const step = Math.min(dist, 16 * dt);
         gift.x += (dx / dist) * step;
         gift.z += (dz / dist) * step;
-        seatGiftMesh(gift.mesh, gift.x, gift.baseY, gift.z);
+        const pose = giftPose(track, gift.s, gift.lateral);
+        seatGiftMesh(gift.mesh, gift.x, gift.baseY, gift.z, pose.upX, pose.upY, pose.upZ);
       }
     },
     clearRewardDrops() {
@@ -626,13 +627,28 @@ function giftBlocked(track: TrackRuntime, gifts: Gift[], x: number, y: number, z
 }
 
 function lateralOf(track: TrackRuntime, x: number, z: number, s: number): number {
+  const loop = iceLoopWorldPoint(track, s, 0, 0);
+  if (loop) {
+    const latLen = Math.hypot(loop.frame.bx, loop.frame.bz) || 1;
+    return ((x - loop.frame.x) * loop.frame.bx + (z - loop.frame.z) * loop.frame.bz) / latLen;
+  }
   const frame = frameAt(track, s);
   return (x - frame.x) * frame.nx + (z - frame.z) * frame.nz;
 }
 
 function giftPose(track: TrackRuntime, s: number, lateral: number): { x: number; y: number; z: number; upX: number; upY: number; upZ: number } {
   const loop = iceLoopWorldPoint(track, s, lateral, 0);
-  if (loop) return { x: loop.x, y: loop.y, z: loop.z, upX: loop.frame.nx, upY: loop.frame.ny, upZ: loop.frame.nz };
+  if (loop) {
+    const lift = 0.08;
+    return {
+      x: loop.x + loop.frame.nx * lift,
+      y: loop.y + loop.frame.ny * lift,
+      z: loop.z + loop.frame.nz * lift,
+      upX: loop.frame.nx,
+      upY: loop.frame.ny,
+      upZ: loop.frame.nz,
+    };
+  }
   const frame = frameAt(track, s);
   return { x: frame.x + frame.nx * lateral, y: frame.y, z: frame.z + frame.nz * lateral, upX: 0, upY: 1, upZ: 0 };
 }

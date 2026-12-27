@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { ROAD_SURFACE_LIFT } from "../config/constants";
 import { decorOutsideWalls, nudgeDecorOutside } from "../game/solidWalls";
 import { frameAt, tInRange, type TrackRuntime } from "../game/tracks/trackData";
+import { inIceLoopRail } from "../game/tracks/iceLoop";
 import type { MeshStore, ScenicMotion } from "../game/props";
 import { themeFromTrack, type GuideTheme } from "./trackTextures";
 
@@ -47,11 +48,29 @@ function seat(track: TrackRuntime, s: number, side: number, extra: number): { x:
   const lat = track.def.roadHalfWidth + extra;
   const placed = nudgeDecorOutside(track, frame.x + frame.nx * side * lat, frame.z + frame.nz * side * lat, frame.y);
   if (!decorOutsideWalls(track, placed.x, placed.z, frame.y)) return null;
-  const projClear = track.def.roadHalfWidth + 8;
+  const projClear = track.def.roadHalfWidth + (track.def.id === "ice" ? 6 : 8);
   const dx = placed.x - frame.x;
   const dz = placed.z - frame.z;
   if (Math.hypot(dx, dz) < projClear) return null;
+  if (track.def.id === "ice" && iceDecorBlocked(track, placed.x, placed.z)) return null;
   return { x: placed.x, y: frame.y + ROAD_SURFACE_LIFT, z: placed.z, yaw: Math.atan2(frame.tx, frame.tz) };
+}
+
+function iceDecorBlocked(track: TrackRuntime, x: number, z: number): boolean {
+  const clear = track.def.roadHalfWidth + 6;
+  for (const sample of track.samples) {
+    if (Math.hypot(sample.x - x, sample.z - z) < clear) return true;
+  }
+  for (const lane of track.pitLanes) {
+    for (const list of [lane.approachSamples, lane.entrySamples, lane.exitSamples]) {
+      for (const sample of list) {
+        if (Math.hypot(sample.x - x, sample.z - z) < clear) return true;
+      }
+    }
+    const end = lane.approachSamples[lane.approachSamples.length - 1];
+    if (end && Math.hypot(end.x - x, end.z - z) < clear + 4) return true;
+  }
+  return false;
 }
 
 export interface LandmarkView extends ScenicMotion {
@@ -185,7 +204,13 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
     for (const frac of [0.14, 0.42, 0.68]) {
       if (nearPit(track, frac)) continue;
       const f = frameAt(track, track.length * frac);
-      const spanR = track.def.roadHalfWidth + 5.2;
+      if (inIceLoopRail(track, f.s)) continue;
+      const spanR = track.def.roadHalfWidth + 6.4;
+      const leftX = f.x + f.nx * spanR;
+      const leftZ = f.z + f.nz * spanR;
+      const rightX = f.x - f.nx * spanR;
+      const rightZ = f.z - f.nz * spanR;
+      if (iceDecorBlocked(track, leftX, leftZ) || iceDecorBlocked(track, rightX, rightZ)) continue;
       const g = new THREE.Group();
       g.position.set(f.x, f.y, f.z);
       g.rotation.y = Math.atan2(f.tx, f.tz);
@@ -205,10 +230,15 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
       const f = frameAt(track, (i / dustCount) * track.length);
       const side = i % 2 === 0 ? 1 : -1;
       const seated = seat(track, f.s, side, 10 + (i % 6) * 1.8);
-      dustPos[i * 3] = seated?.x ?? f.x + f.nx * side * (track.def.roadHalfWidth + 14);
+      const fallbackX = f.x + f.nx * side * (track.def.roadHalfWidth + 14);
+      const fallbackZ = f.z + f.nz * side * (track.def.roadHalfWidth + 14);
+      const dustX = seated?.x ?? fallbackX;
+      const dustZ = seated?.z ?? fallbackZ;
+      const blocked = iceDecorBlocked(track, dustX, dustZ);
+      dustPos[i * 3] = blocked ? f.x + f.nx * side * (track.def.roadHalfWidth + 22) : dustX;
       dustBaseY[i] = (seated?.y ?? f.y) + 2.0 + (i % 5) * 0.5;
       dustPos[i * 3 + 1] = dustBaseY[i];
-      dustPos[i * 3 + 2] = seated?.z ?? f.z + f.nz * side * (track.def.roadHalfWidth + 14);
+      dustPos[i * 3 + 2] = blocked ? f.z + f.nz * side * (track.def.roadHalfWidth + 22) : dustZ;
     }
     const dustGeo = keepGeo(store, new THREE.BufferGeometry());
     dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
