@@ -1813,12 +1813,14 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
   const occluders: THREE.Mesh[] = [];
   if (!network) return { object: root, occluders, update: () => undefined };
   const slate = pitSlate();
-  const floor = surfaceMaterial(slate, { bumpScale: 0.12, roughness: 1, metalness: 0.06, emissiveIntensity: 0.85 });
-  const road = surfaceMaterial(slate, { bumpScale: 0.1, roughness: 1, metalness: 0.08, emissiveIntensity: 0.9 });
+  const floor = surfaceMaterial(slate, { bumpScale: 0.12, roughness: 1, metalness: 0.06, emissiveIntensity: 0.18 });
+  const road = surfaceMaterial(slate, { bumpScale: 0.1, roughness: 1, metalness: 0.08, emissiveIntensity: 0.2 });
+  floor.color.setHex(0x3a4554);
+  road.color.setHex(0x334155);
   const rail = new THREE.MeshStandardMaterial({ color: 0x7dfff2, emissive: 0x39e0d0, emissiveIntensity: 1.1, roughness: 0.28, transparent: false, opacity: 1, depthWrite: true, side: THREE.FrontSide });
   const gold = new THREE.MeshStandardMaterial({ color: 0xffd56a, emissive: 0xffc14a, emissiveIntensity: 0.8, roughness: 0.35 });
-  const pillarMat = new THREE.MeshStandardMaterial({ color: 0xd5dee6, roughness: 0.55 });
-  const deckMat = new THREE.MeshStandardMaterial({ color: 0x8aa0b0, roughness: 0.5 });
+  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.62 });
+  const deckMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.58 });
   const interior = new THREE.Group();
   interior.name = "pitHubInterior";
   interior.userData.pitHubInterior = true;
@@ -1832,7 +1834,7 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
   plaza.receiveShadow = true;
   plaza.userData.driveSurface = true;
   interior.add(plaza);
-  const tower = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.8, 7.2, 10), new THREE.MeshStandardMaterial({ color: 0xf7fbff, roughness: 0.4 }));
+  const tower = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.8, 7.2, 10), new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5 }));
   tower.position.set(network.hub.center.x, network.hub.groundY + 3.6, network.hub.center.z);
   tower.castShadow = true;
   tower.material = (tower.material as THREE.MeshStandardMaterial).clone();
@@ -1860,12 +1862,12 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
   }
 
   for (const bay of network.hub.bays) {
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.08, 11), new THREE.MeshStandardMaterial({ color: 0xf4f7fb, roughness: 0.5 }));
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.08, 11), new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.62 }));
     pad.position.set(bay.x, bay.y + ROAD_SURFACE_LIFT + 0.02, bay.z);
     pad.userData.driveSurface = true;
     pad.rotation.y = Math.atan2(bay.forwardX, bay.forwardZ);
     interior.add(pad);
-    const box = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.03, 9.2), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 }));
+    const box = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.03, 9.2), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55 }));
     box.position.set(bay.x, bay.y + 0.21, bay.z);
     box.rotation.y = pad.rotation.y;
     interior.add(box);
@@ -1882,17 +1884,24 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
     roof.userData.pitBay = bay.id;
     interior.add(roof);
     occluders.push(roof);
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.45, 0.7), new THREE.MeshStandardMaterial({ color: 0xc9844a, roughness: 0.6 }));
-    bench.position.set(bay.x + bay.forwardZ * 4.4, bay.y + 0.4, bay.z - bay.forwardX * 4.4);
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.45, 0.7), new THREE.MeshStandardMaterial({ color: 0x8b5a32, roughness: 0.68 }));
+    const benchYaw = Math.atan2(-bay.forwardZ, bay.forwardX);
+    bench.position.set(bay.x + bay.forwardZ * 4.4, bay.y + ROAD_SURFACE_LIFT + 0.225, bay.z - bay.forwardX * 4.4);
+    bench.rotation.y = benchYaw;
     interior.add(bench);
     for (let seat = 0; seat < 7; seat += 1) {
-      const mark = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.32), new THREE.MeshStandardMaterial({ color: 0xf0c27a, roughness: 0.55 }));
-      mark.position.set(bench.position.x + (seat - 3) * 0.42 * bay.forwardX, bay.y + 0.72, bench.position.z + (seat - 3) * 0.42 * bay.forwardZ);
+      const mark = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.32), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.55 }));
+      mark.position.set(
+        bench.position.x + (seat - 3) * 0.42 * bay.forwardX,
+        bench.position.y + 0.315,
+        bench.position.z + (seat - 3) * 0.42 * bay.forwardZ,
+      );
+      mark.rotation.y = benchYaw;
       interior.add(mark);
     }
   }
 
-  const fenceMat = new THREE.MeshStandardMaterial({ color: 0xd5dee6, roughness: 0.4 });
+  const fenceMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.52 });
   let hubFence = 0;
   let hubOpen = 0;
   const fenceSteps = 96;

@@ -11,6 +11,7 @@ import {
 import { driveCorridor } from "./pitHub";
 import type { KartBody } from "./physics";
 import { frameAt, loopDelta, projectNear, type TrackRuntime } from "./tracks/trackData";
+import { iceLoopWorldPoint, inIceLoopRail } from "./tracks/iceLoop";
 import { clamp } from "./math";
 
 export interface BearSlab {
@@ -102,8 +103,55 @@ export function slabSpeedTarget(track: TrackRuntime, slabs: readonly BearSlab[],
   return mul;
 }
 
-export function slabSample(track: TrackRuntime, slab: BearSlab, u: number): { x: number; y: number; z: number; nx: number; nz: number; tx: number; tz: number; s: number } {
+export interface SlabSample {
+  x: number;
+  y: number;
+  z: number;
+  nx: number;
+  nz: number;
+  tx: number;
+  tz: number;
+  bx: number;
+  by: number;
+  bz: number;
+  ux: number;
+  uy: number;
+  uz: number;
+  s: number;
+}
+
+export function slabSample(track: TrackRuntime, slab: BearSlab, u: number): SlabSample {
   const s = slab.s0 + slab.length * clamp(u, 0, 1);
+  const loop = inIceLoopRail(track, s) ? iceLoopWorldPoint(track, s, 0, 0) : null;
+  if (loop) {
+    const latLen = Math.hypot(loop.frame.bx, loop.frame.by, loop.frame.bz) || 1;
+    const upLen = Math.hypot(loop.frame.nx, loop.frame.ny, loop.frame.nz) || 1;
+    const tanLen = Math.hypot(loop.frame.tx, loop.frame.ty, loop.frame.tz) || 1;
+    const bx = loop.frame.bx / latLen;
+    const by = loop.frame.by / latLen;
+    const bz = loop.frame.bz / latLen;
+    return {
+      x: loop.x,
+      y: loop.y,
+      z: loop.z,
+      nx: bx,
+      nz: bz,
+      tx: loop.frame.tx / tanLen,
+      tz: loop.frame.tz / tanLen,
+      bx,
+      by,
+      bz,
+      ux: loop.frame.nx / upLen,
+      uy: loop.frame.ny / upLen,
+      uz: loop.frame.nz / upLen,
+      s,
+    };
+  }
   const frame = frameAt(track, s);
-  return { x: frame.x, y: frame.y, z: frame.z, nx: frame.nx, nz: frame.nz, tx: frame.tx, tz: frame.tz, s };
+  const tanLen = Math.hypot(frame.tx, frame.tz) || 1;
+  const tx = frame.tx / tanLen;
+  const tz = frame.tz / tanLen;
+  const nx = tz;
+  const nz = -tx;
+  return { x: frame.x, y: frame.y, z: frame.z, nx, nz, tx, tz, bx: nx, by: 0, bz: nz, ux: 0, uy: 1, uz: 0, s };
 }

@@ -82,6 +82,24 @@ interface PullView {
   id: string;
 }
 
+function makeSoftSprite(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const gradient = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    gradient.addColorStop(0, "rgba(255,255,255,1)");
+    gradient.addColorStop(0.55, "rgba(255,255,255,0.45)");
+    gradient.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+}
+
 function disableShadows(root: THREE.Object3D): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
@@ -178,7 +196,7 @@ function makeStorm(): StormView {
   windGeo.setAttribute("position", new THREE.BufferAttribute(windPos, 3));
   const wind = new THREE.Points(
     windGeo,
-    new THREE.PointsMaterial({ color: 0xb8ffd4, size: 0.14, transparent: true, opacity: 0.82, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.PointsMaterial({ color: 0xb8ffd4, map: makeSoftSprite(), size: 0.14, transparent: true, opacity: 0.82, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   wind.frustumCulled = false;
   root.add(ring, ringInner, funnelA, funnelB, funnelC, wind);

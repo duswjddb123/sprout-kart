@@ -176,7 +176,7 @@ export function createItemVfx(scene: THREE.Scene): ItemVfx {
     );
     const emblem = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.18, 0),
-      new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.92 }),
+      new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.92, depthWrite: false }),
     );
     emblem.position.set(0.55, 1.15, -0.15);
     const shield = new THREE.Mesh(

@@ -75,6 +75,24 @@ interface StarFx {
   id: string;
 }
 
+function makeSoftSprite(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const gradient = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    gradient.addColorStop(0, "rgba(255,255,255,1)");
+    gradient.addColorStop(0.55, "rgba(255,255,255,0.45)");
+    gradient.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+}
+
 function disableShadows(root: THREE.Object3D): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
@@ -174,7 +192,7 @@ function makeMantle(): MantleFx {
   trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos, 3));
   const trail = new THREE.Points(
     trailGeo,
-    new THREE.PointsMaterial({ color: 0xff4a22, size: 0.16, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.PointsMaterial({ color: 0xff4a22, map: makeSoftSprite(), size: 0.16, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   trail.frustumCulled = false;
   const sparkPos = new Float32Array(SPARK_COUNT * 3);
@@ -182,7 +200,7 @@ function makeMantle(): MantleFx {
   sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
   const sparks = new THREE.Points(
     sparkGeo,
-    new THREE.PointsMaterial({ color: 0xffd27a, size: 0.12, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.PointsMaterial({ color: 0xffd27a, map: makeSoftSprite(), size: 0.12, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   sparks.frustumCulled = false;
   root.add(horns, visor, ring, ringInner, wave, trail, sparks);
@@ -190,6 +208,8 @@ function makeMantle(): MantleFx {
   root.visible = false;
   return { root, horns, visor, rimL, rimR, ring, ringInner, wave, trail, trailPos, sparks, sparkPos, live: false, id: "" };
 }
+
+const burstDummy = new THREE.Object3D();
 
 function makeBurst(): BurstFx {
   const root = new THREE.Group();
@@ -209,6 +229,14 @@ function makeBurst(): BurstFx {
     10,
   );
   shards.frustumCulled = false;
+  for (let i = 0; i < 10; i += 1) {
+    burstDummy.position.set(0, -40, 0);
+    burstDummy.scale.set(0, 0, 0);
+    burstDummy.rotation.set(0, 0, 0);
+    burstDummy.updateMatrix();
+    shards.setMatrixAt(i, burstDummy.matrix);
+  }
+  shards.instanceMatrix.needsUpdate = true;
   root.add(ring, ringGold, shards);
   disableShadows(root);
   root.visible = false;
@@ -248,8 +276,6 @@ function makeStars(): StarFx {
   root.visible = false;
   return { root, stars, ring, live: false, id: "" };
 }
-
-const burstDummy = new THREE.Object3D();
 
 export function createBullHornVfx(scene: THREE.Scene): BullHornVfx {
   const mantles = Array.from({ length: MANTLE_POOL }, () => {
@@ -372,6 +398,13 @@ export function createBullHornVfx(scene: THREE.Scene): BullHornVfx {
       for (const burst of bursts) {
         if (burst.life <= 0) {
           burst.root.visible = false;
+          for (let i = 0; i < 10; i += 1) {
+            burstDummy.position.set(0, -40, 0);
+            burstDummy.scale.set(0, 0, 0);
+            burstDummy.updateMatrix();
+            burst.shards.setMatrixAt(i, burstDummy.matrix);
+          }
+          burst.shards.instanceMatrix.needsUpdate = true;
           continue;
         }
         burst.life = Math.max(0, burst.life - dt);

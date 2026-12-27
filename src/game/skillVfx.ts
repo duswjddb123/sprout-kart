@@ -259,9 +259,41 @@ function hdrColor(hex: string, boost = 2.6): THREE.Color {
   return new THREE.Color(hex).multiplyScalar(boost);
 }
 
+function makeFadeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const gradient = ctx.createRadialGradient(32, 32, 4, 32, 32, 31);
+    gradient.addColorStop(0, "rgba(255,255,255,1)");
+    gradient.addColorStop(0.55, "rgba(255,255,255,0.55)");
+    gradient.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+const SKILL_FADE_MAP = makeFadeTexture();
+
 function additiveMat(color: THREE.Color, opacity: number): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     color,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
+
+function additivePlaneMat(color: THREE.Color, opacity: number): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    color,
+    map: SKILL_FADE_MAP,
     transparent: true,
     opacity,
     depthWrite: false,
@@ -346,7 +378,7 @@ function createCinematic(): CinematicSet {
     geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(SKY_BOLT_POINT_COUNT * 3), 3));
     const line = new THREE.Line(
       geometry,
-      new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending }),
+      new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
     );
     line.frustumCulled = false;
     writeLinePoints(line, skyBranchPoints(index === 1 ? -1 : 1, index + 1), SKY_BOLT_POINT_COUNT);
@@ -358,8 +390,8 @@ function createCinematic(): CinematicSet {
     torus.frustumCulled = false;
     return torus;
   });
-  const exhaustL = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 4.6), additiveMat(color, 0));
-  const exhaustR = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 4.6), additiveMat(color, 0));
+  const exhaustL = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 4.6), additivePlaneMat(color, 0));
+  const exhaustR = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 4.6), additivePlaneMat(color, 0));
   exhaustL.frustumCulled = false;
   exhaustR.frustumCulled = false;
   const riseGeo = new THREE.BufferGeometry();
@@ -369,6 +401,7 @@ function createCinematic(): CinematicSet {
     riseGeo,
     new THREE.PointsMaterial({
       color,
+      map: SKILL_FADE_MAP,
       size: 0.16,
       transparent: true,
       opacity: 0,
@@ -515,7 +548,7 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.09, 8, 24), additiveMat(hdrColor("#baf4ff", 2.8), 0.92));
     const ringB = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.06, 8, 24), additiveMat(hdrColor("#38d9ff", 2.5), 0.85));
     ringB.rotation.x = Math.PI / 3;
-    const trail = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 5.2), additiveMat(hdrColor("#38d9ff", 2.3), 0.72));
+    const trail = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 5.2), additivePlaneMat(hdrColor("#38d9ff", 2.3), 0.72));
     trail.rotation.x = -Math.PI / 2;
     trail.position.set(0, -0.68, -2.1);
     const arcs = new THREE.Group();
@@ -603,7 +636,7 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     );
     stem.position.y = 0.92;
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.08, 8, 22), additiveMat(hdrColor("#fff08a", 3.0), 0.94));
-    const trail = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 4.4), additiveMat(hdrColor("#ff8811", 2.6), 0.84));
+    const trail = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 4.4), additivePlaneMat(hdrColor("#ff8811", 2.6), 0.84));
     trail.rotation.x = Math.PI / 2;
     trail.position.z = -2.25;
     const whiteCore = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), additiveMat(hdrColor("#ffffff", 3.5), 0.98));
@@ -751,7 +784,7 @@ function makeMeteorFx(): AcornFx {
   flame.rotation.x = Math.PI / 2;
   flame.position.z = -1.45;
   const ring = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.09, 8, 22), additiveMat(hdrColor("#fff27a", 3.1), 0.94));
-  const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 5.4), additiveMat(hdrColor("#ff991f", 2.6), 0.86));
+  const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 5.4), additivePlaneMat(hdrColor("#ff991f", 2.6), 0.86));
   ribbon.rotation.x = Math.PI / 2;
   ribbon.position.z = -2.8;
   const whiteHot = new THREE.Mesh(new THREE.SphereGeometry(0.54, 12, 10), additiveMat(hdrColor("#ffffff", 3.5), 0.98));
@@ -1074,7 +1107,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         fx.root.position.set(shot.x, shot.y, shot.z);
         fx.root.rotation.y = Math.atan2(shot.dx, shot.dz);
         if (shot.kind === "bull") {
-          const radius = Math.max(1.2, shot.radius);
+          const radius = Math.max(1.2, Math.min(12.5, shot.radius));
           fx.root.children[0].scale.setScalar(radius);
           fx.root.children[1].scale.setScalar(radius);
           fx.root.children[2].scale.setScalar(radius * 0.98);
@@ -1391,7 +1424,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           group.userData.characterId = item.characterId;
           const theme = getUltimate(item.characterId).theme;
           if (item.characterId === "bear") {
-            const trail = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 3.4), additiveMat(hdrColor("#9af6ff", 2.1), 0.55));
+            const trail = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 3.4), additivePlaneMat(hdrColor("#9af6ff", 2.1), 0.55));
             trail.rotation.x = -Math.PI / 2;
             trail.position.set(0, 0.07, -1.7);
             group.add(trail);
@@ -1413,7 +1446,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
               group.add(clover);
             }
             for (let i = 0; i < 8; i += 1) {
-              const comet = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 4.4), additiveMat(hdrColor("#9effc8", 2.8), 0.88));
+              const comet = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 4.4), additivePlaneMat(hdrColor("#9effc8", 2.8), 0.88));
               const ang = (i / 8) * Math.PI * 2;
               comet.position.set(Math.cos(ang) * 3.6, 1.2, Math.sin(ang) * 3.6);
               comet.rotation.y = ang;
@@ -1470,7 +1503,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         } else if (shot.kind === "bull") {
           const caster = poseOf(shot.casterId);
           if (caster) shot.root.position.set(caster.x, caster.y, caster.z);
-          const radius = 1 + u * 9;
+          const radius = Math.min(12.5, 1 + u * 9);
           shot.root.children[0].scale.setScalar(radius);
           shot.root.children[1].scale.setScalar(radius);
           shot.root.children[2].scale.setScalar(radius * 0.92);
@@ -1626,6 +1659,8 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       cinematic.exhaustR.rotation.x = Math.PI / 2.15;
       (cinematic.exhaustL.material as THREE.MeshBasicMaterial).opacity = whirl ? 0.78 * fade : 0;
       (cinematic.exhaustR.material as THREE.MeshBasicMaterial).opacity = whirl ? 0.78 * fade : 0;
+      cinematic.exhaustL.visible = whirl;
+      cinematic.exhaustR.visible = whirl;
 
       const riseAttr = cinematic.rise.geometry.getAttribute("position") as THREE.BufferAttribute;
       for (let i = 0; i < 28; i += 1) {
@@ -1636,7 +1671,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       riseAttr.needsUpdate = true;
       (cinematic.rise.material as THREE.PointsMaterial).opacity = whirl ? 0.7 * fade : 0;
 
-      const showGuardian = Boolean(cinematic.video) && t >= SKILL_VFX.guardianStart;
+      const showGuardian = Boolean(cinematic.video) && Boolean(cinematic.material.uniforms.map.value) && t >= SKILL_VFX.guardianStart;
       cinematic.billboard.visible = showGuardian;
       if (showGuardian) {
         let scale = 1;
@@ -1646,7 +1681,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         }
         const rise = t > SKILL_VFX.holdEnd ? (t - SKILL_VFX.holdEnd) * 1.6 : 0;
         const widthScale = cinematic.ult ? ULTIMATE_VFX.guardianWidth / SKILL_VFX.guardianWidth : 1;
-        cinematic.billboard.scale.setScalar(Math.max(0.01, scale * widthScale));
+        cinematic.billboard.scale.setScalar(Math.max(0.01, Math.min(1.45, scale * widthScale)));
         cinematic.billboard.position.set(0, (cinematic.ult ? ULTIMATE_VFX.guardianY : SKILL_VFX.guardianY) + rise, 0);
         cinematic.billboard.lookAt(camera.position);
         const opacity = t < SKILL_VFX.holdEnd ? SKILL_VFX.guardianMaxOpacity : SKILL_VFX.guardianMaxOpacity * fade;

@@ -623,6 +623,7 @@ class Game {
   private runtime!: TrackRuntime;
   private view: TrackView | null = null;
   private pitHubInterior: THREE.Object3D | null = null;
+  private pitLookActive = false;
   private currentBuiltTrackId: TrackId | null = null;
   private isStartingRace = false;
   private state: GameState = "MENU";
@@ -1214,6 +1215,7 @@ class Game {
     this.updateHud();
     if (this.state === "FINISH" && this.ceremonyLeft <= 0 && !this.resultsShown) this.showResults();
     if (this.bloom) this.bloom.strength = isPitLocked(this.state) ? 0 : 0.28;
+    if (isPitLocked(this.state)) this.applyPitHubLook();
     const warp = USE_BLACKHOLE_PIT_TUNNEL && isPitExpress(this.state) && this.blackhole;
     if (warp && this.blackhole) this.renderer.render(this.blackhole.scene, this.blackhole.camera);
     else if (this.composer) this.composer.render();
@@ -3949,7 +3951,11 @@ class Game {
     this.skillSkyLeft = 0;
     this.skillSkyAge = 0;
     this.skillSkyHold = SKILL_VFX.skyHold;
-    if (this.lastAtmo) this.applyAtmosphere(this.lastAtmo);
+    if (this.pitLookActive) {
+      this.applyPitHubLook();
+    } else if (this.lastAtmo) {
+      this.applyAtmosphere(this.lastAtmo);
+    }
     const uniforms = this.skyUniforms();
     if (uniforms && this.skyStormBackup) {
       uniforms.zenith.copy(this.skyStormBackup.zenith);
@@ -4932,6 +4938,29 @@ class Game {
     }
   }
 
+  private applyPitHubLook(): void {
+    this.scene.fog = null;
+    this.scene.background = new THREE.Color(0x1b2433);
+    this.hemi.color.setHex(0x8aa0b8);
+    this.hemi.groundColor.setHex(0x1e293b);
+    this.hemi.intensity = 0.42;
+    this.ambient.color.setHex(0x94a3b8);
+    this.ambient.intensity = 0.22;
+    this.sun.color.setHex(0xdbe7f3);
+    this.sun.intensity = 0.72;
+    this.rim.intensity = 0.28;
+    this.renderer.toneMappingExposure = 0.92;
+    this.pitLookActive = true;
+  }
+
+  private restorePitHubLook(): void {
+    if (!this.pitLookActive) return;
+    this.pitLookActive = false;
+    if (this.lastAtmo) this.applyAtmosphere(this.lastAtmo);
+    this.camera.far = mobileCameraFar();
+    this.camera.updateProjectionMatrix();
+  }
+
   private syncPitIsolationView(): void {
     const inPit = isPitLocked(this.state);
     const hub = this.runtime.pitHub;
@@ -4945,8 +4974,11 @@ class Game {
       if (!inPit) crew.group.visible = false;
     }
     if (inPit) {
-      this.camera.far = mobileCameraFar();
+      this.applyPitHubLook();
+      this.camera.far = 240;
       this.camera.updateProjectionMatrix();
+    } else {
+      this.restorePitHubLook();
     }
   }
 

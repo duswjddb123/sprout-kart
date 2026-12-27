@@ -70,6 +70,26 @@ export interface BearSlabVfx {
 }
 
 const dummy = new THREE.Object3D();
+const spikeUp = new THREE.Vector3(0, 1, 0);
+const spikeNormal = new THREE.Vector3();
+
+function makeSoftSprite(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const gradient = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    gradient.addColorStop(0, "rgba(255,255,255,1)");
+    gradient.addColorStop(0.55, "rgba(255,255,255,0.45)");
+    gradient.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+}
 
 function easeOutBack(t: number): number {
   const c = 1.70158;
@@ -283,9 +303,9 @@ function deployPose(
     h = Y_LIFT - sink * 0.22;
   }
   return {
-    x: sample.x + sample.nx * d,
-    y: sample.y + h,
-    z: sample.z + sample.nz * d,
+    x: sample.x + sample.bx * d + sample.ux * h,
+    y: sample.y + sample.by * d + sample.uy * h,
+    z: sample.z + sample.bz * d + sample.uz * h,
   };
 }
 
@@ -338,7 +358,12 @@ function updateCracks(track: TrackRuntime, slab: BearSlab, cracks: THREE.Line[],
     for (let r = 0; r <= BEAR_SLAB_SEGMENTS; r += 1) {
       const sample = slabSample(track, slab, r / BEAR_SLAB_SEGMENTS);
       const d = slabFenceD(track, sample.s, side);
-      attr.setXYZ(r, sample.x + sample.nx * d, sample.y + ROAD_SURFACE_LIFT + 0.04, sample.z + sample.nz * d);
+      attr.setXYZ(
+        r,
+        sample.x + sample.bx * d + sample.ux * (ROAD_SURFACE_LIFT + 0.04),
+        sample.y + sample.by * d + sample.uy * (ROAD_SURFACE_LIFT + 0.04),
+        sample.z + sample.bz * d + sample.uz * (ROAD_SURFACE_LIFT + 0.04),
+      );
     }
     attr.needsUpdate = true;
     (line.material as THREE.LineBasicMaterial).opacity = opacity;
@@ -362,7 +387,7 @@ function updateSpikes(track: TrackRuntime, slab: BearSlab, spikes: THREE.Instanc
     const edgeD = clampLatToCorridor(track, sample.s, slab.centerD + side * (slab.halfW + 0.62));
     if (Math.abs(edgeD - slab.centerD) < slab.halfW * 0.62) {
       dummy.position.set(0, -40, 0);
-      dummy.scale.setScalar(0.001);
+      dummy.scale.set(0, 0, 0);
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       spikes.setMatrixAt(i, dummy.matrix);
@@ -370,17 +395,25 @@ function updateSpikes(track: TrackRuntime, slab: BearSlab, spikes: THREE.Instanc
     }
     const yaw = Math.atan2(sample.tx, sample.tz);
     dummy.position.set(
-      sample.x + sample.nx * edgeD,
-      sample.y + ROAD_Y + 0.02,
-      sample.z + sample.nz * edgeD,
+      sample.x + sample.bx * edgeD + sample.ux * (ROAD_Y + 0.02),
+      sample.y + sample.by * edgeD + sample.uy * (ROAD_Y + 0.02),
+      sample.z + sample.bz * edgeD + sample.uz * (ROAD_Y + 0.02),
     );
-    dummy.rotation.set(0, yaw, side * 0.48);
+    if (sample.uy < 0.999) {
+      dummy.quaternion.setFromUnitVectors(spikeUp, spikeNormal.set(sample.ux, sample.uy, sample.uz));
+      dummy.rotateY(yaw);
+      dummy.rotateZ(side * 0.48);
+    } else {
+      dummy.rotation.set(0, yaw, side * 0.48);
+    }
     const tall = 0.78 + (slot % 4) * 0.16;
     dummy.scale.set(0.72 + (slot % 3) * 0.08, Math.max(0.001, rise * tall), 0.72 + (slot % 3) * 0.08);
     dummy.updateMatrix();
     spikes.setMatrixAt(i, dummy.matrix);
   }
   spikes.instanceMatrix.needsUpdate = true;
+  dummy.quaternion.identity();
+  dummy.rotation.set(0, 0, 0);
 }
 
 export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
@@ -423,7 +456,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
     frostGeo.setAttribute("position", new THREE.BufferAttribute(frostPos, 3));
     const frost = new THREE.Points(
       frostGeo,
-      new THREE.PointsMaterial({ color: 0xd7fbff, size: 0.16, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
+      new THREE.PointsMaterial({ color: 0xd7fbff, map: makeSoftSprite(), size: 0.16, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
     );
     frost.frustumCulled = false;
     root.add(frost);
@@ -432,6 +465,14 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
     spikes.receiveShadow = false;
     spikes.frustumCulled = false;
     spikes.visible = false;
+    for (let spike = 0; spike < SPIKE_COUNT; spike += 1) {
+      dummy.position.set(0, -40, 0);
+      dummy.scale.set(0, 0, 0);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      spikes.setMatrixAt(spike, dummy.matrix);
+    }
+    spikes.instanceMatrix.needsUpdate = true;
     root.add(spikes);
     root.visible = false;
     scene.add(root);
@@ -506,6 +547,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
     smokeGeo,
     new THREE.PointsMaterial({
       color: 0xd8f7ff,
+      map: makeSoftSprite(),
       size: 0.85,
       transparent: true,
       opacity: 0,
@@ -523,6 +565,14 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
   shards.receiveShadow = false;
   shards.frustumCulled = false;
   shards.visible = false;
+  for (let shard = 0; shard < SHARD_COUNT; shard += 1) {
+    dummy.position.set(0, -40, 0);
+    dummy.scale.set(0, 0, 0);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    shards.setMatrixAt(shard, dummy.matrix);
+  }
+  shards.instanceMatrix.needsUpdate = true;
   scene.add(shards);
   const shardState = Array.from({ length: SHARD_COUNT }, () => ({
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, life: 0, ground: 0,
@@ -638,9 +688,9 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
         if (view.lastAge < SLAM_SEC && slab.age >= SLAM_SEC) {
           const sample = slabSample(track, slab, 0.18);
           fireSlam({
-            x: sample.x + sample.nx * slab.centerD,
-            y: sample.y + ROAD_Y,
-            z: sample.z + sample.nz * slab.centerD,
+            x: sample.x + sample.bx * slab.centerD + sample.ux * ROAD_Y,
+            y: sample.y + sample.by * slab.centerD + sample.uy * ROAD_Y,
+            z: sample.z + sample.bz * slab.centerD + sample.uz * ROAD_Y,
           });
         }
         view.lastAge = slab.age;
@@ -676,9 +726,10 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
             const sample = slabSample(track, slab, u);
             const wobble = Math.sin(slab.age * 3.1 + i) * slab.halfW * 0.72;
             const d = clampLatToCorridor(track, sample.s, slab.centerD + wobble);
-            view.frostPos[i * 3] = sample.x + sample.nx * d;
-            view.frostPos[i * 3 + 1] = sample.y + Y_LIFT + 0.18 + (i % 5) * 0.07 + Math.sin(slab.age * 4 + i) * 0.05;
-            view.frostPos[i * 3 + 2] = sample.z + sample.nz * d;
+            const frostH = Y_LIFT + 0.18 + (i % 5) * 0.07 + Math.sin(slab.age * 4 + i) * 0.05;
+            view.frostPos[i * 3] = sample.x + sample.bx * d + sample.ux * frostH;
+            view.frostPos[i * 3 + 1] = sample.y + sample.by * d + sample.uy * frostH;
+            view.frostPos[i * 3 + 2] = sample.z + sample.bz * d + sample.uz * frostH;
           }
           (view.frost.geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
         }
@@ -765,7 +816,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
         const shard = shardState[i];
         if (shard.life <= 0) {
           dummy.position.set(0, -40, 0);
-          dummy.scale.setScalar(0.001);
+          dummy.scale.set(0, 0, 0);
           dummy.updateMatrix();
           shards.setMatrixAt(i, dummy.matrix);
           continue;

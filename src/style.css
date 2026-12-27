@@ -260,6 +260,12 @@ button, input { font-family: inherit; }
   box-shadow: 0 2px 0 #9fd0ea;
   background: linear-gradient(#fff7d4, #ffe7a4);
 }
+.pit-char.is-selected,
+.pit-char.is-selected strong,
+.pit-char.is-selected em,
+.pit-char.is-selected .pit-char-stats {
+  color: #111827;
+}
 
 .portrait {
   width: 100%;
@@ -1057,23 +1063,27 @@ button, input { font-family: inherit; }
   margin: 0;
   padding: 6px 10px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.9);
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  color: #f8fafc;
   font-size: 13px;
   font-weight: 800;
 }
 .pit-card.is-emphasis {
   background: linear-gradient(#ffe9a8, #ffc14d);
   box-shadow: 0 5px 0 #e0a24a;
+  color: #111827;
 }
 .pit-card:disabled, .pit-char:disabled { opacity: 0.45; cursor: default; }
 .pit-card.is-spent:disabled {
   opacity: 1;
-  background: linear-gradient(#fff4e8, #ffd7b0);
+  background: rgba(15, 23, 42, 0.88);
   border-color: #f59e0b;
-  box-shadow: 0 5px 0 #e0a24a;
+  box-shadow: 0 5px 0 #92400e;
+  color: #f8fafc;
 }
-.pit-card.is-spent span { color: #9a3412; font-weight: 800; }
+.pit-card.is-spent strong { color: #f8fafc; }
+.pit-card.is-spent span { color: #fdba74; font-weight: 800; }
 .used-badge.is-ready {
   background: #d1fae5;
   color: #065f46;
@@ -1177,6 +1187,14 @@ button, input { font-family: inherit; }
   display: grid;
   justify-items: center;
   gap: 6px;
+}
+.pit-service-label {
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  color: #f8fafc;
+  font-weight: 800;
 }
 .pit-gauge { width: 84px; height: 84px; transform: rotate(-90deg); }
 .pit-gauge-track { fill: none; stroke: #e7eef5; stroke-width: 8; }
@@ -2224,7 +2242,22 @@ button, input { font-family: inherit; }
   border: 1px solid rgba(255, 208, 96, 0.35);
   color: #fffaf4;
 }
+.pit-card strong { color: #f8fafc; }
+.pit-card.is-emphasis,
+.pit-card.is-emphasis strong {
+  color: #111827;
+}
+.pit-card.is-emphasis span {
+  color: #1e293b;
+}
+.pit-sheet.is-roster .pit-char.is-selected,
+.pit-sheet.is-roster .pit-char.is-selected strong,
+.pit-sheet.is-roster .pit-char.is-selected em,
+.pit-sheet.is-roster .pit-char.is-selected .pit-char-stats {
+  color: #111827;
+}
 .pit-card span, .pit-char em, .pit-char-stats { color: #d7e4ee; }
+.pit-card.is-emphasis span { color: #1e293b; }
 .pit-kicker { color: #ffe08a; font-weight: 800; }
 .pit-ride-badge { background: #f0c14a; color: #3a2208; }
 .modal-card {
