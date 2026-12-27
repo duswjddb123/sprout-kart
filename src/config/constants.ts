@@ -1028,6 +1028,11 @@ export const MAP_PALETTE = {
 /** 캐릭터 고유 공격 스킬. 클로버 아이템과 완전히 독립된 시간 쿨타임. */
 export const UNIQUE_SKILL_START_DELAY_SEC = 5;
 export const SKILL_CAST_WINDUP_SEC = 0.5;
+export const SKILL_SIDE_OUTSET = 0.75;
+export const SKILL_SIDE_Y = 0.65;
+export const SKILL_SIDE_FORWARD = 0.55;
+export const SKILL_TWIN_FLARE_SEC = 0.2;
+export const SKILL_MUZZLE_SEC = 0.22;
 export const UNIQUE_SKILL_AI_CHECK_MIN_SEC = 0.35;
 export const UNIQUE_SKILL_AI_CHECK_MAX_SEC = 0.7;
 export const UNIQUE_SKILL_AI_CHANCE = AI_SKILL_FIRE_CHANCE;

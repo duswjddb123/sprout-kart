@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { BRAKE_GUARD_SPARK_SEC, SKILL_VFX, ULTIMATE_VFX, getUltimate, getUniqueSkill, type CharacterId } from "../config/constants";
+import { BRAKE_GUARD_SPARK_SEC, KART_BODY_WIDTH, SKILL_MUZZLE_SEC, SKILL_SIDE_FORWARD, SKILL_SIDE_OUTSET, SKILL_SIDE_Y, SKILL_VFX, ULTIMATE_VFX, getUltimate, getUniqueSkill, type CharacterId } from "../config/constants";
 
 export interface SkillCastPose {
   id: string;
@@ -599,7 +599,24 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     for (let i = 0; i < 6; i += 1) {
       arcs.add(makeArcLine(hdrColor(i % 2 === 0 ? "#fff3a8" : "#ff6b2b", 3.1), 0.95));
     }
-    root.add(dome, ringA, ringB, horns, debris, flashCore, arcs);
+    const wings = new THREE.Group();
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(
+        new THREE.TorusGeometry(1.15, 0.11, 8, 22, Math.PI * 0.92),
+        additiveMat(hdrColor(side < 0 ? "#ff4d2e" : "#ffb347", 2.9), 0.92),
+      );
+      wing.rotation.x = Math.PI / 2;
+      wing.rotation.z = side * 0.85;
+      wing.position.set(side * 1.55, 0.55, 0.35);
+      const stream = new THREE.Mesh(
+        new THREE.ConeGeometry(0.28, 2.4, 8),
+        additiveMat(hdrColor("#ff6a2a", 2.7), 0.88),
+      );
+      stream.rotation.z = side * (Math.PI / 2);
+      stream.position.set(side * 1.85, 0.62, 0.2);
+      wings.add(wing, stream);
+    }
+    root.add(dome, ringA, ringB, horns, debris, flashCore, arcs, wings);
   } else if (kind === "tanuki") {
     // Vivid 3.5m 3D Emerald Mini-Tornado + Bright White-Mint Inner Vortex + 6 Large 4-Leaf Clovers + Helical Wind Arcs
     const cone = new THREE.Mesh(new THREE.ConeGeometry(1.85, 3.5, 16, 1, true), additiveMat(hdrColor("#18f295", 2.4), 0.78));
@@ -620,7 +637,10 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     innerCone.position.y = 1.72;
     const arcs = new THREE.Group();
     arcs.add(makeArcLine(hdrColor("#ffffff", 3.2), 0.95), makeArcLine(hdrColor("#5effb3", 2.9), 0.92));
-    root.add(cone, bands, leaves, innerCone, arcs);
+    const trail = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 4.6), additivePlaneMat(hdrColor("#34ff9e", 2.5), 0.78));
+    trail.rotation.x = Math.PI / 2;
+    trail.position.set(0, 0.55, -2.15);
+    root.add(cone, bands, leaves, innerCone, arcs, trail);
   } else {
     // Large 3D Golden Acorn (Brown Cap + HDR Gold Body + White Core + Crossed Plasma Rings + 3 Crackling Orange Lightning Tails)
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.68, 16, 12), additiveMat(hdrColor("#ffb800", 2.6), 0.96));
@@ -672,6 +692,35 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     dx: 0,
     dz: 1,
   };
+}
+
+function skillThemePair(kind: CharacterId): [string, string] {
+  if (kind === "bear") return ["#38d9ff", "#7cffd4"];
+  if (kind === "hamster") return ["#ffd84d", "#ff8c1a"];
+  if (kind === "bull") return ["#ff4d2e", "#ffb347"];
+  return ["#22e58b", "#b6ff3a"];
+}
+
+function makeSideMuzzle(): {
+  root: THREE.Group;
+  ring: THREE.Mesh;
+  sparks: THREE.Mesh[];
+  age: number;
+  active: boolean;
+} {
+  const root = new THREE.Group();
+  root.visible = false;
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.07, 8, 20), additiveMat(hdrColor("#ffffff", 3.1), 0.95));
+  ring.rotation.x = Math.PI / 2;
+  root.add(ring);
+  const sparks: THREE.Mesh[] = [];
+  for (let i = 0; i < 6; i += 1) {
+    const spark = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), additiveMat(hdrColor("#ffffff", 3.2), 0.96));
+    sparks.push(spark);
+    root.add(spark);
+  }
+  disableShadows(root);
+  return { root, ring, sparks, age: 0, active: false };
 }
 
 function makeHitBurst(kind: CharacterId | "block" | "spark" | "guard"): HitBurst {
@@ -804,6 +853,7 @@ function makeMeteorFx(): AcornFx {
 export interface SkillVfx {
   unlockVideos: () => void;
   playCast: (pose: SkillCastPose, isLocalCaster: boolean) => void;
+  playSideMuzzle: (pose: SkillCastPose) => void;
   playUltimate: (pose: SkillCastPose, isLocalCaster: boolean, duration: number) => void;
   playAttack: (cast: SkillAttackCast) => void;
   playHit: (hit: SkillHitFx) => void;
@@ -834,6 +884,13 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
   const cinematic = createCinematic();
   scene.add(cinematic.root);
   const flashes: RemoteFlash[] = [];
+  const muzzles: Array<{
+    root: THREE.Group;
+    ring: THREE.Mesh;
+    sparks: THREE.Mesh[];
+    age: number;
+    active: boolean;
+  }> = [];
   let unlocked = false;
   let decoding: VideoSlot | null = null;
   let lastVideoUpload = 0;
@@ -1030,6 +1087,35 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       tintMesh(cinematic.themeRing, cinematic.color);
       tryPlayGuardian(pose.characterId);
     },
+    playSideMuzzle(pose) {
+      const [core, accent] = skillThemePair(pose.characterId);
+      const half = KART_BODY_WIDTH * 0.5;
+      const fx = Math.sin(pose.yaw);
+      const fz = Math.cos(pose.yaw);
+      const rx = Math.cos(pose.yaw);
+      const rz = -Math.sin(pose.yaw);
+      for (const side of [-1, 1] as const) {
+        let muzzle = muzzles.find((item) => !item.active);
+        if (!muzzle) {
+          muzzle = makeSideMuzzle();
+          scene.add(muzzle.root);
+          muzzles.push(muzzle);
+        }
+        muzzle.active = true;
+        muzzle.age = 0;
+        muzzle.root.visible = true;
+        muzzle.root.position.set(
+          pose.x + rx * side * (half + SKILL_SIDE_OUTSET) + fx * SKILL_SIDE_FORWARD,
+          pose.y + SKILL_SIDE_Y,
+          pose.z + rz * side * (half + SKILL_SIDE_OUTSET) + fz * SKILL_SIDE_FORWARD,
+        );
+        muzzle.root.rotation.y = pose.yaw;
+        (muzzle.ring.material as THREE.MeshBasicMaterial).color.copy(hdrColor(core, 3.0));
+        muzzle.sparks.forEach((spark, index) => {
+          (spark.material as THREE.MeshBasicMaterial).color.copy(hdrColor(index % 2 === 0 ? accent : core, 3.1));
+        });
+      }
+    },
     playCast(pose, isLocalCaster) {
       const spec = getUniqueSkill(pose.characterId);
       cinematic.ult = false;
@@ -1144,6 +1230,18 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
             attr.needsUpdate = true;
             (line.material as THREE.LineBasicMaterial).opacity = 0.95 * fade;
           });
+          const wings = fx.root.children[7] as THREE.Group | undefined;
+          if (wings) {
+            wings.visible = shot.age < 0.5;
+            wings.scale.setScalar(1 + shot.age * 2.4);
+            wings.children.forEach((child, index) => {
+              const mesh = child as THREE.Mesh;
+              if (mesh.material && "opacity" in mesh.material) {
+                (mesh.material as THREE.MeshBasicMaterial).opacity = 0.92 * fade;
+              }
+              mesh.rotation.y += index % 2 === 0 ? 0.18 : 0.08;
+            });
+          }
         } else if (shot.kind === "bear") {
           fx.root.position.y = shot.y + 0.88;
           fx.root.children[2].rotation.z += 0.38;
@@ -1157,6 +1255,10 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
             });
           }
           if (fx.root.children[6]) fx.root.children[6].rotation.z -= 0.22;
+          if (fx.root.children[3]) {
+            const trail = fx.root.children[3] as THREE.Mesh;
+            trail.scale.set(1.15, 1.25 + Math.min(0.8, shot.age * 1.4), 1);
+          }
         } else if (shot.kind === "tanuki") {
           fx.root.rotation.y += shot.age * 9.5;
           const bands = fx.root.children[1];
@@ -1173,6 +1275,11 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           arcs?.children.forEach((arc, idx) => {
             updateHelixArc(arc as THREE.Line, 0.55, 1.85, 3.35, 2.4, shot.age * 14 + idx * Math.PI);
           });
+          if (fx.root.children[5]) {
+            const trail = fx.root.children[5] as THREE.Mesh;
+            trail.rotation.z = shot.age * 6;
+            trail.scale.set(1.1, 1.2 + Math.min(0.7, shot.age * 1.6), 1);
+          }
         } else {
           fx.root.position.y = shot.y + 0.12;
           fx.root.children[3].rotation.z += 0.45;
@@ -1181,6 +1288,10 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           arcs?.children.forEach((arc, idx) => {
             updateTailArc(arc as THREE.Line, 3.8 + idx * 0.4, 0.42, shot.age * 18 + idx * 2.1);
           });
+          if (fx.root.children[4]) {
+            const trail = fx.root.children[4] as THREE.Mesh;
+            trail.scale.set(1.2, 1.35 + Math.min(0.9, shot.age * 1.8), 1);
+          }
         }
       }
     },
@@ -1582,6 +1693,22 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           child.position.set(Math.cos(ang) * 1.15, fx.kind === "ice" ? 0.28 : 0.7 + (index % 3) * 0.35, Math.sin(ang) * 1.15);
         });
       }
+      for (const muzzle of muzzles) {
+        if (!muzzle.active) continue;
+        muzzle.age += dt;
+        const u = Math.min(1, muzzle.age / SKILL_MUZZLE_SEC);
+        muzzle.ring.scale.setScalar(0.7 + u * 1.8);
+        (muzzle.ring.material as THREE.MeshBasicMaterial).opacity = 0.95 * (1 - u);
+        muzzle.sparks.forEach((spark, index) => {
+          const ang = (index / muzzle.sparks.length) * Math.PI * 2 + muzzle.age * 14;
+          spark.position.set(Math.cos(ang) * (0.18 + u * 0.72), 0.08 + Math.sin(u * Math.PI) * 0.28, Math.sin(ang) * (0.18 + u * 0.72));
+          (spark.material as THREE.MeshBasicMaterial).opacity = 0.96 * (1 - u);
+        });
+        if (muzzle.age >= SKILL_MUZZLE_SEC) {
+          muzzle.active = false;
+          muzzle.root.visible = false;
+        }
+      }
       for (const flash of flashes) {
         if (!flash.active) continue;
         flash.age += dt;
@@ -1703,6 +1830,10 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         flash.active = false;
         flash.mesh.visible = false;
       }
+      for (const muzzle of muzzles) {
+        muzzle.active = false;
+        muzzle.root.visible = false;
+      }
       for (const shot of shots) {
         shot.active = false;
         shot.root.visible = false;
@@ -1732,6 +1863,8 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         (flash.mesh.material as THREE.Material).dispose();
       }
       flashes.length = 0;
+      for (const muzzle of muzzles) muzzle.root.removeFromParent();
+      muzzles.length = 0;
       for (const shot of shots) shot.root.removeFromParent();
       shots.length = 0;
       for (const burst of hits) burst.root.removeFromParent();
