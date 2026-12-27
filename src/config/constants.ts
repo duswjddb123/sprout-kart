@@ -139,6 +139,8 @@ export const ROSE_SPLASH_SEC = 2.5;
 export const CLOVER_AWAKEN_MUL = 1.25;
 export const CLOVER_AWAKEN_SEC = 1.2;
 export const REAR_WARN_SEC = 1.0;
+/** 레이스 GO 직후 그리드 밀집으로 뜨는 후방 `!` 경고를 잠시 숨긴다. 스킬 `⚡` 경고는 그대로 둔다. */
+export const REAR_WARN_START_GRACE_SEC = 2.0;
 export const INTRO_CAM_SEC = 2.2;
 export const FINAL_LAP_BANNER_SEC = 1.4;
 export const CEREMONY_SEC = 2.8;

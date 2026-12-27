@@ -30,6 +30,7 @@ import {
   CLOVER_AWAKEN_SEC,
   BRAKE_GUARD_BADGE_SEC,
   REAR_WARN_SEC,
+  REAR_WARN_START_GRACE_SEC,
   INTRO_CAM_SEC,
   CEREMONY_SEC,
   VISUAL_ROLL_DRIFT_DEG,
@@ -2478,7 +2479,8 @@ class Game {
       this.rouletteLockSounded = true;
       this.audio.rouletteLock();
     }
-    if (this.time < this.rearWarnUntil) {
+    const rearWarnLive = this.time < this.rearWarnUntil && (this.rearWarnIcon === "⚡" || this.raceTime >= REAR_WARN_START_GRACE_SEC);
+    if (rearWarnLive) {
       if (!this.rearWarnSounded) {
         this.rearWarnSounded = true;
         this.audio.rearWarn();
@@ -2523,7 +2525,7 @@ class Game {
       online: Boolean(this.roomCode),
       countdown,
       lights: this.countdown > 2 ? 1 : this.countdown > 1 ? 2 : this.countdown > 0 ? 3 : countdown === "GO!" ? 3 : 0,
-      wrongWay: this.state === "RACING" && this.countdown <= 0 && body.wrongWay,
+      wrongWay: this.state === "RACING" && this.countdown <= 0 && this.raceTime >= REAR_WARN_START_GRACE_SEC && body.wrongWay,
       castText: this.castLabel,
       damageText: this.time < this.wallHitBannerUntil ? `벽 충돌! 타이어 -${getCharacter(body.characterId).wallTireDamage}%` : "",
       techText: this.techText,
@@ -2537,7 +2539,7 @@ class Game {
       roulette: this.time < this.rouletteUntil || this.time < this.rouletteLockUntil,
       rouletteIcon: this.time < this.rouletteUntil ? this.spinIcon() : this.rouletteIcon,
       rouletteLock: this.time >= this.rouletteUntil && this.time < this.rouletteLockUntil,
-      rearWarn: this.time < this.rearWarnUntil,
+      rearWarn: this.time < this.rearWarnUntil && (this.rearWarnIcon === "⚡" || this.raceTime >= REAR_WARN_START_GRACE_SEC),
       rearWarnIcon: this.rearWarnIcon,
       roseVignette: this.time < this.roseVignetteUntil,
       splash: this.time < this.splashUntil,
@@ -5175,6 +5177,7 @@ class Game {
 
   private scanRearDanger(): void {
     if (this.state !== "RACING" || this.countdown > 0) return;
+    if (this.raceTime < REAR_WARN_START_GRACE_SEC) return;
     const player = this.player().body;
     const fx = Math.sin(player.yaw);
     const fz = Math.cos(player.yaw);

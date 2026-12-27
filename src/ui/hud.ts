@@ -188,7 +188,13 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   tire.append(tireLabel, tireBar, tireHint);
   const speedTag = el("span", "speed-tag hidden");
   speed.append(speedTag);
-  dash.append(speed, ultWrap, gauge, cloverDots, tire);
+  const dashSpeedRow = el("div", "dash-row dash-row-speed");
+  dashSpeedRow.append(speed);
+  const dashUltRow = el("div", "dash-row dash-row-ult");
+  dashUltRow.append(ultWrap);
+  const dashStatusRow = el("div", "dash-row dash-row-status");
+  dashStatusRow.append(gauge, cloverDots, tire);
+  dash.append(dashSpeedRow, dashUltRow, dashStatusRow);
   let lastTire = 100;
   let tireFlashUntil = 0;
   let lastSpeedShown = "";

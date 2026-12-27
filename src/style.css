@@ -506,14 +506,14 @@ button, input { font-family: inherit; }
 }
 .item-sheet {
   position: absolute;
-  z-index: 70;
+  z-index: 80;
   left: 50%;
   right: auto;
-  top: calc(72px + env(safe-area-inset-top));
+  top: calc(10px + env(safe-area-inset-top));
   bottom: auto;
   transform: translateX(-50%);
-  width: min(58vw, 520px);
-  max-width: min(58vw, 520px);
+  width: min(58vw, 500px);
+  max-width: min(58vw, 500px, calc(100vw - 176px - env(safe-area-inset-left) - env(safe-area-inset-right)));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -523,11 +523,12 @@ button, input { font-family: inherit; }
   background: rgba(255, 252, 247, 0.94);
   box-shadow: 0 4px 0 rgba(190, 214, 228, 0.9);
   pointer-events: auto;
+  overflow: hidden;
 }
 .item-kicker, .item-help { margin: 0; white-space: nowrap; }
 .item-kicker { flex: 0 0 auto; font-size: 12px; }
 .item-help { flex: 1 1 auto; color: #7d6458; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
-.item-row { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; flex: 1 1 100%; min-width: 0; }
+.item-row { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; flex: 1 1 100%; min-width: 0; width: 100%; }
 .item-card {
   display: flex;
   flex-direction: row;
@@ -1996,15 +1997,32 @@ button, input { font-family: inherit; }
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  gap: 4px;
+  gap: 6px;
   min-width: min(248px, 46vw);
-  max-width: min(280px, 56vw);
+  max-width: min(300px, 58vw);
   padding: 6px 10px 7px;
   border-radius: 16px;
   background: rgba(10, 16, 24, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.22);
   color: #fffaf4;
   pointer-events: none;
+  overflow: hidden;
+}
+.dash-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  gap: 4px;
+}
+.dash-row-speed,
+.dash-row-ult {
+  flex: 0 0 auto;
+}
+.dash-row-status {
+  gap: 4px;
 }
 .race-dash .speed-badge {
   display: flex;
@@ -2014,6 +2032,21 @@ button, input { font-family: inherit; }
   flex-wrap: nowrap;
   gap: 6px;
   width: 100%;
+  min-width: 0;
+}
+.race-dash .speed-tag {
+  flex: 0 0 auto;
+  margin-left: 2px;
+  padding: 1px 6px;
+  font-size: 12px;
+  line-height: 1.15;
+}
+.race-dash .ult-gauge-wrap {
+  width: 100%;
+  min-width: 0;
+}
+.race-dash .ult-gauge-pct {
+  flex: 0 0 auto;
 }
 .race-dash .tire-badge {
   display: flex;
@@ -2335,7 +2368,7 @@ button, input { font-family: inherit; }
 @media (orientation: portrait) {
   .hud-left { max-height: calc(88px + env(safe-area-inset-top)); }
   .rank-place-num { font-size: 24px; }
-  .race-dash { bottom: calc(122px + env(safe-area-inset-bottom)); max-width: min(280px, 70vw); }
+  .race-dash { bottom: calc(122px + env(safe-area-inset-bottom)); max-width: min(300px, 70vw); }
   .ult-gauge-wrap { width: 100%; }
   .rear-btn { top: calc(132px + env(safe-area-inset-top)); }
   .steer-pad { width: min(46vw, 200px); height: 74px; }
@@ -2345,9 +2378,13 @@ button, input { font-family: inherit; }
   .rank-place-badge { padding: 2px 8px 3px; }
   .rank-place-num { font-size: 22px; }
   .rank-place-total { font-size: 11px; }
-  .race-dash { bottom: calc(6px + env(safe-area-inset-bottom)); padding: 4px 8px; max-width: min(280px, 52vw); min-width: min(220px, 48vw); }
+  .race-dash { bottom: calc(6px + env(safe-area-inset-bottom)); padding: 4px 8px; max-width: min(300px, 54vw); min-width: min(220px, 48vw); gap: 4px; }
   .ult-gauge-wrap { width: 100%; }
-  .item-sheet { top: calc(78px + env(safe-area-inset-top)); width: min(58vw, 520px); max-width: min(58vw, 520px); }
+  .item-sheet {
+    top: calc(10px + env(safe-area-inset-top));
+    width: min(58vw, 500px);
+    max-width: min(58vw, 500px, calc(100vw - 176px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  }
   .hud.is-countdown .hud-alert-stack { top: calc(112px + env(safe-area-inset-top)); }
   .rear-btn { top: calc(96px + env(safe-area-inset-top)); width: 56px; height: 56px; }
   .minimap { width: 72px; height: 72px; max-width: 72px; }
@@ -2606,7 +2643,7 @@ button, input { font-family: inherit; }
   .countdown { font-size: 64px; }
   .pit-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pit-card { padding: 6px; font-size: 12px; }
-  .race-dash { max-width: min(280px, 58vw); }
+  .race-dash { max-width: min(300px, 58vw); }
 }
 
 @media (orientation: landscape), (min-width: 720px) {
