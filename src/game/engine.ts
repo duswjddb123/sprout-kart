@@ -7,6 +7,8 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import {
   CHASE_CAM_DIST,
   CHASE_CAM_HEIGHT,
+  CAM_GROUND_CLEARANCE,
+  CAM_UPHILL_LIFT,
   CAM_FOLLOW_K,
   CAM_LOOK_K,
   BOOST_FOV_LAMBDA,
@@ -924,6 +926,7 @@ class Game {
   private techUntil = 0;
   private prevBoostFx = false;
   private cameraYaw = 0;
+  private logicalHeadingYaw = 0;
   private readonly loopCamUp = new THREE.Vector3(0, 1, 0);
   private readonly loopKartQuat = new THREE.Quaternion();
   private readonly loopBasis = new THREE.Matrix4();
@@ -2296,6 +2299,7 @@ class Game {
     const body = this.player().body;
     this.pitChaseHold = 0.45;
     this.cameraYaw = body.yaw;
+    this.logicalHeadingYaw = body.yaw;
     this.playerPoseReady = true;
     this.prevPlayer.x = body.x;
     this.prevPlayer.y = body.y;
@@ -2312,17 +2316,27 @@ class Game {
     this.camera.lookAt(this.lookTarget);
   }
 
-  private followCameraYaw(body: KartBody, yaw: number): void {
-    if (this.snapCam) {
-      this.cameraYaw = yaw;
-      this.impactContact = false;
-      return;
-    }
-    if (body.spinTimer > 0) {
-      this.cameraYaw = yaw;
-      return;
-    }
-    this.cameraYaw = yaw;
+  private resolveLogicalHeading(body: KartBody, poseYaw: number): number {
+    if (this.snapCam || body.spinTimer <= 0) this.logicalHeadingYaw = poseYaw;
+    this.cameraYaw = this.logicalHeadingYaw;
+    if (this.snapCam) this.impactContact = false;
+    return this.logicalHeadingYaw;
+  }
+
+  private chaseCamHeight(poseY: number, pitch: number): number {
+    return poseY + CHASE_CAM_HEIGHT + Math.max(0, Math.sin(pitch)) * CAM_UPHILL_LIFT;
+  }
+
+  private cameraGroundY(x: number, z: number, body: KartBody): number {
+    const pitY = pitSurfaceY(this.runtime, x, z, body.s, body.y);
+    if (pitY !== null) return pitY;
+    return projectNear(this.runtime, x, z, body.s, body.y).frame.y;
+  }
+
+  private clampChaseCameraY(body: KartBody): void {
+    const floor = this.cameraGroundY(this.camera.position.x, this.camera.position.z, body) + CAM_GROUND_CLEARANCE;
+    this.cameraY = Math.max(this.camera.position.y, floor);
+    this.camera.position.y = this.cameraY;
   }
 
   private updateCamera(dt: number): void {
@@ -2369,7 +2383,7 @@ class Game {
       this.camera.lookAt(this.lookTarget);
       return;
     }
-    this.followCameraYaw(body, pose.yaw);
+    this.resolveLogicalHeading(body, pose.yaw);
     const rear = this.rearViewActive();
     if (this.wasRearView !== rear) this.snapCam = true;
     this.wasRearView = rear;
@@ -2409,8 +2423,8 @@ class Game {
       this.lookY = this.look.y;
     } else {
       const back = CHASE_CAM_DIST;
-      const height = CHASE_CAM_HEIGHT;
-      this.desired.set(pose.x, pose.y + height, pose.z);
+      const height = this.chaseCamHeight(pose.y, pose.pitch);
+      this.desired.set(pose.x, height, pose.z);
       this.desired.addScaledVector(this.forward, -back);
       this.look.set(pose.x, pose.y + CAM_LOOK_LIFT, pose.z);
       this.look.addScaledVector(this.forward, CAM_LOOK_FORWARD);
@@ -2429,10 +2443,14 @@ class Game {
         this.lookTarget.lerp(this.look, 1 - Math.exp(-CAM_LOOK_K * dt));
       }
     }
-    if (!pitting && !rear) this.enforceChaseRig(pose);
+    if (!pitting && !rear) this.enforceChaseRig(pose, body);
     if (this.pitChaseHold > 0) this.pitChaseHold = Math.max(0, this.pitChaseHold - dt);
     this.guardLookTarget(pose);
-    if (!pitting && !rear) this.lookTarget.y = this.lookY;
+    if (!pitting && !rear) {
+      this.lookY = pose.y + CAM_LOOK_LIFT;
+      this.lookTarget.set(pose.x, this.lookY, pose.z);
+      this.lookTarget.addScaledVector(this.forward, CAM_LOOK_FORWARD);
+    }
     this.snapCam = false;
     const ultCam = ultimateActive(body) || this.time < this.ultShakeUntil;
     if (ultCam && this.itemShake > 0) {
@@ -2455,6 +2473,7 @@ class Game {
     } else {
       this.camShake.update(dt);
     }
+    if (!pitting && !rear) this.clampChaseCameraY(body);
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(this.lookTarget);
     this.fadeOccluders();
@@ -6680,11 +6699,11 @@ class Game {
     material.opacity = 0.72 * fade;
   }
 
-  private enforceChaseRig(pose: { x: number; y: number; z: number }): void {
+  private enforceChaseRig(pose: { x: number; y: number; z: number; pitch: number }, body: KartBody): void {
     this.camera.position.x = pose.x - this.forward.x * CHASE_CAM_DIST;
     this.camera.position.z = pose.z - this.forward.z * CHASE_CAM_DIST;
-    this.cameraY = pose.y + CHASE_CAM_HEIGHT;
-    this.camera.position.y = this.cameraY;
+    this.camera.position.y = this.chaseCamHeight(pose.y, pose.pitch);
+    this.clampChaseCameraY(body);
   }
 
   private guardLookTarget(pose: { x: number; y: number; z: number }): void {
