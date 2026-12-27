@@ -107,6 +107,9 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
     node.wrap.style.visibility = culled ? "hidden" : "visible";
   };
 
+  const rectsOverlap = (a: DOMRect, b: DOMRect, pad: number): boolean =>
+    a.left < b.right + pad && a.right > b.left - pad && a.top < b.bottom + pad && a.bottom > b.top - pad;
+
   return {
     root,
     emit(kartId, deltaPercent, kind, note) {
@@ -119,6 +122,10 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
       root.classList.toggle("hidden", !visible);
       camera.getWorldPosition(camPos);
       const seen = new Set<string>();
+      const dash = parent.querySelector<HTMLElement>(".race-dash");
+      const tech = document.querySelector<HTMLElement>(".tech-badge:not(.hidden)");
+      const dashRect = dash && !dash.classList.contains("hidden") ? dash.getBoundingClientRect() : null;
+      const techRect = tech ? tech.getBoundingClientRect() : null;
       for (const kart of karts) {
         seen.add(kart.id);
         const node = nodeFor(kart.id);
@@ -141,6 +148,10 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
           node.lastSy = sy;
           node.lastScale = scale;
           node.wrap.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -100%) scale(${scale})`;
+        }
+        if (techRect && rectsOverlap(node.wrap.getBoundingClientRect(), techRect, 8)) {
+          setCulled(node, true);
+          continue;
         }
         if (node.lastTag !== kart.tag) {
           node.lastTag = kart.tag;
@@ -187,6 +198,9 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
           const fade = popup.age > SPEED_BADGE_DURATION_SEC - 0.2 ? (SPEED_BADGE_DURATION_SEC - popup.age) / 0.2 : 1;
           node.note.style.opacity = String(Math.max(0, fade));
           node.note.classList.remove("hidden");
+          if (kart.player && dashRect && rectsOverlap(node.note.getBoundingClientRect(), dashRect, 6)) {
+            node.note.classList.add("hidden");
+          }
         }
       }
       for (const [id, node] of nodes) {

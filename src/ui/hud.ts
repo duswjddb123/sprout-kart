@@ -157,8 +157,10 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   const ultFill = el("i");
   ultBar.append(ultFill);
   const ultGaugePct = el("span", "ult-gauge-pct", "0%");
+  const ultPopSlot = el("span", "ult-charge-slot");
   const ultPop = el("span", "ult-charge-pop hidden");
-  ultWrap.append(ultLabel, ultBar, ultGaugePct, ultPop);
+  ultPopSlot.append(ultPop);
+  ultWrap.append(ultLabel, ultBar, ultGaugePct, ultPopSlot);
   let lastUltChargeSeq = 0;
   let lastUltGuardFlashSeq = 0;
   const ultBanner = el("div", "ult-banner hidden");
@@ -193,13 +195,14 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   const tireHint = el("span", "tire-hint hidden", "피트 교체 추천!");
   tire.append(tireLabel, tireBar, tireHint);
   const speedTag = el("span", "speed-tag hidden");
-  speed.append(speedTag);
   const dashSpeedRow = el("div", "dash-row dash-row-speed");
-  dashSpeedRow.append(speed);
+  dashSpeedRow.append(speed, speedTag);
   const dashUltRow = el("div", "dash-row dash-row-ult");
   dashUltRow.append(ultWrap);
+  const dashStatusLine = el("div", "dash-status-line");
+  dashStatusLine.append(cloverDots, tire);
   const dashStatusRow = el("div", "dash-row dash-row-status");
-  dashStatusRow.append(gauge, cloverDots, tire);
+  dashStatusRow.append(gauge, dashStatusLine);
   dash.append(dashSpeedRow, dashUltRow, dashStatusRow);
   let lastTire = 100;
   let tireFlashUntil = 0;
@@ -316,7 +319,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     handlers.onBgmToggle();
   });
   tools.append(bgmBtn, lobbyBtn, restart);
-  right.append(map, lapBadge, time, delta, tools);
+  right.append(map, lapBadge, time, delta, tools, tech);
 
   const lights = el("div", "start-lights hidden");
   lights.dataset.testid = "start-lights";
@@ -450,7 +453,6 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     wrongWay,
     lobbyConfirm,
     cast,
-    tech,
     veil,
     rearWarn,
     roseVignette,
@@ -590,6 +592,17 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       }
       toast.classList.toggle("hidden", model.toast.length === 0);
       root.classList.toggle("is-countdown", model.countdown.length > 0);
+      const rewardSheet = root.parentElement?.querySelector<HTMLElement>(".item-sheet");
+      const rewardOpen = Boolean(rewardSheet && !rewardSheet.classList.contains("hidden"));
+      root.classList.toggle("is-reward-open", rewardOpen);
+      if (rewardOpen && rewardSheet) {
+        const rootTop = root.getBoundingClientRect().top;
+        const sheetBottom = rewardSheet.getBoundingClientRect().bottom;
+        const alertTop = Math.max(0, Math.round(sheetBottom - rootTop + 8));
+        root.style.setProperty("--hud-alert-top", `${alertTop}px`);
+      } else {
+        root.style.removeProperty("--hud-alert-top");
+      }
       if (model.speedDeltaText.length > 0 && (model.speedDeltaSeq !== lastSpeedDeltaSeq || speedDelta.textContent !== model.speedDeltaText)) {
         lastSpeedDeltaSeq = model.speedDeltaSeq;
         speedDelta.textContent = model.speedDeltaText;
