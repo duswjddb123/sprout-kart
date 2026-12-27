@@ -61,6 +61,8 @@ export interface NetSkillCast {
   z: number;
   yaw: number;
   targetId: string;
+  dx?: number;
+  dz?: number;
 }
 
 export interface NetUltimateCast {
@@ -285,7 +287,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
   };
   const bindMessages = (active: WebSocket): void => {
   active.addEventListener("message", (event) => {
-    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; trackId?: TrackId; roomId?: string; status?: string; startPayload?: NetStartPayload | null; seed?: number; startedAt?: number; aiDifficulty?: string; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; index?: number; spawnAge?: number; fallSec?: number; kind?: string; targetId?: string; castS?: number; startS?: number; endS?: number; startTime?: number; duration?: number; stolen?: string; casterClover?: number; ownerId?: string; s0?: number; d0?: number; s1?: number; d1?: number; s2?: number; d2?: number; roster?: NetRosterSlot[]; peers?: NetPeerInfo[]; karts?: NetPose[] };
+    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; trackId?: TrackId; roomId?: string; status?: string; startPayload?: NetStartPayload | null; seed?: number; startedAt?: number; aiDifficulty?: string; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; index?: number; spawnAge?: number; fallSec?: number; kind?: string; targetId?: string; dx?: number; dz?: number; castS?: number; startS?: number; endS?: number; startTime?: number; duration?: number; stolen?: string; casterClover?: number; ownerId?: string; s0?: number; d0?: number; s1?: number; d1?: number; s2?: number; d2?: number; roster?: NetRosterSlot[]; peers?: NetPeerInfo[]; karts?: NetPose[] };
     try {
       msg = JSON.parse(String(event.data)) as typeof msg;
     } catch {
@@ -376,6 +378,8 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
         z: Number(msg.z) || 0,
         yaw: Number(msg.yaw) || 0,
         targetId: typeof msg.targetId === "string" ? msg.targetId : "",
+        dx: typeof msg.dx === "number" ? msg.dx : undefined,
+        dz: typeof msg.dz === "number" ? msg.dz : undefined,
       });
     }
     if (msg.t === "ultimateCast" && msg.id && msg.character) {

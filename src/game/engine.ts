@@ -124,6 +124,7 @@ import {
   HAMSTER_METEOR_GIANT_SHAKE_SEC,
   HAMSTER_METEOR_SKY_HOLD,
   KART_METER_M,
+  SKILL_A_RANGE_M,
   kartMeters,
   getUltimate,
   UNIQUE_SKILL_AI_CHECK_MAX_SEC,
@@ -133,7 +134,6 @@ import {
   SKILL_SIDE_FORWARD,
   SKILL_SIDE_OUTSET,
   SKILL_SIDE_Y,
-  SKILL_TWIN_FLARE_SEC,
   KART_BODY_WIDTH,
   getUniqueSkill,
   USE_BLACKHOLE_PIT_TUNNEL,
@@ -331,6 +331,7 @@ const _camDir = new THREE.Vector3();
 const _camRay = new THREE.Raycaster();
 const _fadeTarget = new THREE.Vector3();
 const _fadeDir = new THREE.Vector3();
+const _skillLook = new THREE.Vector3();
 const _stormHemi = new THREE.Color(0x1a2740);
 const _stormGround = new THREE.Color(0x0c121c);
 const _stormAmbient = new THREE.Color(0x1a2436);
@@ -774,7 +775,7 @@ class Game {
     side: number;
     hit: Set<string>;
   }[] = [];
-  private skillLaunches: { ownerId: string; kind: CharacterId; targetId: string; wait: number; back: boolean }[] = [];
+  private skillLaunches: { ownerId: string; kind: CharacterId; targetId: string; wait: number; dx: number; dz: number }[] = [];
   private skillTelegraphs: {
     id: string;
     ownerId: string;
@@ -3463,6 +3464,7 @@ class Game {
     this.skillCd.set(caster.id, Math.max(0, spec.cooldown - overclockCut));
     this.ultHitCharge.set(caster.id, 0);
     if (caster.isPlayer) this.skillBurstSeq += 1;
+    const fire = this.skillFireDir(caster);
     this.resolveSkillCast({
       id: caster.id,
       character: caster.characterId,
@@ -3471,6 +3473,8 @@ class Game {
       z: caster.z,
       yaw: caster.yaw,
       targetId: target?.id ?? "",
+      dx: fire.dx,
+      dz: fire.dz,
     }, caster.isPlayer);
     if (this.roomCode && (caster.isPlayer || this.hostDrives(caster.id))) {
       const netTarget = target ? (target.isPlayer ? this.netSelfId : target.id) : "";
@@ -3482,6 +3486,8 @@ class Game {
         z: caster.z,
         yaw: caster.yaw,
         targetId: netTarget,
+        dx: fire.dx,
+        dz: fire.dz,
       });
     }
     return true;
@@ -3508,6 +3514,8 @@ class Game {
       y: cast.y,
       z: cast.z,
       yaw: cast.yaw,
+      dx: cast.dx,
+      dz: cast.dz,
     });
     if (localPlayer) {
       this.skillSkyAge = 0;
@@ -3537,32 +3545,20 @@ class Game {
       this.rearWarnIcon = "⚡";
       this.pushToast(`⚠ ${getCharacter(cast.character).name} · ${spec.name} 시전!`);
     }
+    const fire = this.skillFireFromCast(cast);
     if (cast.character === "bull") {
-      this.skillLaunches.push({ ownerId: cast.id, kind: "bull", targetId: target?.id ?? "", wait: SKILL_CAST_WINDUP_SEC, back: false });
+      this.skillLaunches.push({ ownerId: cast.id, kind: "bull", targetId: target?.id ?? "", wait: SKILL_CAST_WINDUP_SEC, dx: fire.dx, dz: fire.dz });
       return;
     }
-    if (cast.character === "bear") {
-      this.skillLaunches.push({ ownerId: cast.id, kind: "bear", targetId: target?.id ?? "", wait: SKILL_CAST_WINDUP_SEC, back: false });
-      return;
-    }
-    if (cast.character === "tanuki") {
-      this.skillLaunches.push({ ownerId: cast.id, kind: "tanuki", targetId: target?.id ?? "", wait: SKILL_CAST_WINDUP_SEC, back: false });
-      return;
-    }
-    if (cast.character === "hamster") {
-      const ranked = this.rankedRacers();
-      const owner = casterRacer?.body;
-      const first = owner ? ranked[0]?.body.id === owner.id : ranked[0]?.body.id === cast.id;
-      const shots = spec.shots ?? 3;
-      for (let i = 0; i < shots; i += 1) {
-        this.skillLaunches.push({
-          ownerId: cast.id,
-          kind: "hamster",
-          targetId: target?.id ?? "",
-          wait: SKILL_CAST_WINDUP_SEC + i * (spec.shotGap ?? 0.18),
-          back: first,
-        });
-      }
+    if (cast.character === "bear" || cast.character === "tanuki" || cast.character === "hamster") {
+      this.skillLaunches.push({
+        ownerId: cast.id,
+        kind: cast.character,
+        targetId: target?.id ?? "",
+        wait: SKILL_CAST_WINDUP_SEC,
+        dx: fire.dx,
+        dz: fire.dz,
+      });
     }
   }
 
@@ -3643,10 +3639,54 @@ class Game {
     if (racer) racer.hitSpin = ITEM_HIT_SPIN_SEC;
   }
 
-  private skillSideOrigin(owner: KartBody, side: number, back: boolean): { x: number; y: number; z: number } {
+  private skillFireFromCast(cast: { yaw: number; dx?: number; dz?: number }): { dx: number; dz: number } {
+    const mag = Math.hypot(cast.dx ?? 0, cast.dz ?? 0);
+    if (mag > 0.05) return { dx: (cast.dx ?? 0) / mag, dz: (cast.dz ?? 0) / mag };
+    return { dx: Math.sin(cast.yaw), dz: Math.cos(cast.yaw) };
+  }
+
+  private skillFireDir(caster: KartBody): { dx: number; dz: number } {
+    if (!caster.isPlayer) return { dx: Math.sin(caster.yaw), dz: Math.cos(caster.yaw) };
+    this.camera.getWorldDirection(_skillLook);
+    let ux = 0;
+    let uy = 1;
+    let uz = 0;
+    if (caster.loopLocked) {
+      ux = caster.loopUpX;
+      uy = caster.loopUpY;
+      uz = caster.loopUpZ;
+    } else {
+      const frame = frameAt(this.runtime, caster.s);
+      const tLen = Math.hypot(frame.tx, frame.ty, frame.tz) || 1;
+      const tx = frame.tx / tLen;
+      const ty = frame.ty / tLen;
+      const tz = frame.tz / tLen;
+      ux = 0;
+      uy = 1;
+      uz = 0;
+      const alongUp = ux * tx + uy * ty + uz * tz;
+      ux -= tx * alongUp;
+      uy -= ty * alongUp;
+      uz -= tz * alongUp;
+      const upLen = Math.hypot(ux, uy, uz) || 1;
+      ux /= upLen;
+      uy /= upLen;
+      uz /= upLen;
+    }
+    const along = _skillLook.x * ux + _skillLook.y * uy + _skillLook.z * uz;
+    let dx = _skillLook.x - ux * along;
+    let dz = _skillLook.z - uz * along;
+    const mag = Math.hypot(dx, dz);
+    if (mag > 0.08) return { dx: dx / mag, dz: dz / mag };
+    const sign = this.rearViewActive() ? -1 : 1;
+    return { dx: Math.sin(caster.yaw) * sign, dz: Math.cos(caster.yaw) * sign };
+  }
+
+  private skillSideOrigin(owner: KartBody, side: number, dx: number, dz: number): { x: number; y: number; z: number } {
     const half = KART_BODY_WIDTH * 0.5;
-    const fx = Math.sin(owner.yaw) * (back ? -1 : 1);
-    const fz = Math.cos(owner.yaw) * (back ? -1 : 1);
+    const mag = Math.hypot(dx, dz) || 1;
+    const fx = dx / mag;
+    const fz = dz / mag;
     const rx = Math.cos(owner.yaw);
     const rz = -Math.sin(owner.yaw);
     return {
@@ -3654,6 +3694,12 @@ class Game {
       y: owner.y + SKILL_SIDE_Y,
       z: owner.z + rz * side * (half + SKILL_SIDE_OUTSET) + fz * SKILL_SIDE_FORWARD,
     };
+  }
+
+  private stickSkillBoltToTrack(bolt: { x: number; y: number; z: number; dx: number; dz: number; ownerId: string }): void {
+    const owner = this.racers.find((racer) => racer.body.id === bolt.ownerId)?.body;
+    const proj = projectNear(this.runtime, bolt.x, bolt.z, owner?.s ?? 0, bolt.y, bolt.dx, bolt.dz);
+    bolt.y = proj.frame.y + SKILL_SIDE_Y;
   }
 
   private spawnSkillBolt(
@@ -3668,25 +3714,15 @@ class Game {
     side = 0,
     volleyId = "",
     hit?: Set<string>,
-    back = false,
   ): void {
     const owner = this.racers.find((racer) => racer.body.id === cast.id)?.body;
-    const origin = owner && side !== 0 ? this.skillSideOrigin(owner, side, back) : null;
+    const origin = owner && side !== 0 ? this.skillSideOrigin(owner, side, dx, dz) : null;
     const x = origin?.x ?? owner?.x ?? cast.x;
     const y = origin?.y ?? (owner?.y ?? cast.y) + (kind === "hamster" ? 0.9 : kind === "bull" ? 0.2 : 0.7);
     const z = origin?.z ?? owner?.z ?? cast.z;
     const mag = Math.hypot(dx, dz) || 1;
-    let ndx = dx / mag;
-    let ndz = dz / mag;
-    if (side !== 0) {
-      const rx = Math.cos(cast.yaw);
-      const rz = -Math.sin(cast.yaw);
-      ndx += rx * side * 0.72;
-      ndz += rz * side * 0.72;
-      const flared = Math.hypot(ndx, ndz) || 1;
-      ndx /= flared;
-      ndz /= flared;
-    }
+    const ndx = dx / mag;
+    const ndz = dz / mag;
     this.skillSeq += 1;
     this.skillBolts.push({
       id: `bolt-${this.skillSeq}`,
@@ -3718,13 +3754,12 @@ class Game {
     speed: number,
     maxDist: number,
     radius: number,
-    back = false,
   ): void {
     this.skillSeq += 1;
     const volleyId = `volley-${this.skillSeq}`;
     const hit = new Set<string>();
-    this.spawnSkillBolt(cast, kind, targetId, dx, dz, speed, maxDist, radius, -1, volleyId, hit, back);
-    this.spawnSkillBolt(cast, kind, targetId, dx, dz, speed, maxDist, radius, 1, volleyId, hit, back);
+    this.spawnSkillBolt(cast, kind, targetId, dx, dz, speed, maxDist, radius, -1, volleyId, hit);
+    this.spawnSkillBolt(cast, kind, targetId, dx, dz, speed, maxDist, radius, 1, volleyId, hit);
   }
 
   private expireSkillVolley(volleyId: string): void {
@@ -3733,7 +3768,7 @@ class Game {
     }
   }
 
-  private launchQueuedSkill(launch: { ownerId: string; kind: CharacterId; targetId: string; wait: number; back: boolean }): void {
+  private launchQueuedSkill(launch: { ownerId: string; kind: CharacterId; targetId: string; wait: number; dx: number; dz: number }): void {
     const owner = this.racers.find((racer) => racer.body.id === launch.ownerId)?.body;
     if (!owner) return;
     const spec = getUniqueSkill(launch.kind);
@@ -3745,6 +3780,8 @@ class Game {
       y: owner.y,
       z: owner.z,
       yaw: owner.yaw,
+      dx: launch.dx,
+      dz: launch.dz,
     });
     const casterRacer = this.racers.find((racer) => racer.body.id === owner.id);
     if (casterRacer) casterRacer.willy = Math.max(casterRacer.willy, (WILLY_PITCH_DEG * 1.45 * Math.PI) / 180);
@@ -3761,37 +3798,20 @@ class Game {
       );
       return;
     }
-    const target = this.resolveSkillTarget(launch.targetId);
-    let dx = Math.sin(owner.yaw) * (launch.back ? -1 : 1);
-    let dz = Math.cos(owner.yaw) * (launch.back ? -1 : 1);
-    if (launch.kind === "bear") {
-      const aimed = this.findSkillTarget(owner);
-      if (aimed) {
-        const dist = Math.hypot(aimed.x - owner.x, aimed.z - owner.z) || 1;
-        dx = (aimed.x - owner.x) / dist;
-        dz = (aimed.z - owner.z) / dist;
-        launch.targetId = aimed.id;
-      } else {
-        dx = Math.sin(owner.yaw);
-        dz = Math.cos(owner.yaw);
-      }
-      const speed = (aimed?.speed ?? owner.speed) + 48;
-      this.spawnTwinSkillBolts({ id: owner.id, x: owner.x, y: owner.y, z: owner.z, yaw: owner.yaw }, "bear", launch.targetId, dx, dz, speed, aimed ? 32 : 30, 1.1);
-      return;
-    }
-    if (launch.kind === "tanuki") {
-      const prey = target ?? this.findSkillTarget(owner);
-      if (prey) {
-        const dist = Math.hypot(prey.x - owner.x, prey.z - owner.z) || 1;
-        dx = (prey.x - owner.x) / dist;
-        dz = (prey.z - owner.z) / dist;
-        launch.targetId = prey.id;
-      }
-      this.spawnTwinSkillBolts({ id: owner.id, x: owner.x, y: owner.y, z: owner.z, yaw: owner.yaw }, "tanuki", launch.targetId, dx, dz, 28, spec.flySec ?? 0.85, 1.4);
-      return;
-    }
-    const speed = owner.speed + 42;
-    this.spawnTwinSkillBolts({ id: owner.id, x: owner.x, y: owner.y, z: owner.z, yaw: owner.yaw }, "hamster", launch.targetId, dx, dz, speed, spec.range, 0.9, launch.back);
+    const dx = launch.dx;
+    const dz = launch.dz;
+    const speed = launch.kind === "tanuki" ? 28 : launch.kind === "bear" ? owner.speed + 48 : owner.speed + 42;
+    const radius = launch.kind === "tanuki" ? 1.4 : launch.kind === "bear" ? 1.1 : 0.9;
+    this.spawnTwinSkillBolts(
+      { id: owner.id, x: owner.x, y: owner.y, z: owner.z, yaw: owner.yaw },
+      launch.kind,
+      launch.targetId,
+      dx,
+      dz,
+      speed,
+      SKILL_A_RANGE_M,
+      radius,
+    );
   }
 
   private resolveSkillTarget(targetId: string): KartBody | null {
@@ -4018,65 +4038,11 @@ class Game {
         if (bolt.age >= 0.5) bolt.maxDist = 0;
         continue;
       }
-      if (bolt.kind === "tanuki") {
-        const prey = this.resolveSkillTarget(bolt.targetId);
-        if (prey) {
-          const dist = Math.hypot(prey.x - bolt.x, prey.z - bolt.z) || 1;
-          bolt.dx = (prey.x - bolt.x) / dist;
-          bolt.dz = (prey.z - bolt.z) / dist;
-          bolt.y = prey.y + 0.35;
-        }
-        if (bolt.side !== 0 && bolt.age < SKILL_TWIN_FLARE_SEC) {
-          const flare = 1 - bolt.age / SKILL_TWIN_FLARE_SEC;
-          const yaw = owner?.yaw ?? Math.atan2(bolt.dx, bolt.dz);
-          bolt.dx += Math.cos(yaw) * bolt.side * flare * 0.9;
-          bolt.dz += -Math.sin(yaw) * bolt.side * flare * 0.9;
-          const mag = Math.hypot(bolt.dx, bolt.dz) || 1;
-          bolt.dx /= mag;
-          bolt.dz /= mag;
-        }
-        const step = Math.max(18, (owner?.speed ?? 16) + 22) * dt;
-        bolt.x += bolt.dx * step;
-        bolt.z += bolt.dz * step;
-        bolt.traveled += step;
-        this.resolveSkillBoltHits(bolt);
-        if (bolt.age >= bolt.maxDist) bolt.maxDist = 0;
-        continue;
-      }
-      if (bolt.kind === "bear") {
-        const prey = this.resolveSkillTarget(bolt.targetId);
-        if (prey) {
-          const dist = Math.hypot(prey.x - bolt.x, prey.z - bolt.z) || 1;
-          bolt.dx = bolt.dx * 0.82 + ((prey.x - bolt.x) / dist) * 0.18;
-          bolt.dz = bolt.dz * 0.82 + ((prey.z - bolt.z) / dist) * 0.18;
-          const mag = Math.hypot(bolt.dx, bolt.dz) || 1;
-          bolt.dx /= mag;
-          bolt.dz /= mag;
-        }
-      } else {
-        const proj = projectNear(this.runtime, bolt.x, bolt.z, owner?.s ?? 0, bolt.y, bolt.dx, bolt.dz);
-        const along = proj.frame.tx * bolt.dx + proj.frame.tz * bolt.dz;
-        const tx = along >= 0 ? proj.frame.tx : -proj.frame.tx;
-        const tz = along >= 0 ? proj.frame.tz : -proj.frame.tz;
-        bolt.dx = bolt.dx * 0.86 + tx * 0.14;
-        bolt.dz = bolt.dz * 0.86 + tz * 0.14;
-        const mag = Math.hypot(bolt.dx, bolt.dz) || 1;
-        bolt.dx /= mag;
-        bolt.dz /= mag;
-      }
-      if (bolt.side !== 0 && bolt.age < SKILL_TWIN_FLARE_SEC) {
-        const flare = 1 - bolt.age / SKILL_TWIN_FLARE_SEC;
-        const yaw = owner?.yaw ?? Math.atan2(bolt.dx, bolt.dz);
-        bolt.dx += Math.cos(yaw) * bolt.side * flare * 0.9;
-        bolt.dz += -Math.sin(yaw) * bolt.side * flare * 0.9;
-        const mag = Math.hypot(bolt.dx, bolt.dz) || 1;
-        bolt.dx /= mag;
-        bolt.dz /= mag;
-      }
       const step = bolt.speed * dt;
       bolt.x += bolt.dx * step;
       bolt.z += bolt.dz * step;
       bolt.traveled += step;
+      this.stickSkillBoltToTrack(bolt);
       if (skillProjectileHitsWall(this.runtime, bolt.x, bolt.y, bolt.z) || bolt.traveled >= bolt.maxDist) {
         this.skillVfx.playHit({ kind: "spark", targetId: "", x: bolt.x, y: bolt.y, z: bolt.z });
         bolt.maxDist = 0;

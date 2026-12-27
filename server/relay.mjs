@@ -587,6 +587,8 @@ function onMessage(socket, raw) {
       const yaw = clampFinite(msg.yaw, -1000, 1000);
       if (x === null || y === null || z === null || yaw === null) return;
       const targetId = typeof msg.targetId === "string" ? msg.targetId.slice(0, 24) : "";
+      const dx = clampFinite(msg.dx, -1.5, 1.5);
+      const dz = clampFinite(msg.dz, -1.5, 1.5);
       broadcast(room, JSON.stringify({
         t: "skillCast",
         id: poseOwnerId(peer, room, msg),
@@ -596,6 +598,7 @@ function onMessage(socket, raw) {
         z,
         yaw,
         targetId,
+        ...(dx === null || dz === null ? {} : { dx, dz }),
       }), socket);
       return;
     }

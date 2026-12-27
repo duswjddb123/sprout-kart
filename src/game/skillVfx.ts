@@ -9,6 +9,8 @@ export interface SkillCastPose {
   y: number;
   z: number;
   yaw: number;
+  dx?: number;
+  dz?: number;
 }
 
 export interface SkillAcornView {
@@ -1092,8 +1094,9 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
     playSideMuzzle(pose) {
       const [core, accent] = skillThemePair(pose.characterId);
       const half = KART_BODY_WIDTH * 0.5;
-      const fx = Math.sin(pose.yaw);
-      const fz = Math.cos(pose.yaw);
+      const mag = Math.hypot(pose.dx ?? 0, pose.dz ?? 0);
+      const fx = mag > 0.05 ? (pose.dx ?? 0) / mag : Math.sin(pose.yaw);
+      const fz = mag > 0.05 ? (pose.dz ?? 0) / mag : Math.cos(pose.yaw);
       const rx = Math.cos(pose.yaw);
       const rz = -Math.sin(pose.yaw);
       for (const side of [-1, 1] as const) {
@@ -1111,7 +1114,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           pose.y + SKILL_SIDE_Y,
           pose.z + rz * side * (half + SKILL_SIDE_OUTSET) + fz * SKILL_SIDE_FORWARD,
         );
-        muzzle.root.rotation.y = pose.yaw;
+        muzzle.root.rotation.y = Math.atan2(fx, fz);
         (muzzle.ring.material as THREE.MeshBasicMaterial).color.copy(hdrColor(core, 3.0));
         muzzle.sparks.forEach((spark, index) => {
           (spark.material as THREE.MeshBasicMaterial).color.copy(hdrColor(index % 2 === 0 ? accent : core, 3.1));
