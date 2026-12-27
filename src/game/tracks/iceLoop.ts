@@ -763,6 +763,9 @@ export function buildIceLoopView(track: TrackRuntime): THREE.Group | null {
   if (frames.length < 8) return null;
   const root = new THREE.Group();
   root.userData.iceLoop = true;
+  const markLoopOccluder = (mesh: THREE.Mesh): void => {
+    mesh.userData.loopOccluder = true;
+  };
   const half = track.def.roadHalfWidth;
   const asphalt = new THREE.Color(0x4a4f57);
   const road = pushRibbon(frames, half, -half, ROAD_SURFACE_LIFT, asphalt, false);
@@ -770,9 +773,12 @@ export function buildIceLoopView(track: TrackRuntime): THREE.Group | null {
   roadMat.polygonOffset = true;
   roadMat.polygonOffsetFactor = -2;
   roadMat.polygonOffsetUnits = -2;
+  markLoopOccluder(road);
   root.add(road);
   const curbL = pushRibbon(frames, half + 0.18, half - 0.86, ROAD_SURFACE_LIFT + 0.03, asphalt, true);
   const curbR = pushRibbon(frames, -(half - 0.86), -(half + 0.18), ROAD_SURFACE_LIFT + 0.03, asphalt, true);
+  markLoopOccluder(curbL);
+  markLoopOccluder(curbR);
   root.add(curbL);
   root.add(curbR);
   const neonMat = new THREE.MeshStandardMaterial({
@@ -788,8 +794,14 @@ export function buildIceLoopView(track: TrackRuntime): THREE.Group | null {
   const neonR = root.children[root.children.length - 1] as THREE.Mesh;
   neonL.material = neonMat;
   neonR.material = neonMat;
-  root.add(railLine(frames, 1, half));
-  root.add(railLine(frames, -1, half));
+  markLoopOccluder(neonL);
+  markLoopOccluder(neonR);
+  const railL = railLine(frames, 1, half);
+  const railR = railLine(frames, -1, half);
+  markLoopOccluder(railL);
+  markLoopOccluder(railR);
+  root.add(railL);
+  root.add(railR);
   const archCount = 4;
   const circle0 = loop.approach / Math.max(span, 1);
   const circle1 = (loop.approach + Math.PI * 2 * loop.radius) / Math.max(span, 1);
@@ -814,6 +826,7 @@ export function buildIceLoopView(track: TrackRuntime): THREE.Group | null {
       frame.z + frame.nz * (ROAD_SURFACE_LIFT + 0.2),
     );
     arch.userData.visualOnly = true;
+    arch.userData.loopOccluder = true;
     root.add(arch);
   }
   return root;

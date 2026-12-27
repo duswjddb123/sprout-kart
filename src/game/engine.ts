@@ -7,15 +7,10 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import {
   CHASE_CAM_DIST,
   CHASE_CAM_HEIGHT,
-  CAM_COLLISION_MAX_YAW_RATE_DEG,
-  CAM_COLLISION_YAW_LOCK_SEC,
   CAM_FOLLOW_K,
   CAM_LOOK_K,
-  CAM_LOOK_Y_K,
-  CAM_Y_FOLLOW_K,
   BOOST_FOV_LAMBDA,
   CAM_BASE_FOV,
-  CAM_BOOST_FOV,
   DRIFT,
   DRIFT_CHARGE,
   TECH_BADGE_SEC,
@@ -39,7 +34,6 @@ import {
   SUSPENSION_PITCH_LAMBDA,
   SUSPENSION_ROLL_LAMBDA,
   SUSPENSION_Y_LAMBDA,
-  CAM_NORMAL_YAW_RATE_DEG,
   SPEED_LINES_IMPACT_SEC,
   REAR_CAM_DIST,
   REAR_CAM_HEIGHT,
@@ -148,12 +142,6 @@ import {
   START_PACK_SOFT_SEC,
   CAM_LOOK_FORWARD,
   CAM_LOOK_LIFT,
-  CAM_MIN_BACK_DIST,
-  CAM_MIN_HEIGHT,
-  CAM_MAX_HEIGHT,
-  CAM_MIN_BACK,
-  CAM_MAX_BACK,
-  CAMERA_WALL_CLEAR,
   ROAD_SURFACE_LIFT,
   START_BOOST_MULT,
   START_STUN_SEC,
@@ -209,7 +197,7 @@ import {
 } from "../race/ghostReplay";
 import { createPitAnimalShow, type PitAnimalShow } from "./pitCrewAnimals";
 import { createPitSwapShow, type PitSwapShow } from "./pitSwapShow";
-import { clamp, lerpAngle, wrapAngle } from "./math";
+import { lerpAngle, wrapAngle } from "./math";
 import { connectRaceNet, type NetPeerInfo, type NetPose, type NetRewardDrop, type NetRosterSlot, type NetSkillCast, type NetUltMeteor, type NetUltTanuki, type NetUltimateCast, type RaceNet } from "./net";
 import { createSkillVfx, type SkillAcornView, type SkillVfx } from "./skillVfx";
 import { CameraShake } from "./cameraShake";
@@ -240,7 +228,7 @@ import {
   snapToBay,
   stepPitExpress,
 } from "./pitExpress";
-import { createPitCutscene, driveCorridor, pitApproachHit, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, resetUniqueSkillOnBaton, setIcePitGuideActive, setPitPortalSpent, type PitCutsceneController } from "./pitHub";
+import { createPitCutscene, pitApproachHit, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, resetUniqueSkillOnBaton, setIcePitGuideActive, setPitPortalSpent, type PitCutsceneController } from "./pitHub";
 import { createPitBlackholeScene, type PitBlackholeScene } from "./pitBlackholeScene";
 import { aiDifficultyPreset, getAiDifficulty, readStoredAiDifficulty, setAiDifficulty } from "./aiDifficulty";
 import {
@@ -319,7 +307,7 @@ import {
 } from "./physics";
 import { buildTrackView, getTrackAtmosphere, type TrackView } from "./tracks/trackBuilder";
 import { boundaryAt, createTrackRuntime, frameAt, inTunnel, loopDelta, pitApproach, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
-import { iceLoopFovBoost, iceLoopFrameAt, inIceLoopRail, syncKartToIceLoop } from "./tracks/iceLoop";
+import { iceLoopFrameAt, inIceLoopRail, syncKartToIceLoop } from "./tracks/iceLoop";
 import { surfaceAt } from "./tracks/trackLayouts";
 import { createAutopilot, snapshotKart, type AutopilotController } from "./autopilot";
 
@@ -330,9 +318,6 @@ const _doveStart = new THREE.Vector3();
 const _doveMid = new THREE.Vector3();
 const _doveLerpA = new THREE.Vector3();
 const _doveLerpB = new THREE.Vector3();
-const _camOrigin = new THREE.Vector3();
-const _camDir = new THREE.Vector3();
-const _camRay = new THREE.Raycaster();
 const _fadeTarget = new THREE.Vector3();
 const _fadeDir = new THREE.Vector3();
 const _skillLook = new THREE.Vector3();
@@ -953,8 +938,6 @@ class Game {
   private readonly worldUp = new THREE.Vector3(0, 1, 0);
   private readonly atmoBg = new THREE.Color();
   private shadowTick = 0;
-  private cameraLock = 0;
-  private cameraRecover = false;
   private impactContact = false;
   private cameraY = 0;
   private lookY = 0;
@@ -2297,8 +2280,6 @@ class Game {
   }
 
   private noteImpact(body: KartBody): void {
-    this.cameraLock = CAM_COLLISION_YAW_LOCK_SEC;
-    this.cameraRecover = true;
     this.impacts.burst(body.impactX || body.x, body.y, body.impactZ || body.z, Math.sin(body.yaw), Math.cos(body.yaw));
     if (body.impactStrength >= 0.55) this.speedLines.impact(SPEED_LINES_IMPACT_SEC);
   }
@@ -2306,8 +2287,6 @@ class Game {
   private resetChaseAfterPit(): void {
     this.snapCam = true;
     if (this.runtime.def.id !== "ice") return;
-    this.cameraLock = 0;
-    this.cameraRecover = false;
     this.impactContact = false;
     this.wasRearView = false;
     this.loopCamUp.set(0, 1, 0);
@@ -2331,26 +2310,17 @@ class Game {
     this.camera.lookAt(this.lookTarget);
   }
 
-  private followCameraYaw(body: KartBody, yaw: number, dt: number): void {
+  private followCameraYaw(body: KartBody, yaw: number): void {
     if (this.snapCam) {
       this.cameraYaw = yaw;
-      this.cameraLock = 0;
-      this.cameraRecover = false;
       this.impactContact = false;
       return;
     }
-    if (body.spinTimer > 0) this.cameraLock = Math.max(this.cameraLock, dt);
-    if (this.cameraLock > 0) {
-      this.cameraLock = Math.max(0, this.cameraLock - dt);
+    if (body.spinTimer > 0) {
+      this.cameraYaw = yaw;
       return;
     }
-    const follow = 1 - Math.exp(-CAM_FOLLOW_K * dt);
-    const delta = wrapAngle(yaw - this.cameraYaw);
-    const rateDeg = this.cameraRecover ? CAM_COLLISION_MAX_YAW_RATE_DEG : CAM_NORMAL_YAW_RATE_DEG;
-    const maxStep = (rateDeg * Math.PI / 180) * dt;
-    const stepped = clamp(delta * follow, -maxStep, maxStep);
-    this.cameraYaw = wrapAngle(this.cameraYaw + stepped);
-    if (this.cameraRecover && Math.abs(wrapAngle(yaw - this.cameraYaw)) < 0.04) this.cameraRecover = false;
+    this.cameraYaw = yaw;
   }
 
   private updateCamera(dt: number): void {
@@ -2397,7 +2367,7 @@ class Game {
       this.camera.lookAt(this.lookTarget);
       return;
     }
-    this.followCameraYaw(body, pose.yaw, dt);
+    this.followCameraYaw(body, pose.yaw);
     const rear = this.rearViewActive();
     if (this.wasRearView !== rear) this.snapCam = true;
     this.wasRearView = rear;
@@ -2436,27 +2406,16 @@ class Game {
       this.cameraY = this.desired.y;
       this.lookY = this.look.y;
     } else {
-      const back = Math.max(CAM_MIN_BACK, Math.min(CAM_MAX_BACK, CHASE_CAM_DIST));
-      const height = Math.max(CAM_MIN_HEIGHT, Math.min(CAM_MAX_HEIGHT, CHASE_CAM_HEIGHT));
+      const back = CHASE_CAM_DIST;
+      const height = CHASE_CAM_HEIGHT;
       this.desired.set(pose.x, pose.y + height, pose.z);
       this.desired.addScaledVector(this.forward, -back);
       this.look.set(pose.x, pose.y + CAM_LOOK_LIFT, pose.z);
       this.look.addScaledVector(this.forward, CAM_LOOK_FORWARD);
-      this.camera.position.x = this.desired.x;
-      this.camera.position.z = this.desired.z;
-      const yAlpha = this.snapCam ? 1 : 1 - Math.exp(-CAM_Y_FOLLOW_K * dt);
-      const lookAlpha = this.snapCam ? 1 : 1 - Math.exp(-CAM_LOOK_Y_K * dt);
-      if (this.snapCam) {
-        this.cameraY = this.desired.y;
-        this.lookY = this.look.y;
-      } else {
-        this.cameraY += (this.desired.y - this.cameraY) * yAlpha;
-        this.lookY += (this.look.y - this.lookY) * lookAlpha;
-      }
-      this.camera.position.y = this.cameraY;
-      this.lookTarget.x = this.look.x;
-      this.lookTarget.z = this.look.z;
-      this.lookTarget.y = this.lookY;
+      this.camera.position.copy(this.desired);
+      this.cameraY = this.desired.y;
+      this.lookY = this.look.y;
+      this.lookTarget.copy(this.look);
     }
     if (pitting) {
       if (this.snapCam) {
@@ -2468,27 +2427,31 @@ class Game {
         this.lookTarget.lerp(this.look, 1 - Math.exp(-CAM_LOOK_K * dt));
       }
     }
-    if (!pitting && !rear) this.enforceChaseRig(pose, dt);
-    if (!pitting && !body.loopLocked && this.pitChaseHold <= 0) this.clampCameraInsideWalls(body);
+    if (!pitting && !rear) this.enforceChaseRig(pose);
     if (this.pitChaseHold > 0) this.pitChaseHold = Math.max(0, this.pitChaseHold - dt);
     this.guardLookTarget(pose);
     if (!pitting && !rear) this.lookTarget.y = this.lookY;
     this.snapCam = false;
-    if (this.itemShake > 0) {
+    const ultCam = ultimateActive(body) || this.time < this.ultShakeUntil;
+    if (ultCam && this.itemShake > 0) {
       this.itemShake = Math.max(0, this.itemShake - dt);
       const amp = 0.07 * (this.itemShake / ITEM_HIT_SHAKE_SEC);
       this.camera.position.x += Math.sin(this.time * 68) * amp;
       this.camera.position.y += Math.cos(this.time * 61) * amp * 0.35;
+    } else if (this.itemShake > 0) {
+      this.itemShake = Math.max(0, this.itemShake - dt);
     }
     if (this.time < this.ultShakeUntil) {
       this.camera.position.x += Math.sin(this.time * 74) * 0.05;
       this.camera.position.y += Math.cos(this.time * 69) * 0.03;
     }
-    if (!isPitCutscene(this.state) && this.state !== "FINISH" && this.state !== "MENU") {
+    if (ultCam && !isPitCutscene(this.state) && this.state !== "FINISH" && this.state !== "MENU") {
       const shake = this.camShake.update(dt);
       this.camera.position.x += shake.x;
       this.camera.position.y += shake.y;
       this.camera.position.z += shake.z;
+    } else {
+      this.camShake.update(dt);
     }
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(this.lookTarget);
@@ -2500,8 +2463,7 @@ class Game {
     const cruiseFov = CAMERA.fov;
     const bearUlt = body.characterId === "bear" && ultimateActive(body);
     const ultFov = ultimateActive(body) && !bearUlt ? CAMERA.fov + ULTIMATE_VFX.fovAdd : cruiseFov;
-    let targetFov = punch ? CAM_BASE_FOV - 4 : expressing ? expressFov : ultimateActive(body) && !bearUlt ? ultFov : boosting ? CAM_BOOST_FOV : cruiseFov;
-    targetFov += iceLoopFovBoost(body);
+    let targetFov = punch ? CAM_BASE_FOV - 4 : expressing ? expressFov : ultimateActive(body) && !bearUlt ? ultFov : cruiseFov;
     if (this.bearCamAge >= 0) {
       const prevCam = this.bearCamAge;
       this.bearCamAge += dt;
@@ -2516,12 +2478,16 @@ class Game {
     if (this.hamsterGiantCamAge >= 0) {
       this.hamsterGiantCamAge += dt;
       const t = this.hamsterGiantCamAge;
-      const punch = t < 0.18 ? 9 : 9 * Math.max(0, 1 - (t - 0.18) / 0.42);
-      targetFov += punch;
+      const giantPunch = t < 0.18 ? 9 : 9 * Math.max(0, 1 - (t - 0.18) / 0.42);
+      targetFov += giantPunch;
       if (t < 0.05) this.fov += 9;
       if (t >= 0.62) this.hamsterGiantCamAge = -1;
     }
-    this.fov += (targetFov - this.fov) * (1 - Math.exp(-BOOST_FOV_LAMBDA * dt));
+    if (ultimateActive(body) || this.bearCamAge >= 0 || this.hamsterGiantCamAge >= 0 || expressing || punch) {
+      this.fov += (targetFov - this.fov) * (1 - Math.exp(-BOOST_FOV_LAMBDA * dt));
+    } else {
+      this.fov = cruiseFov;
+    }
     if (boosting && !this.prevBoostFx) {
       const color = body.pitBoostElapsed > 0 || expressing ? 0x00e5ff : body.startBoostElapsed > 0 ? 0xff9f1c : 0xff5a3a;
       this.drivingVfx.shockwave(body.x, body.y, body.z, body.yaw, color);
@@ -2769,22 +2735,34 @@ class Game {
     const hits = _fadeRay.intersectObjects(this.view.occluders, false);
     const blocked = new Set(hits.map((hit) => hit.object));
     for (const mesh of this.view.occluders) {
-      const material = mesh.material as THREE.MeshStandardMaterial;
-      if (mesh.userData.driveSurface) {
-        material.transparent = false;
-        material.opacity = 1;
-        material.depthWrite = true;
+      const loopOccluder = Boolean(mesh.userData.loopOccluder);
+      if (mesh.userData.driveSurface && !loopOccluder) {
+        const solid = mesh.material as THREE.MeshStandardMaterial;
+        solid.transparent = false;
+        solid.opacity = 1;
+        solid.depthWrite = true;
         continue;
       }
-      const want = blocked.has(mesh) ? OCCLUDER_FADE_OPACITY : mesh.userData.baseOpacity ?? material.opacity;
+      const source = mesh.material as THREE.MeshStandardMaterial;
+      if (!source || Array.isArray(mesh.material)) continue;
+      if (blocked.has(mesh) && !mesh.userData.fadeOwned) {
+        mesh.material = source.clone();
+        mesh.userData.fadeOwned = true;
+        mesh.userData.baseOpacity = source.opacity;
+        mesh.userData.baseTransparent = source.transparent;
+        mesh.userData.baseDepthWrite = source.depthWrite;
+      }
+      const material = mesh.material as THREE.MeshStandardMaterial;
       if (mesh.userData.baseOpacity === undefined) mesh.userData.baseOpacity = material.opacity;
-      material.opacity += (want - material.opacity) * 0.18;
+      const want = blocked.has(mesh) ? OCCLUDER_FADE_OPACITY : mesh.userData.baseOpacity ?? 1;
+      material.opacity += (want - material.opacity) * 0.28;
       if (!blocked.has(mesh) && material.opacity > 0.98) {
-        material.opacity = 1;
-        material.transparent = (mesh.userData.baseOpacity ?? 1) < 1;
-        material.depthWrite = true;
-      } else {
+        material.opacity = mesh.userData.baseOpacity ?? 1;
+        material.transparent = Boolean(mesh.userData.baseTransparent);
+        material.depthWrite = mesh.userData.baseDepthWrite ?? true;
+      } else if (blocked.has(mesh) || material.opacity < 0.98) {
         material.transparent = true;
+        material.depthWrite = false;
       }
     }
   }
@@ -2964,8 +2942,6 @@ class Game {
     this.techText = "";
     this.prevBoostFx = false;
     this.snapCam = true;
-    this.cameraLock = 0;
-    this.cameraRecover = false;
     this.impactContact = false;
     this.autopilot.resetMonitor();
     try {
@@ -6776,29 +6752,25 @@ class Game {
     this.loopUp.set(nx, ny, nz).normalize();
     if (this.loopCamUp.dot(this.loopUp) < 0.15) this.snapCam = true;
     this.loopCamUp.lerp(this.loopUp, this.snapCam ? 1 : 1 - Math.exp(-12 * dt)).normalize();
-    const back = CHASE_CAM_DIST + 4.4;
-    const height = CHASE_CAM_HEIGHT + 2.7;
+    const back = CHASE_CAM_DIST;
+    const height = CHASE_CAM_HEIGHT;
     this.loopForward.set(tx, ty, tz).normalize();
     this.desired.set(pose.x, pose.y, pose.z);
     this.desired.addScaledVector(this.loopForward, -back);
     this.desired.addScaledVector(this.loopCamUp, height);
     this.look.set(pose.x, pose.y, pose.z);
-    this.look.addScaledVector(this.loopForward, CAM_LOOK_FORWARD + 7);
-    this.look.addScaledVector(this.loopCamUp, CAM_LOOK_LIFT + 0.35);
-    if (this.snapCam) {
-      this.camera.position.copy(this.desired);
-      this.lookTarget.copy(this.look);
-    } else {
-      this.camera.position.lerp(this.desired, 1 - Math.exp(-CAM_FOLLOW_K * dt));
-      this.lookTarget.lerp(this.look, 1 - Math.exp(-CAM_LOOK_K * dt));
-    }
+    this.look.addScaledVector(this.loopForward, CAM_LOOK_FORWARD);
+    this.look.addScaledVector(this.loopCamUp, CAM_LOOK_LIFT);
+    this.camera.position.copy(this.desired);
+    this.lookTarget.copy(this.look);
     this.cameraY = this.camera.position.y;
     this.lookY = this.lookTarget.y;
     this.snapCam = false;
     this.camera.up.copy(this.loopCamUp);
     this.camera.lookAt(this.lookTarget);
     this.fadeOccluders();
-    this.fov += ((CAMERA.fov + iceLoopFovBoost(body)) - this.fov) * (1 - Math.exp(-6 * dt));
+    const ultFov = ultimateActive(body) && body.characterId !== "bear" ? CAMERA.fov + ULTIMATE_VFX.fovAdd : CAMERA.fov;
+    this.fov = ultFov;
     this.camera.fov = horizontalFov(this.fov, this.camera.aspect);
     this.camera.updateProjectionMatrix();
   }
@@ -6814,70 +6786,11 @@ class Game {
     material.opacity = 0.72 * fade;
   }
 
-  private enforceChaseRig(pose: { x: number; y: number; z: number }, dt: number): void {
-    const backX = this.camera.position.x - pose.x;
-    const backZ = this.camera.position.z - pose.z;
-    const behind = -(backX * this.forward.x + backZ * this.forward.z);
-    const dist = Math.hypot(backX, backZ);
-    let targetX = this.camera.position.x;
-    let targetZ = this.camera.position.z;
-    if (behind < CAM_MIN_BACK_DIST || dist < CAM_MIN_BACK_DIST) {
-      targetX = pose.x - this.forward.x * CAM_MIN_BACK_DIST;
-      targetZ = pose.z - this.forward.z * CAM_MIN_BACK_DIST;
-    } else if (dist > CAM_MAX_BACK + 0.4) {
-      const scale = CAM_MAX_BACK / dist;
-      targetX = pose.x + backX * scale;
-      targetZ = pose.z + backZ * scale;
-    }
-    this.camera.position.x = targetX;
-    this.camera.position.z = targetZ;
-    const targetY = Math.max(pose.y + CAM_MIN_HEIGHT, Math.min(pose.y + CAM_MAX_HEIGHT, this.camera.position.y));
-    const yAlpha = this.snapCam ? 1 : 1 - Math.exp(-CAM_Y_FOLLOW_K * dt);
-    this.cameraY += (targetY - this.cameraY) * yAlpha;
+  private enforceChaseRig(pose: { x: number; y: number; z: number }): void {
+    this.camera.position.x = pose.x - this.forward.x * CHASE_CAM_DIST;
+    this.camera.position.z = pose.z - this.forward.z * CHASE_CAM_DIST;
+    this.cameraY = pose.y + CHASE_CAM_HEIGHT;
     this.camera.position.y = this.cameraY;
-  }
-
-  private clampCameraInsideWalls(body: KartBody): void {
-    const proj = projectNear(this.runtime, this.camera.position.x, this.camera.position.z, body.s, body.y);
-    const corridor = driveCorridor(this.runtime, proj.s);
-    const margin = CAMERA_WALL_CLEAR + 0.18;
-    let lateral = proj.lateral;
-    let maxLat = corridor.leftWall - margin;
-    let minLat = -(corridor.rightWall - margin);
-    if (corridor.split && corridor.dividerLat !== null) {
-      const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
-      const bodyProj = projectNear(this.runtime, body.x, body.z, body.s, body.y);
-      const onPitSide = body.inPitLane || bodyProj.lateral * pitSide > Math.abs(corridor.dividerLat);
-      if (onPitSide) {
-        if (corridor.dividerLat < 0) maxLat = Math.min(maxLat, corridor.dividerLat - margin);
-        else minLat = Math.max(minLat, corridor.dividerLat + margin);
-      } else {
-        if (corridor.dividerLat < 0) minLat = Math.max(minLat, corridor.dividerLat + margin);
-        else maxLat = Math.min(maxLat, corridor.dividerLat - margin);
-      }
-    }
-    if (lateral > maxLat) lateral = maxLat;
-    if (lateral < minLat) lateral = minLat;
-    if (lateral !== proj.lateral) {
-      this.camera.position.x = proj.frame.x + proj.frame.nx * lateral;
-      this.camera.position.z = proj.frame.z + proj.frame.nz * lateral;
-    }
-    _camOrigin.set(body.x, body.y + 1.1, body.z);
-    _camDir.copy(this.camera.position).sub(_camOrigin);
-    const dist = _camDir.length();
-    if (dist < 0.4 || !this.view) return;
-    _camDir.multiplyScalar(1 / dist);
-    _camRay.set(_camOrigin, _camDir);
-    _camRay.near = 0.2;
-    _camRay.far = dist;
-    const hits = _camRay.intersectObjects(this.view.occluders, false);
-    for (const hit of hits) {
-      const mesh = hit.object as THREE.Mesh;
-      if (!mesh.isMesh || mesh.userData.driveSurface || mesh.userData.visualOnly || hit.distance < 0.8) continue;
-      const pull = Math.max(0.8, hit.distance - CAMERA_WALL_CLEAR);
-      this.camera.position.copy(_camOrigin).addScaledVector(_camDir, pull);
-      break;
-    }
   }
 
   private guardLookTarget(pose: { x: number; y: number; z: number }): void {

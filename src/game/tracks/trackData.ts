@@ -634,8 +634,9 @@ function buildBoundaries(track: TrackRuntime): TrackBoundary[] {
     if (rightBlocked) hasRightWall = false;
     const intendedLeft = pitGateOpen(track, t, 1) || track.openings.some((opening) => (opening.side === "left" || opening.side === "both") && tInRange(t, opening.t0, opening.t1));
     const intendedRight = pitGateOpen(track, t, -1) || track.openings.some((opening) => (opening.side === "right" || opening.side === "both") && tInRange(t, opening.t0, opening.t1));
-    const leftSeal = !hasLeftWall && !intendedLeft ? sealTowardOtherRoad(track, frame, 1) ?? edgeSealPoint(frame, 1, half) : null;
-    const rightSeal = !hasRightWall && !intendedRight ? sealTowardOtherRoad(track, frame, -1) ?? edgeSealPoint(frame, -1, half) : null;
+    const loopOpen = nearIceLoopRail(track, frame.s);
+    const leftSeal = !hasLeftWall && !intendedLeft && !loopOpen ? sealTowardOtherRoad(track, frame, 1) : null;
+    const rightSeal = !hasRightWall && !intendedRight && !loopOpen ? sealTowardOtherRoad(track, frame, -1) : null;
     return {
       s: frame.s,
       // 이 코스의 +normal은 왼쪽이다. 저장 부호는 요청대로 왼쪽 음수·오른쪽 양수로 두고,
@@ -688,14 +689,14 @@ function sealTowardOtherRoad(track: TrackRuntime, frame: Frame, side: 1 | -1): {
   const edgePoint = edgeSealPoint(frame, side, half);
   if (!found) return edgePoint;
   const edgeGap = Math.hypot(edgePoint.x - found.x, edgePoint.z - found.z);
-  if (edgeGap >= found.half + 0.45) return edgePoint;
+  if (edgeGap < found.half + 0.45) return null;
   const dx = found.x - frame.x;
   const dz = found.z - frame.z;
   const dist = Math.hypot(dx, dz) || 1;
   const mid = Math.max(half + 0.35, Math.min(found.dist - found.half - 0.45, (found.dist - found.half + half) * 0.5));
   const place = Math.max(half + 0.35, Math.min(half + 0.42, mid));
   const point = { x: frame.x + (dx / dist) * place, z: frame.z + (dz / dist) * place };
-  if (Math.hypot(point.x - found.x, point.z - found.z) < found.half + 0.2) return edgePoint;
+  if (Math.hypot(point.x - found.x, point.z - found.z) < found.half + 0.2) return null;
   return point;
 }
 

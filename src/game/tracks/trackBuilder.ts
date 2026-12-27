@@ -1705,7 +1705,13 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const fenceOccluders: THREE.Mesh[] = [];
   addCourse(store, root, track, main, alt, tunnel, stone, dirt, wood, shoulder, curb, skirt, panel, post, fenceOccluders);
   const iceLoopView = buildIceLoopView(track);
-  if (iceLoopView) root.add(iceLoopView);
+  if (iceLoopView) {
+    root.add(iceLoopView);
+    iceLoopView.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh && mesh.userData.loopOccluder) fenceOccluders.push(mesh);
+    });
+  }
   let leftMeshes = 0;
   let rightMeshes = 0;
   let leftSeg = 0;

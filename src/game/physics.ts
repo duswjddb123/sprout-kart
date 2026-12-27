@@ -2656,13 +2656,18 @@ function clampDriveCorridor(body: KartBody, track: TrackRuntime, s: number): { n
     if (corridor.dividerLat < 0) minLat = Math.max(minLat, corridor.dividerLat + margin);
     else maxLat = Math.min(maxLat, corridor.dividerLat - margin);
   }
-  if (proj.lateral > maxLat) {
+  const bound = boundaryAt(track, proj.s);
+  const leftPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, 1);
+  const rightPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, -1);
+  const leftClosed = bound.hasLeftWall || leftPitOpen || (corridor.lane !== null && PIT_TUNNEL_SIDE === "left");
+  const rightClosed = bound.hasRightWall || rightPitOpen || (corridor.lane !== null && PIT_TUNNEL_SIDE === "right");
+  if (leftClosed && proj.lateral > maxLat) {
     const delta = maxLat - proj.lateral;
     body.x += proj.frame.nx * delta;
     body.z += proj.frame.nz * delta;
     return { nx: -proj.frame.nx, nz: -proj.frame.nz };
   }
-  if (proj.lateral < minLat) {
+  if (rightClosed && proj.lateral < minLat) {
     const delta = minLat - proj.lateral;
     body.x += proj.frame.nx * delta;
     body.z += proj.frame.nz * delta;
@@ -2741,12 +2746,6 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
     body.z += proj.frame.nz * delta;
     wallContact = { nx: -proj.frame.nx, nz: -proj.frame.nz };
     proj = projectNear(track, body.x, body.z, body.s, body.y);
-  } else if (!onApproach && !bound.hasLeftWall && !leftPitOpen && proj.lateral > limit) {
-    const delta = limit - proj.lateral;
-    body.x += proj.frame.nx * delta;
-    body.z += proj.frame.nz * delta;
-    wallContact = { nx: -proj.frame.nx, nz: -proj.frame.nz };
-    proj = projectNear(track, body.x, body.z, body.s, body.y);
   }
   if (!onApproach && rightCommitted && proj.lateral < negativeOuter) {
     const delta = negativeOuter - proj.lateral;
@@ -2762,12 +2761,6 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
     proj = projectNear(track, body.x, body.z, body.s, body.y);
   } else if (!onApproach && rightPitOpen && proj.lateral < -pitOuter) {
     const delta = -pitOuter - proj.lateral;
-    body.x += proj.frame.nx * delta;
-    body.z += proj.frame.nz * delta;
-    wallContact = { nx: proj.frame.nx, nz: proj.frame.nz };
-    proj = projectNear(track, body.x, body.z, body.s, body.y);
-  } else if (!onApproach && !bound.hasRightWall && !rightPitOpen && proj.lateral < -limit) {
-    const delta = -limit - proj.lateral;
     body.x += proj.frame.nx * delta;
     body.z += proj.frame.nz * delta;
     wallContact = { nx: proj.frame.nx, nz: proj.frame.nz };
