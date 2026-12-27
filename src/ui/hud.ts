@@ -188,7 +188,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   tire.append(tireLabel, tireBar, tireHint);
   const speedTag = el("span", "speed-tag hidden");
   speed.append(speedTag);
-  dash.append(speed, gauge, cloverDots, tire);
+  dash.append(speed, ultWrap, gauge, cloverDots, tire);
   let lastTire = 100;
   let tireFlashUntil = 0;
   let lastSpeedShown = "";
@@ -210,6 +210,9 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   let lastSpeedDeltaSeq = 0;
   const skillHit = el("div", "skill-hit hidden");
   skillHit.dataset.testid = "hud-skill-hit";
+  const alertStack = el("div", "hud-alert-stack");
+  alertStack.dataset.testid = "hud-alert-stack";
+  alertStack.append(skillHit, speedDelta, toast);
   let lastSkillHitSeq = 0;
   const tech = el("div", "tech-badge hidden");
   tech.dataset.testid = "hud-tech";
@@ -417,11 +420,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
 
   root.append(
     left,
-    ultWrap,
     dash,
-    toast,
-    speedDelta,
-    skillHit,
+    alertStack,
     pitBanner,
     pitBuff,
     right,
@@ -562,6 +562,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         toast.textContent = model.toast;
       }
       toast.classList.toggle("hidden", model.toast.length === 0);
+      root.classList.toggle("is-countdown", model.countdown.length > 0);
       if (model.speedDeltaText.length > 0 && (model.speedDeltaSeq !== lastSpeedDeltaSeq || speedDelta.textContent !== model.speedDeltaText)) {
         lastSpeedDeltaSeq = model.speedDeltaSeq;
         speedDelta.textContent = model.speedDeltaText;
@@ -585,6 +586,12 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         skillHit.classList.add("hidden");
         skillHit.classList.remove("is-pop", "is-guard");
         skillHit.textContent = "";
+      }
+      let alertShown = 0;
+      for (const alert of [skillHit, speedDelta, toast]) {
+        const overflow = !alert.classList.contains("hidden") && alertShown >= 2;
+        alert.classList.toggle("is-stack-overflow", overflow);
+        if (!alert.classList.contains("hidden") && !overflow) alertShown += 1;
       }
       pitBanner.classList.toggle("hidden", !model.pitBanner);
       const buffOn = model.pitBuffText.length > 0;
