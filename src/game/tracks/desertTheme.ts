@@ -8,6 +8,7 @@ import {
 } from "../assetLoader";
 import type { MeshStore } from "../props";
 import { decorOutsideWalls, nudgeDecorOutside } from "../solidWalls";
+import { desertGroundY, desertResolveDecor, seatDesertObject } from "./desertDecor";
 import { frameAt, tInRange, type Frame, type TrackRuntime } from "./trackData";
 
 const ITALY = { green: 0x1e9e52, white: 0xf5f5f5, red: 0xd9382e };
@@ -44,15 +45,19 @@ function placeOutside(
   s: number,
   side: number,
   extra: number,
+  objRadius: number,
+  groundHeightAt?: (x: number, z: number) => number,
 ): { x: number; y: number; z: number; yaw: number; frame: Frame } | null {
   const frame = frameAt(track, s);
   const t = frame.s / track.length;
   if (nearPit(track, t)) return null;
-  const lat = track.def.roadHalfWidth + extra;
+  const lat = track.def.roadHalfWidth + Math.max(extra, objRadius + 6);
   const placed = nudgeDecorOutside(track, frame.x + frame.nx * side * lat, frame.z + frame.nz * side * lat, frame.y);
   if (!decorOutsideWalls(track, placed.x, placed.z, frame.y)) return null;
-  if (Math.hypot(placed.x - frame.x, placed.z - frame.z) < track.def.roadHalfWidth + 2.4) return null;
-  return { x: placed.x, y: frame.y + ROAD_SURFACE_LIFT, z: placed.z, yaw: Math.atan2(frame.tx, frame.tz), frame };
+  const resolved = desertResolveDecor(track, placed.x, placed.z, objRadius);
+  if (!resolved) return null;
+  const y = desertGroundY(groundHeightAt, resolved.x, resolved.z, frame.y) + ROAD_SURFACE_LIFT;
+  return { x: resolved.x, y, z: resolved.z, yaw: Math.atan2(frame.tx, frame.tz), frame };
 }
 
 function catchFenceTexture(): THREE.CanvasTexture {
@@ -154,6 +159,14 @@ function collectFenceRuns(track: TrackRuntime): { frames: Frame[]; side: number 
         frames.length = 0;
         continue;
       }
+      if (track.def.id === "forest") {
+        const left = desertResolveDecor(track, frame.x + frame.nx * side * (track.def.roadHalfWidth + 3.35), frame.z + frame.nz * side * (track.def.roadHalfWidth + 3.35), 0.25);
+        if (!left) {
+          if (frames.length >= 3) runs.push({ frames: frames.slice(), side });
+          frames.length = 0;
+          continue;
+        }
+      }
       frames.push(frame);
     }
     if (frames.length >= 3) runs.push({ frames, side });
@@ -198,10 +211,14 @@ function addCatchFences(store: MeshStore, root: THREE.Group, track: TrackRuntime
     root.add(mesh);
     for (let i = 0; i < run.frames.length; i += 2) {
       const frame = run.frames[i];
+      const postX = frame.x + frame.nx * run.side * (track.def.roadHalfWidth + 3.35);
+      const postZ = frame.z + frame.nz * run.side * (track.def.roadHalfWidth + 3.35);
+      const postSeat = desertResolveDecor(track, postX, postZ, 0.2);
+      if (!postSeat) continue;
       dummy.position.set(
-        frame.x + frame.nx * run.side * (track.def.roadHalfWidth + 3.35),
+        postSeat.x,
         frame.y + ROAD_SURFACE_LIFT + FENCE_HEIGHT * 0.5,
-        frame.z + frame.nz * run.side * (track.def.roadHalfWidth + 3.35),
+        postSeat.z,
       );
       dummy.rotation.set(0, Math.atan2(frame.tx, frame.tz), 0);
       dummy.scale.set(0.12, FENCE_HEIGHT, 0.12);
@@ -277,6 +294,7 @@ function addGrandstandModule(store: MeshStore, root: THREE.Group, x: number, y: 
     mesh.userData.visualOnly = true;
   });
   root.add(group);
+  seatDesertObject(group, y);
   group.updateMatrixWorld(true);
   group.traverse((obj) => {
     if (!obj.userData.grandstandSeat) return;
@@ -287,14 +305,20 @@ function addGrandstandModule(store: MeshStore, root: THREE.Group, x: number, y: 
   return seats;
 }
 
-function addGrandstands(store: MeshStore, root: THREE.Group, track: TrackRuntime, lite: boolean): void {
+function addGrandstands(
+  store: MeshStore,
+  root: THREE.Group,
+  track: TrackRuntime,
+  lite: boolean,
+  groundHeightAt: (x: number, z: number) => number,
+): void {
   const seats: THREE.Vector3[] = [];
   const spots = lite ? [96, 168, 720] : [78, 128, 178, 700, 760];
   const side = track.pits[0]?.side === 1 ? -1 : 1;
   for (const s of spots) {
-    const slot = placeOutside(track, s, side, 6.6);
+    const slot = placeOutside(track, s, side, 6.6, 8.2, groundHeightAt);
     if (!slot) continue;
-    seats.push(...addGrandstandModule(store, root, slot.x, slot.y, slot.z, slot.yaw + (side > 0 ? Math.PI : 0)));
+    seats.push(...addGrandstandModule(store, root, slot.x, desertGroundY(groundHeightAt, slot.x, slot.z, slot.y), slot.z, slot.yaw + (side > 0 ? Math.PI : 0)));
   }
   if (seats.length === 0) return;
   const bodyGeo = keepGeo(store, new THREE.CapsuleGeometry(0.16, 0.34, 3, 6));
@@ -330,14 +354,20 @@ function addGrandstands(store: MeshStore, root: THREE.Group, track: TrackRuntime
   }
 }
 
-function addRuins(store: MeshStore, root: THREE.Group, track: TrackRuntime, lite: boolean): void {
+function addRuins(
+  store: MeshStore,
+  root: THREE.Group,
+  track: TrackRuntime,
+  lite: boolean,
+  groundHeightAt: (x: number, z: number) => number,
+): void {
   const cypress: THREE.Matrix4[] = [];
   const columns: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
   const step = lite ? 84 : 56;
   for (let s = 48; s < track.length - 48; s += step) {
     for (const side of [1, -1] as const) {
-      const tree = placeOutside(track, s, side, 10.5);
+      const tree = placeOutside(track, s, side, 10.5, 0.85, groundHeightAt);
       if (tree) {
         dummy.position.set(tree.x, tree.y + 2.4, tree.z);
         dummy.rotation.set(0, tree.yaw, 0);
@@ -346,7 +376,7 @@ function addRuins(store: MeshStore, root: THREE.Group, track: TrackRuntime, lite
         cypress.push(dummy.matrix.clone());
       }
       if (((s / step) | 0) % 2 === 0) {
-        const column = placeOutside(track, s + 12, side, 8.4);
+        const column = placeOutside(track, s + 12, side, 8.4, 0.5, groundHeightAt);
         if (column) {
           dummy.position.set(column.x, column.y + 1.15, column.z);
           dummy.rotation.set(0.08, column.yaw, 0.04);
@@ -397,6 +427,7 @@ function addColosseumArc(
   mesh.receiveShadow = false;
   mesh.userData.visualOnly = true;
   root.add(mesh);
+  seatDesertObject(mesh, y);
 }
 
 async function dressSprites(
@@ -415,20 +446,47 @@ async function dressSprites(
   store.textures.push(colosseum, classic, bear);
 
   const finish = frameAt(track, track.length - 36);
-  addColosseumArc(store, root, colosseum, finish.x + finish.nx * -1 * (track.def.roadHalfWidth + 46), finish.y, finish.z + finish.nz * -1 * (track.def.roadHalfWidth + 46), Math.atan2(finish.tx, finish.tz), 54);
+  const finishRadius = 54 * 0.72;
+  const finishSeat = desertResolveDecor(
+    track,
+    finish.x + finish.nx * -1 * (track.def.roadHalfWidth + 46 + finishRadius),
+    finish.z + finish.nz * -1 * (track.def.roadHalfWidth + 46 + finishRadius),
+    finishRadius,
+  );
+  if (finishSeat) {
+    addColosseumArc(
+      store,
+      root,
+      colosseum,
+      finishSeat.x,
+      desertGroundY(groundHeightAt, finishSeat.x, finishSeat.z, 0),
+      finishSeat.z,
+      Math.atan2(finish.tx, finish.tz),
+      54,
+    );
+  }
   const curve = frameAt(track, 420);
   const next = frameAt(track, 468);
   const outside = turnSide(curve, next) < 0 ? 1 : -1;
-  addColosseumArc(
-    store,
-    root,
-    colosseum,
-    curve.x + curve.nx * outside * (track.def.roadHalfWidth + 48),
-    curve.y,
-    curve.z + curve.nz * outside * (track.def.roadHalfWidth + 48),
-    Math.atan2(-curve.nx * outside, -curve.nz * outside),
-    50,
+  const curveRadius = 50 * 0.72;
+  const curveSeat = desertResolveDecor(
+    track,
+    curve.x + curve.nx * outside * (track.def.roadHalfWidth + 48 + curveRadius),
+    curve.z + curve.nz * outside * (track.def.roadHalfWidth + 48 + curveRadius),
+    curveRadius,
   );
+  if (curveSeat) {
+    addColosseumArc(
+      store,
+      root,
+      colosseum,
+      curveSeat.x,
+      desertGroundY(groundHeightAt, curveSeat.x, curveSeat.z, 0),
+      curveSeat.z,
+      Math.atan2(-curve.nx * outside, -curve.nz * outside),
+      50,
+    );
+  }
 
   const padMat = keepMat(store, new THREE.MeshStandardMaterial({ color: 0xd2b48c, roughness: 0.84 }));
   const padGeo = keepGeo(store, new THREE.BoxGeometry(2.4, 0.38, 2.4));
@@ -436,15 +494,16 @@ async function dressSprites(
   for (let s = 340; s < track.length - 180 && placed < 8; s += 92) {
     for (const side of [1, -1] as const) {
       if (placed >= 8) break;
-      const slot = placeOutside(track, s + (side > 0 ? 0 : 28), side, 4.2);
+      const slot = placeOutside(track, s + (side > 0 ? 0 : 28), side, 4.2, 1.9, groundHeightAt);
       if (!slot) continue;
-      const groundY = groundHeightAt(slot.x, slot.z);
+      const groundY = desertGroundY(groundHeightAt, slot.x, slot.z, 0);
+      const group = new THREE.Group();
       const pad = new THREE.Mesh(padGeo, padMat);
-      pad.position.set(slot.x, groundY + 0.19, slot.z);
+      pad.position.set(0, 0.19, 0);
       pad.castShadow = false;
       pad.receiveShadow = false;
       pad.userData.visualOnly = true;
-      root.add(pad);
+      group.add(pad);
       const texture = placed % 2 === 0 ? classic : bear;
       const sprite = createSpriteBillboard(texture, {
         width: 3.4,
@@ -453,8 +512,11 @@ async function dressSprites(
         alphaTest: 0.4,
         yBillboard: true,
       });
-      sprite.position.set(slot.x, groundY + 0.38 + (placed % 2 === 0 ? 7.2 : 6.8) * 0.5, slot.z);
-      root.add(sprite);
+      sprite.position.set(0, 0.38 + (placed % 2 === 0 ? 7.2 : 6.8) * 0.5, 0);
+      group.add(sprite);
+      group.position.set(slot.x, groundY, slot.z);
+      root.add(group);
+      seatDesertObject(group, groundY);
       placed += 1;
     }
   }
@@ -471,8 +533,8 @@ export function buildDesertTheme(
   group.name = "desert-italy-theme";
   root.add(group);
   addCatchFences(store, group, track);
-  addGrandstands(store, group, track, lite);
-  addRuins(store, group, track, lite);
+  addGrandstands(store, group, track, lite, groundHeightAt);
+  addRuins(store, group, track, lite, groundHeightAt);
   const alive = { current: true };
   void dressSprites(store, group, track, alive, groundHeightAt);
   return {

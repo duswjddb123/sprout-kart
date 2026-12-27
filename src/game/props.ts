@@ -6,6 +6,7 @@ import { pitSurfaceY } from "./pitHub";
 import { decorOutsideWalls, nudgeDecorOutside } from "./solidWalls";
 import { gridFor } from "./sampleGrid";
 import { frameAt, pitAt, projectNear, tInRange, type Frame, type TrackRuntime } from "./tracks/trackData";
+import { desertResolveDecor } from "./tracks/desertDecor";
 
 export type VisualTheme = "desert" | "forest" | "sea" | "space" | "village";
 
@@ -232,22 +233,33 @@ export function dressCircuit(store: MeshStore, root: THREE.Object3D, track: Trac
       const z = placed.z;
       if (!decorOutsideWalls(track, x, z, frame.y)) continue;
       if (nearPitWorks(track, x, z, 10)) continue;
-      pads[i % 4].push(place(x, frame.y + 0.48, z, yaw, 1.15, 0.9, 0.72));
-      bolts.push(place(x + frame.tx * 0.35, frame.y + 0.96, z + frame.tz * 0.35, yaw, 0.12, 0.12, 0.12));
+      let seatX = x;
+      let seatZ = z;
+      if (track.def.id === "forest") {
+        const resolved = desertResolveDecor(track, x, z, 1.1);
+        if (!resolved) continue;
+        seatX = resolved.x;
+        seatZ = resolved.z;
+      }
+      pads[i % 4].push(place(seatX, frame.y + 0.48, seatZ, yaw, 1.15, 0.9, 0.72));
+      bolts.push(place(seatX + frame.tx * 0.35, frame.y + 0.96, seatZ + frame.tz * 0.35, yaw, 0.12, 0.12, 0.12));
       if (i % 5 === 0) {
-        const tireSeat = nudgeDecorOutside(track, x + frame.nx * side * 2.4, z + frame.nz * side * 2.4, frame.y);
-        if (!nearPitWorks(track, tireSeat.x, tireSeat.z, 10) && decorOutsideWalls(track, tireSeat.x, tireSeat.z, frame.y)) {
+        const tireSeat = nudgeDecorOutside(track, seatX + frame.nx * side * 2.4, seatZ + frame.nz * side * 2.4, frame.y);
+        const tireResolved = track.def.id === "forest" ? desertResolveDecor(track, tireSeat.x, tireSeat.z, 0.6) : tireSeat;
+        if (tireResolved && !nearPitWorks(track, tireResolved.x, tireResolved.z, 10) && decorOutsideWalls(track, tireResolved.x, tireResolved.z, frame.y)) {
           for (let stack = 0; stack < 3; stack += 1) {
-            tires.push(place(tireSeat.x, frame.y + 0.28 + stack * 0.34, tireSeat.z, yaw, 1, 1, 1));
+            tires.push(place(tireResolved.x, frame.y + 0.28 + stack * 0.34, tireResolved.z, yaw, 1, 1, 1));
           }
         }
       }
       if (i % 7 === 0) {
         const lampSeat = nudgeDecorOutside(track, frame.x + frame.nx * side * (half + 7.2), frame.z + frame.nz * side * (half + 7.2), frame.y);
         if (!nearPitWorks(track, lampSeat.x, lampSeat.z, 10) && decorOutsideWalls(track, lampSeat.x, lampSeat.z, frame.y)) {
-          poles.push(place(lampSeat.x, frame.y + 2.4, lampSeat.z, yaw));
-          heads.push(place(lampSeat.x, frame.y + 4.9, lampSeat.z, yaw));
-          sideLamps[side === 1 ? 0 : 1].push({ x: lampSeat.x, y: frame.y + 4.7, z: lampSeat.z, s });
+          const lampResolved = track.def.id === "forest" ? desertResolveDecor(track, lampSeat.x, lampSeat.z, 0.3) : lampSeat;
+          if (!lampResolved) continue;
+          poles.push(place(lampResolved.x, frame.y + 2.4, lampResolved.z, yaw));
+          heads.push(place(lampResolved.x, frame.y + 4.9, lampResolved.z, yaw));
+          sideLamps[side === 1 ? 0 : 1].push({ x: lampResolved.x, y: frame.y + 4.7, z: lampResolved.z, s });
         }
       }
     }
@@ -259,7 +271,9 @@ export function dressCircuit(store: MeshStore, root: THREE.Object3D, track: Trac
         const sx = placedSign.x;
         const sz = placedSign.z;
         if (!decorOutsideWalls(track, sx, sz, frame.y)) continue;
-        signs.push(place(sx, frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT + 1.15, sz, Math.atan2(-frame.tx, -frame.tz)));
+        const signResolved = track.def.id === "forest" ? desertResolveDecor(track, sx, sz, 1.4) : { x: sx, z: sz };
+        if (!signResolved) continue;
+        signs.push(place(signResolved.x, frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT + 1.15, signResolved.z, Math.atan2(-frame.tx, -frame.tz)));
       }
     }
     if (i % 20 === 8 && !pitAt(track, s)) {
@@ -1018,12 +1032,14 @@ function addDesertSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntim
   for (let i = 0; i < 56; i += 1) {
     const frame = frameAt(track, i * stride + 20);
     const seat = seatOutside(track, frame, i % 2 === 0 ? 1 : -1, 3 + (i % 5) * 2.4, 0);
-    if (nearPitWorks(track, seat.x, seat.z, 7)) continue;
+    const radius = i % 4 === 0 ? 0.7 : i % 4 === 1 ? 1.1 : i % 4 === 2 ? 0.9 : 1.6;
+    const resolved = desertResolveDecor(track, seat.x, seat.z, radius);
+    if (!resolved || nearPitWorks(track, resolved.x, resolved.z, 7)) continue;
     const yaw = Math.atan2(frame.tx, frame.tz);
-    if (i % 4 === 0) cacti.push(place(seat.x, seat.y, seat.z, yaw));
-    else if (i % 4 === 1) rocks.push(place(seat.x, seat.y, seat.z, yaw, 0.8 + (i % 3) * 0.2, 0.8, 0.9));
-    else if (i % 4 === 2) bushes.push(place(seat.x, seat.y, seat.z, yaw, 1, 0.9 + (i % 3) * 0.1, 1));
-    else palms.push(place(seat.x, seat.y, seat.z, yaw, 1, 1 + (i % 3) * 0.08, 1));
+    if (i % 4 === 0) cacti.push(place(resolved.x, 0, resolved.z, yaw));
+    else if (i % 4 === 1) rocks.push(place(resolved.x, 0, resolved.z, yaw, 0.8 + (i % 3) * 0.2, 0.8, 0.9));
+    else if (i % 4 === 2) bushes.push(place(resolved.x, 0, resolved.z, yaw, 1, 0.9 + (i % 3) * 0.1, 1));
+    else palms.push(place(resolved.x, 0, resolved.z, yaw, 1, 1 + (i % 3) * 0.08, 1));
   }
   bake(store, root, palmGeometry(), new THREE.MeshStandardMaterial({ color: 0x2f9a4a, roughness: 0.6 }), palms);
   bake(store, root, cactusGeometry(), new THREE.MeshStandardMaterial({ color: 0x3f8f45, roughness: 0.55 }), cacti);
@@ -1037,10 +1053,13 @@ function addDesertSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntim
     const frame = frameAt(track, i * nearStride + 8);
     const seat = seatNearRoad(track, frame, i % 2 === 0 ? 1 : -1, (i % 3) * 1.4);
     if (!seat) continue;
+    const radius = i % 3 === 0 ? 1.5 : i % 3 === 1 ? 1.0 : 0.85;
+    const resolved = desertResolveDecor(track, seat.x, seat.z, radius);
+    if (!resolved) continue;
     const yaw = Math.atan2(frame.tx, frame.tz);
-    if (i % 3 === 0) nearPalms.push(place(seat.x, seat.y, seat.z, yaw, 0.92, 0.95 + (i % 3) * 0.06, 0.92));
-    else if (i % 3 === 1) nearRocks.push(place(seat.x, seat.y, seat.z, yaw, 0.7 + (i % 2) * 0.25, 0.7, 0.8));
-    else nearBushes.push(place(seat.x, seat.y, seat.z, yaw));
+    if (i % 3 === 0) nearPalms.push(place(resolved.x, 0, resolved.z, yaw, 0.92, 0.95 + (i % 3) * 0.06, 0.92));
+    else if (i % 3 === 1) nearRocks.push(place(resolved.x, 0, resolved.z, yaw, 0.7 + (i % 2) * 0.25, 0.7, 0.8));
+    else nearBushes.push(place(resolved.x, 0, resolved.z, yaw));
   }
   bake(store, root, palmGeometry(), new THREE.MeshStandardMaterial({ color: 0x2f9a4a, roughness: 0.6 }), nearPalms);
   bake(store, root, rockGeometry(), new THREE.MeshStandardMaterial({ color: 0xc9844a, roughness: 0.78 }), nearRocks);

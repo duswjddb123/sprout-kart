@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { ROAD_SURFACE_LIFT } from "../config/constants";
 import { decorOutsideWalls, nudgeDecorOutside } from "../game/solidWalls";
 import { frameAt, tInRange, type TrackRuntime } from "../game/tracks/trackData";
+import { desertHitsRoad, desertResolveDecor } from "../game/tracks/desertDecor";
 import { inIceLoopRail } from "../game/tracks/iceLoop";
 import type { MeshStore, ScenicMotion } from "../game/props";
 import { themeFromTrack, type GuideTheme } from "./trackTextures";
@@ -41,11 +42,11 @@ function nearPit(track: TrackRuntime, t: number): boolean {
   return track.pits.some((pit) => tInRange(t, pit.t0 - 0.04, pit.t1 + 0.04));
 }
 
-function seat(track: TrackRuntime, s: number, side: number, extra: number): { x: number; y: number; z: number; yaw: number } | null {
+function seat(track: TrackRuntime, s: number, side: number, extra: number, objRadius = 1.2): { x: number; y: number; z: number; yaw: number } | null {
   const frame = frameAt(track, s);
   const t = frame.s / track.length;
   if (nearPit(track, t) || t < 0.04 || t > 0.96) return null;
-  const lat = track.def.roadHalfWidth + extra;
+  const lat = track.def.roadHalfWidth + Math.max(extra, track.def.id === "forest" ? objRadius + 6 : extra);
   const placed = nudgeDecorOutside(track, frame.x + frame.nx * side * lat, frame.z + frame.nz * side * lat, frame.y);
   if (!decorOutsideWalls(track, placed.x, placed.z, frame.y)) return null;
   const projClear = track.def.roadHalfWidth + (track.def.id === "ice" ? 6 : 8);
@@ -53,16 +54,12 @@ function seat(track: TrackRuntime, s: number, side: number, extra: number): { x:
   const dz = placed.z - frame.z;
   if (Math.hypot(dx, dz) < projClear) return null;
   if (track.def.id === "ice" && iceDecorBlocked(track, placed.x, placed.z)) return null;
-  if (track.def.id === "forest" && desertDecorBlocked(track, placed.x, placed.z)) return null;
-  return { x: placed.x, y: frame.y + ROAD_SURFACE_LIFT, z: placed.z, yaw: Math.atan2(frame.tx, frame.tz) };
-}
-
-function desertDecorBlocked(track: TrackRuntime, x: number, z: number): boolean {
-  const clear = track.def.roadHalfWidth + 6.5;
-  for (const sample of track.samples) {
-    if (Math.hypot(sample.x - x, sample.z - z) < clear) return true;
+  if (track.def.id === "forest") {
+    const resolved = desertResolveDecor(track, placed.x, placed.z, objRadius);
+    if (!resolved) return null;
+    return { x: resolved.x, y: Math.min(frame.y, 0) + ROAD_SURFACE_LIFT, z: resolved.z, yaw: Math.atan2(frame.tx, frame.tz) };
   }
-  return false;
+  return { x: placed.x, y: frame.y + ROAD_SURFACE_LIFT, z: placed.z, yaw: Math.atan2(frame.tx, frame.tz) };
 }
 
 function iceDecorBlocked(track: TrackRuntime, x: number, z: number): boolean {
@@ -106,19 +103,19 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
     const flags: THREE.Matrix4[] = [];
     for (let s = 36; s < track.length - 36; s += step) {
       for (const side of [1, -1] as const) {
-        const mesa = seat(track, s, side, 24);
+        const mesa = seat(track, s, side, 24, 5.6);
         if (mesa) {
-          mesas.push(place(mesa.x, mesa.y + 2.4, mesa.z, mesa.yaw, 9.0, 4.8, 6.5));
-          caps.push(place(mesa.x, mesa.y + 5.0, mesa.z, mesa.yaw, 7.6, 1.2, 5.4));
+          mesas.push(place(mesa.x, 2.4, mesa.z, mesa.yaw, 9.0, 4.8, 6.5));
+          caps.push(place(mesa.x, 5.0, mesa.z, mesa.yaw, 7.6, 1.2, 5.4));
         }
-        const plant = seat(track, s + 12, side, 15);
-        if (plant) cactus.push(place(plant.x, plant.y + 1.5, plant.z, plant.yaw, 0.55, 3.0, 0.55));
+        const plant = seat(track, s + 12, side, 15, 0.45);
+        if (plant) cactus.push(place(plant.x, 1.5, plant.z, plant.yaw, 0.55, 3.0, 0.55));
         if (s % (step * 2) < step) {
-          const flag = seat(track, s, side, 13);
-          if (flag) flags.push(place(flag.x, flag.y + 3.2, flag.z, flag.yaw, 0.12, 1.9, 1.3));
+          const flag = seat(track, s, side, 13, 0.7);
+          if (flag) flags.push(place(flag.x, 3.2, flag.z, flag.yaw, 0.12, 1.9, 1.3));
         }
         if (((s / step) | 0) % 3 === 0) {
-          const swirlSeat = seat(track, s + 4, side, 18);
+          const swirlSeat = seat(track, s + 4, side, 18, 1.7);
           if (swirlSeat) {
             const swirl = new THREE.Mesh(
               keepGeo(store, new THREE.TorusGeometry(1.5, 0.18, 6, 16)),
@@ -146,6 +143,9 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
       });
       if (nearOtherRoad) continue;
       const spanR = track.def.roadHalfWidth + 6.5;
+      const leftBlocked = desertHitsRoad(track, f.x + f.nx * spanR, f.z + f.nz * spanR, 1.8);
+      const rightBlocked = desertHitsRoad(track, f.x - f.nx * spanR, f.z - f.nz * spanR, 1.8);
+      if (leftBlocked || rightBlocked) continue;
       const archGroup = new THREE.Group();
       archGroup.position.set(f.x, f.y, f.z);
       archGroup.rotation.y = Math.atan2(f.tx, f.tz);

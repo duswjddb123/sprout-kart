@@ -21,6 +21,7 @@ import {
 import { positiveMod } from "./math";
 import { frameAt, loopDelta, pitAt, pitBlocksGift, type TrackRuntime } from "./tracks/trackData";
 import { iceLoopWorldPoint } from "./tracks/iceLoop";
+import { DESERT_ITEM_LIFT, desertRoadBasis } from "./tracks/desertDecor";
 import { resolveTutorialZones } from "./tracks/tutorialLayout";
 import { TUTORIAL_CLOVER_GIFT_CAP, TUTORIAL_CLOVER_LANE_SPACING_M, TUTORIAL_CLOVER_LANE_ROW_LAT_M } from "./tutorialSteps";
 import { wallPenetration } from "./solidWalls";
@@ -484,7 +485,7 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
         gift.x += (dx / dist) * step;
         gift.z += (dz / dist) * step;
         const pose = giftPose(track, gift.s, gift.lateral);
-        seatGiftMesh(gift.mesh, gift.x, gift.baseY, gift.z, pose.upX, pose.upY, pose.upZ);
+        seatGiftMesh(gift.mesh, gift.x, gift.baseY, gift.z, pose.upX, pose.upY, pose.upZ, pose.tx, pose.ty, pose.tz);
       }
     },
     clearRewardDrops() {
@@ -636,7 +637,7 @@ function lateralOf(track: TrackRuntime, x: number, z: number, s: number): number
   return (x - frame.x) * frame.nx + (z - frame.z) * frame.nz;
 }
 
-function giftPose(track: TrackRuntime, s: number, lateral: number): { x: number; y: number; z: number; upX: number; upY: number; upZ: number } {
+function giftPose(track: TrackRuntime, s: number, lateral: number): { x: number; y: number; z: number; upX: number; upY: number; upZ: number; tx?: number; ty?: number; tz?: number } {
   const loop = iceLoopWorldPoint(track, s, lateral, 0);
   if (loop) {
     const lift = 0.08;
@@ -650,6 +651,20 @@ function giftPose(track: TrackRuntime, s: number, lateral: number): { x: number;
     };
   }
   const frame = frameAt(track, s);
+  if (track.def.id === "forest") {
+    const basis = desertRoadBasis(frame);
+    return {
+      x: frame.x + frame.nx * lateral + basis.ux * DESERT_ITEM_LIFT,
+      y: frame.y + basis.uy * DESERT_ITEM_LIFT,
+      z: frame.z + frame.nz * lateral + basis.uz * DESERT_ITEM_LIFT,
+      upX: basis.ux,
+      upY: basis.uy,
+      upZ: basis.uz,
+      tx: basis.tx,
+      ty: basis.ty,
+      tz: basis.tz,
+    };
+  }
   return { x: frame.x + frame.nx * lateral, y: frame.y, z: frame.z + frame.nz * lateral, upX: 0, upY: 1, upZ: 0 };
 }
 
@@ -669,7 +684,7 @@ function relocateGift(gift: Gift, track: TrackRuntime, s: number, lateral: numbe
   gift.x = pose.x;
   gift.z = pose.z;
   gift.baseY = pose.y;
-  seatGiftMesh(gift.mesh, gift.x, gift.baseY, gift.z, pose.upX, pose.upY, pose.upZ);
+  seatGiftMesh(gift.mesh, gift.x, gift.baseY, gift.z, pose.upX, pose.upY, pose.upZ, pose.tx, pose.ty, pose.tz);
   gift.active = true;
   gift.respawn = 0;
   gift.pop = 0.18;
@@ -683,7 +698,7 @@ function addGift(root: THREE.Group, gifts: Gift[], track: TrackRuntime, kind: Ro
   const along = wrapS(track, s);
   const pose = giftPose(track, along, lateral);
   const mesh = kind === "clover" ? cloverMesh() : roseMesh();
-  seatGiftMesh(mesh, pose.x, pose.y, pose.z, pose.upX, pose.upY, pose.upZ);
+  seatGiftMesh(mesh, pose.x, pose.y, pose.z, pose.upX, pose.upY, pose.upZ, pose.tx, pose.ty, pose.tz);
   root.add(mesh);
   gifts.push(makeGift(id, kind, mesh, pose.x, pose.z, along, lateral, pose.y));
 }
@@ -710,11 +725,29 @@ function makeGift(id: string, kind: RoadGift, mesh: THREE.Group, x: number, z: n
   };
 }
 
-function seatGiftMesh(mesh: THREE.Group, x: number, y: number, z: number, upX = 0, upY = 1, upZ = 0): void {
+function seatGiftMesh(
+  mesh: THREE.Group,
+  x: number,
+  y: number,
+  z: number,
+  upX = 0,
+  upY = 1,
+  upZ = 0,
+  tx?: number,
+  ty?: number,
+  tz?: number,
+): void {
   const lift = mesh.userData.seatLift ?? mesh.position.y;
   mesh.userData.seatLift = lift;
   const up = new THREE.Vector3(upX, upY, upZ).normalize();
   mesh.position.set(x + up.x * lift, y + up.y * lift, z + up.z * lift);
+  if (tx !== undefined && ty !== undefined && tz !== undefined) {
+    const forward = new THREE.Vector3(tx, ty, tz).normalize();
+    const right = new THREE.Vector3().crossVectors(up, forward).normalize();
+    const aligned = new THREE.Vector3().crossVectors(right, up).normalize();
+    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, aligned));
+    return;
+  }
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
 }
 

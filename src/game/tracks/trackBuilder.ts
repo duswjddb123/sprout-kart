@@ -41,6 +41,7 @@ import { buildPitHubView, pitApproachVisible, pitForkShift, pitGateOpen, pitOute
 import { frameAt, loopDelta, projectNear, safeFenceLateral, tInRange, type CrossingMark, type Frame, type PitLane, type TrackRuntime } from "./trackData";
 import { buildIceLoopView, frameFromIceLoop, iceLoopFrameAt, inIceLoopRail } from "./iceLoop";
 import { buildDesertHighway } from "./desertHighway";
+import { alignDesertDecal, desertResolveDecor } from "./desertDecor";
 
 export interface Atmosphere {
   background: number;
@@ -717,8 +718,11 @@ function addTunnelAndDeck(store: Store, root: THREE.Group, track: TrackRuntime):
     const texture = new THREE.CanvasTexture(canvas);
     store.textures.push(texture);
     const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(8, 2)), mat(store, new THREE.MeshBasicMaterial({ map: texture, transparent: false, opacity: 1, depthWrite: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
-    arrow.rotation.x = -Math.PI / 2;
-    arrow.position.set(frame.x, frame.y + ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT, frame.z);
+    if (track.def.id === "forest") alignDesertDecal(arrow, frame, frame.x, frame.z, 0.08);
+    else {
+      arrow.rotation.x = -Math.PI / 2;
+      arrow.position.set(frame.x, frame.y + ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT, frame.z);
+    }
     arrow.userData.driveSurface = true;
     arrow.userData.visualOnly = true;
     root.add(arrow);
@@ -753,12 +757,16 @@ function layDecal(store: Store, root: THREE.Group, track: TrackRuntime, travel: 
       polygonOffsetUnits: -2,
     })),
   );
-  mesh.position.set(frame.x, frame.y + ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT, frame.z);
   mesh.userData.driveSurface = true;
   mesh.userData.visualOnly = true;
-  mesh.rotation.order = "YXZ";
-  mesh.rotation.y = Math.atan2(frame.tx, frame.tz);
-  mesh.rotation.x = -Math.PI / 2;
+  if (track.def.id === "forest") {
+    alignDesertDecal(mesh, frame, frame.x, frame.z, 0.08);
+  } else {
+    mesh.position.set(frame.x, frame.y + ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT, frame.z);
+    mesh.rotation.order = "YXZ";
+    mesh.rotation.y = Math.atan2(frame.tx, frame.tz);
+    mesh.rotation.x = -Math.PI / 2;
+  }
   root.add(mesh);
 }
 
@@ -893,6 +901,15 @@ function layRoadArrow(arrow: THREE.Mesh, tx: number, tz: number): void {
   arrow.rotation.x = -Math.PI / 2;
 }
 
+function layTrackArrow(track: TrackRuntime, arrow: THREE.Mesh, frame: Frame, x: number, z: number, lift: number): void {
+  if (track.def.id === "forest") {
+    alignDesertDecal(arrow, frame, x, z, 0.08);
+    return;
+  }
+  layRoadArrow(arrow, frame.tx, frame.tz);
+  arrow.position.set(x, frame.y + lift, z);
+}
+
 function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime): number {
   let placed = 0;
   const arrowMats = {
@@ -922,10 +939,14 @@ function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime):
       geo(store, new THREE.PlaneGeometry(4.4, 2.1)),
       mat(store, new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide })),
     );
+    const signX = frame.x + frame.nx * outside * decorOutsideSlot(track.def.roadHalfWidth, 0.7);
+    const signZ = frame.z + frame.nz * outside * decorOutsideSlot(track.def.roadHalfWidth, 0.7);
+    const signSeat = track.def.id === "forest" ? desertResolveDecor(track, signX, signZ, 2.3) : { x: signX, z: signZ };
+    if (!signSeat) continue;
     sign.position.set(
-      frame.x + frame.nx * outside * decorOutsideSlot(track.def.roadHalfWidth, 0.7),
+      signSeat.x,
       frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT + 1.15,
-      frame.z + frame.nz * outside * decorOutsideSlot(track.def.roadHalfWidth, 0.7),
+      signSeat.z,
     );
     sign.rotation.y = Math.atan2(-frame.tx, -frame.tz);
     sign.userData.signKind = kind;
@@ -934,8 +955,7 @@ function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime):
     placed += 1;
     const ahead = frameAt(track, frame.s - 25);
     const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(3.4, 4.2)), leftTurn ? arrowMats.left : arrowMats.right);
-    layRoadArrow(arrow, ahead.tx, ahead.tz);
-    arrow.position.set(ahead.x, ahead.y + ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT, ahead.z);
+    layTrackArrow(track, arrow, ahead, ahead.x, ahead.z, ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT);
     arrow.userData.driveSurface = true;
     arrow.userData.visualOnly = true;
     root.add(arrow);
@@ -946,8 +966,7 @@ function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime):
       for (const sample of marks) {
         if (!sample) continue;
         const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(2.4, 3.2)), arrowMats.up);
-        layRoadArrow(arrow, sample.tx, sample.tz);
-        arrow.position.set(sample.x, sample.y + ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT, sample.z);
+        layTrackArrow(track, arrow, sample as Frame, sample.x, sample.z, ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT);
         arrow.userData.driveSurface = true;
         arrow.userData.visualOnly = true;
         root.add(arrow);
@@ -959,8 +978,7 @@ function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime):
     for (const s of [track.shortcut.s0, track.shortcut.s1]) {
       const frame = frameAt(track, s - 18);
       const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(3.4, 4.2)), arrowMats.up);
-      layRoadArrow(arrow, frame.tx, frame.tz);
-      arrow.position.set(frame.x, frame.y + ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT, frame.z);
+      layTrackArrow(track, arrow, frame, frame.x, frame.z, ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT);
       arrow.userData.driveSurface = true;
       arrow.userData.visualOnly = true;
       root.add(arrow);
@@ -1328,8 +1346,7 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     for (let s = mouthS - 8; s <= endS - 6; s += 6.5) {
       const frame = frameAt(track, s);
       const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(3.6, 4.6)), arrowMat);
-      layRoadArrow(arrow, frame.tx, frame.tz);
-      arrow.position.set(frame.x + frame.nx * mainLat, frame.y + ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT, frame.z + frame.nz * mainLat);
+      layTrackArrow(track, arrow, frame, frame.x + frame.nx * mainLat, frame.z + frame.nz * mainLat, ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT);
       arrow.userData.driveSurface = true;
       arrow.userData.visualOnly = true;
       root.add(arrow);
