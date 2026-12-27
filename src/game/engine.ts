@@ -1763,6 +1763,12 @@ class Game {
     player.speed = 0;
     player.activePitId = pitId;
     player.pitUsedThisLap = false;
+    player.meteorSlowTimer = 0;
+    player.meteorSlowFactor = 1;
+    player.reverseControlTimer = 0;
+    player.meteorSpinTimer = 0;
+    player.meteorSpinSec = 0;
+    player.smallMeteorImmuneTimer = 0;
     this.activePit = pitId;
     this.state = "PIT_ENTER_VIDEO";
     this.restoreSkillSky();
@@ -2067,7 +2073,10 @@ class Game {
       if (!parked) {
         if (racer.body.loopLocked) this.applyLoopKartPose(racer, racer.visRoll);
         else {
-          racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + hitU * Math.PI * 2;
+          const meteorSpinU = racer.body.meteorSpinSec > 0 && racer.body.meteorSpinTimer > 0
+            ? 1 - racer.body.meteorSpinTimer / racer.body.meteorSpinSec
+            : 0;
+          racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + hitU * Math.PI * 2 + meteorSpinU * Math.PI * 2;
           racer.visual.root.rotation.x = Math.max(-0.42, Math.min(0.42, racer.visPitch));
           racer.visual.root.rotation.z = Math.max(-0.38, Math.min(0.38, racer.visRoll));
         }
@@ -2868,7 +2877,15 @@ class Game {
     this.state = "MENU";
     this.countdown = 0;
     this.tireFlashHeavy = false;
-    for (const racer of this.racers) clearKartCharge(racer.body);
+    for (const racer of this.racers) {
+      clearKartCharge(racer.body);
+      racer.body.meteorSlowTimer = 0;
+      racer.body.meteorSlowFactor = 1;
+      racer.body.reverseControlTimer = 0;
+      racer.body.meteorSpinTimer = 0;
+      racer.body.meteorSpinSec = 0;
+      racer.body.smallMeteorImmuneTimer = 0;
+    }
     this.audio.stopTransientSfx(0.06);
     this.audio.stopRace();
     this.audio.setPaused(false);
@@ -2985,6 +3002,12 @@ class Game {
     player.body.speed = 0;
     player.body.wantPit = null;
     player.body.pitStopping = false;
+    player.body.meteorSlowTimer = 0;
+    player.body.meteorSlowFactor = 1;
+    player.body.reverseControlTimer = 0;
+    player.body.meteorSpinTimer = 0;
+    player.body.meteorSpinSec = 0;
+    player.body.smallMeteorImmuneTimer = 0;
     clearKartCharge(player.body);
     const pitId = player.body.activePitId || this.activePit;
     this.activePit = pitId;
@@ -4633,10 +4656,11 @@ class Game {
             this.skillVfx.playHit({ kind: "block", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
             continue;
           }
-          const awayX = racer.body.x - meteor.x;
-          const awayZ = racer.body.z - meteor.z;
-          if (applyUltMeteorHit(racer.body, awayX, awayZ)) {
+          if (applyUltMeteorHit(racer.body, meteor.kind)) {
             this.skillVfx.playHit({ kind: "hamster", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
+            if (meteor.kind === "giant" && racer.body.isPlayer) {
+              this.camShake.trigger(1.85, 0.9);
+            }
           }
         }
       }
@@ -4818,7 +4842,15 @@ class Game {
     this.clearCloverGraceAll();
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     const player = this.player().body;
-    for (const racer of this.racers) clearKartCharge(racer.body);
+    for (const racer of this.racers) {
+      clearKartCharge(racer.body);
+      racer.body.meteorSlowTimer = 0;
+      racer.body.meteorSlowFactor = 1;
+      racer.body.reverseControlTimer = 0;
+      racer.body.meteorSpinTimer = 0;
+      racer.body.meteorSpinSec = 0;
+      racer.body.smallMeteorImmuneTimer = 0;
+    }
     const place = 1 + this.racers.filter((racer) => !racer.body.asleep && !racer.body.isPlayer && (racer.body.finished ? racer.body.finishTime < player.finishTime : racer.body.travel > player.travel)).length;
     this.audio.stopTransientSfx(0.06);
     this.audio.finish(place);

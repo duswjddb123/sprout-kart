@@ -104,7 +104,13 @@ import {
   BULL_SQUASH_OUT_SEC,
   BULL_SQUASH_STUN_SEC,
   BEAR_SLAB_MIN_KMH,
+  HAMSTER_METEOR_GIANT_SLOW,
+  HAMSTER_METEOR_GIANT_SLOW_SEC,
+  HAMSTER_METEOR_GIANT_SPIN_SEC,
   HAMSTER_METEOR_MIN_KMH,
+  HAMSTER_METEOR_REVERSE_SEC,
+  HAMSTER_METEOR_SMALL_IMMUNE_SEC,
+  HAMSTER_METEOR_SMALL_SPIN_SEC,
   HAMSTER_METEOR_SLOW,
   HAMSTER_METEOR_SLOW_SEC,
   getUltimate,
@@ -287,6 +293,12 @@ export interface KartBody {
   slowFactor: number;
   skillSlowTimer: number;
   skillSlowFactor: number;
+  meteorSlowTimer: number;
+  meteorSlowFactor: number;
+  reverseControlTimer: number;
+  meteorSpinTimer: number;
+  meteorSpinSec: number;
+  smallMeteorImmuneTimer: number;
   skillAcornHits: number;
   skillAcornWindow: number;
   freezeTimer: number;
@@ -519,6 +531,12 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     slowFactor: 1,
     skillSlowTimer: 0,
     skillSlowFactor: 1,
+    meteorSlowTimer: 0,
+    meteorSlowFactor: 1,
+    reverseControlTimer: 0,
+    meteorSpinTimer: 0,
+    meteorSpinSec: 0,
+    smallMeteorImmuneTimer: 0,
     skillAcornHits: 0,
     skillAcornWindow: 0,
     freezeTimer: 0,
@@ -674,6 +692,7 @@ export function resetRaceState(body: KartBody): void {
   body.slowFactor = 1;
   body.skillSlowTimer = 0;
   body.skillSlowFactor = 1;
+  clearMeteorDebuffs(body);
   body.skillAcornHits = 0;
   body.skillAcornWindow = 0;
   body.freezeTimer = 0;
@@ -1286,6 +1305,7 @@ export function cleanseHostileDebuffs(body: KartBody): void {
   body.slowFactor = 1;
   body.skillSlowTimer = 0;
   body.skillSlowFactor = 1;
+  clearMeteorDebuffs(body);
   body.skillAcornHits = 0;
   body.skillAcornWindow = 0;
   body.freezeTimer = 0;
@@ -1350,6 +1370,7 @@ export function grantPitExitBuff(body: KartBody): void {
   body.slowFactor = 1;
   body.skillSlowTimer = 0;
   body.skillSlowFactor = 1;
+  clearMeteorDebuffs(body);
   body.skillAcornHits = 0;
   body.skillAcornWindow = 0;
   body.freezeTimer = 0;
@@ -1459,6 +1480,7 @@ export function brakeCurveSpeed(body: KartBody): number {
 
 export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime, dt: number): void {
   if (body.asleep) return;
+  if (body.pitExpressing || body.finished) clearMeteorDebuffs(body);
   if (body.pitExpressing) return;
   body.preStepX = body.x;
   body.preStepZ = body.z;
@@ -1517,6 +1539,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   else body.slowFactor = 1;
   if (body.skillSlowTimer > 0) body.skillSlowTimer = Math.max(0, body.skillSlowTimer - dt);
   else body.skillSlowFactor = 1;
+  tickMeteorDebuffs(body, dt);
   if (body.skillAcornWindow > 0) body.skillAcornWindow = Math.max(0, body.skillAcornWindow - dt);
   else body.skillAcornHits = 0;
   if (body.freezeTimer > 0) body.freezeTimer = Math.max(0, body.freezeTimer - dt);
@@ -1525,7 +1548,16 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.spinTimer > 0) body.spinTimer = Math.max(0, body.spinTimer - dt);
   if (body.slipTimer > 0) body.slipTimer = Math.max(0, body.slipTimer - dt);
   const steerAxis = steerAxisOf(input);
-  const steer = Math.abs(steerAxis) < SWIPE_STEER_BOOL_MIN ? 0 : steerAxis;
+  let steer = Math.abs(steerAxis) < SWIPE_STEER_BOOL_MIN ? 0 : steerAxis;
+  if (body.reverseControlTimer > 0) {
+    steer = body.isPlayer ? -steer : -steer * 0.62;
+    if (!body.isPlayer) {
+      const reverseProj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
+      if (body.wallHit || Math.abs(reverseProj.lateral) >= track.def.roadHalfWidth - 2.1) {
+        steer = reverseProj.lateral > 0.35 ? -0.55 : reverseProj.lateral < -0.35 ? 0.55 : 0;
+      }
+    }
+  }
 
   body.boostCooldown = Math.max(0, body.boostCooldown - dt);
   body.hitCooldown = Math.max(0, body.hitCooldown - dt);
@@ -1684,6 +1716,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.cloverGraceTimer > 0) target *= TANUKI_CLOVER_BOOST_MUL;
   if (!buffed && !ultSafe && body.slowTimer > 0 && body.roseShield <= 0) target *= body.slowFactor;
   if (!buffed && !ultSafe && body.skillSlowTimer > 0 && body.roseShield <= 0) target *= body.skillSlowFactor;
+  if (!buffed && !ultSafe && body.meteorSlowTimer > 0 && body.roseShield <= 0) target *= body.meteorSlowFactor;
   if (!buffed && !ultSafe && body.wallBounceSlowTimer > 0) target *= WALL_BOUNCE_SLOW_MUL;
   if (body.bumpTimer > 0) {
     body.bumpTimer = Math.max(0, body.bumpTimer - dt);
@@ -1700,7 +1733,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     target *= 1 + PIT_EXIT_SPEED_BONUS * fade;
   }
   const roseHit = !buffed && !ultSafe && body.roseTimer > 0 && body.roseShield <= 0;
-  const skillHit = !buffed && !ultSafe && body.roseShield <= 0 && (body.slowTimer > 0 || body.skillSlowTimer > 0);
+  const skillHit = !buffed && !ultSafe && body.roseShield <= 0 && (body.slowTimer > 0 || body.skillSlowTimer > 0 || body.meteorSlowTimer > 0);
   const wallBounceSlow = !buffed && !ultSafe && body.wallBounceSlowTimer > 0;
   const braking = input.brake && body.mode !== "DRIFTING";
   if (
@@ -1723,7 +1756,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     const slabFloor = BEAR_SLAB_MIN_KMH / HUD_KMH_PER_MPS;
     target = Math.max(target, slabFloor);
   }
-  if (body.skillSlowTimer > 0 && body.skillSlowFactor <= HAMSTER_METEOR_SLOW + 0.001 && !input.brake) {
+  if (body.meteorSlowTimer > 0 && !input.brake) {
     const meteorFloor = HAMSTER_METEOR_MIN_KMH / HUD_KMH_PER_MPS;
     target = Math.max(target, meteorFloor);
   }
@@ -1756,7 +1789,15 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   }
 
   const loopPrevS = body.s;
-  if (applyIceLoopRail(body, input, track, dt)) {
+  const loopInput = body.reverseControlTimer > 0
+    ? {
+        ...input,
+        left: Boolean(input.right),
+        right: Boolean(input.left),
+        steer: typeof input.steer === "number" ? -input.steer : input.steer,
+      }
+    : input;
+  if (applyIceLoopRail(body, loopInput, track, dt)) {
     const frame = frameAt(track, body.s);
     advanceProgress(body, track, loopPrevS, body.s, frame.tx, frame.tz, dt);
     if (squashLocked(body)) {
@@ -2259,15 +2300,59 @@ export function applyHamsterAcornHit(body: KartBody, awayX: number, awayZ: numbe
   return true;
 }
 
-export function applyUltMeteorHit(body: KartBody, awayX: number, awayZ: number): boolean {
+export function clearMeteorDebuffs(body: KartBody): void {
+  body.meteorSlowTimer = 0;
+  body.meteorSlowFactor = 1;
+  body.reverseControlTimer = 0;
+  body.meteorSpinTimer = 0;
+  body.meteorSpinSec = 0;
+  body.smallMeteorImmuneTimer = 0;
+}
+
+function tickMeteorDebuffs(body: KartBody, dt: number): void {
+  if (body.meteorSlowTimer > 0) {
+    body.meteorSlowTimer = Math.max(0, body.meteorSlowTimer - dt);
+    if (body.meteorSlowTimer <= 0) {
+      body.meteorSlowTimer = 0;
+      body.meteorSlowFactor = 1;
+    }
+  } else {
+    body.meteorSlowFactor = 1;
+  }
+  if (body.reverseControlTimer > 0) {
+    body.reverseControlTimer = Math.max(0, body.reverseControlTimer - dt);
+    if (body.reverseControlTimer <= 0) body.reverseControlTimer = 0;
+  }
+  if (body.meteorSpinTimer > 0) {
+    body.meteorSpinTimer = Math.max(0, body.meteorSpinTimer - dt);
+    if (body.meteorSpinTimer <= 0) {
+      body.meteorSpinTimer = 0;
+      body.meteorSpinSec = 0;
+    }
+  }
+  if (body.smallMeteorImmuneTimer > 0) {
+    body.smallMeteorImmuneTimer = Math.max(0, body.smallMeteorImmuneTimer - dt);
+    if (body.smallMeteorImmuneTimer <= 0) body.smallMeteorImmuneTimer = 0;
+  }
+}
+
+export function applyUltMeteorHit(body: KartBody, kind: "small" | "giant" = "small"): boolean {
   if (ultimateImmune(body)) return false;
-  applyUltimateSlow(body, HAMSTER_METEOR_SLOW, HAMSTER_METEOR_SLOW_SEC);
-  applyKnockbackImpulse(body, awayX, awayZ);
-  body.impactHop = Math.max(body.impactHop, 1.18);
-  const latX = Math.cos(body.yaw);
-  const latZ = -Math.sin(body.yaw);
-  const side = awayX * latX + awayZ * latZ;
-  body.impactRoll = side >= 0 ? -16 : 16;
+  if (kind === "small" && body.smallMeteorImmuneTimer > 0) return false;
+  const spinSec = kind === "giant" ? HAMSTER_METEOR_GIANT_SPIN_SEC : HAMSTER_METEOR_SMALL_SPIN_SEC;
+  const slowFactor = kind === "giant" ? HAMSTER_METEOR_GIANT_SLOW : HAMSTER_METEOR_SLOW;
+  const slowSec = kind === "giant" ? HAMSTER_METEOR_GIANT_SLOW_SEC : HAMSTER_METEOR_SLOW_SEC;
+  body.meteorSpinSec = spinSec;
+  body.meteorSpinTimer = spinSec;
+  body.meteorSlowFactor = slowFactor;
+  body.meteorSlowTimer = slowSec;
+  if (kind === "giant") {
+    body.reverseControlTimer = HAMSTER_METEOR_REVERSE_SEC;
+    body.smallMeteorImmuneTimer = 0;
+  } else {
+    body.smallMeteorImmuneTimer = HAMSTER_METEOR_SMALL_IMMUNE_SEC;
+  }
+  body.speedNotes.push({ kind: "slow", percent: Math.round((1 - slowFactor) * 100) });
   return true;
 }
 
