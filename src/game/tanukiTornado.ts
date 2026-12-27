@@ -186,6 +186,10 @@ export function tornadoLive(storm: TanukiTornado): boolean {
   return storm.age < TANUKI_STORM_LIVE_SEC;
 }
 
+export function kartInExplode(event: TornadoExplodeEvent, body: KartBody): boolean {
+  return Math.hypot(body.x - event.position.x, body.y - event.position.y, body.z - event.position.z) <= event.radius + body.radius;
+}
+
 export function kartInTornado(track: TrackRuntime, storm: TanukiTornado, body: KartBody): boolean {
   const circles = tornadoHitCircles(track, storm);
   if (circles.length === 0) return false;

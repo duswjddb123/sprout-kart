@@ -424,6 +424,23 @@ button, input { font-family: inherit; }
     inset 0 0 28px rgba(250, 204, 21, 0.22);
 }
 .meteor-reverse-vignette.hidden { display: none; }
+.storm-stun-badge {
+  position: absolute;
+  left: 50%;
+  top: calc(108px + env(safe-area-inset-top));
+  transform: translateX(-50%);
+  z-index: 67;
+  padding: 5px 14px 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #047857, #34d399 55%, #facc15);
+  color: #052e16;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.55);
+}
+.storm-stun-badge.hidden { display: none; }
 @keyframes ult-aura-drift {
   0%, 100% { filter: hue-rotate(0deg) brightness(1); background-position: 0 0, 0 0, 0 0, 0 0, 0 0; }
   50% { filter: hue-rotate(10deg) brightness(1.14); background-position: 0 0, 2% 1%, -2% 1%, 1% -2%, -1% -1%; }

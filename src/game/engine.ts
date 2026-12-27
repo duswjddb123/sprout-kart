@@ -111,7 +111,9 @@ import {
   BULL_CRUSH_SHAKE_SEC,
   BULL_AI_HUNT_MIN_M,
   BULL_AI_HUNT_MAX_M,
+  TANUKI_AIRBORNE_SEC,
   TANUKI_EXPLODE_AT,
+  TANUKI_STORM_STUN_SEC,
   TANUKI_STEAL_FLY_SEC,
   TANUKI_STEAL_GAIN,
   TANUKI_TORNADO_SPAN_KM,
@@ -208,7 +210,7 @@ import { createBearSlabVfx, type BearSlabCaster, type BearSlabVfx } from "../vfx
 import { kartHitByMeteor, meteorHitRadius, pickGiantMeteorTarget, pickSmallMeteorTarget, rivalInMeteorRange, spawnMeteor, startBarrage, type HamsterBarrage, type HamsterMeteor, type MeteorImpactEvent } from "./hamsterMeteor";
 import { createHamsterMeteorVfx, type HamsterConfuseView, type HamsterMeteorVfx } from "../vfx/hamsterMeteorVfx";
 import { createBullHornVfx, type BullHornVfx } from "../vfx/bullHornVfx";
-import { applyTanukiPull, kartInTornado, separateTornadoKarts, spawnTanukiTornado, tornadoExplodeEvent, tornadoHitCircles, tornadoLive, tornadoWorld, type TanukiTornado, type TornadoExplodeEvent, type TornadoHitCircle } from "./tanukiTornado";
+import { kartInExplode, kartInTornado, spawnTanukiTornado, tornadoExplodeEvent, tornadoHitCircles, tornadoLive, tornadoWorld, type TanukiTornado, type TornadoExplodeEvent, type TornadoHitCircle } from "./tanukiTornado";
 import { createTanukiTornadoVfx, type TanukiPullView, type TanukiStealFx, type TanukiTornadoVfx } from "../vfx/tanukiTornadoVfx";
 import { buildPickups, getCloverPickupBonusRadius, type PickupField } from "./pickups";
 import { createTutorialGuides, type TutorialGuideSystem } from "./tutorialGuides";
@@ -253,7 +255,11 @@ import {
   applySkillSlow,
   skillProjectileHitsWall,
   applyUltMeteorHit,
+  applyTornadoAirborne,
+  applyStormStun,
+  clearStormDebuffs,
   tickMeteorDebuffs,
+  tickStormDebuffs,
   applySlow,
   addUltimateCharge,
   beginUltimate,
@@ -802,7 +808,8 @@ class Game {
   private readonly tanukiExplodeEvents: TornadoExplodeEvent[] = [];
   private tanukiTornadoVfx!: TanukiTornadoVfx;
   private readonly tanukiPullScratch: TanukiPullView[] = [];
-  private readonly tanukiPullBodies: KartBody[] = [];
+  private tanukiWindAcc = 0;
+  private tanukiThunderAcc = 0;
   private ultAura = 0;
   private ultCastAge = 0;
   private ultAuraOwner = "";
@@ -1394,7 +1401,7 @@ class Game {
     else if (this.state === "RACING") this.tryPitEntry();
     const pack = this.packBodies;
     const locked = (body: KartBody) => ((pitting || expressing) && body.isPlayer) || body.asleep || this.isNetDriven(body) || Boolean(this.netTargets.get(body.id)?.inPit) || body.inPitLane || body.pitExpressing || body.pitStopping;
-    this.applyTanukiPulls(dt);
+    this.applyTanukiHits();
     const softStart = this.state === "RACING" && this.countdown <= 0 && this.raceTime < START_PACK_SOFT_SEC;
     for (let pass = 0; pass < 3; pass += 1) {
       resolveKartCollisions(pack, locked, { softStart });
@@ -1776,6 +1783,7 @@ class Game {
     player.meteorSpinTimer = 0;
     player.meteorSpinSec = 0;
     player.smallMeteorImmuneTimer = 0;
+    clearStormDebuffs(player);
     this.activePit = pitId;
     this.state = "PIT_ENTER_VIDEO";
     this.restoreSkillSky();
@@ -2031,6 +2039,7 @@ class Game {
         racer.body.cloverMagnetTimer = netPose.cloverMagnet ? Math.max(racer.body.cloverMagnetTimer, 0.25) : 0;
         racer.body.tireCoolTimer = netPose.tireCool ? Math.max(racer.body.tireCoolTimer, 0.25) : 0;
         tickMeteorDebuffs(racer.body, dt);
+        tickStormDebuffs(racer.body, dt);
         if (typeof netPose.badgeSeq === "number" && netPose.badgeSeq !== this.remoteBadgeSeq.get(netPose.id) && typeof netPose.badge === "number" && (netPose.badgeKind === "fast" || netPose.badgeKind === "slow")) {
           this.remoteBadgeSeq.set(netPose.id, netPose.badgeSeq);
           this.overhead?.emit(netPose.id, netPose.badge, netPose.badgeKind, netPose.badgeKind === "fast" ? `+${netPose.badge}%↑` : undefined);
@@ -2041,7 +2050,12 @@ class Game {
       const cheer = this.state === "FINISH" && racer.body.isPlayer && this.ceremonyLeft > 0 ? Math.abs(Math.sin(this.time * 9)) * 0.28 : 0;
       const hitU = racer.hitSpin > 0 ? 1 - racer.hitSpin / ITEM_HIT_SPIN_SEC : 0;
       const hitHop = racer.hitSpin > 0 ? Math.sin(hitU * Math.PI) * ITEM_HIT_HOP_M : 0;
+      const stormLift = racer.body.airborneHeight;
       if (racer.hitSpin > 0) racer.hitSpin = Math.max(0, racer.hitSpin - dt);
+      if (racer.body.airborneLanded) {
+        racer.body.airborneLanded = false;
+        this.drivingVfx.landDust(racer.body.x, racer.body.y, racer.body.z);
+      }
       const parked = USE_BLACKHOLE_PIT_TUNNEL && racer.body.isPlayer && isPitExpress(this.state);
       const surfaceLift = racer.body.flying || racer.body.airTime > 0 || racer.body.loopLocked ? 0 : ROAD_SURFACE_LIFT;
       const pose = racer.body.isPlayer ? this.chasePose() : { x: racer.body.x, y: racer.body.y, z: racer.body.z, yaw: racer.body.yaw, pitch: racer.body.pitch };
@@ -2069,13 +2083,13 @@ class Game {
       const squashY = this.kartSquashScale(racer);
       const squashLift = squashGroundLift(racer.visual, squashY);
       if (!parked && racer.body.loopLocked) {
-        const lift = racer.visY - pose.y + hitHop + racer.body.impactHop * 0.85 + cheer + squashLift;
+        const lift = racer.visY - pose.y + hitHop + racer.body.impactHop * 0.85 + cheer + squashLift + stormLift;
         racer.visual.root.position.set(
           pose.x + racer.body.loopUpX * lift,
           pose.y + racer.body.loopUpY * lift,
           pose.z + racer.body.loopUpZ * lift,
         );
-      } else if (!parked) racer.visual.root.position.set(pose.x, racer.visY + hitHop + racer.body.impactHop * 0.85 + cheer + squashLift, pose.z);
+      } else if (!parked) racer.visual.root.position.set(pose.x, racer.visY + hitHop + racer.body.impactHop * 0.85 + cheer + squashLift + stormLift, pose.z);
       racer.visual.root.scale.set(1, squashY, 1);
       this.syncBlob(racer);
       if (!parked) {
@@ -2084,9 +2098,24 @@ class Game {
           const meteorSpinU = racer.body.meteorSpinSec > 0 && racer.body.meteorSpinTimer > 0
             ? 1 - racer.body.meteorSpinTimer / racer.body.meteorSpinSec
             : 0;
-          racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + hitU * Math.PI * 2 + meteorSpinU * Math.PI * 2;
-          racer.visual.root.rotation.x = Math.max(-0.42, Math.min(0.42, racer.visPitch));
-          racer.visual.root.rotation.z = Math.max(-0.38, Math.min(0.38, racer.visRoll));
+          const stormStunU = racer.body.stormStunTimer > 0 ? 1 - racer.body.stormStunTimer / TANUKI_STORM_STUN_SEC : 0;
+          const airAge = racer.body.airborneTimer > 0 ? racer.body.airborneAge : 0;
+          const tumbleYaw = airAge > 0 ? airAge * 5.4 : 0;
+          racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + hitU * Math.PI * 2 + meteorSpinU * Math.PI * 2 + stormStunU * Math.PI * 8 + tumbleYaw;
+          const tumblePitch = airAge > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0;
+          const tumbleRoll = airAge > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0;
+          racer.visual.root.rotation.x = Math.max(-0.72, Math.min(0.72, racer.visPitch + tumblePitch));
+          racer.visual.root.rotation.z = Math.max(-0.72, Math.min(0.72, racer.visRoll + tumbleRoll));
+        }
+        if (racer.body.loopLocked && (racer.body.airborneTimer > 0 || racer.body.stormStunTimer > 0)) {
+          const airAge = racer.body.airborneAge;
+          const stormStunU = racer.body.stormStunTimer > 0 ? 1 - racer.body.stormStunTimer / TANUKI_STORM_STUN_SEC : 0;
+          const tumble = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+            racer.body.airborneTimer > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0,
+            (racer.body.airborneTimer > 0 ? airAge * 5.4 : 0) + stormStunU * Math.PI * 8,
+            racer.body.airborneTimer > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0,
+          ));
+          racer.visual.root.quaternion.multiply(tumble);
         }
       }
       const farFx = !racer.body.isPlayer && this.camera.position.distanceToSquared(racer.visual.root.position) > 55 * 55;
@@ -2609,6 +2638,7 @@ class Game {
       hamsterMeteorFlash: this.state === "RACING" ? this.hamsterMeteorFlash : 0,
       reverseText: this.state === "RACING" && body.reverseControlTimer > 0 ? `좌우 조작 반전! (${body.reverseControlTimer.toFixed(1)}s)` : "",
       reverseVignette: this.state === "RACING" && body.reverseControlTimer > 0,
+      stormStunText: this.state === "RACING" && body.stormStunTimer > 0 ? `폭풍 기절! (${body.stormStunTimer.toFixed(1)}s)` : "",
       rearView: this.rearViewActive(),
       rearCamEnabled: this.rearViewAllowed(),
       bgmMuted: this.audio.getSettings().muted,
@@ -2895,6 +2925,7 @@ class Game {
       racer.body.meteorSpinTimer = 0;
       racer.body.meteorSpinSec = 0;
       racer.body.smallMeteorImmuneTimer = 0;
+      clearStormDebuffs(racer.body);
     }
     this.audio.stopTransientSfx(0.06);
     this.audio.stopRace();
@@ -3018,6 +3049,7 @@ class Game {
     player.body.meteorSpinTimer = 0;
     player.body.meteorSpinSec = 0;
     player.body.smallMeteorImmuneTimer = 0;
+    clearStormDebuffs(player.body);
     clearKartCharge(player.body);
     const pitId = player.body.activePitId || this.activePit;
     this.activePit = pitId;
@@ -4376,8 +4408,26 @@ class Game {
         this.tanukiStorms = [];
         this.tanukiSteals = [];
         this.tanukiTornadoVfx.reset();
+        this.tanukiWindAcc = 0;
+        this.tanukiThunderAcc = 0;
       }
       return;
+    }
+    const liveStorm = this.tanukiStorms.some((storm) => storm.age < TANUKI_EXPLODE_AT);
+    if (liveStorm) {
+      this.tanukiWindAcc += dt;
+      this.tanukiThunderAcc += dt;
+      if (this.tanukiWindAcc >= 0.48) {
+        this.tanukiWindAcc = 0;
+        this.audio.tanukiTornadoWind();
+      }
+      if (this.tanukiThunderAcc >= 0.86) {
+        this.tanukiThunderAcc = 0;
+        this.audio.tanukiThunder();
+      }
+    } else {
+      this.tanukiWindAcc = 0;
+      this.tanukiThunderAcc = 0;
     }
     for (const storm of this.tanukiStorms) {
       const owner = this.racers.find((item) => item.body.id === storm.ownerId)?.body;
@@ -4398,6 +4448,7 @@ class Game {
         const world = tornadoWorld(this.runtime, storm);
         const player = this.player().body;
         this.camShake.trigger(0.38, 0.28, { x: world.x, z: world.z }, { x: player.x, z: player.z });
+        this.audio.tanukiMerge();
       }
       if (!storm.exploded && prev < TANUKI_EXPLODE_AT && storm.age >= TANUKI_EXPLODE_AT) {
         storm.exploded = true;
@@ -4437,31 +4488,50 @@ class Game {
     const caster = this.racers.find((item) => item.body.id === event.casterId)?.body;
     this.camShake.trigger(1.15, 0.55, event.position, { x: player.x, z: player.z });
     if (caster?.isPlayer) this.camShake.trigger(0.72, 0.42);
-    // SFX_HOOK: ult_raccoon_tornado_explode
+    this.audio.tanukiExplode();
+    for (const racer of this.racers) {
+      const body = racer.body;
+      if (body.id === event.casterId || body.asleep || body.finished || this.isNetDriven(body)) continue;
+      if (body.pitPhase !== "none" || body.inPitLane) continue;
+      if (!kartInExplode(event, body)) continue;
+      if (this.ultimateBlocked(body)) {
+        this.skillVfx.playHit({ kind: "block", targetId: body.id, x: body.x, y: body.y, z: body.z });
+        continue;
+      }
+      if (!applyStormStun(body)) continue;
+      this.triggerHit(racer, false);
+      this.audio.tanukiStunSpin();
+      if (body.isPlayer) {
+        this.skillHitText = "폭풍 기절! (1.0s)";
+        this.skillHitUntil = this.time + 1.05;
+        this.skillHitSeq += 1;
+      }
+    }
   }
 
-  private applyTanukiPulls(dt: number): void {
+  private applyTanukiHits(): void {
     if (this.tanukiStorms.length === 0 || this.state !== "RACING") return;
-    this.tanukiPullBodies.length = 0;
     for (const storm of this.tanukiStorms) {
+      if (storm.age >= TANUKI_EXPLODE_AT) continue;
       for (const racer of this.racers) {
         const body = racer.body;
         if (body.id === storm.ownerId || body.asleep || body.finished || this.isNetDriven(body)) continue;
-        if (body.pitPhase !== "none" || body.inPitLane || pitExitBuffActive(body) || ultimateInvuln(body)) continue;
-        if (!applyTanukiPull(this.runtime, storm, body, dt)) continue;
-        this.tanukiPullBodies.push(body);
-        if (!storm.pullNoted.has(body.id)) {
-          storm.pullNoted.add(body.id);
-          // SFX_HOOK: ult_raccoon_tornado_pull
-          if (body.isPlayer) {
-            this.skillHitText = "🌪️ 태풍 흡입!";
-            this.skillHitUntil = this.time + 1.05;
-            this.skillHitSeq += 1;
+        if (body.pitPhase !== "none" || body.inPitLane) continue;
+        if (!kartInTornado(this.runtime, storm, body)) continue;
+        if (this.ultimateBlocked(body)) {
+          if (!storm.pullNoted.has(`block:${body.id}`)) {
+            storm.pullNoted.add(`block:${body.id}`);
+            this.skillVfx.playHit({ kind: "block", targetId: body.id, x: body.x, y: body.y, z: body.z });
           }
+          continue;
+        }
+        if (!applyTornadoAirborne(body)) continue;
+        if (body.isPlayer) {
+          this.skillHitText = "🌪️ 공중 부양! (1.5s)";
+          this.skillHitUntil = this.time + 1.05;
+          this.skillHitSeq += 1;
         }
       }
-      separateTornadoKarts(this.runtime, this.tanukiPullBodies);
-      this.tanukiPullBodies.length = 0;
     }
   }
 
@@ -4886,6 +4956,7 @@ class Game {
       racer.body.meteorSpinTimer = 0;
       racer.body.meteorSpinSec = 0;
       racer.body.smallMeteorImmuneTimer = 0;
+      clearStormDebuffs(racer.body);
     }
     const place = 1 + this.racers.filter((racer) => !racer.body.asleep && !racer.body.isPlayer && (racer.body.finished ? racer.body.finishTime < player.finishTime : racer.body.travel > player.travel)).length;
     this.audio.stopTransientSfx(0.06);
@@ -5969,6 +6040,9 @@ class Game {
       meteorSpin: body.meteorSpinTimer > 0 ? q2(body.meteorSpinTimer) : undefined,
       meteorSpinSec: body.meteorSpinTimer > 0 ? q2(body.meteorSpinSec) : undefined,
       reverseControl: body.reverseControlTimer > 0 ? q2(body.reverseControlTimer) : undefined,
+      airborne: body.airborneTimer > 0 ? q2(body.airborneTimer) : undefined,
+      airborneH: body.airborneHeight > 0 ? q2(body.airborneHeight) : undefined,
+      stormStun: body.stormStunTimer > 0 ? q2(body.stormStunTimer) : undefined,
       ceremony: body.ceremonyTimer > 0 ? q2(body.ceremonyTimer) : undefined,
       squashStun: body.squashStunTimer > 0 ? q2(body.squashStunTimer) : undefined,
       squashAge: body.squashAge > 0 ? q2(body.squashAge) : undefined,
@@ -6111,6 +6185,7 @@ class Game {
       if (typeof pose.cloverGrace === "number") body.cloverGraceTimer = Math.max(0, pose.cloverGrace);
       if (typeof pose.cloverGraceCd === "number") body.cloverGraceCooldown = Math.max(0, pose.cloverGraceCd);
       this.applyMeteorPose(body, pose);
+      this.applyStormPose(body, pose);
       body.kartChargeTimer = typeof pose.kartCharge === "number" ? Math.max(0, pose.kartCharge) : 0;
       body.kartChargeMul = body.kartChargeTimer > 0 ? getCharacter(body.characterId).kartChargeMul : 1;
       body.kartChargeCooldown = typeof pose.kartChargeCd === "number" ? Math.max(0, pose.kartChargeCd) : 0;
@@ -6129,6 +6204,7 @@ class Game {
       this.rebuildVisual(racer);
     }
     this.applyMeteorPose(racer.body, pose);
+    this.applyStormPose(racer.body, pose);
   }
 
   private applyMeteorPose(body: KartBody, pose: NetPose): void {
@@ -6143,6 +6219,18 @@ class Game {
     if (started) this.audio.hamsterConfuseHit();
   }
 
+  private applyStormPose(body: KartBody, pose: NetPose): void {
+    const nextAir = typeof pose.airborne === "number" ? Math.max(0, pose.airborne) : 0;
+    const nextStun = typeof pose.stormStun === "number" ? Math.max(0, pose.stormStun) : 0;
+    const stunStarted = nextStun > 0 && body.stormStunTimer <= 0;
+    body.airborneTimer = nextAir;
+    body.airborneAge = nextAir > 0 ? Math.max(0, TANUKI_AIRBORNE_SEC - nextAir) : 0;
+    body.airborneHeight = nextAir > 0 && typeof pose.airborneH === "number" ? Math.max(0, pose.airborneH) : 0;
+    body.stormStunTimer = nextStun;
+    if (nextAir <= 0 && nextStun <= 0) body.airborneLanded = false;
+    if (stunStarted) this.audio.tanukiStunSpin();
+  }
+
   private playMeteorFallSfx(kind: "small" | "giant"): void {
     if (kind === "giant") this.audio.hamsterGiantFall();
     else this.audio.hamsterMeteorWhistle();
@@ -6152,13 +6240,15 @@ class Game {
     this.confuseViews.length = 0;
     if (this.state === "RACING") {
       for (const racer of this.racers) {
-        if (racer.body.asleep || racer.body.reverseControlTimer <= 0) continue;
+        const stunned = racer.body.stormStunTimer > 0;
+        if (racer.body.asleep || (racer.body.reverseControlTimer <= 0 && !stunned)) continue;
+        const lift = racer.body.airborneHeight;
         this.confuseViews.push({
           id: racer.body.id,
-          x: racer.body.x,
-          y: racer.body.y,
-          z: racer.body.z,
-          remain: racer.body.reverseControlTimer,
+          x: racer.body.x + (racer.body.loopLocked ? racer.body.loopUpX * lift : 0),
+          y: racer.body.y + (racer.body.loopLocked ? racer.body.loopUpY * lift : lift),
+          z: racer.body.z + (racer.body.loopLocked ? racer.body.loopUpZ * lift : 0),
+          remain: stunned ? racer.body.stormStunTimer : racer.body.reverseControlTimer,
         });
       }
     }

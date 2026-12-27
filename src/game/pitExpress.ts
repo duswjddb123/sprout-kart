@@ -9,7 +9,7 @@ import {
   USE_BLACKHOLE_PIT_TUNNEL,
   getCharacter,
 } from "../config/constants";
-import { clearMeteorDebuffs, passNextCheckpoint, type DriveInput, type KartBody } from "./physics";
+import { clearMeteorDebuffs, clearStormDebuffs, passNextCheckpoint, type DriveInput, type KartBody } from "./physics";
 import { pitApproachHit, pitSurfaceY, pitTunnelTrigger, type PitLaneRoad, type PitRoadSample } from "./pitHub";
 import { frameAt, loopDelta, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
 
@@ -125,6 +125,7 @@ export function beginPitExpress(body: KartBody, track: TrackRuntime, pitId: PitI
   body.pitPassThrough = passThrough;
   body.pitExpressing = true;
   clearMeteorDebuffs(body);
+  clearStormDebuffs(body);
   body.speed = express;
   body.mode = "NORMAL";
   body.driftTimer = 0;

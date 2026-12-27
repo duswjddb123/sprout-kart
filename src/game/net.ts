@@ -37,6 +37,9 @@ export interface NetPose {
   meteorSpin?: number;
   meteorSpinSec?: number;
   reverseControl?: number;
+  airborne?: number;
+  airborneH?: number;
+  stormStun?: number;
 }
 
 export interface NetRewardDrop {

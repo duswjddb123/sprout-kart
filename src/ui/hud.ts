@@ -92,6 +92,7 @@ export interface HudModel {
   hamsterMeteorFlash: number;
   reverseText: string;
   reverseVignette: boolean;
+  stormStunText: string;
   rearView: boolean;
   rearCamEnabled: boolean;
   bgmMuted: boolean;
@@ -343,6 +344,9 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   const reverseVignette = el("div", "meteor-reverse-vignette hidden");
   reverseVignette.dataset.testid = "meteor-reverse-vignette";
   let lastReverseText = "";
+  const stormStunBadge = el("div", "storm-stun-badge hidden");
+  stormStunBadge.dataset.testid = "storm-stun-badge";
+  let lastStormStunText = "";
   const splash = el("div", "rose-splash hidden");
   splash.dataset.testid = "rose-splash";
   const awakenGlow = el("div", "awaken-glow hidden");
@@ -452,6 +456,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     roseVignette,
     reverseVignette,
     reverseBadge,
+    stormStunBadge,
     splash,
     awakenGlow,
     finalLap,
@@ -673,6 +678,12 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       }
       reverseBadge.classList.toggle("hidden", !reverseOn);
       reverseVignette.classList.toggle("hidden", !(model.visible && !model.hideDriveHud && model.reverseVignette));
+      const stormStunOn = model.visible && !model.hideDriveHud && model.stormStunText.length > 0;
+      if (model.stormStunText !== lastStormStunText) {
+        lastStormStunText = model.stormStunText;
+        stormStunBadge.textContent = model.stormStunText;
+      }
+      stormStunBadge.classList.toggle("hidden", !stormStunOn);
       splash.classList.toggle("hidden", !model.splash);
       awakenGlow.classList.toggle("hidden", !model.awakenGlow);
       const me = model.ranks.find((row) => row.me);

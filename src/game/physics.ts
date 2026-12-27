@@ -113,6 +113,10 @@ import {
   HAMSTER_METEOR_SMALL_SPIN_SEC,
   HAMSTER_METEOR_SLOW,
   HAMSTER_METEOR_SLOW_SEC,
+  TANUKI_AIRBORNE_HEIGHT,
+  TANUKI_AIRBORNE_SEC,
+  TANUKI_STORM_STUN_SEC,
+  TANUKI_TORNADO_HIT_CD,
   getUltimate,
   PIT_APPROACH_WIDTH,
   PIT_APPROACH_GAP,
@@ -299,6 +303,12 @@ export interface KartBody {
   meteorSpinTimer: number;
   meteorSpinSec: number;
   smallMeteorImmuneTimer: number;
+  airborneTimer: number;
+  airborneAge: number;
+  airborneHeight: number;
+  tornadoHitCd: number;
+  stormStunTimer: number;
+  airborneLanded: boolean;
   skillAcornHits: number;
   skillAcornWindow: number;
   freezeTimer: number;
@@ -537,6 +547,12 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     meteorSpinTimer: 0,
     meteorSpinSec: 0,
     smallMeteorImmuneTimer: 0,
+    airborneTimer: 0,
+    airborneAge: 0,
+    airborneHeight: 0,
+    tornadoHitCd: 0,
+    stormStunTimer: 0,
+    airborneLanded: false,
     skillAcornHits: 0,
     skillAcornWindow: 0,
     freezeTimer: 0,
@@ -693,6 +709,7 @@ export function resetRaceState(body: KartBody): void {
   body.skillSlowTimer = 0;
   body.skillSlowFactor = 1;
   clearMeteorDebuffs(body);
+  clearStormDebuffs(body);
   body.skillAcornHits = 0;
   body.skillAcornWindow = 0;
   body.freezeTimer = 0;
@@ -1306,6 +1323,7 @@ export function cleanseHostileDebuffs(body: KartBody): void {
   body.skillSlowTimer = 0;
   body.skillSlowFactor = 1;
   clearMeteorDebuffs(body);
+  clearStormDebuffs(body);
   body.skillAcornHits = 0;
   body.skillAcornWindow = 0;
   body.freezeTimer = 0;
@@ -1371,6 +1389,7 @@ export function grantPitExitBuff(body: KartBody): void {
   body.skillSlowTimer = 0;
   body.skillSlowFactor = 1;
   clearMeteorDebuffs(body);
+  clearStormDebuffs(body);
   body.skillAcornHits = 0;
   body.skillAcornWindow = 0;
   body.freezeTimer = 0;
@@ -1480,7 +1499,10 @@ export function brakeCurveSpeed(body: KartBody): number {
 
 export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime, dt: number): void {
   if (body.asleep) return;
-  if (body.pitExpressing || body.finished) clearMeteorDebuffs(body);
+  if (body.pitExpressing || body.finished) {
+    clearMeteorDebuffs(body);
+    clearStormDebuffs(body);
+  }
   if (body.pitExpressing) return;
   body.preStepX = body.x;
   body.preStepZ = body.z;
@@ -1508,7 +1530,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     if (next <= 0) body.kartCollisionCooldowns.delete(id);
     else body.kartCollisionCooldowns.set(id, next);
   }
-  if (body.startStunTimer > 0 || squashLocked(body)) input = { left: false, right: false, brake: false, drift: false };
+  if (body.startStunTimer > 0 || squashLocked(body) || body.airborneTimer > 0 || body.stormStunTimer > 0) input = { left: false, right: false, brake: false, drift: false };
   body.isBrakeGuarding = Boolean(input.brake) && !squashLocked(body);
   const brakingNow = body.isBrakeGuarding && body.mode !== "DRIFTING";
   if (brakingNow) {
@@ -1540,6 +1562,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.skillSlowTimer > 0) body.skillSlowTimer = Math.max(0, body.skillSlowTimer - dt);
   else body.skillSlowFactor = 1;
   tickMeteorDebuffs(body, dt);
+  tickStormDebuffs(body, dt);
   if (body.skillAcornWindow > 0) body.skillAcornWindow = Math.max(0, body.skillAcornWindow - dt);
   else body.skillAcornHits = 0;
   if (body.freezeTimer > 0) body.freezeTimer = Math.max(0, body.freezeTimer - dt);
@@ -1717,6 +1740,8 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (!buffed && !ultSafe && body.slowTimer > 0 && body.roseShield <= 0) target *= body.slowFactor;
   if (!buffed && !ultSafe && body.skillSlowTimer > 0 && body.roseShield <= 0) target *= body.skillSlowFactor;
   if (!buffed && !ultSafe && body.meteorSlowTimer > 0 && body.roseShield <= 0) target *= body.meteorSlowFactor;
+  if (body.airborneTimer > 0) target *= 0.32;
+  if (body.stormStunTimer > 0) target *= 0.08;
   if (!buffed && !ultSafe && body.wallBounceSlowTimer > 0) target *= WALL_BOUNCE_SLOW_MUL;
   if (body.bumpTimer > 0) {
     body.bumpTimer = Math.max(0, body.bumpTimer - dt);
@@ -2307,6 +2332,76 @@ export function clearMeteorDebuffs(body: KartBody): void {
   body.meteorSpinTimer = 0;
   body.meteorSpinSec = 0;
   body.smallMeteorImmuneTimer = 0;
+}
+
+export function airborneLiftOf(age: number, remain: number): number {
+  if (remain <= 0) return 0;
+  const u = Math.max(0, Math.min(1, age / TANUKI_AIRBORNE_SEC));
+  const arc = Math.sin(u * Math.PI);
+  const bob = Math.sin(age * 9.4) * 0.22;
+  return Math.max(0, TANUKI_AIRBORNE_HEIGHT * arc + bob * arc);
+}
+
+export function clearStormDebuffs(body: KartBody): void {
+  body.airborneTimer = 0;
+  body.airborneAge = 0;
+  body.airborneHeight = 0;
+  body.tornadoHitCd = 0;
+  body.stormStunTimer = 0;
+  body.airborneLanded = false;
+}
+
+export function tickStormDebuffs(body: KartBody, dt: number): void {
+  body.tornadoHitCd = Math.max(0, body.tornadoHitCd - dt);
+  if (body.airborneTimer > 0) {
+    body.airborneAge += dt;
+    body.airborneTimer = Math.max(0, body.airborneTimer - dt);
+    if (body.airborneTimer <= 0) {
+      body.airborneTimer = 0;
+      body.airborneAge = 0;
+      body.airborneHeight = 0;
+      body.airborneLanded = true;
+      body.impactHop = Math.max(body.impactHop, 0.62);
+    } else {
+      body.airborneHeight = airborneLiftOf(body.airborneAge, body.airborneTimer);
+    }
+  } else {
+    body.airborneAge = 0;
+    body.airborneHeight = 0;
+  }
+  if (body.stormStunTimer > 0) {
+    body.stormStunTimer = Math.max(0, body.stormStunTimer - dt);
+    if (body.stormStunTimer <= 0) body.stormStunTimer = 0;
+  }
+}
+
+export function applyTornadoAirborne(body: KartBody): boolean {
+  if (ultimateImmune(body) || body.tornadoHitCd > 0 || body.stormStunTimer > 0) return false;
+  body.airborneTimer = TANUKI_AIRBORNE_SEC;
+  body.airborneAge = 0;
+  body.airborneHeight = 0;
+  body.tornadoHitCd = TANUKI_TORNADO_HIT_CD;
+  body.airborneLanded = false;
+  body.mode = "NORMAL";
+  body.driftTimer = 0;
+  body.driftChargeTime = 0;
+  body.boostTimer = 0;
+  return true;
+}
+
+export function applyStormStun(body: KartBody): boolean {
+  if (ultimateImmune(body)) return false;
+  body.airborneTimer = 0;
+  body.airborneAge = 0;
+  body.airborneHeight = 0;
+  body.airborneLanded = false;
+  body.stormStunTimer = TANUKI_STORM_STUN_SEC;
+  body.mode = "NORMAL";
+  body.driftTimer = 0;
+  body.driftChargeTime = 0;
+  body.boostTimer = 0;
+  body.speed = Math.min(body.speed, 4.2);
+  return true;
 }
 
 export function tickMeteorDebuffs(body: KartBody, dt: number): void {

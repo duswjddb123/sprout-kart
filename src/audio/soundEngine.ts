@@ -73,6 +73,11 @@ export interface SoundEngine {
   hamsterGiantFall: () => void;
   hamsterGiantImpact: () => void;
   hamsterConfuseHit: () => void;
+  tanukiTornadoWind: () => void;
+  tanukiThunder: () => void;
+  tanukiMerge: () => void;
+  tanukiExplode: () => void;
+  tanukiStunSpin: () => void;
   dispose: () => void;
 }
 
@@ -563,6 +568,45 @@ export function createSoundEngine(onSfxPlay?: (durationSec: number) => void): So
       tone(740, 0.22, "triangle", 0.08, sfxGain, 220);
       tone(1180, 0.16, "sine", 0.05, sfxGain, 360, 0.04);
       tone(520, 0.18, "square", 0.03, sfxGain, 180, 0.08);
+    },
+    tanukiTornadoWind() {
+      unlock();
+      if (settings.muted) return;
+      noiseBurst(0.46, 0.11, 420);
+      noiseBurst(0.38, 0.07, 180, 0.04);
+      tone(86, 0.42, "sawtooth", 0.05, sfxGain, 48);
+      tone(142, 0.28, "triangle", 0.03, sfxGain, 70, 0.06);
+    },
+    tanukiThunder() {
+      unlock();
+      if (settings.muted) return;
+      noiseBurst(0.08, 0.14, 2400);
+      noiseBurst(0.22, 0.1, 160, 0.03);
+      tone(54, 0.34, "sine", 0.16, sfxGain, 28);
+      tone(118, 0.18, "square", 0.04, sfxGain, 46, 0.02);
+    },
+    tanukiMerge() {
+      unlock();
+      if (settings.muted) return;
+      noiseBurst(0.06, 0.18, 3200);
+      tone(72, 0.28, "sawtooth", 0.18, sfxGain, 32);
+      tone(980, 0.12, "square", 0.07, sfxGain, 220);
+      tone(1860, 0.1, "triangle", 0.05, sfxGain, 640, 0.02);
+    },
+    tanukiExplode() {
+      unlock();
+      if (settings.muted) return;
+      tone(32, 0.82, "sine", 0.3, sfxGain, 18);
+      tone(48, 0.56, "triangle", 0.14, sfxGain, 24, 0.03);
+      noiseBurst(0.34, 0.2, 110);
+      noiseBurst(0.48, 0.1, 70, 0.08);
+    },
+    tanukiStunSpin() {
+      unlock();
+      if (settings.muted) return;
+      tone(620, 0.18, "triangle", 0.07, sfxGain, 180);
+      tone(980, 0.14, "sine", 0.05, sfxGain, 280, 0.03);
+      noiseBurst(0.16, 0.08, 1400);
     },
     dispose() {
       disposed = true;

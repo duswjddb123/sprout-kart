@@ -393,6 +393,9 @@ function readPose(msg, id) {
   if (finiteIn(msg.meteorSpin, 0.01, 0.8)) pose.meteorSpin = round2(msg.meteorSpin);
   if (finiteIn(msg.meteorSpinSec, 0.7, 0.8)) pose.meteorSpinSec = round2(msg.meteorSpinSec);
   if (finiteIn(msg.reverseControl, 0.01, 2)) pose.reverseControl = round2(msg.reverseControl);
+  if (finiteIn(msg.airborne, 0.01, 1.6)) pose.airborne = round2(msg.airborne);
+  if (finiteIn(msg.airborneH, 0.01, 5)) pose.airborneH = round2(msg.airborneH);
+  if (finiteIn(msg.stormStun, 0.01, 1.1)) pose.stormStun = round2(msg.stormStun);
   return pose;
 }
 

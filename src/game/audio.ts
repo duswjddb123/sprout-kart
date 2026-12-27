@@ -40,6 +40,11 @@ export interface RaceAudio {
   hamsterGiantFall(): void;
   hamsterGiantImpact(): void;
   hamsterConfuseHit(): void;
+  tanukiTornadoWind(): void;
+  tanukiThunder(): void;
+  tanukiMerge(): void;
+  tanukiExplode(): void;
+  tanukiStunSpin(): void;
   warp(): void;
   transform(): void;
   exitBoost(): void;
@@ -200,6 +205,26 @@ export function createAudio(): RaceAudio {
     hamsterConfuseHit() {
       music?.duckFor(0.35);
       safe?.hamsterConfuseHit();
+    },
+    tanukiTornadoWind() {
+      music?.duckFor(0.42);
+      safe?.tanukiTornadoWind();
+    },
+    tanukiThunder() {
+      music?.duckFor(0.38);
+      safe?.tanukiThunder();
+    },
+    tanukiMerge() {
+      music?.duckFor(0.55);
+      safe?.tanukiMerge();
+    },
+    tanukiExplode() {
+      music?.duckFor(0.95);
+      safe?.tanukiExplode();
+    },
+    tanukiStunSpin() {
+      music?.duckFor(0.32);
+      safe?.tanukiStunSpin();
     },
     warp() {
       if (bank && !bank.failed("pit-blackhole")) return;
