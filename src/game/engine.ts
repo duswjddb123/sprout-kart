@@ -111,9 +111,11 @@ import {
   BULL_CRUSH_SHAKE_SEC,
   BULL_AI_HUNT_MIN_M,
   BULL_AI_HUNT_MAX_M,
+  TANUKI_EXPLODE_AT,
   TANUKI_STEAL_FLY_SEC,
   TANUKI_STEAL_GAIN,
   TANUKI_TORNADO_SPAN_KM,
+  TANUKI_TWIN_SPLIT_SEC,
   TANUKI_ULT_SEC,
   HAMSTER_METEOR_GIANT_FLASH_SEC,
   HAMSTER_METEOR_GIANT_SHAKE_SEC,
@@ -206,7 +208,7 @@ import { createBearSlabVfx, type BearSlabCaster, type BearSlabVfx } from "../vfx
 import { kartHitByMeteor, meteorHitRadius, pickGiantMeteorTarget, pickSmallMeteorTarget, rivalInMeteorRange, spawnMeteor, startBarrage, type HamsterBarrage, type HamsterMeteor, type MeteorImpactEvent } from "./hamsterMeteor";
 import { createHamsterMeteorVfx, type HamsterConfuseView, type HamsterMeteorVfx } from "../vfx/hamsterMeteorVfx";
 import { createBullHornVfx, type BullHornVfx } from "../vfx/bullHornVfx";
-import { applyTanukiPull, kartInTornado, separateTornadoKarts, spawnTanukiTornado, tornadoLive, tornadoWorld, type TanukiTornado } from "./tanukiTornado";
+import { applyTanukiPull, kartInTornado, separateTornadoKarts, spawnTanukiTornado, tornadoExplodeEvent, tornadoHitCircles, tornadoLive, tornadoWorld, type TanukiTornado, type TornadoExplodeEvent, type TornadoHitCircle } from "./tanukiTornado";
 import { createTanukiTornadoVfx, type TanukiPullView, type TanukiStealFx, type TanukiTornadoVfx } from "../vfx/tanukiTornadoVfx";
 import { buildPickups, getCloverPickupBonusRadius, type PickupField } from "./pickups";
 import { createTutorialGuides, type TutorialGuideSystem } from "./tutorialGuides";
@@ -796,6 +798,8 @@ class Game {
   private readonly bullMantleAge = new Map<string, number>();
   private tanukiStorms: TanukiTornado[] = [];
   private tanukiSteals: TanukiStealFx[] = [];
+  private readonly tanukiHitCircles: TornadoHitCircle[] = [];
+  private readonly tanukiExplodeEvents: TornadoExplodeEvent[] = [];
   private tanukiTornadoVfx!: TanukiTornadoVfx;
   private readonly tanukiPullScratch: TanukiPullView[] = [];
   private readonly tanukiPullBodies: KartBody[] = [];
@@ -4389,9 +4393,25 @@ class Game {
         const player = this.player().body;
         this.camShake.trigger(0.22, 0.22, { x: world.x, z: world.z }, { x: player.x, z: player.z });
       }
+      if (!storm.mergeShaken && prev < TANUKI_TWIN_SPLIT_SEC && storm.age >= TANUKI_TWIN_SPLIT_SEC) {
+        storm.mergeShaken = true;
+        const world = tornadoWorld(this.runtime, storm);
+        const player = this.player().body;
+        this.camShake.trigger(0.38, 0.28, { x: world.x, z: world.z }, { x: player.x, z: player.z });
+      }
+      if (!storm.exploded && prev < TANUKI_EXPLODE_AT && storm.age >= TANUKI_EXPLODE_AT) {
+        storm.exploded = true;
+        this.onTornadoExplode(tornadoExplodeEvent(this.runtime, storm));
+      }
       if (prev < TANUKI_ULT_SEC && storm.age >= TANUKI_ULT_SEC) {
         // SFX_HOOK: ult_raccoon_tornado_end
       }
+    }
+    this.tanukiHitCircles.length = 0;
+    this.tanukiExplodeEvents.length = 0;
+    for (const storm of this.tanukiStorms) {
+      this.tanukiHitCircles.push(...tornadoHitCircles(this.runtime, storm));
+      if (storm.exploded) this.tanukiExplodeEvents.push(tornadoExplodeEvent(this.runtime, storm));
     }
     this.tanukiStorms = this.tanukiStorms.filter(tornadoLive);
     for (const steal of this.tanukiSteals) {
@@ -4410,6 +4430,14 @@ class Game {
       }
     }
     this.tanukiSteals = this.tanukiSteals.filter((item) => item.age < TANUKI_STEAL_FLY_SEC);
+  }
+
+  private onTornadoExplode(event: TornadoExplodeEvent): void {
+    const player = this.player().body;
+    const caster = this.racers.find((item) => item.body.id === event.casterId)?.body;
+    this.camShake.trigger(1.15, 0.55, event.position, { x: player.x, z: player.z });
+    if (caster?.isPlayer) this.camShake.trigger(0.72, 0.42);
+    // SFX_HOOK: ult_raccoon_tornado_explode
   }
 
   private applyTanukiPulls(dt: number): void {

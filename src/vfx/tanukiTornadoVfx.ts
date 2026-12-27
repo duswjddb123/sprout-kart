@@ -1,28 +1,41 @@
 import * as THREE from "three";
 import {
-  KART_METER_M,
   ROAD_SURFACE_LIFT,
+  TANUKI_EXPLODE_AT,
+  TANUKI_EXPLODE_FX_SEC,
+  TANUKI_SPLIT_RADIUS,
   TANUKI_STEAL_FLY_SEC,
-  TANUKI_TORNADO_LENGTH_KM,
-  TANUKI_TORNADO_OUTRO_SEC,
-  TANUKI_TORNADO_RISE_SEC,
-  TANUKI_TORNADO_WIDTH_KM,
-  TANUKI_ULT_SEC,
   TUNNEL_CLEARANCE,
 } from "../config/constants";
-import { tornadoWorld, type TanukiTornado } from "../game/tanukiTornado";
+import {
+  chargePulse,
+  giantRadius,
+  giantScale,
+  splitWorld,
+  stormPhase,
+  tornadoWorld,
+  type TanukiTornado,
+} from "../game/tanukiTornado";
 import { inTunnel, type TrackRuntime } from "../game/tracks/trackData";
 
-const STORM_POOL = 2;
+const STORM_POOL = 6;
 const STEAL_POOL = 8;
-const CLOVER_ORBIT = 8;
-const WIND_COUNT = 36;
+const BOLT_SEGS = 5;
+const OUTER_BOLTS = 5;
+const INNER_BOLTS = 4;
+const SKY_BOLTS = 6;
+const CLOVER_PER = 10;
+const DUST_PER = 14;
+const STREAK_POOL = 40;
+const SMOKE_POOL = 18;
 const Y_MARK = ROAD_SURFACE_LIFT + 0.07;
 const beamUp = new THREE.Vector3(0, 1, 0);
 const beamDir = new THREE.Vector3();
-const HALF_W = KART_METER_M * TANUKI_TORNADO_WIDTH_KM * 0.5;
-const HALF_L = KART_METER_M * TANUKI_TORNADO_LENGTH_KM * 0.5;
-const HEIGHT = KART_METER_M * TANUKI_TORNADO_LENGTH_KM;
+const dummy = new THREE.Object3D();
+const hiddenScale = new THREE.Vector3(0, 0, 0);
+const LIGHTNING_CYAN = 0x38bdf8;
+const CORE_ORANGE = 0xfb923c;
+const CORE_GOLD = 0xfef08a;
 
 export interface TanukiStealFx {
   ownerId: string;
@@ -53,16 +66,22 @@ export interface TanukiTornadoVfx {
   dispose: () => void;
 }
 
-interface StormView {
+interface FunnelView {
   root: THREE.Group;
-  ring: THREE.Mesh;
-  ringInner: THREE.Mesh;
   funnelA: THREE.Mesh;
   funnelB: THREE.Mesh;
   funnelC: THREE.Mesh;
-  clovers: THREE.Group[];
-  wind: THREE.Points;
-  windPos: Float32Array;
+  core: THREE.Mesh;
+  dust: THREE.Mesh[];
+}
+
+interface StormView {
+  root: THREE.Group;
+  left: FunnelView;
+  right: FunnelView;
+  giant: FunnelView;
+  warn: THREE.Mesh;
+  flash: THREE.Mesh;
   live: boolean;
   ownerId: string;
 }
@@ -82,39 +101,44 @@ interface PullView {
   id: string;
 }
 
-function makeSoftSprite(): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    const gradient = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-    gradient.addColorStop(0, "rgba(255,255,255,1)");
-    gradient.addColorStop(0.55, "rgba(255,255,255,0.45)");
-    gradient.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 64, 64);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.needsUpdate = true;
-  return texture;
-}
-
 function disableShadows(root: THREE.Object3D): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
-    if (mesh.isMesh || (obj as THREE.Points).isPoints || (obj as THREE.Line).isLine) {
+    if (mesh.isMesh || (obj as THREE.Points).isPoints || (obj as THREE.Line).isLine || (obj as THREE.InstancedMesh).isInstancedMesh) {
       mesh.castShadow = false;
       mesh.receiveShadow = false;
+      mesh.frustumCulled = false;
     }
   });
 }
 
-function easeOutBack(t: number): number {
-  const c1 = 1.70158;
-  const c3 = c1 + 1;
-  const u = t - 1;
-  return 1 + c3 * u * u * u + c1 * u * u;
+function additive(color: number, opacity: number): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
+
+function cloudMat(color: number, opacity: number): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+}
+
+function hideInstance(mesh: THREE.InstancedMesh, index: number): void {
+  dummy.position.set(0, -80, 0);
+  dummy.rotation.set(0, 0, 0);
+  dummy.scale.copy(hiddenScale);
+  dummy.updateMatrix();
+  mesh.setMatrixAt(index, dummy.matrix);
 }
 
 function makeClover(gold: boolean): THREE.Group {
@@ -145,64 +169,50 @@ function makeClover(gold: boolean): THREE.Group {
   return group;
 }
 
-function makeFunnel(radiusTop: number, radiusBot: number, height: number, color: number, opacity: number): THREE.Mesh {
-  const mesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(radiusTop, radiusBot, height, 18, 1, true),
-    new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-    }),
-  );
+function makeFunnelMesh(radiusTop: number, radiusBot: number, height: number, color: number, opacity: number): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radiusTop, radiusBot, height, 16, 1, true), cloudMat(color, opacity));
   mesh.frustumCulled = false;
   return mesh;
 }
 
+function makeFunnel(): FunnelView {
+  const root = new THREE.Group();
+  const funnelA = makeFunnelMesh(2.4, 0.55, 7.2, 0x3f4754, 0.42);
+  funnelA.position.y = 3.6;
+  const funnelB = makeFunnelMesh(1.9, 0.42, 6.4, 0x5b6572, 0.34);
+  funnelB.position.y = 3.3;
+  const funnelC = makeFunnelMesh(1.35, 0.28, 5.4, 0x2c333d, 0.28);
+  funnelC.position.y = 2.9;
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.55, 5.6, 10, 1, true), additive(CORE_ORANGE, 0));
+  core.position.y = 2.9;
+  const dust = Array.from({ length: 5 }, (_, i) => {
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.55 + i * 0.08, 8, 6), cloudMat(0x6b7280, 0.28));
+    puff.position.set(Math.cos(i * 1.3) * 0.7, 0.28, Math.sin(i * 1.3) * 0.7);
+    root.add(puff);
+    return puff;
+  });
+  root.add(funnelA, funnelB, funnelC, core);
+  disableShadows(root);
+  return { root, funnelA, funnelB, funnelC, core, dust };
+}
+
 function makeStorm(): StormView {
   const root = new THREE.Group();
-  const ring = new THREE.Mesh(
+  const left = makeFunnel();
+  const right = makeFunnel();
+  const giant = makeFunnel();
+  const warn = new THREE.Mesh(
     new THREE.RingGeometry(0.72, 1, 36),
-    new THREE.MeshBasicMaterial({ color: 0x7dffb0, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+    additive(0x34d399, 0.0),
   );
-  ring.rotation.x = -Math.PI / 2;
-  ring.scale.set(HALF_W, HALF_L, 1);
-  ring.position.y = Y_MARK;
-  const ringInner = new THREE.Mesh(
-    new THREE.RingGeometry(0.28, 0.52, 28),
-    new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
-  );
-  ringInner.rotation.x = -Math.PI / 2;
-  ringInner.scale.set(HALF_W, HALF_L, 1);
-  ringInner.position.y = Y_MARK + 0.01;
-  const funnelA = makeFunnel(HALF_W * 0.22, HALF_W * 0.92, HEIGHT, 0x22e58b, 0.18);
-  funnelA.position.y = HEIGHT * 0.5;
-  funnelA.scale.z = HALF_L / HALF_W;
-  const funnelB = makeFunnel(HALF_W * 0.16, HALF_W * 0.7, HEIGHT * 0.86, 0x7dffb0, 0.14);
-  funnelB.position.y = HEIGHT * 0.46;
-  funnelB.scale.z = HALF_L / HALF_W;
-  const funnelC = makeFunnel(HALF_W * 0.1, HALF_W * 0.48, HEIGHT * 0.7, 0xeafff2, 0.1);
-  funnelC.position.y = HEIGHT * 0.4;
-  funnelC.scale.z = HALF_L / HALF_W;
-  const clovers = Array.from({ length: CLOVER_ORBIT }, (_, i) => {
-    const clover = makeClover(i % 2 === 0);
-    root.add(clover);
-    return clover;
-  });
-  const windPos = new Float32Array(WIND_COUNT * 3);
-  const windGeo = new THREE.BufferGeometry();
-  windGeo.setAttribute("position", new THREE.BufferAttribute(windPos, 3));
-  const wind = new THREE.Points(
-    windGeo,
-    new THREE.PointsMaterial({ color: 0xb8ffd4, map: makeSoftSprite(), size: 0.14, transparent: true, opacity: 0.82, depthWrite: false, blending: THREE.AdditiveBlending }),
-  );
-  wind.frustumCulled = false;
-  root.add(ring, ringInner, funnelA, funnelB, funnelC, wind);
+  warn.rotation.x = -Math.PI / 2;
+  warn.position.y = Y_MARK;
+  const flash = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), additive(0xbbf7d0, 0));
+  flash.position.y = 2.4;
+  root.add(left.root, right.root, giant.root, warn, flash);
   disableShadows(root);
   root.visible = false;
-  return { root, ring, ringInner, funnelA, funnelB, funnelC, clovers, wind, windPos, live: false, ownerId: "" };
+  return { root, left, right, giant, warn, flash, live: false, ownerId: "" };
 }
 
 function makeSteal(): StealView {
@@ -212,7 +222,7 @@ function makeSteal(): StealView {
   gold.visible = false;
   const beam = new THREE.Mesh(
     new THREE.CylinderGeometry(0.055, 0.03, 1, 6, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0x7dffb0, transparent: true, opacity: 0.82, depthWrite: false, blending: THREE.AdditiveBlending }),
+    additive(0x7dffb0, 0.82),
   );
   beam.frustumCulled = false;
   root.add(clover, gold, beam);
@@ -236,6 +246,27 @@ function makePull(): PullView {
   return { line, positions, live: false, id: "" };
 }
 
+function spinFunnel(funnel: FunnelView, age: number, spinMul: number, scale: number, heightMul: number, coreOn: boolean, pulse: number): void {
+  const spin = age * (6.2 + spinMul * 5.4);
+  funnel.funnelA.rotation.y = spin;
+  funnel.funnelB.rotation.y = -spin * 1.28;
+  funnel.funnelC.rotation.y = spin * 1.62;
+  funnel.core.rotation.y = -spin * 1.9;
+  funnel.root.scale.set(scale, heightMul * scale, scale);
+  const flash = 0.55 + 0.45 * Math.sin(age * (10 + spinMul * 8));
+  (funnel.funnelA.material as THREE.MeshBasicMaterial).opacity = 0.42;
+  (funnel.funnelB.material as THREE.MeshBasicMaterial).opacity = 0.34;
+  (funnel.funnelC.material as THREE.MeshBasicMaterial).opacity = 0.28;
+  (funnel.core.material as THREE.MeshBasicMaterial).opacity = coreOn ? (0.28 + pulse * 0.45) * flash : 0;
+  (funnel.core.material as THREE.MeshBasicMaterial).color.setHex(pulse > 0.45 ? 0xf87171 : CORE_ORANGE);
+  for (let i = 0; i < funnel.dust.length; i += 1) {
+    const puff = funnel.dust[i];
+    const t = age * 2.4 + i;
+    puff.position.set(Math.cos(t) * 0.85 * scale, 0.22 + Math.sin(t * 1.7) * 0.08, Math.sin(t) * 0.85 * scale);
+    puff.scale.setScalar(0.9 + Math.sin(t * 2) * 0.12);
+  }
+}
+
 export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
   const storms = Array.from({ length: STORM_POOL }, () => {
     const view = makeStorm();
@@ -253,6 +284,101 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
     return view;
   });
 
+  const boltCount = STORM_POOL * (OUTER_BOLTS * 2 + SKY_BOLTS) * BOLT_SEGS;
+  const innerBoltCount = STORM_POOL * INNER_BOLTS * BOLT_SEGS;
+  const boltMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 1, 0.08), additive(LIGHTNING_CYAN, 0.92), boltCount);
+  const innerBoltMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 1, 0.1), additive(CORE_GOLD, 0.95), innerBoltCount);
+  const cloverMesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.16, 0), additive(0x4ade80, 0.88), STORM_POOL * CLOVER_PER * 3);
+  const dustMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.22, 6, 5), cloudMat(0x9ca3af, 0.34), STORM_POOL * DUST_PER * 3);
+  const streakMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 0.08, 0.72), additive(0x6ee7b7, 0.9), STORM_POOL * STREAK_POOL);
+  const smokeMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.7, 7, 6), cloudMat(0x374151, 0.4), STORM_POOL * SMOKE_POOL);
+  boltMesh.frustumCulled = false;
+  innerBoltMesh.frustumCulled = false;
+  cloverMesh.frustumCulled = false;
+  dustMesh.frustumCulled = false;
+  streakMesh.frustumCulled = false;
+  smokeMesh.frustumCulled = false;
+  boltMesh.castShadow = boltMesh.receiveShadow = false;
+  innerBoltMesh.castShadow = innerBoltMesh.receiveShadow = false;
+  cloverMesh.castShadow = cloverMesh.receiveShadow = false;
+  dustMesh.castShadow = dustMesh.receiveShadow = false;
+  streakMesh.castShadow = streakMesh.receiveShadow = false;
+  smokeMesh.castShadow = smokeMesh.receiveShadow = false;
+  scene.add(boltMesh, innerBoltMesh, cloverMesh, dustMesh, streakMesh, smokeMesh);
+
+  const resetInstances = (): void => {
+    for (let i = 0; i < boltCount; i += 1) hideInstance(boltMesh, i);
+    for (let i = 0; i < innerBoltCount; i += 1) hideInstance(innerBoltMesh, i);
+    for (let i = 0; i < STORM_POOL * CLOVER_PER * 3; i += 1) hideInstance(cloverMesh, i);
+    for (let i = 0; i < STORM_POOL * DUST_PER * 3; i += 1) hideInstance(dustMesh, i);
+    for (let i = 0; i < STORM_POOL * STREAK_POOL; i += 1) hideInstance(streakMesh, i);
+    for (let i = 0; i < STORM_POOL * SMOKE_POOL; i += 1) hideInstance(smokeMesh, i);
+    boltMesh.instanceMatrix.needsUpdate = true;
+    innerBoltMesh.instanceMatrix.needsUpdate = true;
+    cloverMesh.instanceMatrix.needsUpdate = true;
+    dustMesh.instanceMatrix.needsUpdate = true;
+    streakMesh.instanceMatrix.needsUpdate = true;
+    smokeMesh.instanceMatrix.needsUpdate = true;
+  };
+  resetInstances();
+
+  const placeBolt = (
+    mesh: THREE.InstancedMesh,
+    cursor: { n: number },
+    limit: number,
+    x0: number,
+    y0: number,
+    z0: number,
+    x1: number,
+    y1: number,
+    z1: number,
+    thick: number,
+  ): void => {
+    if (cursor.n >= limit) return;
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dy, dz) || 0.01;
+    dummy.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+    dummy.scale.set(thick, len, thick);
+    dummy.quaternion.setFromUnitVectors(beamUp, beamDir.set(dx / len, dy / len, dz / len));
+    dummy.updateMatrix();
+    mesh.setMatrixAt(cursor.n, dummy.matrix);
+    cursor.n += 1;
+  };
+
+  const emitBolts = (
+    cursor: { n: number },
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    height: number,
+    age: number,
+    bolts: number,
+    inner: boolean,
+  ): void => {
+    for (let b = 0; b < bolts; b += 1) {
+      const flicker = Math.sin(age * (inner ? 28 : 18) + b * 1.7);
+      if (flicker < -0.15) continue;
+      let px = x;
+      let py = y + 0.4;
+      let pz = z;
+      for (let s = 0; s < BOLT_SEGS; s += 1) {
+        const u = (s + 1) / BOLT_SEGS;
+        const ang = age * 3.2 + b * 1.4 + s * 0.8;
+        const jag = (inner ? 0.35 : 0.55) * radius;
+        const nx = x + Math.cos(ang) * (radius * (inner ? 0.28 : 0.92) + Math.sin(age * 21 + s) * jag);
+        const ny = y + 0.35 + u * height;
+        const nz = z + Math.sin(ang) * (radius * (inner ? 0.28 : 0.92) + Math.cos(age * 19 + s) * jag);
+        placeBolt(inner ? innerBoltMesh : boltMesh, cursor, inner ? innerBoltCount : boltCount, px, py, pz, nx, ny, nz, inner ? 0.12 : 0.08);
+        px = nx;
+        py = ny;
+        pz = nz;
+      }
+    }
+  };
+
   return {
     sync(track, stormList, stealList, pullList, dt) {
       const liveStorm = new Set(stormList.map((item) => item.ownerId));
@@ -262,6 +388,14 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
           view.root.visible = false;
         }
       }
+      resetInstances();
+      const bolts = { n: 0 };
+      const innerBolts = { n: 0 };
+      let cloverCursor = 0;
+      let dustCursor = 0;
+      let streakCursor = 0;
+      let smokeCursor = 0;
+
       for (const storm of stormList) {
         let view = storms.find((item) => item.live && item.ownerId === storm.ownerId);
         if (!view) {
@@ -269,54 +403,161 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
           view.live = true;
           view.ownerId = storm.ownerId;
         }
+        const phase = stormPhase(storm);
         const world = tornadoWorld(track, storm);
+        const heightMul = inTunnel(track, world.s) ? Math.min(1, (TUNNEL_CLEARANCE - 1.15) / 8.4) : 1;
+        const pulse = chargePulse(storm);
         view.root.visible = true;
-        view.root.position.set(world.x, world.y, world.z);
-        view.root.rotation.y = world.yaw;
-        const riseU = Math.min(1, Math.max(0, (storm.age - 0.3) / Math.max(0.01, TANUKI_TORNADO_RISE_SEC - 0.3)));
-        const rise = storm.age < 0.3 ? 0.08 : easeOutBack(riseU);
-        const heightMul = inTunnel(track, world.s) ? Math.min(1, (TUNNEL_CLEARANCE - 1.15) / HEIGHT) : 1;
-        const outroStart = TANUKI_ULT_SEC - 0.6;
-        const outro = storm.age > outroStart ? Math.min(1, (storm.age - outroStart) / (0.6 + TANUKI_TORNADO_OUTRO_SEC)) : 0;
-        const fade = 1 - Math.min(1, Math.max(0, (storm.age - TANUKI_ULT_SEC) / TANUKI_TORNADO_OUTRO_SEC));
-        const spin = storm.age * (outro > 0 ? 11.2 : 5.4);
-        const thin = 1 - outro * 0.62;
-        view.funnelA.rotation.y = spin;
-        view.funnelB.rotation.y = -spin * 1.25;
-        view.funnelC.rotation.y = spin * 1.55;
-        view.funnelA.scale.set(rise * thin, rise * heightMul * (1 + outro * 0.18), rise * thin * (HALF_L / HALF_W));
-        view.funnelB.scale.set(rise * 0.92 * thin, rise * heightMul * (1 + outro * 0.22), rise * thin * (HALF_L / HALF_W));
-        view.funnelC.scale.set(rise * 0.8 * thin, rise * heightMul * (1 + outro * 0.26), rise * thin * (HALF_L / HALF_W));
-        view.ring.rotation.z += dt * 2.8;
-        view.ringInner.rotation.z -= dt * 3.6;
-        const unfold = Math.min(1, storm.age / 0.3);
-        const pulling = pullList.length > 0;
-        view.ring.scale.set(HALF_W * unfold, HALF_L * unfold, 1);
-        view.ringInner.scale.set(HALF_W * unfold, HALF_L * unfold, 1);
-        (view.ring.material as THREE.MeshBasicMaterial).opacity = (pulling ? 0.94 : 0.78) * fade;
-        (view.ringInner.material as THREE.MeshBasicMaterial).opacity = (pulling ? 0.8 : 0.62) * fade;
-        (view.funnelA.material as THREE.MeshBasicMaterial).opacity = 0.18 * fade * rise;
-        (view.funnelB.material as THREE.MeshBasicMaterial).opacity = 0.14 * fade * rise;
-        (view.funnelC.material as THREE.MeshBasicMaterial).opacity = 0.1 * fade * rise;
-        for (let i = 0; i < view.clovers.length; i += 1) {
-          const t = storm.age * 1.8 + i * 0.7;
-          const climb = ((t * 0.35) % 1);
-          view.clovers[i].position.set(Math.cos(t) * HALF_W * (0.42 + climb * 0.38) * thin, 0.35 + climb * HEIGHT * heightMul * 0.88 * rise, Math.sin(t) * HALF_L * (0.42 + climb * 0.38) * thin);
-          view.clovers[i].rotation.y = t;
-          view.clovers[i].visible = rise > 0.2 && fade > 0.05;
-          view.clovers[i].scale.setScalar(0.9 + outro * 0.55);
+        view.root.position.set(0, 0, 0);
+        view.root.rotation.set(0, 0, 0);
+
+        const showSplit = phase === "split";
+        const showGiant = phase === "merged" || phase === "charge";
+        const exploding = phase === "explode";
+        view.left.root.visible = showSplit;
+        view.right.root.visible = showSplit;
+        view.giant.root.visible = showGiant;
+        view.warn.visible = phase === "charge";
+        view.flash.visible = exploding;
+
+        if (showSplit) {
+          const left = splitWorld(track, storm, 1);
+          const right = splitWorld(track, storm, -1);
+          view.left.root.position.set(left.x, left.y, left.z);
+          view.right.root.position.set(right.x, right.y, right.z);
+          view.left.root.rotation.y = left.yaw;
+          view.right.root.rotation.y = right.yaw;
+          spinFunnel(view.left, storm.age, 0.4, 1, heightMul, false, 0);
+          spinFunnel(view.right, storm.age + 0.4, 0.4, 1, heightMul, false, 0);
+          emitBolts(bolts, left.x, left.y, left.z, TANUKI_SPLIT_RADIUS, 6.6 * heightMul, storm.age, OUTER_BOLTS, false);
+          emitBolts(bolts, right.x, right.y, right.z, TANUKI_SPLIT_RADIUS, 6.6 * heightMul, storm.age + 0.3, OUTER_BOLTS, false);
+          for (const pose of [left, right]) {
+            for (let i = 0; i < CLOVER_PER && cloverCursor < STORM_POOL * CLOVER_PER * 3; i += 1) {
+              const t = storm.age * 2.1 + i * 0.62;
+              const climb = (t * 0.33) % 1;
+              dummy.position.set(
+                pose.x + Math.cos(t) * TANUKI_SPLIT_RADIUS * (0.35 + climb * 0.45),
+                pose.y + 0.3 + climb * 6.2 * heightMul,
+                pose.z + Math.sin(t) * TANUKI_SPLIT_RADIUS * (0.35 + climb * 0.45),
+              );
+              dummy.scale.setScalar(0.85);
+              dummy.rotation.set(t, t * 1.4, 0);
+              dummy.updateMatrix();
+              cloverMesh.setMatrixAt(cloverCursor, dummy.matrix);
+              cloverCursor += 1;
+            }
+            for (let i = 0; i < DUST_PER && dustCursor < STORM_POOL * DUST_PER * 3; i += 1) {
+              const t = storm.age * 1.6 + i * 0.4;
+              dummy.position.set(pose.x + Math.cos(t) * 1.3, pose.y + 0.18 + (i % 3) * 0.12, pose.z + Math.sin(t) * 1.3);
+              dummy.scale.setScalar(0.7 + (i % 4) * 0.12);
+              dummy.rotation.set(0, 0, 0);
+              dummy.updateMatrix();
+              dustMesh.setMatrixAt(dustCursor, dummy.matrix);
+              dustCursor += 1;
+            }
+          }
         }
-        const density = pullList.length > 0 ? 1.45 : 1;
-        for (let i = 0; i < WIND_COUNT; i += 1) {
-          const t = storm.age * 2.2 * density + i * 0.17;
-          const climb = ((t * 0.4) % 1);
-          view.windPos[i * 3] = Math.cos(t) * HALF_W * (0.18 + climb * 0.62) * thin;
-          view.windPos[i * 3 + 1] = 0.18 + climb * HEIGHT * heightMul * rise;
-          view.windPos[i * 3 + 2] = Math.sin(t) * HALF_L * (0.18 + climb * 0.62) * thin;
+
+        if (showGiant) {
+          const scale = giantScale(storm);
+          const radius = giantRadius(storm);
+          view.giant.root.position.set(world.x, world.y, world.z);
+          view.giant.root.rotation.y = world.yaw;
+          const jitter = pulse > 0 ? Math.sin(storm.age * 42) * 0.08 * pulse : 0;
+          view.giant.root.position.x += jitter;
+          view.giant.root.position.z -= jitter;
+          spinFunnel(view.giant, storm.age, scale, scale, heightMul, true, pulse);
+          emitBolts(bolts, world.x, world.y, world.z, radius, 7.4 * scale * heightMul, storm.age, OUTER_BOLTS + 1, false);
+          emitBolts(innerBolts, world.x, world.y, world.z, radius, 6.2 * scale * heightMul, storm.age + 0.2, INNER_BOLTS, true);
+          if (phase === "charge") {
+            const warnU = pulse;
+            view.warn.position.set(world.x, world.y + Y_MARK, world.z);
+            view.warn.scale.setScalar(radius * (0.7 + warnU * 0.9));
+            (view.warn.material as THREE.MeshBasicMaterial).opacity = 0.28 + 0.5 * Math.abs(Math.sin(storm.age * 14));
+            (view.warn.material as THREE.MeshBasicMaterial).color.setHex(Math.sin(storm.age * 10) > 0 ? 0x34d399 : 0xf87171);
+          }
+          for (let i = 0; i < CLOVER_PER + 4 && cloverCursor < STORM_POOL * CLOVER_PER * 3; i += 1) {
+            const t = storm.age * (2.4 + scale) + i * 0.5;
+            const climb = (t * 0.3) % 1;
+            dummy.position.set(
+              world.x + Math.cos(t) * radius * (0.28 + climb * 0.5),
+              world.y + 0.35 + climb * 7.2 * scale * heightMul,
+              world.z + Math.sin(t) * radius * (0.28 + climb * 0.5),
+            );
+            dummy.scale.setScalar(0.9 + scale * 0.12);
+            dummy.rotation.set(t, t, 0);
+            dummy.updateMatrix();
+            cloverMesh.setMatrixAt(cloverCursor, dummy.matrix);
+            cloverCursor += 1;
+          }
+          for (let i = 0; i < DUST_PER + 4 && dustCursor < STORM_POOL * DUST_PER * 3; i += 1) {
+            const t = storm.age * 1.8 + i * 0.35;
+            dummy.position.set(world.x + Math.cos(t) * radius * 0.55, world.y + 0.2, world.z + Math.sin(t) * radius * 0.55);
+            dummy.scale.setScalar(0.85 + scale * 0.2);
+            dummy.updateMatrix();
+            dustMesh.setMatrixAt(dustCursor, dummy.matrix);
+            dustCursor += 1;
+          }
         }
-        view.wind.geometry.attributes.position.needsUpdate = true;
-        (view.wind.material as THREE.PointsMaterial).opacity = 0.82 * fade;
+
+        if (exploding) {
+          const u = Math.min(1, (storm.age - TANUKI_EXPLODE_AT) / TANUKI_EXPLODE_FX_SEC);
+          const fade = 1 - u;
+          view.flash.position.set(world.x, world.y + 2.2, world.z);
+          view.flash.scale.setScalar(1.2 + u * 11);
+          (view.flash.material as THREE.MeshBasicMaterial).opacity = 0.92 * fade;
+          (view.flash.material as THREE.MeshBasicMaterial).color.setHex(u < 0.35 ? 0xffffff : 0x6ee7b7);
+          for (let b = 0; b < SKY_BOLTS; b += 1) {
+            const ang = (b / SKY_BOLTS) * Math.PI * 2 + storm.age;
+            let px = world.x;
+            let py = world.y + 1.2;
+            let pz = world.z;
+            for (let s = 0; s < BOLT_SEGS; s += 1) {
+              const t = (s + 1) / BOLT_SEGS;
+              const nx = world.x + Math.cos(ang) * (1.2 + t * 5.5) + Math.sin(storm.age * 30 + s) * 0.4;
+              const ny = world.y + 1.2 + t * 8.5;
+              const nz = world.z + Math.sin(ang) * (1.2 + t * 5.5) + Math.cos(storm.age * 26 + s) * 0.4;
+              placeBolt(boltMesh, bolts, boltCount, px, py, pz, nx, ny, nz, 0.14);
+              px = nx;
+              py = ny;
+              pz = nz;
+            }
+          }
+          for (let i = 0; i < STREAK_POOL && streakCursor < STORM_POOL * STREAK_POOL; i += 1) {
+            const ang = (i / STREAK_POOL) * Math.PI * 2 + i * 0.17;
+            const dist = 0.8 + u * (7 + (i % 5));
+            dummy.position.set(world.x + Math.cos(ang) * dist, world.y + 1.1 + Math.sin(i) * 1.4 + u * 2.2, world.z + Math.sin(ang) * dist);
+            dummy.scale.set(1, 1, 1.1 + fade);
+            dummy.rotation.set(0.4, ang, 0.2);
+            dummy.updateMatrix();
+            streakMesh.setMatrixAt(streakCursor, dummy.matrix);
+            streakCursor += 1;
+          }
+          for (let i = 0; i < SMOKE_POOL && smokeCursor < STORM_POOL * SMOKE_POOL; i += 1) {
+            const ang = (i / SMOKE_POOL) * Math.PI * 2;
+            const dist = 0.6 + u * 4.2;
+            dummy.position.set(world.x + Math.cos(ang) * dist, world.y + 0.8 + u * 2.4 + (i % 3) * 0.3, world.z + Math.sin(ang) * dist);
+            dummy.scale.setScalar((1.1 + u * 1.8) * fade + 0.2);
+            dummy.rotation.set(0, 0, 0);
+            dummy.updateMatrix();
+            smokeMesh.setMatrixAt(smokeCursor, dummy.matrix);
+            smokeCursor += 1;
+          }
+        }
       }
+
+      for (let i = bolts.n; i < boltCount; i += 1) hideInstance(boltMesh, i);
+      for (let i = innerBolts.n; i < innerBoltCount; i += 1) hideInstance(innerBoltMesh, i);
+      for (let i = cloverCursor; i < STORM_POOL * CLOVER_PER * 3; i += 1) hideInstance(cloverMesh, i);
+      for (let i = dustCursor; i < STORM_POOL * DUST_PER * 3; i += 1) hideInstance(dustMesh, i);
+      for (let i = streakCursor; i < STORM_POOL * STREAK_POOL; i += 1) hideInstance(streakMesh, i);
+      for (let i = smokeCursor; i < STORM_POOL * SMOKE_POOL; i += 1) hideInstance(smokeMesh, i);
+      boltMesh.instanceMatrix.needsUpdate = true;
+      innerBoltMesh.instanceMatrix.needsUpdate = true;
+      cloverMesh.instanceMatrix.needsUpdate = true;
+      dustMesh.instanceMatrix.needsUpdate = true;
+      streakMesh.instanceMatrix.needsUpdate = true;
+      smokeMesh.instanceMatrix.needsUpdate = true;
 
       for (let i = 0; i < steals.length; i += 1) {
         const view = steals[i];
@@ -388,6 +629,7 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
         view.live = false;
         view.line.visible = false;
       }
+      resetInstances();
     },
     dispose() {
       this.reset();
@@ -404,6 +646,24 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
       for (const view of storms) dump(view.root);
       for (const view of steals) dump(view.root);
       for (const view of pulls) dump(view.line);
+      boltMesh.removeFromParent();
+      innerBoltMesh.removeFromParent();
+      cloverMesh.removeFromParent();
+      dustMesh.removeFromParent();
+      streakMesh.removeFromParent();
+      smokeMesh.removeFromParent();
+      boltMesh.geometry.dispose();
+      innerBoltMesh.geometry.dispose();
+      cloverMesh.geometry.dispose();
+      dustMesh.geometry.dispose();
+      streakMesh.geometry.dispose();
+      smokeMesh.geometry.dispose();
+      (boltMesh.material as THREE.Material).dispose();
+      (innerBoltMesh.material as THREE.Material).dispose();
+      (cloverMesh.material as THREE.Material).dispose();
+      (dustMesh.material as THREE.Material).dispose();
+      (streakMesh.material as THREE.Material).dispose();
+      (smokeMesh.material as THREE.Material).dispose();
     },
   };
 }
