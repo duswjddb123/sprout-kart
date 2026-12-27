@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { ROAD_SURFACE_LIFT } from "../config/constants";
 import { decorOutsideWalls, nudgeDecorOutside } from "../game/solidWalls";
 import { frameAt, tInRange, type TrackRuntime } from "../game/tracks/trackData";
-import { desertHitsRoad, desertResolveDecor } from "../game/tracks/desertDecor";
+import { desertHitsOtherRoad, desertHitsRoad, desertObbClearsRoads, desertResolveDecor } from "../game/tracks/desertDecor";
 import { inIceLoopRail } from "../game/tracks/iceLoop";
 import type { MeshStore, ScenicMotion } from "../game/props";
 import { themeFromTrack, type GuideTheme } from "./trackTextures";
@@ -103,8 +103,8 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
     const flags: THREE.Matrix4[] = [];
     for (let s = 36; s < track.length - 36; s += step) {
       for (const side of [1, -1] as const) {
-        const mesa = seat(track, s, side, 24, 5.6);
-        if (mesa) {
+        const mesa = seat(track, s, side, 24, 5.8);
+        if (mesa && desertObbClearsRoads(track, mesa.x, mesa.z, mesa.yaw, 4.5, 3.25, 5.2)) {
           mesas.push(place(mesa.x, 2.4, mesa.z, mesa.yaw, 9.0, 4.8, 6.5));
           caps.push(place(mesa.x, 5.0, mesa.z, mesa.yaw, 7.6, 1.2, 5.4));
         }
@@ -136,15 +136,11 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
     for (const frac of [0.26, 0.48, 0.74]) {
       const f = frameAt(track, track.length * frac);
       if (nearPit(track, frac)) continue;
-      const nearOtherRoad = track.samples.some((other) => {
-        const gap = Math.min(Math.abs(other.s - f.s), track.length - Math.abs(other.s - f.s));
-        if (gap < 40) return false;
-        return Math.hypot(other.x - f.x, other.z - f.z) < track.def.roadHalfWidth * 2 + 10;
-      });
+      const spanR = track.def.roadHalfWidth + 6.9;
+      const nearOtherRoad = desertHitsOtherRoad(track, f.x, f.z, f.s, 32, spanR + 1.65, 5.4);
       if (nearOtherRoad) continue;
-      const spanR = track.def.roadHalfWidth + 6.5;
-      const leftBlocked = desertHitsRoad(track, f.x + f.nx * spanR, f.z + f.nz * spanR, 1.8);
-      const rightBlocked = desertHitsRoad(track, f.x - f.nx * spanR, f.z - f.nz * spanR, 1.8);
+      const leftBlocked = desertHitsRoad(track, f.x + f.nx * spanR, f.z + f.nz * spanR, 1.85);
+      const rightBlocked = desertHitsRoad(track, f.x - f.nx * spanR, f.z - f.nz * spanR, 1.85);
       if (leftBlocked || rightBlocked) continue;
       const archGroup = new THREE.Group();
       archGroup.position.set(f.x, f.y, f.z);

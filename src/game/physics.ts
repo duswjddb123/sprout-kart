@@ -1450,6 +1450,8 @@ export function applyCollisionPenalty(body: KartBody, source: "wall" | "vehicle"
     body.speedNotes.push({ kind: "slow", percent: slowPct });
   }
   if (source === "wall") {
+    if (body.wallCollisionCooldown > 0) return;
+    body.wallCollisionCooldown = WALL_COLLISION_COOLDOWN_SEC;
     if (body.tireCoolTimer <= 0) loseCollisionTire(body, spec.wallTireDamage);
     return;
   }
@@ -1927,8 +1929,8 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
 
   if (body.wallKnockTimer > 0) {
     const fade = body.wallKnockTimer / WALL_KNOCK_SEC;
-    vx += body.wallBounceNx * 1.25 * fade;
-    vz += body.wallBounceNz * 1.25 * fade;
+    vx += body.wallBounceNx * 0.18 * fade;
+    vz += body.wallBounceNz * 0.18 * fade;
     const mag = Math.hypot(vx, vz) || 1;
     vx /= mag;
     vz /= mag;
@@ -2137,28 +2139,57 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
   const iz = rawNz / len;
 
   const pitHit = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z, body.s, body.y) : null;
-  const refTx = pitHit ? pitHit.sample.tx : frameAt(track, body.s).tx;
-  const refTz = pitHit ? pitHit.sample.tz : frameAt(track, body.s).tz;
+  let refTx: number;
+  let refTz: number;
+  if (pitHit) {
+    refTx = pitHit.sample.tx;
+    refTz = pitHit.sample.tz;
+  } else {
+    const projWall = projectNear(track, body.x, body.z, body.s, body.y);
+    const aheadFrame = frameAt(track, projWall.s + 4.5);
+    const sumTx = projWall.frame.tx * 0.45 + aheadFrame.tx * 0.55;
+    const sumTz = projWall.frame.tz * 0.45 + aheadFrame.tz * 0.55;
+    const tMag = Math.hypot(sumTx, sumTz) || 1;
+    refTx = sumTx / tMag;
+    refTz = sumTz / tMag;
+  }
+  let slideTx = refTx;
+  let slideTz = refTz;
+  const wallDot = slideTx * ix + slideTz * iz;
+  if (wallDot < 0.08) {
+    slideTx += ix * (0.08 - wallDot);
+    slideTz += iz * (0.08 - wallDot);
+    const sMag = Math.hypot(slideTx, slideTz) || 1;
+    slideTx /= sMag;
+    slideTz /= sMag;
+  }
+  if (slideTx * refTx + slideTz * refTz < 0.5) {
+    slideTx = refTx;
+    slideTz = refTz;
+  }
   const tangent = Math.atan2(refTx, refTz);
+  const slideYaw = Math.atan2(slideTx, slideTz);
   const fx = Math.sin(body.yaw);
   const fz = Math.cos(body.yaw);
   const into = -(fx * ix + fz * iz);
 
-  // 접선 정렬 후 얕은 안쪽 각도로만 내보내 핑퐁·역주행 튕김을 막는다.
+  // 접선 정렬 후 트랙 진행 방향(Tangent)으로 부드럽게 슬라이딩시켜 연쇄 핑퐁·역주행 늪을 막는다.
   const maxYaw = (WALL_BOUNCE_MAX_ANGLE_DEG * Math.PI) / 180;
-  const headingDelta = wrapAngle(body.yaw - tangent);
-  const alignedDelta = headingDelta * (1 - WALL_HEADING_ALIGN_FACTOR);
+  const slideMaxYaw = Math.min(maxYaw, (8 * Math.PI) / 180);
   const inwardLeft = ix * Math.cos(tangent) + iz * -Math.sin(tangent);
   const inwardSign = inwardLeft >= 0 ? 1 : -1;
-  let nextDelta = alignedDelta;
-  if (into > -0.05) {
-    const bounce = Math.min(maxYaw, Math.max(0.035, Math.abs(into) * maxYaw + 0.04));
-    nextDelta = alignedDelta + inwardSign * bounce;
+  const slideDelta = wrapAngle(body.yaw - slideYaw);
+  const slideKeep = (1 - WALL_HEADING_ALIGN_FACTOR) * 0.55;
+  let targetYaw = body.yaw;
+  if (into > -0.04 || fx * refTx + fz * refTz < 0.78) {
+    const glideIn = into > 0 ? inwardSign * Math.min(0.095, 0.03 + into * 0.075) : 0;
+    targetYaw = wrapAngle(slideYaw + slideDelta * slideKeep + glideIn);
   }
-  if ((Math.sin(wrapAngle(tangent + nextDelta)) * refTx + Math.cos(wrapAngle(tangent + nextDelta)) * refTz) < 0.35) {
-    nextDelta = inwardSign * Math.min(maxYaw, 0.08);
+  let nextDelta = clamp(wrapAngle(targetYaw - tangent), -slideMaxYaw, slideMaxYaw);
+  if (Math.sin(wrapAngle(tangent + nextDelta)) * refTx + Math.cos(wrapAngle(tangent + nextDelta)) * refTz < 0.85) {
+    nextDelta = inwardSign * Math.min(slideMaxYaw, 0.06);
   }
-  body.yaw = wrapAngle(tangent + clamp(nextDelta, -maxYaw, maxYaw));
+  body.yaw = wrapAngle(tangent + nextDelta);
   if (track.def.id === "ice" && (noseDeflect || driveCorridor(track, body.s).split)) {
     const slide = wrapAngle(body.yaw - tangent);
     body.yaw = wrapAngle(tangent + clamp(slide * 0.18, -maxYaw * 0.35, maxYaw * 0.35));
@@ -2171,33 +2202,39 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
   }
 
   if (!body.flying && body.wallReboundCooldown <= 0) {
-    body.wallReboundCooldown = 0.16;
+    body.wallReboundCooldown = 0.65;
     const pushClear = noseDeflect ? WALL_BOUNCE_PUSH_OUT + 0.06 : WALL_BOUNCE_PUSH_OUT;
     body.x += ix * pushClear;
     body.z += iz * pushClear;
-    const reboundSpeed = clamp(Math.max(body.speed, 8) * (0.08 + 0.14 * Math.max(0, into)), 1.4, 4.6);
-    body.wallReboundVx = ix * reboundSpeed;
-    body.wallReboundVz = iz * reboundSpeed;
-    body.wallKnockTimer = Math.max(body.wallKnockTimer, WALL_KNOCK_SEC * 0.72);
+    const reboundSpeed = clamp(Math.max(body.speed, 8) * (0.04 + 0.07 * Math.max(0, into)), 0.7, 2.1);
+    const rebX = ix * 0.62 + slideTx * 0.38;
+    const rebZ = iz * 0.62 + slideTz * 0.38;
+    const rebMag = Math.hypot(rebX, rebZ) || 1;
+    body.wallReboundVx = (rebX / rebMag) * reboundSpeed;
+    body.wallReboundVz = (rebZ / rebMag) * reboundSpeed;
+    body.wallKnockTimer = Math.max(body.wallKnockTimer, WALL_KNOCK_SEC * 0.45);
     body.wallBounceTimer = WALL_KNOCK_SEC;
     body.wallBounceNx = ix;
     body.wallBounceNz = iz;
     const latX = Math.cos(body.yaw);
     const latZ = -Math.sin(body.yaw);
     const side = ix * latX + iz * latZ;
-    body.impactHop = Math.max(body.impactHop, 0.24);
-    body.impactRoll = side >= 0 ? -11 : 11;
-    if (body.mode === "DRIFTING" && into > 0.24) {
+    body.impactHop = Math.max(body.impactHop, 0.18);
+    body.impactRoll = side >= 0 ? -9 : 9;
+    if (body.mode === "DRIFTING" && into > 0.32) {
       releaseDriftCharge(body, false);
     }
+  } else if (!body.flying && into > 0.04) {
+    body.x += ix * 0.04;
+    body.z += iz * 0.04;
   }
 
   if (body.flying || body.wallCollisionCooldown > 0) return;
   if (pitExitBuffActive(body)) return;
   if (ultimateActive(body) && body.characterId === "bull") return;
-  body.wallCollisionCooldown = WALL_COLLISION_COOLDOWN_SEC;
   const wasSlowImmune = collisionSlowImmune(body);
   applyCollisionPenalty(body, "wall");
+  body.wallCollisionCooldown = Math.max(body.wallCollisionCooldown, WALL_COLLISION_COOLDOWN_SEC);
   if (!wasSlowImmune) {
     const prevSpeed = body.speed;
     const minMps = WALL_BOUNCE_MIN_KMH / HUD_KMH_PER_MPS;
@@ -2547,7 +2584,7 @@ function advanceProgress(body: KartBody, track: TrackRuntime, prevS: number, pro
   } else if (ds > 0.01) {
     catchUpCheckpoints(body, track, projS, ds);
   }
-  if (body.airTime <= 0 && body.speed > DRIVE_SPEED * 0.45) {
+  if (body.airTime <= 0 && body.speed > DRIVE_SPEED * 0.45 && !(track.def.id === "forest" && !body.isPlayer)) {
     for (const jumpS of track.jumps) {
       const before = loopDelta(prevS, jumpS, track.length);
       const after = loopDelta(projS, jumpS, track.length);
@@ -2561,7 +2598,8 @@ function advanceProgress(body: KartBody, track: TrackRuntime, prevS: number, pro
   body.s = projS;
   const dot = Math.sin(body.yaw) * frameTx + Math.cos(body.yaw) * frameTz;
   const progressed = ds > 0.02;
-  if (body.flying) {
+  const wallRecovering = body.wallBounceTimer > 0 || body.wallKnockTimer > 0 || body.wallReboundCooldown > 0;
+  if (body.flying || (wallRecovering && dot > -0.65)) {
     body.wrongWayTime = 0;
     body.wrongWay = false;
   } else if (!progressed && dot < WRONG_WAY.dot && body.speed > 2 * GLOBAL_SPEED_SCALE) body.wrongWayTime += dt;
@@ -2805,23 +2843,40 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   const rampY = ramp ? rampSurfaceY(track, body.x, body.z, body.rampHold ? 0.55 : 0) : null;
   body.rampHold = ramp !== null;
   const local = frameAt(track, body.s);
-  const roadY = Math.abs(loopDelta(proj.s, body.s, track.length)) > 18
+  const progressWindow = !body.isPlayer ? 10 : 18;
+  const progressDelta = loopDelta(proj.s, body.s, track.length);
+  const roadY = Math.abs(progressDelta) > progressWindow
     ? local.y
-    : proj.frame.y;
+    : !body.isPlayer
+      ? frameAt(track, body.s + clamp(progressDelta, -6, 6)).y
+      : proj.frame.y;
   const targetY = rampY ?? roadY;
+  const prevY = body.y;
   const follow = 1 - Math.exp(-SUSPENSION_Y_LAMBDA * dt);
   body.y += (targetY - body.y) * follow;
-  if (Math.abs(proj.lateral) <= track.def.roadHalfWidth + 0.2 && body.y < roadY - 0.35) body.y = roadY;
+  if (!body.isPlayer && !body.flying && body.airTime <= 0) {
+    const maxRise = Math.max(0.08, 11.5 * dt);
+    const maxDrop = Math.max(0.1, 15.0 * dt);
+    body.y = clamp(body.y, prevY - maxDrop, prevY + maxRise);
+    if (Math.abs(body.y - roadY) < 1.35 && body.y < roadY) body.y = roadY;
+    else if (Math.abs(body.y - roadY) > 3.2) body.y = local.y;
+  } else {
+    if (Math.abs(proj.lateral) <= track.def.roadHalfWidth + 0.2 && body.y < roadY - 0.35) body.y = roadY;
+    if (!body.flying && body.airTime <= 0 && Math.abs(proj.lateral) <= track.def.roadHalfWidth + 0.45) {
+      if (Math.abs(body.y - roadY) > 1.15) body.y = roadY;
+      else if (body.y < roadY) body.y = roadY;
+    }
+  }
   const pitFloor = pitSurfaceY(track, body.x, body.z, body.s, body.y);
   if (pitFloor !== null && body.y < pitFloor) body.y = pitFloor;
-  if (!body.flying && body.airTime <= 0 && Math.abs(proj.lateral) <= track.def.roadHalfWidth + 0.45) {
-    if (Math.abs(body.y - roadY) > 1.15) body.y = roadY;
-    else if (body.y < roadY) body.y = roadY;
-  }
   if (ramp) {
-    const along = (body.x - ramp.x) * ramp.tx + (body.z - ramp.z) * ramp.tz + ramp.length * 0.5;
-    const slope = along < ramp.length * 0.58 ? ramp.height / (ramp.length * 0.58) : -ramp.height / (ramp.length * 0.42);
-    body.pitch += (Math.atan(slope) - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
+    if (track.def.id === "forest") {
+      body.pitch += (Math.atan2(proj.frame.ty, 1) - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
+    } else {
+      const along = (body.x - ramp.x) * ramp.tx + (body.z - ramp.z) * ramp.tz + ramp.length * 0.5;
+      const slope = along < ramp.length * 0.58 ? ramp.height / (ramp.length * 0.58) : -ramp.height / (ramp.length * 0.42);
+      body.pitch += (Math.atan(slope) - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
+    }
     const facing = Math.sin(body.yaw) * ramp.tx + Math.cos(body.yaw) * ramp.tz;
     if (!body.rampLatch && facing > 0.35 && body.stairBoostCooldown <= 0) beginFlight(body, track);
     body.rampLatch = true;
@@ -2840,6 +2895,13 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
 }
 
 function beginFlight(body: KartBody, track: TrackRuntime): void {
+  if (track.def.id === "forest") {
+    body.stairBoostTimer = BLUE_RAMP_FLIGHT_SEC;
+    body.stairBoostCooldown = STAIR_BOOST_COOLDOWN_SEC + BLUE_RAMP_FLIGHT_SEC;
+    body.speedNotes.push({ kind: "fast", percent: 35, note: "+35%↑" });
+    body.rampLatch = true;
+    return;
+  }
   const runway = straightRunway(track, body.s, DRIVE_SPEED * BLUE_RAMP_FLIGHT_SEC);
   const want = Math.max(body.speed, DRIVE_SPEED) * BLUE_RAMP_BOOST_MULT * BLUE_RAMP_FLIGHT_SEC;
   body.flying = true;

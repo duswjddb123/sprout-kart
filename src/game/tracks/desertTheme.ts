@@ -8,7 +8,7 @@ import {
 } from "../assetLoader";
 import type { MeshStore } from "../props";
 import { decorOutsideWalls, nudgeDecorOutside } from "../solidWalls";
-import { desertGroundY, desertResolveDecor, seatDesertObject } from "./desertDecor";
+import { desertGroundY, desertHitsOtherRoad, desertObbClearsRoads, desertResolveDecor, seatDesertObject } from "./desertDecor";
 import { frameAt, tInRange, type Frame, type TrackRuntime } from "./trackData";
 
 const ITALY = { green: 0x1e9e52, white: 0xf5f5f5, red: 0xd9382e };
@@ -33,7 +33,12 @@ function keepMat<T extends THREE.Material>(store: MeshStore, material: T): T {
 }
 
 function nearPit(track: TrackRuntime, t: number): boolean {
-  return track.pits.some((pit) => tInRange(t, pit.t0 - 0.05, pit.t1 + 0.05));
+  if (track.pits.some((pit) => tInRange(t, pit.t0 - 0.05, pit.t1 + 0.05))) return true;
+  return track.pitLanes.some((lane) => {
+    const mouthT = (lane.entryTrackT * track.length - lane.approachLength - 18) / track.length;
+    const endT = lane.exitTrackT + 28 / track.length;
+    return tInRange(t, mouthT, endT);
+  });
 }
 
 function turnSide(frame: Frame, next: Frame): number {
@@ -160,8 +165,9 @@ function collectFenceRuns(track: TrackRuntime): { frames: Frame[]; side: number 
         continue;
       }
       if (track.def.id === "forest") {
-        const left = desertResolveDecor(track, frame.x + frame.nx * side * (track.def.roadHalfWidth + 3.35), frame.z + frame.nz * side * (track.def.roadHalfWidth + 3.35), 0.25);
-        if (!left) {
+        const fx = frame.x + frame.nx * side * (track.def.roadHalfWidth + 3.35);
+        const fz = frame.z + frame.nz * side * (track.def.roadHalfWidth + 3.35);
+        if (desertHitsOtherRoad(track, fx, fz, frame.s, 26, 0.8, 5.2)) {
           if (frames.length >= 3) runs.push({ frames: frames.slice(), side });
           frames.length = 0;
           continue;
@@ -316,9 +322,11 @@ function addGrandstands(
   const spots = lite ? [96, 168, 720] : [78, 128, 178, 700, 760];
   const side = track.pits[0]?.side === 1 ? -1 : 1;
   for (const s of spots) {
-    const slot = placeOutside(track, s, side, 6.6, 8.2, groundHeightAt);
+    const slot = placeOutside(track, s, side, 7.8, 9.8, groundHeightAt);
     if (!slot) continue;
-    seats.push(...addGrandstandModule(store, root, slot.x, desertGroundY(groundHeightAt, slot.x, slot.z, slot.y), slot.z, slot.yaw + (side > 0 ? Math.PI : 0)));
+    const standYaw = slot.yaw + (side > 0 ? Math.PI : 0);
+    if (!desertObbClearsRoads(track, slot.x, slot.z, standYaw, 7.4, 6.8, 5.2)) continue;
+    seats.push(...addGrandstandModule(store, root, slot.x, desertGroundY(groundHeightAt, slot.x, slot.z, slot.y), slot.z, standYaw));
   }
   if (seats.length === 0) return;
   const bodyGeo = keepGeo(store, new THREE.CapsuleGeometry(0.16, 0.34, 3, 6));

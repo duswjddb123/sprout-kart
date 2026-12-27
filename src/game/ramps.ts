@@ -152,12 +152,15 @@ export function rampLocal(ramp: BoostRamp, x: number, z: number): { along: numbe
 }
 
 export function rampSurfaceY(track: TrackRuntime, x: number, z: number, latPad = 0): number | null {
+  const isDesert = track.def.id === "forest";
   let best: number | null = null;
   for (const ramp of track.ramps) {
     const local = rampLocal(ramp, x, z);
     if (local.along < -0.4 || local.along > ramp.length + 0.4) continue;
     if (Math.abs(local.lat) > ramp.width * 0.5 + latPad) continue;
-    const y = ramp.y + rampHeightAt(ramp, local.along);
+    const y = isDesert
+      ? frameAt(track, ramp.s - ramp.length * 0.5 + Math.max(0, Math.min(ramp.length, local.along))).y + 0.06
+      : ramp.y + rampHeightAt(ramp, local.along);
     if (best === null || y > best) best = y;
   }
   return best;
@@ -172,6 +175,7 @@ export function rampAt(track: TrackRuntime, x: number, z: number, latPad = 0): B
 }
 
 export function rampSidePush(track: TrackRuntime, x: number, z: number, radius: number): { x: number; z: number } | null {
+  if (track.def.id === "forest") return null;
   for (const ramp of track.ramps) {
     const local = rampLocal(ramp, x, z);
     if (local.along < -0.3 || local.along > ramp.length + 0.3) continue;

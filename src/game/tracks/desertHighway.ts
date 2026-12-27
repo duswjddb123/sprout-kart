@@ -1,7 +1,13 @@
 import * as THREE from "three";
 import { ROAD_SURFACE_LIFT, SIDE_FENCE_HEIGHT } from "../../config/constants";
 import type { MeshStore } from "../props";
-import { alignDesertBox, desertResolveDecor } from "./desertDecor";
+import {
+  alignDesertBox,
+  desertHitsOtherRoad,
+  desertObbClearsRoads,
+  desertObjectClearsRoads,
+  desertResolveDecor,
+} from "./desertDecor";
 import { frameAt, tInRange, type Frame, type TrackRuntime } from "./trackData";
 
 function keepGeo(store: MeshStore, geometry: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -154,10 +160,12 @@ function trapezoidPillarGeometry(): THREE.BufferGeometry {
 function addPillars(store: MeshStore, root: THREE.Group, track: TrackRuntime, frames: Frame[], material: THREE.Material): void {
   const geo = keepGeo(store, trapezoidPillarGeometry());
   const half = track.def.roadHalfWidth;
-  const hitClear = half + 4.5;
-  const portalClear = half + 5.5;
+  const pillarHalf = 1.45;
+  const hitClear = half + 5.2 + Math.SQRT2 * pillarHalf;
+  const portalClear = half + 5.4 + Math.SQRT2 * pillarHalf;
   let traveled = 0;
-  const placePillar = (x: number, z: number, height: number, yaw: number): void => {
+  const placePillar = (x: number, z: number, height: number, yaw: number, ignoreS: number): void => {
+    if (!desertObbClearsRoads(track, x, z, yaw, pillarHalf, pillarHalf, 5.1, ignoreS, 28)) return;
     const pillar = new THREE.Mesh(geo, material);
     pillar.scale.set(1, height, 1);
     pillar.position.set(x, 0, z);
@@ -175,22 +183,25 @@ function addPillars(store: MeshStore, root: THREE.Group, track: TrackRuntime, fr
     if (frame.y < 3.1) continue;
     const height = Math.max(2.4, frame.y - 0.15);
     const yaw = Math.atan2(frame.tx, frame.tz);
-    const other = nearestOtherRoad(track, frame, hitClear + 2.4);
+    const other = nearestOtherRoad(track, frame, portalClear + half + 5.5);
+    const lowClearance = other !== null && frame.y - 1.2 < other.y + 5.2;
     const centerBlocked = roadHitsPoint(track, frame.x, frame.z, frame.s, hitClear);
     if (!centerBlocked) {
-      placePillar(frame.x, frame.z, height, yaw);
-    } else if (other) {
+      placePillar(frame.x, frame.z, height, yaw, frame.s);
+    } else if (other && !lowClearance) {
+      const otherYaw = Math.atan2(other.tx, other.tz);
       const beam = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(portalClear * 2 + 1.6, 0.42, 1.5)), material);
       beam.position.set(other.x, frame.y - 0.95, other.z);
-      beam.rotation.y = Math.atan2(other.tx, other.tz);
+      beam.rotation.y = otherYaw;
       root.add(beam);
       for (const side of [-1, 1] as const) {
         const px = other.x + other.nx * side * portalClear;
         const pz = other.z + other.nz * side * portalClear;
         if (roadHitsPoint(track, px, pz, other.s, hitClear)) continue;
-        placePillar(px, pz, height, Math.atan2(other.tx, other.tz));
+        placePillar(px, pz, height, otherYaw, frame.s);
       }
     }
+    if (lowClearance) continue;
     for (const side of [-1, 1] as const) {
       const cap = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(1.8, 0.38, 1.8)), material);
       cap.position.set(
@@ -269,84 +280,105 @@ function addSandstoneTunnel(store: MeshStore, root: THREE.Group, track: TrackRun
   if (!track.tunnel) return;
   const rock = keepMat(store, new THREE.MeshStandardMaterial({ color: 0xc46a38, roughness: 0.86, metalness: 0.04, side: THREE.DoubleSide }));
   const dark = keepMat(store, new THREE.MeshStandardMaterial({ color: 0x8c4120, roughness: 0.9, metalness: 0.03 }));
-  const frames: Frame[] = [];
+  const rawFrames: Frame[] = [];
   for (let i = 0; i < track.samples.length; i += 1) {
     const t = track.samples[i].s / track.length;
-    if (tInRange(t, track.tunnel.t0, track.tunnel.t1)) frames.push(track.samples[i]);
+    if (tInRange(t, track.tunnel.t0, track.tunnel.t1)) rawFrames.push(track.samples[i]);
   }
-  if (frames.length < 4) return;
-  const innerHalf = track.def.roadHalfWidth + 2.0;
-  const outerHalf = innerHalf + 1.35;
+  if (rawFrames.length < 4) return;
+  const innerHalf = track.def.roadHalfWidth + 5.4;
+  const outerHalf = innerHalf + 1.25;
   const archSegs = 14;
-  const positions: number[] = [];
-  const indices: number[] = [];
-  for (let i = 0; i < frames.length; i += 1) {
-    const frame = frames[i];
-    for (let k = 0; k <= archSegs; k += 1) {
-      const ang = Math.PI * (k / archSegs);
-      const c = Math.cos(ang);
-      const s = Math.sin(ang);
-      positions.push(
-        frame.x + frame.nx * c * innerHalf, frame.y + s * innerHalf, frame.z + frame.nz * c * innerHalf,
-        frame.x + frame.nx * c * outerHalf, frame.y + s * outerHalf, frame.z + frame.nz * c * outerHalf,
-      );
-    }
-    if (i === 0) continue;
-    const stride = (archSegs + 1) * 2;
-    const prev = (i - 1) * stride;
-    const cur = i * stride;
-    for (let k = 0; k < archSegs; k += 1) {
-      const a = prev + k * 2;
-      const b = cur + k * 2;
-      indices.push(a, b, a + 2, a + 2, b, b + 2);
-      indices.push(a + 1, a + 3, b + 1, a + 3, b + 3, b + 1);
-      indices.push(a, a + 1, b, a + 1, b + 1, b);
-      indices.push(a + 2, b + 2, a + 3, a + 3, b + 2, b + 3);
+
+  // Split tunnel frames so the sandstone shell/arches never approach or pierce adjacent/elevated roads.
+  const safeRuns: Frame[][] = [];
+  let curRun: Frame[] = [];
+  for (const frame of rawFrames) {
+    const blockedByOtherRoad = desertHitsOtherRoad(track, frame.x, frame.z, frame.s, 28, outerHalf, 5.5);
+    if (blockedByOtherRoad) {
+      if (curRun.length >= 4) safeRuns.push(curRun);
+      curRun = [];
+    } else {
+      curRun.push(frame);
     }
   }
-  const shell = new THREE.BufferGeometry();
-  shell.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  shell.setIndex(indices);
-  shell.computeVertexNormals();
-  const tunnelMesh = new THREE.Mesh(keepGeo(store, shell), rock);
-  tunnelMesh.castShadow = false;
-  tunnelMesh.receiveShadow = true;
-  root.add(tunnelMesh);
-  for (let i = 0; i < frames.length; i += 5) {
-    const frame = frames[i];
-    const yaw = Math.atan2(frame.tx, frame.tz);
-    const arch = new THREE.Mesh(keepGeo(store, new THREE.TorusGeometry(innerHalf + 0.35, 0.55, 8, 18, Math.PI)), rock);
-    arch.position.set(frame.x, frame.y + 0.05, frame.z);
-    arch.rotation.y = yaw;
-    arch.rotation.z = Math.PI;
-    root.add(arch);
-    for (const side of [-1, 1] as const) {
-      const wx = frame.x + frame.nx * side * (innerHalf + 1.15);
-      const wz = frame.z + frame.nz * side * (innerHalf + 1.15);
-      if (roadHitsPoint(track, wx, wz, frame.s, track.def.roadHalfWidth + 4.0)) continue;
-      const wall = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(1.8, innerHalf + 1.2, 4.6)), dark);
-      wall.position.set(wx, frame.y + (innerHalf + 1.2) * 0.5, wz);
-      wall.rotation.y = yaw;
-      root.add(wall);
+  if (curRun.length >= 4) safeRuns.push(curRun);
+
+  const archGeo = keepGeo(store, new THREE.TorusGeometry(innerHalf + 0.55, 0.45, 8, 18, Math.PI));
+  const wallH = 9.6;
+  const wallGeo = keepGeo(store, new THREE.BoxGeometry(1.8, wallH, 4.6));
+  const cliffGeo = keepGeo(store, new THREE.BoxGeometry(8.4, 14.8, 10.8));
+
+  for (const frames of safeRuns) {
+    const positions: number[] = [];
+    const indices: number[] = [];
+    for (let i = 0; i < frames.length; i += 1) {
+      const frame = frames[i];
+      for (let k = 0; k <= archSegs; k += 1) {
+        const ang = Math.PI * (k / archSegs);
+        const c = Math.cos(ang);
+        const s = Math.sin(ang);
+        positions.push(
+          frame.x + frame.nx * c * innerHalf, frame.y + s * innerHalf, frame.z + frame.nz * c * innerHalf,
+          frame.x + frame.nx * c * outerHalf, frame.y + s * outerHalf, frame.z + frame.nz * c * outerHalf,
+        );
+      }
+      if (i === 0) continue;
+      const stride = (archSegs + 1) * 2;
+      const prev = (i - 1) * stride;
+      const cur = i * stride;
+      for (let k = 0; k < archSegs; k += 1) {
+        const a = prev + k * 2;
+        const b = cur + k * 2;
+        indices.push(a, b, a + 2, a + 2, b, b + 2);
+        indices.push(a + 1, a + 3, b + 1, a + 3, b + 3, b + 1);
+        indices.push(a, a + 1, b, a + 1, b + 1, b);
+        indices.push(a + 2, b + 2, a + 3, a + 3, b + 2, b + 3);
+      }
+    }
+    const shell = new THREE.BufferGeometry();
+    shell.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    shell.setIndex(indices);
+    shell.computeVertexNormals();
+    const tunnelMesh = new THREE.Mesh(keepGeo(store, shell), rock);
+    tunnelMesh.castShadow = false;
+    tunnelMesh.receiveShadow = true;
+    root.add(tunnelMesh);
+
+    for (let i = 0; i < frames.length; i += 5) {
+      const frame = frames[i];
+      const yaw = Math.atan2(frame.tx, frame.tz);
+      const arch = new THREE.Mesh(archGeo, rock);
+      arch.position.set(frame.x, frame.y + 0.05, frame.z);
+      arch.rotation.y = yaw;
+      if (desertObjectClearsRoads(track, arch, 5.2, frame.s, 28)) {
+        root.add(arch);
+      }
+      for (const side of [-1, 1] as const) {
+        const rawWx = frame.x + frame.nx * side * (outerHalf + 1.8);
+        const rawWz = frame.z + frame.nz * side * (outerHalf + 1.8);
+        const wallSeat = desertResolveDecor(track, rawWx, rawWz, 2.55);
+        if (!wallSeat) continue;
+        if (!desertObbClearsRoads(track, wallSeat.x, wallSeat.z, yaw, 0.9, 2.3, 5.2)) continue;
+        const wall = new THREE.Mesh(wallGeo, dark);
+        wall.position.set(wallSeat.x, frame.y + wallH * 0.5, wallSeat.z);
+        wall.rotation.y = yaw;
+        root.add(wall);
+      }
     }
   }
-  const hill = keepMat(store, new THREE.MeshStandardMaterial({ color: 0xcc6e38, roughness: 0.88, metalness: 0.03 }));
-  for (let i = 2; i < frames.length - 2; i += 8) {
-    const frame = frames[i];
+
+  for (let i = 2; i < rawFrames.length - 2; i += 8) {
+    const frame = rawFrames[i];
     const yaw = Math.atan2(frame.tx, frame.tz);
-    const mesa = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(outerHalf * 2 + 10, 6.2, 10.4)), hill);
-    mesa.position.set(frame.x, frame.y + outerHalf + 4.2, frame.z);
-    mesa.rotation.y = yaw;
-    mesa.castShadow = false;
-    mesa.receiveShadow = true;
-    root.add(mesa);
     for (const side of [-1, 1] as const) {
-      const rawX = frame.x + frame.nx * side * (outerHalf + 8.4);
-      const rawZ = frame.z + frame.nz * side * (outerHalf + 8.4);
-      const seated = desertResolveDecor(track, rawX, rawZ, 6.9);
+      const rawX = frame.x + frame.nx * side * (outerHalf + 9.5);
+      const rawZ = frame.z + frame.nz * side * (outerHalf + 9.5);
+      const seated = desertResolveDecor(track, rawX, rawZ, 7.0);
       if (!seated) continue;
-      const cliff = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(8.4, 16.2, 10.8)), rock);
-      cliff.position.set(seated.x, 7.9, seated.z);
+      if (!desertObbClearsRoads(track, seated.x, seated.z, yaw, 4.2, 5.4, 5.2)) continue;
+      const cliff = new THREE.Mesh(cliffGeo, rock);
+      cliff.position.set(seated.x, 7.2, seated.z);
       cliff.rotation.y = yaw;
       cliff.castShadow = false;
       cliff.receiveShadow = true;

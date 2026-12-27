@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { Frame, TrackRuntime } from "./trackData";
 
 export const DESERT_DECOR_GAP = 6;
-export const DESERT_EDGE_GAP = 4;
+export const DESERT_EDGE_GAP = 5.5;
 export const DESERT_ITEM_LIFT = 0.08;
 export const DESERT_GROUND_BURY = 0.2;
 
@@ -53,13 +53,114 @@ export function desertClearRadius(track: TrackRuntime, objRadius: number): numbe
   return track.def.roadHalfWidth + objRadius + Math.max(DESERT_DECOR_GAP, DESERT_EDGE_GAP);
 }
 
-function forEachDesertRoadSample(track: TrackRuntime, visit: (x: number, z: number) => void): void {
-  for (const sample of track.samples) visit(sample.x, sample.z);
+function desertLoopGap(a: number, b: number, length: number): number {
+  const raw = Math.abs(a - b);
+  return Math.min(raw, length - raw);
+}
+
+function forEachDesertRoadPoint(
+  track: TrackRuntime,
+  visit: (x: number, z: number, s: number, isMain: boolean) => void,
+): void {
+  const samples = track.samples;
+  for (let i = 0; i < samples.length; i += 1) {
+    const cur = samples[i];
+    visit(cur.x, cur.z, cur.s, true);
+    const next = samples[(i + 1) % samples.length];
+    const midS = i + 1 < samples.length ? (cur.s + next.s) * 0.5 : (cur.s + track.length) * 0.5;
+    visit((cur.x + next.x) * 0.5, (cur.z + next.z) * 0.5, midS, true);
+  }
   for (const lane of track.pitLanes) {
     for (const list of [lane.approachSamples, lane.entrySamples, lane.exitSamples]) {
-      for (const sample of list) visit(sample.x, sample.z);
+      for (let i = 0; i < list.length; i += 1) {
+        const cur = list[i];
+        visit(cur.x, cur.z, -1, false);
+        if (i + 1 < list.length) {
+          const next = list[i + 1];
+          visit((cur.x + next.x) * 0.5, (cur.z + next.z) * 0.5, -1, false);
+        }
+      }
     }
   }
+}
+
+function forEachDesertRoadSample(track: TrackRuntime, visit: (x: number, z: number) => void): void {
+  forEachDesertRoadPoint(track, (x, z) => visit(x, z));
+}
+
+export function desertHitsOtherRoad(
+  track: TrackRuntime,
+  x: number,
+  z: number,
+  ignoreS: number,
+  ignoreLoopGap: number,
+  objRadius = 0,
+  minEdgeGap = DESERT_EDGE_GAP,
+): boolean {
+  const clear = track.def.roadHalfWidth + objRadius + minEdgeGap;
+  let hit = false;
+  forEachDesertRoadPoint(track, (sx, sz, ss, isMain) => {
+    if (hit) return;
+    if (isMain && ignoreLoopGap > 0 && desertLoopGap(ss, ignoreS, track.length) < ignoreLoopGap) return;
+    if (Math.hypot(sx - x, sz - z) < clear) hit = true;
+  });
+  return hit;
+}
+
+export function desertObbClearsRoads(
+  track: TrackRuntime,
+  cx: number,
+  cz: number,
+  yaw: number,
+  halfW: number,
+  halfD: number,
+  minEdgeGap = 5.2,
+  ignoreS?: number,
+  ignoreLoopGap = 0,
+): boolean {
+  const clear = track.def.roadHalfWidth + minEdgeGap;
+  const sin = Math.sin(yaw);
+  const cos = Math.cos(yaw);
+  // In Three.js rotation.y = yaw: local +X = (cos, -sin), local +Z = (sin, cos)
+  let ok = true;
+  forEachDesertRoadPoint(track, (sx, sz, ss, isMain) => {
+    if (!ok) return;
+    if (isMain && ignoreS !== undefined && ignoreLoopGap > 0 && desertLoopGap(ss, ignoreS, track.length) < ignoreLoopGap) {
+      return;
+    }
+    const dx = sx - cx;
+    const dz = sz - cz;
+    const lx = Math.abs(dx * cos - dz * sin);
+    const lz = Math.abs(dx * sin + dz * cos);
+    const ox = Math.max(0, lx - halfW);
+    const oz = Math.max(0, lz - halfD);
+    if (Math.hypot(ox, oz) < clear) ok = false;
+  });
+  return ok;
+}
+
+export function desertObjectClearsRoads(
+  track: TrackRuntime,
+  object: THREE.Object3D,
+  minEdgeGap = 5.2,
+  ignoreS?: number,
+  ignoreLoopGap = 0,
+): boolean {
+  object.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(object);
+  if (!Number.isFinite(box.min.x) || !Number.isFinite(box.max.x)) return true;
+  const clear = track.def.roadHalfWidth + minEdgeGap;
+  let ok = true;
+  forEachDesertRoadPoint(track, (sx, sz, ss, isMain) => {
+    if (!ok) return;
+    if (isMain && ignoreS !== undefined && ignoreLoopGap > 0 && desertLoopGap(ss, ignoreS, track.length) < ignoreLoopGap) {
+      return;
+    }
+    const dx = sx < box.min.x ? box.min.x - sx : sx > box.max.x ? sx - box.max.x : 0;
+    const dz = sz < box.min.z ? box.min.z - sz : sz > box.max.z ? sz - box.max.z : 0;
+    if (Math.hypot(dx, dz) < clear) ok = false;
+  });
+  return ok;
 }
 
 export function desertHitsRoad(track: TrackRuntime, x: number, z: number, objRadius: number): boolean {

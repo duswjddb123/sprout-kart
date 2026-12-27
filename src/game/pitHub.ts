@@ -162,6 +162,7 @@ export interface PitNetwork {
 const ROAD_HALF = Math.max(PIT_ROAD_WIDTH * 0.5, COURSE_MIN_CLEAR * 0.5);
 const GATE_METERS = PIT_GATE_OPEN_WIDTH * 0.5;
 const EXIT_GAP_METERS = 20;
+const DESERT_EXIT_GAP_METERS = 24;
 const SAMPLE_STEP = 2.2;
 const BRANCH_WINDOWS: { id: PitId; t0: number; t1: number; exitLimit: number }[] = [
   { id: 1, t0: 0.125, t1: 0.245, exitLimit: 0.265 },
@@ -325,36 +326,59 @@ function approachLocalTurnDeg(track: TrackRuntime, entryT: number): number {
   return worst;
 }
 
-function desertBranchSafe(track: TrackRuntime, t: number): boolean {
-  const frame = frameAt(track, t * track.length);
-  if (Math.abs(frame.y) > 0.45) return false;
-  const slope = (Math.atan(Math.abs(frame.ty)) * 180) / Math.PI;
-  if (slope > 2.4) return false;
-  if (turnDeg(track, t) > 10) return false;
-  const mouthS = t * track.length - (PIT_FORK_PREVIEW_M + PIT_FORK_LANE_M);
-  if (mouthS < 80) return false;
-  const mouth = frameAt(track, mouthS);
-  if (Math.abs(mouth.y) > 0.55) return false;
+function desertBranchSafe(track: TrackRuntime, t: number, maxTurnDeg = 5.5): boolean {
+  const entryS = t * track.length;
+  const mouthS = entryS - (PIT_FORK_PREVIEW_M + PIT_FORK_LANE_M);
+  if (mouthS < 166) return false;
+  const exitS = entryS + DESERT_EXIT_GAP_METERS;
+  if (exitS + 48 >= track.length - 40) return false;
+  const baseFrame = frameAt(track, entryS);
+  for (let s = mouthS - 8; s <= exitS + 46; s += 6) {
+    const f = frameAt(track, s);
+    if (Math.abs(f.y) > 0.35) return false;
+    const slope = (Math.atan(Math.abs(f.ty)) * 180) / Math.PI;
+    if (slope > 1.8) return false;
+    if (turnDeg(track, positiveMod(s, track.length) / track.length) > maxTurnDeg) return false;
+    if (angleDeltaDeg(baseFrame.tx, baseFrame.tz, f.tx, f.tz) > maxTurnDeg) return false;
+  }
+  const exitFrame = frameAt(track, exitS);
   const half = track.def.roadHalfWidth;
   for (const other of track.samples) {
-    const gap = Math.abs(loopDelta(other.s, frame.s, track.length));
-    if (gap < 48) continue;
-    if (Math.hypot(other.x - frame.x, other.z - frame.z) < half * 2 + 10) return false;
+    const gapEntry = Math.abs(loopDelta(other.s, baseFrame.s, track.length));
+    const gapExit = Math.abs(loopDelta(other.s, exitFrame.s, track.length));
+    if (gapEntry >= 48 && Math.hypot(other.x - baseFrame.x, other.z - baseFrame.z) < half * 2 + 12) return false;
+    if (gapExit >= 48 && Math.hypot(other.x - exitFrame.x, other.z - exitFrame.z) < half * 2 + 12) return false;
   }
-  return !unsafeBranch(track, t);
+  return !unsafeBranch(track, t) && !unsafeBranch(track, exitS / track.length);
 }
 
-function chooseDesertBranchT(track: TrackRuntime, hubX: number, hubZ: number): number {
-  let bestT = 0.16;
+function chooseDesertBranchT(track: TrackRuntime, _hubX: number, _hubZ: number): number {
+  const preferredS = 252;
+  let bestT = Math.min(0.14, preferredS / Math.max(1, track.length));
   let bestScore = Infinity;
-  for (let t = 0.13; t <= 0.94; t += 0.002) {
-    if (!desertBranchSafe(track, t)) continue;
-    const frame = frameAt(track, t * track.length);
-    const score = turnDeg(track, t) * 2.4 + Math.abs(frame.y) * 8 + Math.hypot(frame.x - hubX, frame.z - hubZ) * 0.004 + Math.abs(t - 0.16) * 0.35;
-    if (score < bestScore) {
-      bestScore = score;
-      bestT = t;
+  for (const allowTurn of [5.5, 9.5]) {
+    for (let t = 0.095; t <= 0.9; t += 0.001) {
+      if (!desertBranchSafe(track, t, allowTurn)) continue;
+      const entryS = t * track.length;
+      const exitS = entryS + DESERT_EXIT_GAP_METERS;
+      const frame = frameAt(track, entryS);
+      const exitFrame = frameAt(track, exitS);
+      const aheadFrame = frameAt(track, exitS + 28);
+      const exitTurn = Math.max(
+        turnDeg(track, exitS / track.length),
+        angleDeltaDeg(exitFrame.tx, exitFrame.tz, aheadFrame.tx, aheadFrame.tz),
+      );
+      const score =
+        turnDeg(track, t) * 3.0 +
+        exitTurn * 4.5 +
+        (Math.abs(frame.y) + Math.abs(exitFrame.y)) * 10 +
+        Math.abs(entryS - preferredS) * 0.04;
+      if (score < bestScore) {
+        bestScore = score;
+        bestT = t;
+      }
     }
+    if (Number.isFinite(bestScore)) break;
   }
   return bestT;
 }
@@ -639,8 +663,18 @@ function hubLocalPoint(hub: PitHub, bay: PitHubBay, radial: number, lateral = 0)
 
 function makeIsolatedLane(track: TrackRuntime, hub: PitHub, pitIndex: number, entryT: number): PitLaneRoad {
   const pit = track.pits[pitIndex];
-  const exitS = positiveMod(entryT * track.length + EXIT_GAP_METERS, track.length);
+  const exitGap = track.def.id === "forest" ? DESERT_EXIT_GAP_METERS : EXIT_GAP_METERS;
+  const exitS = positiveMod(entryT * track.length + exitGap, track.length);
   const exitT = exitS / track.length;
+  if (track.def.id === "forest" && pit) {
+    const entryS = entryT * track.length;
+    pit.centerT = entryT;
+    pit.boxS = entryS;
+    pit.splitS = positiveMod(entryS - (PIT_FORK_PREVIEW_M + PIT_FORK_LANE_M), track.length);
+    pit.mergeS = exitS;
+    pit.t0 = pit.splitS / track.length;
+    pit.t1 = pit.mergeS / track.length;
+  }
   const bay = hub.bays[pitIndex];
   const bayRadial = hub.radius * 0.46;
   const entryPoints = [

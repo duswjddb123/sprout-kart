@@ -991,10 +991,12 @@ function placeSafePits(
   const entryMeters = SPEED.base * PIT_ENTRY_TARGET_SEC;
   const exitMeters = SPEED.base * 0.62;
   const chosen: number[] = [];
-  const preferredTs = trackId === "forest" ? [0.16] : [...PIT_NORM_POSITIONS];
+  const forestPrefT = Math.min(0.145, 252 / Math.max(1, length));
+  const preferredTs = trackId === "forest" ? [forestPrefT] : [...PIT_NORM_POSITIONS];
   return preferredTs.map((preferred, index) => {
     let bestT: number = preferred;
     let bestScore = Infinity;
+    const minT = trackId === "forest" ? 0.095 : 0.14;
     for (let step = 0; step < 90; step += 1) {
       const dir = step % 2 === 0 ? 1 : -1;
       const t = positiveMod(preferred + dir * Math.ceil(step / 2) * 0.006, 1);
@@ -1004,13 +1006,18 @@ function placeSafePits(
       const nearCross = crossings.some((mark) => Math.abs(loopDelta(t * length, mark.s, length)) < 90);
       const inBore = tunnel ? tInRange(t, tunnel.t0 - 0.03, tunnel.t1 + 0.03) : false;
       const inSplit = shortcut ? t >= shortcut.s0 / length - 0.02 && t <= shortcut.s1 / length + 0.02 : false;
-      if (slope > 2.2 || nearCross || inBore || inSplit || t < 0.14 || t > 0.97) continue;
+      if (slope > 2.2 || nearCross || inBore || inSplit || t < minT || t > 0.97) continue;
       if (trackId === "forest") {
-        if (Math.abs(frame.y) > 0.45) continue;
+        if (Math.abs(frame.y) > 0.35) continue;
+        const aheadIdx = Math.round(positiveMod(t * length + 54, length) / length * (samples.length - 1)) % samples.length;
+        const aheadFrame = samples[aheadIdx];
+        if (Math.abs(aheadFrame.y) > 0.35) continue;
+        const dot = Math.max(-1, Math.min(1, frame.tx * aheadFrame.tx + frame.tz * aheadFrame.tz));
+        if ((Math.acos(dot) * 180) / Math.PI > 6) continue;
         const nearOther = samples.some((other) => {
           const gap = Math.abs(loopDelta(other.s, frame.s, length));
           if (gap < 48) return false;
-          return Math.hypot(other.x - frame.x, other.z - frame.z) < roadHalf * 2 + 10;
+          return Math.hypot(other.x - frame.x, other.z - frame.z) < roadHalf * 2 + 12;
         });
         if (nearOther) continue;
       }

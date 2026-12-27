@@ -263,29 +263,68 @@ function checkpointBetween(entryS: number, exitS: number, gateS: number, length:
   return span > 0 && ahead > 0.001 && ahead <= span + 0.001;
 }
 
+function wrapTrackS(value: number, length: number): number {
+  return ((value % length) + length) % length;
+}
+
+function resolveDesertExitS(track: TrackRuntime, entryS: number, rawExitS: number): number {
+  let candidateS = wrapTrackS(
+    entryS + Math.max(22, loopDelta(rawExitS, entryS, track.length)),
+    track.length,
+  );
+  // Ensure the return point sits on a flat, straight main-road runway well clear of walls/dividers.
+  for (let offset = 0; offset <= 48; offset += 4) {
+    const testS = wrapTrackS(candidateS + offset, track.length);
+    const cur = frameAt(track, testS);
+    const ahead = frameAt(track, testS + 18);
+    const behind = frameAt(track, testS - 10);
+    const dotAhead = cur.tx * ahead.tx + cur.tz * ahead.tz;
+    const dotBehind = cur.tx * behind.tx + cur.tz * behind.tz;
+    if (Math.abs(cur.y) <= 0.45 && Math.abs(cur.ty) <= 0.04 && dotAhead >= 0.992 && dotBehind >= 0.992) {
+      return testS;
+    }
+  }
+  return candidateS;
+}
+
 export function mergePitExit(body: KartBody, track: TrackRuntime, lane: PitLaneRoad): void {
-  const exitS = lane.exitTrackT * track.length;
   const entryS = lane.entryTrackT * track.length;
+  const rawExitS = lane.exitTrackT * track.length;
+  const isDesert = track.def.id === "forest";
+  const exitS = isDesert ? resolveDesertExitS(track, entryS, rawExitS) : rawExitS;
   const frame = frameAt(track, exitS);
   const half = track.def.roadHalfWidth;
   body.s = exitS;
-  const clearLat = lane.entrySide === "right" ? 1.4 : -1.4;
+  const clearLat = isDesert ? 0 : (lane.entrySide === "right" ? 1.4 : -1.4);
   body.x = frame.x + frame.nx * clearLat;
   body.y = frame.y;
   body.z = frame.z + frame.nz * clearLat;
-  const proj = projectNear(track, body.x, body.z, exitS, body.y);
-  if (Math.abs(proj.lateral) > half - body.radius) {
-    const lateral = Math.max(-(half - body.radius), Math.min(half - body.radius, proj.lateral));
-    body.x = proj.frame.x + proj.frame.nx * lateral;
-    body.z = proj.frame.z + proj.frame.nz * lateral;
+  if (!isDesert) {
+    const proj = projectNear(track, body.x, body.z, exitS, body.y);
+    if (Math.abs(proj.lateral) > half - body.radius) {
+      const lateral = Math.max(-(half - body.radius), Math.min(half - body.radius, proj.lateral));
+      body.x = proj.frame.x + proj.frame.nx * lateral;
+      body.z = proj.frame.z + proj.frame.nz * lateral;
+    }
   }
-  body.yaw = Math.atan2(frame.tx, frame.tz);
+  const horizLen = Math.hypot(frame.tx, frame.tz) || 1;
+  const fwdTx = frame.tx / horizLen;
+  const fwdTz = frame.tz / horizLen;
+  body.yaw = Math.atan2(fwdTx, fwdTz);
   body.pitch = Math.atan2(frame.ty, 1);
   body.s = exitS;
   body.lastValidS = exitS;
-  body.iceVx = frame.tx;
-  body.iceVz = frame.tz;
+  body.iceVx = fwdTx;
+  body.iceVz = fwdTz;
   body.iceSlideYaw = 0;
+  body.wallReboundVx = 0;
+  body.wallReboundVz = 0;
+  body.wallKnockTimer = 0;
+  body.wallBounceTimer = 0;
+  body.steerVisual = 0;
+  body.steerHold = 0;
+  body.preStepX = body.x;
+  body.preStepZ = body.z;
   body.unstuckHold = 0;
   body.unstuckOverlap = 0;
   body.unstuckMarkT = exitS / track.length;
