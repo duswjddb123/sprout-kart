@@ -933,26 +933,41 @@ export function createCharacterKart(id: CharacterId): KartVisual {
   return visual;
 }
 
-function prepareKartGltf(id: CharacterId): Promise<THREE.Object3D | null> {
-  const cached = glbCache.get(id);
+const BEAR_GLB_PATH = "assets/models/characters/sprout_bear.glb";
+const kartFitBox = new THREE.Box3();
+const kartFitSize = new THREE.Vector3();
+const kartFitCenter = new THREE.Vector3();
+const kartFitPoint = new THREE.Vector3();
+
+function prepareBearGltf(): Promise<THREE.Object3D | null> {
+  const cached = glbCache.get("bear");
   if (cached) return cached;
   const pending = new Promise<THREE.Object3D | null>((resolve) => {
     const loader = new GLTFLoader();
     loader.load(
-      `${import.meta.env.BASE_URL}assets/models/${id}.glb`,
+      `${import.meta.env.BASE_URL}${BEAR_GLB_PATH}`,
       (gltf) => {
         const model = gltf.scene;
-        const box = new THREE.Box3().setFromObject(model);
-        const size = box.getSize(new THREE.Vector3());
-        const center = box.getCenter(new THREE.Vector3());
-        const span = Math.max(size.x, size.z, 0.001);
-        model.scale.multiplyScalar(1.75 / span);
-        model.position.copy(center).multiplyScalar(-1.75 / span);
         model.traverse((obj) => {
           const mesh = obj as THREE.Mesh;
           if (!mesh.isMesh) return;
           mesh.castShadow = false;
           mesh.receiveShadow = false;
+          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const material of materials) {
+            const std = material as THREE.MeshStandardMaterial;
+            if (std.map) {
+              std.map.colorSpace = THREE.SRGBColorSpace;
+              std.map.anisotropy = 4;
+              std.map.needsUpdate = true;
+            }
+            if (std.emissiveMap) {
+              std.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+              std.emissiveMap.needsUpdate = true;
+            }
+            std.envMapIntensity = 1.15;
+            std.needsUpdate = true;
+          }
         });
         resolve(model);
       },
@@ -960,24 +975,136 @@ function prepareKartGltf(id: CharacterId): Promise<THREE.Object3D | null> {
       () => resolve(null),
     );
   });
-  glbCache.set(id, pending);
+  glbCache.set("bear", pending);
   return pending;
 }
 
+function measureKartFootprint(visual: KartVisual): { length: number; width: number; minY: number } {
+  const prevScale = visual.root.scale.clone();
+  const prevRot = visual.root.rotation.clone();
+  const prevPos = visual.root.position.clone();
+  visual.root.scale.set(1, 1, 1);
+  visual.root.rotation.set(0, 0, 0);
+  visual.root.position.set(0, 0, 0);
+  visual.root.updateMatrixWorld(true);
+  kartFitBox.makeEmpty();
+  visual.root.traverse((obj) => {
+    if (obj.userData.ignoreBounds) return;
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.visible || !mesh.geometry) return;
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    if (!mesh.geometry.boundingBox) return;
+    kartFitBox.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld));
+  });
+  visual.root.scale.copy(prevScale);
+  visual.root.rotation.copy(prevRot);
+  visual.root.position.copy(prevPos);
+  visual.root.updateMatrixWorld(true);
+  if (kartFitBox.isEmpty()) return { length: 2.24, width: 1.84, minY: 0 };
+  kartFitBox.getSize(kartFitSize);
+  return {
+    length: Math.max(0.8, kartFitSize.z),
+    width: Math.max(0.8, kartFitSize.x),
+    minY: kartFitBox.min.y,
+  };
+}
+
+function bearNoseOnPositiveZ(model: THREE.Object3D): boolean {
+  model.updateMatrixWorld(true);
+  kartFitBox.setFromObject(model);
+  const zCut = Math.max(0.2, kartFitBox.max.z * 0.72);
+  const zBack = Math.min(-0.2, kartFitBox.min.z * 0.72);
+  let plusY = 0;
+  let plusN = 0;
+  let minusY = 0;
+  let minusN = 0;
+  model.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const pos = mesh.geometry.getAttribute("position");
+    if (!pos) return;
+    for (let i = 0; i < pos.count; i += 6) {
+      kartFitPoint.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+      if (kartFitPoint.z >= zCut) {
+        plusY += kartFitPoint.y;
+        plusN += 1;
+      } else if (kartFitPoint.z <= zBack) {
+        minusY += kartFitPoint.y;
+        minusN += 1;
+      }
+    }
+  });
+  if (plusN === 0 || minusN === 0) return true;
+  return plusY / plusN <= minusY / minusN;
+}
+
+function fitBearModel(model: THREE.Object3D, target: { length: number; width: number; minY: number }): boolean {
+  model.position.set(0, 0, 0);
+  model.rotation.set(0, 0, 0);
+  model.scale.set(1, 1, 1);
+  model.updateMatrixWorld(true);
+  kartFitBox.setFromObject(model);
+  if (kartFitBox.isEmpty()) return false;
+  kartFitBox.getSize(kartFitSize);
+  if (kartFitSize.x > kartFitSize.z * 1.08) model.rotation.y = Math.PI / 2;
+  model.updateMatrixWorld(true);
+  if (!bearNoseOnPositiveZ(model)) model.rotation.y += Math.PI;
+  model.updateMatrixWorld(true);
+  kartFitBox.setFromObject(model);
+  kartFitBox.getSize(kartFitSize);
+  const scale = Math.min(
+    target.length / Math.max(kartFitSize.z, 0.001),
+    target.width / Math.max(kartFitSize.x, 0.001),
+  );
+  model.scale.setScalar(scale);
+  model.updateMatrixWorld(true);
+  kartFitBox.setFromObject(model);
+  kartFitBox.getCenter(kartFitCenter);
+  model.position.x -= kartFitCenter.x;
+  model.position.z -= kartFitCenter.z;
+  model.position.y -= kartFitBox.min.y - target.minY;
+  model.userData.externalKart = true;
+  model.traverse((obj) => {
+    obj.userData.externalKart = true;
+  });
+  return true;
+}
+
+function hideProceduralBearBody(visual: KartVisual): void {
+  const keep = new Set<THREE.Object3D>([
+    visual.sparks,
+    visual.smoke,
+    visual.boostLight,
+    visual.headLight,
+    visual.shock,
+    visual.halo,
+    visual.gliderL,
+    visual.gliderR,
+    visual.flames,
+    ...visual.headBulbs,
+  ]);
+  visual.tilt.traverse((obj) => {
+    if (obj === visual.tilt || obj.userData.externalKart) return;
+    let cursor: THREE.Object3D | null = obj;
+    while (cursor && cursor !== visual.tilt) {
+      if (keep.has(cursor) || cursor.userData.externalKart) return;
+      cursor = cursor.parent;
+    }
+    obj.visible = false;
+  });
+  visual.spins = [];
+  visual.steerWheel = null;
+}
+
 function mountExternalModel(visual: KartVisual): void {
-  void prepareKartGltf(visual.id).then((template) => {
+  if (visual.id !== "bear") return;
+  void prepareBearGltf().then((template) => {
     if (!template || !visual.root.parent) return;
+    const target = measureKartFootprint(visual);
     const model = template.clone(true);
-    const spins: THREE.Object3D[] = [];
-    model.traverse((obj) => {
-      const name = obj.name.toLowerCase();
-      if (name.includes("wheelfl")) visual.wheelFL = obj as THREE.Group;
-      if (name.includes("wheelfr")) visual.wheelFR = obj as THREE.Group;
-      if (name.includes("spin") || name.includes("wheel")) spins.push(obj);
-    });
-    if (spins.length > 0) visual.spins = spins;
-    visual.tilt.visible = false;
-    visual.root.add(model);
+    if (!fitBearModel(model, target)) return;
+    hideProceduralBearBody(visual);
+    visual.tilt.add(model);
     measureKartBounds(visual);
   });
 }
