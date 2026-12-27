@@ -2603,7 +2603,10 @@ function advanceProgress(body: KartBody, track: TrackRuntime, prevS: number, pro
   const dot = Math.sin(body.yaw) * frameTx + Math.cos(body.yaw) * frameTz;
   const progressed = ds > 0.02;
   const wallRecovering = body.wallBounceTimer > 0 || body.wallKnockTimer > 0 || body.wallReboundCooldown > 0;
-  if (body.flying || (wallRecovering && dot > -0.65)) {
+  if ((inIceLoopRail(track, body.s) || body.loopLocked) && progressed) {
+    body.wrongWayTime = 0;
+    body.wrongWay = false;
+  } else if (body.flying || (wallRecovering && dot > -0.65)) {
     body.wrongWayTime = 0;
     body.wrongWay = false;
   } else if (!progressed && dot < WRONG_WAY.dot && body.speed > 2 * GLOBAL_SPEED_SCALE) body.wrongWayTime += dt;

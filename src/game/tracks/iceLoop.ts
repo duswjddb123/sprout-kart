@@ -174,25 +174,36 @@ function loopUp(loop: IceLoopSpec, dist: number): { x: number; y: number; z: num
   return { x: 0, y: 1, z: 0 };
 }
 
+function inwardUp(loop: IceLoopSpec, dist: number, tangent: PathPoint): { x: number; y: number; z: number } {
+  const rawUp = loopUp(loop, dist);
+  let ux = rawUp.x;
+  let uy = rawUp.y;
+  let uz = rawUp.z;
+  const along = ux * tangent.x + uy * tangent.y + uz * tangent.z;
+  ux -= tangent.x * along;
+  uy -= tangent.y * along;
+  uz -= tangent.z * along;
+  const up = norm3(ux, uy, uz);
+  if (up.x * rawUp.x + up.y * rawUp.y + up.z * rawUp.z < 0) {
+    return { x: -up.x, y: -up.y, z: -up.z };
+  }
+  return { x: up.x, y: up.y, z: up.z };
+}
+
 function rawLoopFrame(loop: IceLoopSpec, dist: number, s: number, t: number): LoopFrame {
   const point = loopPoint(loop, dist);
   const tangent = norm3(point.tx, point.ty, point.tz);
-  const rawUp = loopUp(loop, dist);
-  const upHint = norm3(rawUp.x, rawUp.y, rawUp.z);
-  let bx = tangent.y * upHint.z - tangent.z * upHint.y;
-  let by = tangent.z * upHint.x - tangent.x * upHint.z;
-  let bz = tangent.x * upHint.y - tangent.y * upHint.x;
+  const up = inwardUp(loop, dist, tangent);
+  // Track-compatible lateral stays continuous; player-right is normalize(cross(forward, up)).
+  let bx = up.y * tangent.z - up.z * tangent.y;
+  let by = up.z * tangent.x - up.x * tangent.z;
+  let bz = up.x * tangent.y - up.y * tangent.x;
   if (Math.hypot(bx, by, bz) < 1e-4) {
     bx = loop.bx;
     by = 0;
     bz = loop.bz;
   }
-  const binormal = norm3(bx, by, bz);
-  const nx = binormal.y * tangent.z - binormal.z * tangent.y;
-  const ny = binormal.z * tangent.x - binormal.x * tangent.z;
-  const nz = binormal.x * tangent.y - binormal.y * tangent.x;
-  const normal = norm3(nx, ny, nz);
-  const flip = normal.x * upHint.x + normal.y * upHint.y + normal.z * upHint.z >= 0 ? 1 : -1;
+  const lateral = norm3(bx, by, bz);
   return {
     s,
     t,
@@ -202,37 +213,59 @@ function rawLoopFrame(loop: IceLoopSpec, dist: number, s: number, t: number): Lo
     tx: tangent.x,
     ty: tangent.y,
     tz: tangent.z,
-    bx: binormal.x,
-    by: binormal.y,
-    bz: binormal.z,
-    nx: normal.x * flip,
-    ny: normal.y * flip,
-    nz: normal.z * flip,
+    bx: lateral.x,
+    by: lateral.y,
+    bz: lateral.z,
+    nx: up.x,
+    ny: up.y,
+    nz: up.z,
   };
+}
+
+function alignLateral(frame: LoopFrame, hintX: number, hintY: number, hintZ: number): void {
+  let bx = frame.ny * frame.tz - frame.nz * frame.ty;
+  let by = frame.nz * frame.tx - frame.nx * frame.tz;
+  let bz = frame.nx * frame.ty - frame.ny * frame.tx;
+  if (Math.hypot(bx, by, bz) < 1e-4) {
+    bx = hintX;
+    by = hintY;
+    bz = hintZ;
+  }
+  if (bx * hintX + by * hintY + bz * hintZ < 0) {
+    bx *= -1;
+    by *= -1;
+    bz *= -1;
+  }
+  const lateral = norm3(bx, by, bz);
+  frame.bx = lateral.x;
+  frame.by = lateral.y;
+  frame.bz = lateral.z;
 }
 
 function stabilizeFrames(frames: LoopFrame[], loop: IceLoopSpec): void {
   if (frames.length === 0) return;
   const first = frames[0];
-  if (first.bx * loop.bx + first.bz * loop.bz < 0) {
-    first.bx *= -1;
-    first.by *= -1;
-    first.bz *= -1;
-    first.nx *= -1;
-    first.ny *= -1;
-    first.nz *= -1;
+  const firstUp = loopUp(loop, 0);
+  if (first.nx * firstUp.x + first.ny * firstUp.y + first.nz * firstUp.z < 0) {
+    first.nx = firstUp.x;
+    first.ny = firstUp.y;
+    first.nz = firstUp.z;
   }
+  alignLateral(first, loop.bx, 0, loop.bz);
   for (let i = 1; i < frames.length; i += 1) {
     const prev = frames[i - 1];
     const cur = frames[i];
-    if (cur.bx * prev.bx + cur.by * prev.by + cur.bz * prev.bz < 0) {
-      cur.bx *= -1;
-      cur.by *= -1;
-      cur.bz *= -1;
-      cur.nx *= -1;
-      cur.ny *= -1;
-      cur.nz *= -1;
+    const hint = loopUp(loop, cur.t * (loop.approach + Math.PI * 2 * loop.radius + loop.exit));
+    if (cur.nx * hint.x + cur.ny * hint.y + cur.nz * hint.z < 0) {
+      cur.nx = hint.x;
+      cur.ny = hint.y;
+      cur.nz = hint.z;
+      const n = norm3(cur.nx, cur.ny, cur.nz);
+      cur.nx = n.x;
+      cur.ny = n.y;
+      cur.nz = n.z;
     }
+    alignLateral(cur, prev.bx, prev.by, prev.bz);
   }
 }
 
@@ -256,8 +289,33 @@ function loopFramesOf(track: TrackRuntime): LoopFrame[] | null {
 function lerpFrame(a: LoopFrame, b: LoopFrame, u: number, s: number, t: number): LoopFrame {
   const mix = (x: number, y: number): number => x + (y - x) * u;
   const tangent = norm3(mix(a.tx, b.tx), mix(a.ty, b.ty), mix(a.tz, b.tz));
-  const binormal = norm3(mix(a.bx, b.bx), mix(a.by, b.by), mix(a.bz, b.bz));
-  const normal = norm3(mix(a.nx, b.nx), mix(a.ny, b.ny), mix(a.nz, b.nz));
+  let nx = mix(a.nx, b.nx);
+  let ny = mix(a.ny, b.ny);
+  let nz = mix(a.nz, b.nz);
+  const along = nx * tangent.x + ny * tangent.y + nz * tangent.z;
+  nx -= tangent.x * along;
+  ny -= tangent.y * along;
+  nz -= tangent.z * along;
+  const normal = norm3(nx, ny, nz);
+  const upHint = { x: a.nx + b.nx, y: a.ny + b.ny, z: a.nz + b.nz };
+  const upFlip = normal.x * upHint.x + normal.y * upHint.y + normal.z * upHint.z < 0 ? -1 : 1;
+  const nxu = normal.x * upFlip;
+  const nyu = normal.y * upFlip;
+  const nzu = normal.z * upFlip;
+  let bx = nyu * tangent.z - nzu * tangent.y;
+  let by = nzu * tangent.x - nxu * tangent.z;
+  let bz = nxu * tangent.y - nyu * tangent.x;
+  if (Math.hypot(bx, by, bz) < 1e-4) {
+    bx = mix(a.bx, b.bx);
+    by = mix(a.by, b.by);
+    bz = mix(a.bz, b.bz);
+  }
+  if (bx * (a.bx + b.bx) + by * (a.by + b.by) + bz * (a.bz + b.bz) < 0) {
+    bx *= -1;
+    by *= -1;
+    bz *= -1;
+  }
+  const lateral = norm3(bx, by, bz);
   return {
     s,
     t,
@@ -267,12 +325,12 @@ function lerpFrame(a: LoopFrame, b: LoopFrame, u: number, s: number, t: number):
     tx: tangent.x,
     ty: tangent.y,
     tz: tangent.z,
-    bx: binormal.x,
-    by: binormal.y,
-    bz: binormal.z,
-    nx: normal.x,
-    ny: normal.y,
-    nz: normal.z,
+    bx: lateral.x,
+    by: lateral.y,
+    bz: lateral.z,
+    nx: nxu,
+    ny: nyu,
+    nz: nzu,
   };
 }
 
@@ -559,7 +617,10 @@ export function applyIceLoopRail(body: KartBody, input: DriveInput, track: Track
   body.flying = false;
   body.airTime = 0;
   body.lastValidS = body.s;
-  void prevS;
+  if (body.s + 1e-4 >= prevS || prevS - body.s > track.length * 0.5) {
+    body.wrongWay = false;
+    body.wrongWayTime = 0;
+  }
   if (!body.loopLocked) {
     body.loopLat = 0;
     body.loopUpX = 0;
@@ -669,7 +730,7 @@ function pushRibbon(
   geometry.computeVertexNormals();
   const mesh = new THREE.Mesh(
     geometry,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide }),
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide }),
   );
   mesh.receiveShadow = true;
   mesh.userData.driveSurface = true;

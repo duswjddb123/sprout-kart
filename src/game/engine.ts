@@ -748,6 +748,7 @@ class Game {
   private startJudged = false;
   private overhead: OverheadLayer | null = null;
   private snapCam = true;
+  private pitChaseHold = 0;
   private wasRearView = false;
   private pitCutscene: PitCutsceneController = createPitCutscene();
   private readonly pitBuffFx = new Map<string, PitBuffFx>();
@@ -1757,6 +1758,7 @@ class Game {
       if (pitTunnelTrigger(this.runtime, player.x, player.z, player.s)) {
         this.pushToast("이번 랩 피트 완료!");
         returnKartToMain(player, this.runtime);
+        if (this.runtime.def.id === "ice") this.resetChaseAfterPit();
         return;
       }
       if ((crossed || onPit || pitApproachHit(this.runtime, player.x, player.z, player.s, player.y)) && player.pitGateBlockTimer <= 0) {
@@ -1849,7 +1851,7 @@ class Game {
     this.pitSwap.hide();
     this.pitUi.close();
     this.state = "PIT_EXIT_VIDEO";
-    this.snapCam = true;
+    this.resetChaseAfterPit();
     this.restoreSkillSky();
     this.skillVfx.reset();
     this.pitCutscene.flashThenPlayExit(this.pitVideoSoundOn());
@@ -1862,7 +1864,7 @@ class Game {
     this.state = "RACING";
     grantPitExitBuff(player);
     player.speed = Math.max(player.speed, DRIVE_SPEED * getCharacter(player.characterId).speed * this.runtime.def.speedMul * 1.3);
-    this.snapCam = true;
+    this.resetChaseAfterPit();
   }
 
   private startExitExpress(passThrough: boolean): void {
@@ -1879,7 +1881,7 @@ class Game {
     this.pitSwap.hide();
     for (const crew of this.crews) crew.group.visible = true;
     this.pitUi.close();
-    this.snapCam = true;
+    this.resetChaseAfterPit();
     if (!passThrough) this.pushToast("트랙 급행 복귀! (가속 버프)");
     player.speedNotes.push({ kind: "fast", percent, note: `+${percent}%↑` });
     this.audio.exitBoost();
@@ -1900,6 +1902,7 @@ class Game {
       return;
     }
     this.state = "RACING";
+    if (this.runtime.def.id === "ice") this.resetChaseAfterPit();
   }
 
   private armBlackhole(mode: "entry" | "exit"): void {
@@ -2278,6 +2281,34 @@ class Game {
     if (body.impactStrength >= 0.55) this.speedLines.impact(SPEED_LINES_IMPACT_SEC);
   }
 
+  private resetChaseAfterPit(): void {
+    this.snapCam = true;
+    if (this.runtime.def.id !== "ice") return;
+    this.cameraLock = 0;
+    this.cameraRecover = false;
+    this.impactContact = false;
+    this.wasRearView = false;
+    this.loopCamUp.set(0, 1, 0);
+    this.camera.up.set(0, 1, 0);
+    const body = this.player().body;
+    this.pitChaseHold = 0.45;
+    this.cameraYaw = body.yaw;
+    this.playerPoseReady = true;
+    this.prevPlayer.x = body.x;
+    this.prevPlayer.y = body.y;
+    this.prevPlayer.z = body.z;
+    this.prevPlayer.yaw = body.yaw;
+    this.prevPlayer.pitch = body.pitch;
+    const fx = Math.sin(body.yaw);
+    const fz = Math.cos(body.yaw);
+    this.forward.set(fx, 0, fz);
+    this.camera.position.set(body.x - fx * CHASE_CAM_DIST, body.y + CHASE_CAM_HEIGHT, body.z - fz * CHASE_CAM_DIST);
+    this.lookTarget.set(body.x + fx * CAM_LOOK_FORWARD, body.y + CAM_LOOK_LIFT, body.z + fz * CAM_LOOK_FORWARD);
+    this.cameraY = this.camera.position.y;
+    this.lookY = this.lookTarget.y;
+    this.camera.lookAt(this.lookTarget);
+  }
+
   private followCameraYaw(body: KartBody, yaw: number, dt: number): void {
     if (this.snapCam) {
       this.cameraYaw = yaw;
@@ -2416,7 +2447,8 @@ class Game {
       }
     }
     if (!pitting && !rear) this.enforceChaseRig(pose, dt);
-    if (!pitting && !body.loopLocked) this.clampCameraInsideWalls(body);
+    if (!pitting && !body.loopLocked && this.pitChaseHold <= 0) this.clampCameraInsideWalls(body);
+    if (this.pitChaseHold > 0) this.pitChaseHold = Math.max(0, this.pitChaseHold - dt);
     this.guardLookTarget(pose);
     if (!pitting && !rear) this.lookTarget.y = this.lookY;
     this.snapCam = false;

@@ -33,9 +33,15 @@ export function returnKartToMain(body: KartBody, track: TrackRuntime): void {
   const proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
   const half = track.def.roadHalfWidth;
   const lateral = Math.max(-(half - body.radius - 0.35), Math.min(half - body.radius - 0.35, proj.lateral));
-  body.x = proj.frame.x + proj.frame.nx * lateral;
-  body.z = proj.frame.z + proj.frame.nz * lateral;
-  body.y = proj.frame.y;
+  if (track.def.id === "ice") {
+    body.x = proj.frame.x;
+    body.z = proj.frame.z;
+    body.y = proj.frame.y;
+  } else {
+    body.x = proj.frame.x + proj.frame.nx * lateral;
+    body.z = proj.frame.z + proj.frame.nz * lateral;
+    body.y = proj.frame.y;
+  }
   body.yaw = Math.atan2(proj.frame.tx, proj.frame.tz);
   body.pitch = Math.atan2(proj.frame.ty, 1);
   body.s = proj.s;
@@ -291,15 +297,20 @@ export function mergePitExit(body: KartBody, track: TrackRuntime, lane: PitLaneR
   const entryS = lane.entryTrackT * track.length;
   const rawExitS = lane.exitTrackT * track.length;
   const isDesert = track.def.id === "forest";
+  const isIce = track.def.id === "ice";
   const exitS = isDesert ? resolveDesertExitS(track, entryS, rawExitS) : rawExitS;
   const frame = frameAt(track, exitS);
   const half = track.def.roadHalfWidth;
   body.s = exitS;
-  const clearLat = isDesert ? 0 : (lane.entrySide === "right" ? 1.4 : -1.4);
+  const clearLat = isDesert || isIce ? 0 : (lane.entrySide === "right" ? 1.4 : -1.4);
   body.x = frame.x + frame.nx * clearLat;
   body.y = frame.y;
   body.z = frame.z + frame.nz * clearLat;
-  if (!isDesert) {
+  if (isIce) {
+    body.x = frame.x;
+    body.z = frame.z;
+    body.y = frame.y;
+  } else if (!isDesert) {
     const proj = projectNear(track, body.x, body.z, exitS, body.y);
     if (Math.abs(proj.lateral) > half - body.radius) {
       const lateral = Math.max(-(half - body.radius), Math.min(half - body.radius, proj.lateral));
