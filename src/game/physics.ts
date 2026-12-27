@@ -2339,7 +2339,7 @@ export function airborneLiftOf(age: number, remain: number): number {
   const u = Math.max(0, Math.min(1, age / TANUKI_AIRBORNE_SEC));
   const arc = Math.sin(u * Math.PI);
   const bob = Math.sin(age * 9.4) * 0.22;
-  return Math.max(0, TANUKI_AIRBORNE_HEIGHT * arc + bob * arc);
+  return Math.max(0, Math.min(4.5, TANUKI_AIRBORNE_HEIGHT * arc + bob * arc));
 }
 
 export function clearStormDebuffs(body: KartBody): void {

@@ -252,8 +252,8 @@ export function kartInTornado(track: TrackRuntime, storm: TanukiTornado, body: K
     if (circle.phase === "merged") {
       const world = tornadoWorld(track, storm);
       const deltaS = loopDelta(proj.s, world.s, track.length);
-      if (Math.hypot(proj.lateral, deltaS) <= circle.radius + body.radius * 0.2) return true;
-    } else if (Math.hypot(circle.position.x - body.x, circle.position.z - body.z) <= circle.radius + body.radius) {
+      if (Math.hypot(proj.lateral - world.d, deltaS) <= circle.radius + body.radius * 0.2) return true;
+    } else if (Math.hypot(circle.position.x - body.x, circle.position.y - body.y, circle.position.z - body.z) <= circle.radius + body.radius) {
       return true;
     }
   }

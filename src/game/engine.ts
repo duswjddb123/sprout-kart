@@ -2060,6 +2060,7 @@ class Game {
       const hitU = racer.hitSpin > 0 ? 1 - racer.hitSpin / ITEM_HIT_SPIN_SEC : 0;
       const hitHop = racer.hitSpin > 0 ? Math.sin(hitU * Math.PI) * ITEM_HIT_HOP_M : 0;
       const stormLift = racer.body.airborneHeight;
+      const stormUp = this.stormLiftAxis(racer.body);
       if (racer.hitSpin > 0) racer.hitSpin = Math.max(0, racer.hitSpin - dt);
       if (racer.body.airborneLanded) {
         racer.body.airborneLanded = false;
@@ -2098,7 +2099,13 @@ class Game {
           pose.y + racer.body.loopUpY * lift,
           pose.z + racer.body.loopUpZ * lift,
         );
-      } else if (!parked) racer.visual.root.position.set(pose.x, racer.visY + hitHop + racer.body.impactHop * 0.85 + cheer + squashLift + stormLift, pose.z);
+      } else if (!parked) {
+        racer.visual.root.position.set(
+          pose.x + stormUp.x * stormLift,
+          racer.visY + hitHop + racer.body.impactHop * 0.85 + cheer + squashLift + stormUp.y * stormLift,
+          pose.z + stormUp.z * stormLift,
+        );
+      }
       racer.visual.root.scale.set(1, squashY, 1);
       this.syncBlob(racer);
       if (!parked) {
@@ -2647,7 +2654,7 @@ class Game {
       hamsterMeteorFlash: this.state === "RACING" ? this.hamsterMeteorFlash : 0,
       reverseText: this.state === "RACING" && body.reverseControlTimer > 0 ? `좌우 조작 반전! (${body.reverseControlTimer.toFixed(1)}s)` : "",
       reverseVignette: this.state === "RACING" && body.reverseControlTimer > 0,
-      stormStunText: this.state === "RACING" && body.stormStunTimer > 0 ? `폭풍 기절! (${body.stormStunTimer.toFixed(1)}s)` : "",
+      stormStunText: this.state === "RACING" && body.stormStunTimer > 0 ? "폭풍 기절! (1.0s)" : "",
       rearView: this.rearViewActive(),
       rearCamEnabled: this.rearViewAllowed(),
       bgmMuted: this.audio.getSettings().muted,
@@ -4452,6 +4459,12 @@ class Game {
       storm.startS = cast.startS;
       storm.endS = cast.endS;
       storm.age = Math.max(0, this.raceTime - cast.startTime);
+      const remoteCaster = this.racers.find((item) => item.body.id === cast.id)?.body;
+      if (remoteCaster) {
+        const anchor = projectNear(this.runtime, remoteCaster.x, remoteCaster.z, remoteCaster.s, remoteCaster.y, Math.sin(remoteCaster.yaw), Math.cos(remoteCaster.yaw));
+        storm.anchorS = anchor.s;
+        storm.anchorD = anchor.lateral;
+      }
       this.tanukiStorms.push(storm);
     }
     if (storm.stealApplied) return;
@@ -6349,11 +6362,12 @@ class Game {
         const stunned = racer.body.stormStunTimer > 0;
         if (racer.body.asleep || (racer.body.reverseControlTimer <= 0 && !stunned)) continue;
         const lift = racer.body.airborneHeight;
+        const up = this.stormLiftAxis(racer.body);
         this.confuseViews.push({
           id: racer.body.id,
-          x: racer.body.x + (racer.body.loopLocked ? racer.body.loopUpX * lift : 0),
-          y: racer.body.y + (racer.body.loopLocked ? racer.body.loopUpY * lift : lift),
-          z: racer.body.z + (racer.body.loopLocked ? racer.body.loopUpZ * lift : 0),
+          x: racer.body.x + up.x * lift,
+          y: racer.body.y + up.y * lift,
+          z: racer.body.z + up.z * lift,
           remain: stunned ? racer.body.stormStunTimer : racer.body.reverseControlTimer,
         });
       }
@@ -6663,6 +6677,31 @@ class Game {
     mesh.renderOrder = 1;
     this.scene.add(mesh);
     return mesh;
+  }
+
+  private stormLiftAxis(body: KartBody): { x: number; y: number; z: number } {
+    if (body.loopLocked) return { x: body.loopUpX, y: body.loopUpY, z: body.loopUpZ };
+    const frame = frameAt(this.runtime, body.s);
+    const fx = frame.tx;
+    const fy = frame.ty;
+    const fz = frame.tz;
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    const tx = fx / fl;
+    const ty = fy / fl;
+    const tz = fz / fl;
+    let ux = -tx * ty;
+    let uy = 1;
+    let uz = -tz * ty;
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    ux /= ul;
+    uy /= ul;
+    uz /= ul;
+    if (uy < 0) {
+      ux = -ux;
+      uy = -uy;
+      uz = -uz;
+    }
+    return { x: ux, y: uy, z: uz };
   }
 
   private applyLoopKartPose(racer: Racer, roll: number): void {
