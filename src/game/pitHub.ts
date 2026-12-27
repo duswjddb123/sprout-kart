@@ -325,6 +325,40 @@ function approachLocalTurnDeg(track: TrackRuntime, entryT: number): number {
   return worst;
 }
 
+function desertBranchSafe(track: TrackRuntime, t: number): boolean {
+  const frame = frameAt(track, t * track.length);
+  if (Math.abs(frame.y) > 0.45) return false;
+  const slope = (Math.atan(Math.abs(frame.ty)) * 180) / Math.PI;
+  if (slope > 2.4) return false;
+  if (turnDeg(track, t) > 10) return false;
+  const mouthS = t * track.length - (PIT_FORK_PREVIEW_M + PIT_FORK_LANE_M);
+  if (mouthS < 80) return false;
+  const mouth = frameAt(track, mouthS);
+  if (Math.abs(mouth.y) > 0.55) return false;
+  const half = track.def.roadHalfWidth;
+  for (const other of track.samples) {
+    const gap = Math.abs(loopDelta(other.s, frame.s, track.length));
+    if (gap < 48) continue;
+    if (Math.hypot(other.x - frame.x, other.z - frame.z) < half * 2 + 10) return false;
+  }
+  return !unsafeBranch(track, t);
+}
+
+function chooseDesertBranchT(track: TrackRuntime, hubX: number, hubZ: number): number {
+  let bestT = 0.16;
+  let bestScore = Infinity;
+  for (let t = 0.13; t <= 0.94; t += 0.002) {
+    if (!desertBranchSafe(track, t)) continue;
+    const frame = frameAt(track, t * track.length);
+    const score = turnDeg(track, t) * 2.4 + Math.abs(frame.y) * 8 + Math.hypot(frame.x - hubX, frame.z - hubZ) * 0.004 + Math.abs(t - 0.16) * 0.35;
+    if (score < bestScore) {
+      bestScore = score;
+      bestT = t;
+    }
+  }
+  return bestT;
+}
+
 function chooseBranchT(
   track: TrackRuntime,
   hubX: number,
@@ -733,7 +767,9 @@ function chooseApproachLength(_track: TrackRuntime, _lane: PitLaneRoad): number 
 }
 
 export function pitForkShift(track: TrackRuntime): number {
-  return track.def.id === "ice" ? 3.6 : 0;
+  if (track.def.id === "ice") return 3.6;
+  if (track.def.id === "forest") return 1.35;
+  return 0;
 }
 
 export function pitOuterWiden(along: number): number {
@@ -1055,18 +1091,23 @@ export function buildPitNetwork(track: TrackRuntime): PitNetwork {
     bays: [],
   };
   const branchTs: number[] = [];
-  const deferredWindows: typeof BRANCH_WINDOWS = [];
-  for (const window of BRANCH_WINDOWS) {
-    const picked = chooseBranchT(track, hub.center.x, hub.center.z, window, branchTs, true);
-    if (picked !== null) branchTs.push(picked);
-    else deferredWindows.push(window);
+  if (track.def.id === "forest") {
+    branchTs.push(chooseDesertBranchT(track, hub.center.x, hub.center.z));
+  } else {
+    const deferredWindows: typeof BRANCH_WINDOWS = [];
+    for (const window of BRANCH_WINDOWS) {
+      const picked = chooseBranchT(track, hub.center.x, hub.center.z, window, branchTs, true);
+      if (picked !== null) branchTs.push(picked);
+      else deferredWindows.push(window);
+    }
+    for (const window of deferredWindows) {
+      const picked = chooseBranchT(track, hub.center.x, hub.center.z, window, branchTs, false);
+      branchTs.push(picked ?? (window.t0 + window.t1) * 0.5);
+    }
+    branchTs.sort((a, b) => a - b);
   }
-  for (const window of deferredWindows) {
-    const picked = chooseBranchT(track, hub.center.x, hub.center.z, window, branchTs, false);
-    branchTs.push(picked ?? (window.t0 + window.t1) * 0.5);
-  }
-  branchTs.sort((a, b) => a - b);
-  for (let i = 0; i < PIT_COUNT; i += 1) {
+  const pitCount = track.def.id === "forest" ? 1 : PIT_COUNT;
+  for (let i = 0; i < pitCount; i += 1) {
     const frame = frameAt(track, branchTs[i] * track.length);
     const dx = frame.x - hub.center.x;
     const dz = frame.z - hub.center.z;
@@ -1075,7 +1116,7 @@ export function buildPitNetwork(track: TrackRuntime): PitNetwork {
     const localZ = (dz / len) * hub.radius * 0.46;
     const world = pitLocalToWorld(hub, localX, localZ);
     hub.bays.push({
-      id: track.pits[i].id,
+      id: track.pits[i]?.id ?? ((i + 1) as PitId),
       x: world.x,
       y: hub.groundY,
       z: world.z,
@@ -1562,9 +1603,10 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
         const f = frameAt(track, mouthS + along);
         const innerLat = side * (half - 1.2);
         const outerLat = side * (half + pitForkShift(track) + pitOuterWiden(along) + 0.16);
+        const wedgeLift = ROAD_SURFACE_LIFT + (track.def.id === "forest" ? 0.03 : -0.003);
         wedgePos.push(
-          f.x + f.nx * innerLat, f.y + ROAD_SURFACE_LIFT - 0.003, f.z + f.nz * innerLat,
-          f.x + f.nx * outerLat, f.y + ROAD_SURFACE_LIFT - 0.003, f.z + f.nz * outerLat,
+          f.x + f.nx * innerLat, f.y + wedgeLift, f.z + f.nz * innerLat,
+          f.x + f.nx * outerLat, f.y + wedgeLift, f.z + f.nz * outerLat,
         );
         wedgeUv.push(0, along / 12, 1, along / 12);
       }
@@ -1652,8 +1694,9 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
       spentGroup.add(spentSign);
       root.add(spentGroup);
     }
-    addRoadRibbon(root, lane.approachSamples, PIT_APPROACH_WIDTH * 0.5, roadMat, ROAD_SURFACE_LIFT);
-    addRoadRibbon(root, lane.approachSamples, PIT_APPROACH_WIDTH * 0.42, pitStripeMat, ROAD_SURFACE_LIFT + 0.015);
+    const pitLift = ROAD_SURFACE_LIFT + (track.def.id === "forest" ? 0.03 : 0);
+    addRoadRibbon(root, lane.approachSamples, PIT_APPROACH_WIDTH * 0.5, roadMat, pitLift);
+    addRoadRibbon(root, lane.approachSamples, PIT_APPROACH_WIDTH * 0.42, pitStripeMat, pitLift + 0.015);
     for (let i = 1; i < lane.approachSamples.length; i += 1) {
       const a = lane.approachSamples[i - 1];
       const b = lane.approachSamples[i];

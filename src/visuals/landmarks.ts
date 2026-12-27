@@ -53,7 +53,16 @@ function seat(track: TrackRuntime, s: number, side: number, extra: number): { x:
   const dz = placed.z - frame.z;
   if (Math.hypot(dx, dz) < projClear) return null;
   if (track.def.id === "ice" && iceDecorBlocked(track, placed.x, placed.z)) return null;
+  if (track.def.id === "forest" && desertDecorBlocked(track, placed.x, placed.z)) return null;
   return { x: placed.x, y: frame.y + ROAD_SURFACE_LIFT, z: placed.z, yaw: Math.atan2(frame.tx, frame.tz) };
+}
+
+function desertDecorBlocked(track: TrackRuntime, x: number, z: number): boolean {
+  const clear = track.def.roadHalfWidth + 6.5;
+  for (const sample of track.samples) {
+    if (Math.hypot(sample.x - x, sample.z - z) < clear) return true;
+  }
+  return false;
 }
 
 function iceDecorBlocked(track: TrackRuntime, x: number, z: number): boolean {
@@ -130,6 +139,12 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
     for (const frac of [0.26, 0.48, 0.74]) {
       const f = frameAt(track, track.length * frac);
       if (nearPit(track, frac)) continue;
+      const nearOtherRoad = track.samples.some((other) => {
+        const gap = Math.min(Math.abs(other.s - f.s), track.length - Math.abs(other.s - f.s));
+        if (gap < 40) return false;
+        return Math.hypot(other.x - f.x, other.z - f.z) < track.def.roadHalfWidth * 2 + 10;
+      });
+      if (nearOtherRoad) continue;
       const spanR = track.def.roadHalfWidth + 6.5;
       const archGroup = new THREE.Group();
       archGroup.position.set(f.x, f.y, f.z);

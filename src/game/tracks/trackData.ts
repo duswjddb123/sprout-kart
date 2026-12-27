@@ -524,6 +524,20 @@ export function createTrackRuntime(def: TrackDef): TrackRuntime {
     samples.push(frameFromCurve(liveCurve, length, (i / SAMPLE_COUNT) * length));
   }
   refreshSampleTangents(samples);
+  if (def.id === "forest") {
+    separateDesertRamps(samples, length, def.roadHalfWidth);
+    holdDesertRampClearance(samples, length, def.roadHalfWidth);
+    clampDesertSlope(samples, length);
+    restampSharedStartFinish(samples, length);
+    refreshSampleTangents(samples);
+    liveCurve = curveFromSamples(samples);
+    length = liveCurve.getLength();
+    samples.length = 0;
+    for (let i = 0; i < SAMPLE_COUNT; i += 1) {
+      samples.push(frameFromCurve(liveCurve, length, (i / SAMPLE_COUNT) * length));
+    }
+    refreshSampleTangents(samples);
+  }
   let iceLoop: IceLoopSpec | null = null;
   if (def.id === "ice") {
     const installed = installIceLoop(samples, SAMPLE_COUNT);
@@ -574,7 +588,7 @@ export function createTrackRuntime(def: TrackDef): TrackRuntime {
     if (mark.kind !== "flat") continue;
     pushWindow(mark.s, "both");
   }
-  const pits = placeSafePits(liveCurve, length, def.roadHalfWidth, samples, crossings, tunnel, shortcut);
+  const pits = placeSafePits(liveCurve, length, def.roadHalfWidth, samples, crossings, tunnel, shortcut, def.id);
   const runtime: TrackRuntime = { def, length, samples, curve: liveCurve, pits, tunnel, jumps: findJumps(liveCurve, length), openings, crossings, shortcut, boundaries: [], pitNetwork: null, pitHub: null, pitLanes: [], solidWalls: { segments: [], cellSize: 6, grid: new Map(), seamGaps: 0, inwardFails: 0 }, ramps: [], deletedStairs: [], zones: layout?.zones ?? [], layout, iceLoop };
   runtime.pitNetwork = buildPitNetwork(runtime);
   runtime.pitHub = runtime.pitNetwork.hub;
@@ -734,6 +748,92 @@ function separateOverlappingRoads(samples: Frame[], length: number, half: number
   }
 }
 
+function separateDesertRamps(samples: Frame[], length: number, half: number): void {
+  const clear = half * 2 + 8;
+  const count = samples.length;
+  for (let pass = 0; pass < 8; pass += 1) {
+    const shift = samples.map(() => ({ x: 0, z: 0 }));
+    for (let i = 0; i < count; i += 1) {
+      const frame = samples[i];
+      if (frame.y < 2.6 || frame.y > 12.5) continue;
+      if (frame.s < 40 || frame.s > length - 40) continue;
+      let best: Frame | null = null;
+      let bestDist = clear;
+      for (const other of samples) {
+        if (Math.abs(loopDelta(other.s, frame.s, length)) < 40) continue;
+        if (other.y > 2.4) continue;
+        const dist = Math.hypot(other.x - frame.x, other.z - frame.z);
+        if (dist < bestDist && dist > 0.2) {
+          bestDist = dist;
+          best = other;
+        }
+      }
+      if (!best) continue;
+      const push = (clear - bestDist) * 0.45;
+      shift[i].x += ((frame.x - best.x) / bestDist) * push;
+      shift[i].z += ((frame.z - best.z) / bestDist) * push;
+    }
+    for (let i = 0; i < count; i += 1) {
+      samples[i].x += shift[i].x;
+      samples[i].z += shift[i].z;
+    }
+  }
+  for (let pass = 0; pass < 4; pass += 1) {
+    const next = samples.map((sample, index) => {
+      if (sample.s < 28 || sample.s > length - 28) return { x: sample.x, z: sample.z };
+      const prev = samples[(index - 1 + count) % count];
+      const after = samples[(index + 1) % count];
+      return {
+        x: sample.x * 0.6 + (prev.x + after.x) * 0.2,
+        z: sample.z * 0.6 + (prev.z + after.z) * 0.2,
+      };
+    });
+    for (let i = 0; i < count; i += 1) {
+      samples[i].x = next[i].x;
+      samples[i].z = next[i].z;
+    }
+  }
+}
+
+function holdDesertRampClearance(samples: Frame[], length: number, half: number): void {
+  const clear = half * 2 + 8;
+  for (const frame of samples) {
+    if (frame.y < 10.5 || frame.y >= 13.4) continue;
+    for (const other of samples) {
+      if (Math.abs(loopDelta(other.s, frame.s, length)) < 40) continue;
+      if (other.y > 2.4) continue;
+      if (Math.hypot(other.x - frame.x, other.z - frame.z) > clear) continue;
+      frame.y = Math.max(frame.y, 12.85);
+      break;
+    }
+  }
+}
+
+function clampDesertSlope(samples: Frame[], length: number): void {
+  const maxGrade = Math.tan((16.5 * Math.PI) / 180);
+  const count = samples.length;
+  for (let pass = 0; pass < 18; pass += 1) {
+    for (let i = 0; i < count; i += 1) {
+      const prev = samples[(i - 1 + count) % count];
+      const sample = samples[i];
+      if (sample.s < 24 || sample.s > length - 24) continue;
+      const step = Math.max(0.35, Math.hypot(sample.x - prev.x, sample.z - prev.z));
+      const limit = step * maxGrade;
+      if (sample.y > prev.y + limit) sample.y = prev.y + limit;
+      if (sample.y < prev.y - limit) sample.y = prev.y - limit;
+    }
+    for (let i = count - 1; i >= 0; i -= 1) {
+      const next = samples[(i + 1) % count];
+      const sample = samples[i];
+      if (sample.s < 24 || sample.s > length - 24) continue;
+      const step = Math.max(0.35, Math.hypot(sample.x - next.x, sample.z - next.z));
+      const limit = step * maxGrade;
+      if (sample.y > next.y + limit) sample.y = next.y + limit;
+      if (sample.y < next.y - limit) sample.y = next.y - limit;
+    }
+  }
+}
+
 function smoothSampleLine(samples: Frame[]): void {
   for (let pass = 0; pass < 4; pass += 1) {
     const next = samples.map((sample, index) => {
@@ -886,11 +986,13 @@ function placeSafePits(
   crossings: CrossingMark[],
   tunnel: TunnelSpan | null,
   shortcut: ShortcutPath | null,
+  trackId: TrackDef["id"],
 ): PitLane[] {
   const entryMeters = SPEED.base * PIT_ENTRY_TARGET_SEC;
   const exitMeters = SPEED.base * 0.62;
   const chosen: number[] = [];
-  return PIT_NORM_POSITIONS.map((preferred, index) => {
+  const preferredTs = trackId === "forest" ? [0.16] : [...PIT_NORM_POSITIONS];
+  return preferredTs.map((preferred, index) => {
     let bestT: number = preferred;
     let bestScore = Infinity;
     for (let step = 0; step < 90; step += 1) {
@@ -903,6 +1005,15 @@ function placeSafePits(
       const inBore = tunnel ? tInRange(t, tunnel.t0 - 0.03, tunnel.t1 + 0.03) : false;
       const inSplit = shortcut ? t >= shortcut.s0 / length - 0.02 && t <= shortcut.s1 / length + 0.02 : false;
       if (slope > 2.2 || nearCross || inBore || inSplit || t < 0.14 || t > 0.97) continue;
+      if (trackId === "forest") {
+        if (Math.abs(frame.y) > 0.45) continue;
+        const nearOther = samples.some((other) => {
+          const gap = Math.abs(loopDelta(other.s, frame.s, length));
+          if (gap < 48) return false;
+          return Math.hypot(other.x - frame.x, other.z - frame.z) < roadHalf * 2 + 10;
+        });
+        if (nearOther) continue;
+      }
       const score = Math.abs(t - preferred) + slope * 0.01;
       if (score < bestScore) {
         bestScore = score;

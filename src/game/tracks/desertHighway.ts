@@ -27,14 +27,46 @@ function elevatedRuns(track: TrackRuntime): Frame[][] {
   return runs;
 }
 
+function loopGap(a: number, b: number, length: number): number {
+  const raw = Math.abs(a - b);
+  return Math.min(raw, length - raw);
+}
+
+function nearestOtherRoad(track: TrackRuntime, frame: Frame, maxDist: number): Frame | null {
+  let best: Frame | null = null;
+  let bestDist = maxDist;
+  for (const other of track.samples) {
+    if (loopGap(other.s, frame.s, track.length) < 36) continue;
+    if (Math.abs(other.y - frame.y) < 2.2) continue;
+    const dist = Math.hypot(other.x - frame.x, other.z - frame.z);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = other;
+    }
+  }
+  return best;
+}
+
+function roadHitsPoint(track: TrackRuntime, x: number, z: number, ignoreS: number, clear: number): boolean {
+  for (const other of track.samples) {
+    if (loopGap(other.s, ignoreS, track.length) < 18) continue;
+    if (Math.hypot(other.x - x, other.z - z) < clear) return true;
+  }
+  return false;
+}
+
 function addSlab(store: MeshStore, root: THREE.Group, track: TrackRuntime, frames: Frame[], material: THREE.Material): void {
   const half = track.def.roadHalfWidth + 0.55;
   const positions: number[] = [];
   const indices: number[] = [];
   for (let i = 0; i < frames.length; i += 1) {
     const frame = frames[i];
+    const other = nearestOtherRoad(track, frame, track.def.roadHalfWidth * 2 + 8);
     const yTop = frame.y - 0.04;
-    const yBot = frame.y - 1.15;
+    let yBot = frame.y - 0.72;
+    if (other && other.y < frame.y) {
+      yBot = Math.max(yBot, Math.min(yTop - 0.22, other.y + 12.0));
+    }
     positions.push(
       frame.x + frame.nx * half, yTop, frame.z + frame.nz * half,
       frame.x - frame.nx * half, yTop, frame.z - frame.nz * half,
@@ -120,7 +152,19 @@ function trapezoidPillarGeometry(): THREE.BufferGeometry {
 
 function addPillars(store: MeshStore, root: THREE.Group, track: TrackRuntime, frames: Frame[], material: THREE.Material): void {
   const geo = keepGeo(store, trapezoidPillarGeometry());
+  const half = track.def.roadHalfWidth;
+  const hitClear = half + 4.5;
+  const portalClear = half + 5.5;
   let traveled = 0;
+  const placePillar = (x: number, z: number, height: number, yaw: number): void => {
+    const pillar = new THREE.Mesh(geo, material);
+    pillar.scale.set(1, height, 1);
+    pillar.position.set(x, 0, z);
+    pillar.rotation.y = yaw;
+    pillar.castShadow = false;
+    pillar.receiveShadow = true;
+    root.add(pillar);
+  };
   for (let i = 1; i < frames.length; i += 1) {
     const prev = frames[i - 1];
     const frame = frames[i];
@@ -129,21 +173,31 @@ function addPillars(store: MeshStore, root: THREE.Group, track: TrackRuntime, fr
     traveled = 0;
     if (frame.y < 3.1) continue;
     const height = Math.max(2.4, frame.y - 0.15);
-    const pillar = new THREE.Mesh(geo, material);
-    pillar.scale.set(1, height, 1);
-    pillar.position.set(frame.x, 0, frame.z);
-    pillar.rotation.y = Math.atan2(frame.tx, frame.tz);
-    pillar.castShadow = false;
-    pillar.receiveShadow = true;
-    root.add(pillar);
+    const yaw = Math.atan2(frame.tx, frame.tz);
+    const other = nearestOtherRoad(track, frame, hitClear + 2.4);
+    const centerBlocked = roadHitsPoint(track, frame.x, frame.z, frame.s, hitClear);
+    if (!centerBlocked) {
+      placePillar(frame.x, frame.z, height, yaw);
+    } else if (other) {
+      const beam = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(portalClear * 2 + 1.6, 0.42, 1.5)), material);
+      beam.position.set(other.x, frame.y - 0.95, other.z);
+      beam.rotation.y = Math.atan2(other.tx, other.tz);
+      root.add(beam);
+      for (const side of [-1, 1] as const) {
+        const px = other.x + other.nx * side * portalClear;
+        const pz = other.z + other.nz * side * portalClear;
+        if (roadHitsPoint(track, px, pz, other.s, hitClear)) continue;
+        placePillar(px, pz, height, Math.atan2(other.tx, other.tz));
+      }
+    }
     for (const side of [-1, 1] as const) {
       const cap = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(1.8, 0.38, 1.8)), material);
       cap.position.set(
-        frame.x + frame.nx * side * (track.def.roadHalfWidth * 0.42),
+        frame.x + frame.nx * side * (half * 0.42),
         frame.y - 0.95,
-        frame.z + frame.nz * side * (track.def.roadHalfWidth * 0.42),
+        frame.z + frame.nz * side * (half * 0.42),
       );
-      cap.rotation.y = Math.atan2(frame.tx, frame.tz);
+      cap.rotation.y = yaw;
       root.add(cap);
     }
   }
@@ -228,12 +282,11 @@ function addSandstoneTunnel(store: MeshStore, root: THREE.Group, track: TrackRun
     arch.rotation.z = Math.PI;
     root.add(arch);
     for (const side of [-1, 1] as const) {
+      const wx = frame.x + frame.nx * side * (half + 1.5);
+      const wz = frame.z + frame.nz * side * (half + 1.5);
+      if (roadHitsPoint(track, wx, wz, frame.s, track.def.roadHalfWidth + 2.2)) continue;
       const wall = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(2.4, 10.4, 5.2)), dark);
-      wall.position.set(
-        frame.x + frame.nx * side * (half + 1.5),
-        frame.y + 5.2,
-        frame.z + frame.nz * side * (half + 1.5),
-      );
+      wall.position.set(wx, frame.y + 5.2, wz);
       wall.rotation.y = yaw;
       root.add(wall);
     }
@@ -253,12 +306,11 @@ function addSandstoneTunnel(store: MeshStore, root: THREE.Group, track: TrackRun
     mesa.receiveShadow = true;
     root.add(mesa);
     for (const side of [-1, 1] as const) {
+      const cx = frame.x + frame.nx * side * (half + 8.2);
+      const cz = frame.z + frame.nz * side * (half + 8.2);
+      if (roadHitsPoint(track, cx, cz, frame.s, track.def.roadHalfWidth + 6.4)) continue;
       const cliff = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(8.4, 16.2, 10.8)), rock);
-      cliff.position.set(
-        frame.x + frame.nx * side * (half + 8.2),
-        frame.y + 7.4,
-        frame.z + frame.nz * side * (half + 8.2),
-      );
+      cliff.position.set(cx, frame.y + 7.4, cz);
       cliff.rotation.y = yaw;
       cliff.castShadow = false;
       cliff.receiveShadow = true;
