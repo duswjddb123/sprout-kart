@@ -1,10 +1,23 @@
 import {
+  HAMSTER_METEOR_AHEAD_MAX,
+  HAMSTER_METEOR_AHEAD_MIN,
   HAMSTER_METEOR_COUNT,
   HAMSTER_METEOR_FALL_MAX,
   HAMSTER_METEOR_FALL_MIN,
   HAMSTER_METEOR_GAP_KM,
+  HAMSTER_METEOR_GIANT_AHEAD_MAX,
+  HAMSTER_METEOR_GIANT_AHEAD_MIN,
+  HAMSTER_METEOR_GIANT_FALL_MAX,
+  HAMSTER_METEOR_GIANT_FALL_MIN,
+  HAMSTER_METEOR_GIANT_HEIGHT_MAX,
+  HAMSTER_METEOR_GIANT_HEIGHT_MIN,
+  HAMSTER_METEOR_GIANT_HIT_KM,
+  HAMSTER_METEOR_GIANT_INDEX,
+  HAMSTER_METEOR_GIANT_SPAWN,
   HAMSTER_METEOR_HIT_KM,
-  HAMSTER_METEOR_SPAN_KM,
+  HAMSTER_METEOR_SMALL_GAP,
+  HAMSTER_METEOR_SMALL_HEIGHT,
+  HAMSTER_METEOR_SMALL_START,
   HAMSTER_METEOR_WALL_KM,
   HAMSTER_METEOR_WIDTH_KM,
   kartMeters,
@@ -14,15 +27,19 @@ import type { KartBody } from "./physics";
 import { frameAt, loopDelta, projectNear, type TrackRuntime } from "./tracks/trackData";
 import { clamp } from "./math";
 
+export type HamsterMeteorKind = "small" | "giant";
+
 export interface MeteorSchedule {
   spawn: number;
   fall: number;
+  kind: HamsterMeteorKind;
 }
 
 export interface HamsterMeteor {
   id: string;
   ownerId: string;
   index: number;
+  kind: HamsterMeteorKind;
   s: number;
   d: number;
   x: number;
@@ -30,6 +47,7 @@ export interface HamsterMeteor {
   z: number;
   spawnAge: number;
   fallSec: number;
+  dropH: number;
   age: number;
   impacted: boolean;
 }
@@ -45,9 +63,16 @@ export interface HamsterBarrage {
   bands: number[];
 }
 
+export interface MeteorImpactEvent {
+  type: HamsterMeteorKind;
+  position: { x: number; y: number; z: number };
+  radius: number;
+  casterId: string;
+}
+
 export const HAMSTER_METEOR_RADIUS = kartMeters(1);
 export const HAMSTER_METEOR_HIT_R = kartMeters(HAMSTER_METEOR_HIT_KM);
-export const HAMSTER_METEOR_SPAN = kartMeters(HAMSTER_METEOR_SPAN_KM);
+export const HAMSTER_METEOR_GIANT_HIT_R = kartMeters(HAMSTER_METEOR_GIANT_HIT_KM);
 export const HAMSTER_METEOR_HALF_W = kartMeters(HAMSTER_METEOR_WIDTH_KM) * 0.5;
 export const HAMSTER_METEOR_GAP = kartMeters(HAMSTER_METEOR_GAP_KM);
 
@@ -81,23 +106,21 @@ export function meteorWorld(track: TrackRuntime, s: number, d: number): { x: num
   };
 }
 
+export function meteorHitRadius(kind: HamsterMeteorKind): number {
+  return kind === "giant" ? HAMSTER_METEOR_GIANT_HIT_R : HAMSTER_METEOR_HIT_R;
+}
+
 export function buildMeteorSchedule(rand: () => number = Math.random): MeteorSchedule[] {
   const raw: MeteorSchedule[] = [];
-  let t = 0.15;
   for (let i = 0; i < HAMSTER_METEOR_COUNT; i += 1) {
     const fall = HAMSTER_METEOR_FALL_MIN + rand() * (HAMSTER_METEOR_FALL_MAX - HAMSTER_METEOR_FALL_MIN);
-    raw.push({ spawn: t, fall });
-    const interval = 0.62 + rand() * 0.06 + (rand() - 0.5) * 0.2;
-    t += Math.max(0.52, interval);
+    raw.push({ spawn: HAMSTER_METEOR_SMALL_START + i * HAMSTER_METEOR_SMALL_GAP, fall, kind: "small" });
   }
-  const first = raw[0].spawn;
-  const last = raw[raw.length - 1].spawn;
-  const targetLast = 4.22 + rand() * 0.1;
-  const span = Math.max(0.01, last - first);
-  for (const item of raw) {
-    item.spawn = 0.15 + ((item.spawn - first) / span) * (targetLast - 0.15);
-  }
-  raw[raw.length - 1].spawn = Math.min(4.35, Math.max(4.18, raw[raw.length - 1].spawn));
+  raw.push({
+    spawn: HAMSTER_METEOR_GIANT_SPAWN,
+    fall: HAMSTER_METEOR_GIANT_FALL_MIN + rand() * (HAMSTER_METEOR_GIANT_FALL_MAX - HAMSTER_METEOR_GIANT_FALL_MIN),
+    kind: "giant",
+  });
   return raw;
 }
 
@@ -125,23 +148,42 @@ export function startBarrage(ownerId: string, rand: () => number = Math.random):
   };
 }
 
-function bandAlong(band: number, rand: () => number): number {
-  return (band + (rand() - 0.5) * 0.22) * HAMSTER_METEOR_SPAN;
+function ownerProj(track: TrackRuntime, owner: KartBody): { s: number; d: number } {
+  const proj = projectNear(track, owner.x, owner.z, owner.s, owner.y, Math.sin(owner.yaw), Math.cos(owner.yaw));
+  return { s: wrapTrackS(proj.s, track.length), d: clampMeteorD(track, proj.s, proj.lateral) };
 }
 
-export function pickMeteorTarget(
+function aheadRivals(track: TrackRuntime, owner: KartBody, rivals: readonly KartBody[], minAhead: number, maxAhead: number): KartBody[] {
+  const origin = ownerProj(track, owner);
+  return rivals.filter((rival) => {
+    if (rival.id === owner.id || rival.asleep || rival.finished) return false;
+    const ahead = loopDelta(rival.s, origin.s, track.length);
+    return ahead >= minAhead && ahead <= maxAhead;
+  });
+}
+
+export function pickSmallMeteorTarget(
   track: TrackRuntime,
   owner: KartBody,
+  rivals: readonly KartBody[],
   prev: { s: number; d: number } | null,
   band = 0,
   rand: () => number = Math.random,
 ): { s: number; d: number } {
-  const proj = projectNear(track, owner.x, owner.z, owner.s, owner.y, Math.sin(owner.yaw), Math.cos(owner.yaw));
-  let best = { s: wrapTrackS(proj.s, track.length), d: clampMeteorD(track, proj.s, proj.lateral) };
+  const origin = ownerProj(track, owner);
+  const pack = aheadRivals(track, owner, rivals, HAMSTER_METEOR_AHEAD_MIN, HAMSTER_METEOR_AHEAD_MAX);
+  if (pack.length > 0 && rand() < 0.72) {
+    const rival = pack[Math.floor(rand() * pack.length)] ?? pack[0];
+    const rivalProj = projectNear(track, rival.x, rival.z, rival.s, rival.y, Math.sin(rival.yaw), Math.cos(rival.yaw));
+    const s = wrapTrackS(rival.s + (rand() - 0.5) * 3.2, track.length);
+    const d = clampMeteorD(track, s, rivalProj.lateral);
+    return { s, d };
+  }
+  let best = { s: wrapTrackS(origin.s + HAMSTER_METEOR_AHEAD_MIN, track.length), d: origin.d };
   for (let attempt = 0; attempt < 10; attempt += 1) {
-    const along = clamp(bandAlong(band + attempt * 0.07, rand), -HAMSTER_METEOR_SPAN, HAMSTER_METEOR_SPAN);
-    const s = wrapTrackS(proj.s + along, track.length);
-    const lateral = clamp(proj.lateral + (rand() - 0.5) * HAMSTER_METEOR_HALF_W * 2, proj.lateral - HAMSTER_METEOR_HALF_W, proj.lateral + HAMSTER_METEOR_HALF_W);
+    const along = HAMSTER_METEOR_AHEAD_MIN + ((band + 1) * 0.5 + rand() * 0.18) * (HAMSTER_METEOR_AHEAD_MAX - HAMSTER_METEOR_AHEAD_MIN);
+    const s = wrapTrackS(origin.s + clamp(along, HAMSTER_METEOR_AHEAD_MIN, HAMSTER_METEOR_AHEAD_MAX), track.length);
+    const lateral = origin.d + band * HAMSTER_METEOR_HALF_W + (rand() - 0.5) * HAMSTER_METEOR_HALF_W;
     const d = clampMeteorD(track, s, lateral);
     best = { s, d };
     if (!prev) break;
@@ -152,6 +194,27 @@ export function pickMeteorTarget(
   return best;
 }
 
+export function pickGiantMeteorTarget(
+  track: TrackRuntime,
+  owner: KartBody,
+  rivals: readonly KartBody[],
+  rand: () => number = Math.random,
+): { s: number; d: number } {
+  const origin = ownerProj(track, owner);
+  const pack = aheadRivals(track, owner, rivals, HAMSTER_METEOR_GIANT_AHEAD_MIN - 8, HAMSTER_METEOR_GIANT_AHEAD_MAX + 12);
+  if (pack.length > 0) {
+    const lead = [...pack].sort((a, b) => loopDelta(b.s, origin.s, track.length) - loopDelta(a.s, origin.s, track.length))[0];
+    if (lead) {
+      const leadProj = projectNear(track, lead.x, lead.z, lead.s, lead.y, Math.sin(lead.yaw), Math.cos(lead.yaw));
+      const s = wrapTrackS(lead.s, track.length);
+      return { s, d: clampMeteorD(track, s, leadProj.lateral) };
+    }
+  }
+  const along = HAMSTER_METEOR_GIANT_AHEAD_MIN + rand() * (HAMSTER_METEOR_GIANT_AHEAD_MAX - HAMSTER_METEOR_GIANT_AHEAD_MIN);
+  const s = wrapTrackS(origin.s + along, track.length);
+  return { s, d: clampMeteorD(track, s, origin.d * 0.35) };
+}
+
 export function spawnMeteor(
   track: TrackRuntime,
   ownerId: string,
@@ -160,14 +223,20 @@ export function spawnMeteor(
   d: number,
   spawnAge: number,
   fallSec: number,
+  kind: HamsterMeteorKind = index === HAMSTER_METEOR_GIANT_INDEX ? "giant" : "small",
+  rand: () => number = Math.random,
 ): HamsterMeteor {
   const wrapped = wrapTrackS(s, track.length);
   const clamped = clampMeteorD(track, wrapped, d);
   const world = meteorWorld(track, wrapped, clamped);
+  const dropH = kind === "giant"
+    ? HAMSTER_METEOR_GIANT_HEIGHT_MIN + rand() * (HAMSTER_METEOR_GIANT_HEIGHT_MAX - HAMSTER_METEOR_GIANT_HEIGHT_MIN)
+    : HAMSTER_METEOR_SMALL_HEIGHT;
   return {
     id: `${ownerId}-meteor-${index}`,
     ownerId,
     index,
+    kind,
     s: wrapped,
     d: clamped,
     x: world.x,
@@ -175,6 +244,7 @@ export function spawnMeteor(
     z: world.z,
     spawnAge,
     fallSec,
+    dropH,
     age: 0,
     impacted: false,
   };
@@ -186,10 +256,11 @@ export function kartHitByMeteor(track: TrackRuntime, meteor: HamsterMeteor, body
   const proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
   const ds = loopDelta(proj.s, meteor.s, track.length);
   const dd = proj.lateral - meteor.d;
-  return Math.hypot(ds, dd) <= HAMSTER_METEOR_HIT_R + body.radius * 0.15;
+  return Math.hypot(ds, dd) <= meteorHitRadius(meteor.kind) + body.radius * 0.15;
 }
 
 export function rivalInMeteorRange(track: TrackRuntime, owner: KartBody, rival: KartBody): boolean {
   if (rival.id === owner.id || rival.asleep || rival.finished) return false;
-  return Math.abs(loopDelta(rival.s, owner.s, track.length)) <= HAMSTER_METEOR_SPAN;
+  const ahead = loopDelta(rival.s, owner.s, track.length);
+  return ahead >= 8 && ahead <= HAMSTER_METEOR_AHEAD_MAX;
 }

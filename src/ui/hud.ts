@@ -89,6 +89,7 @@ export interface HudModel {
   ultSpeedlines: boolean;
   ultAura: number;
   bearIceFlash: number;
+  hamsterMeteorFlash: number;
   rearView: boolean;
   rearCamEnabled: boolean;
   bgmMuted: boolean;
@@ -165,6 +166,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   ultAura.dataset.testid = "ult-edge-aura";
   const bearIceFlash = el("div", "bear-ice-flash hidden");
   bearIceFlash.dataset.testid = "bear-ice-flash";
+  const hamsterMeteorFlash = el("div", "hamster-meteor-flash hidden");
+  hamsterMeteorFlash.dataset.testid = "hamster-meteor-flash";
   const dash = el("div", "race-dash");
   dash.dataset.testid = "race-dash";
   const speed = el("div", "speed-badge");
@@ -452,6 +455,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     ultBanner,
     ultSpeedlines,
     bearIceFlash,
+    hamsterMeteorFlash,
     leafOverlay,
   );
 
@@ -464,6 +468,9 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       const flash = model.visible ? Math.max(0, Math.min(0.35, model.bearIceFlash)) : 0;
       bearIceFlash.classList.toggle("hidden", flash <= 0.001);
       bearIceFlash.style.opacity = String(flash);
+      const meteorFlash = model.visible ? Math.max(0, Math.min(1, model.hamsterMeteorFlash)) : 0;
+      hamsterMeteorFlash.classList.toggle("hidden", meteorFlash <= 0.001);
+      hamsterMeteorFlash.style.opacity = String(meteorFlash);
       root.classList.toggle("hidden", !model.visible);
       if (!model.visible) closeLobbyConfirm();
       root.classList.toggle("is-pit-service", model.hideDriveHud);

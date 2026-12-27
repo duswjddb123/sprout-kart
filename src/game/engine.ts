@@ -115,6 +115,9 @@ import {
   TANUKI_STEAL_GAIN,
   TANUKI_TORNADO_SPAN_KM,
   TANUKI_ULT_SEC,
+  HAMSTER_METEOR_GIANT_FLASH_SEC,
+  HAMSTER_METEOR_GIANT_SHAKE_SEC,
+  HAMSTER_METEOR_SKY_HOLD,
   KART_METER_M,
   kartMeters,
   getUltimate,
@@ -200,7 +203,7 @@ import { createSkillVfx, type SkillAcornView, type SkillVfx } from "./skillVfx";
 import { CameraShake } from "./cameraShake";
 import { clampSlabCenterD, kartOnBearSlab, slabIsActive, slabIsLive, slabSpeedTarget, spawnBearSlab, type BearSlab } from "./bearSlab";
 import { createBearSlabVfx, type BearSlabCaster, type BearSlabVfx } from "../vfx/bearSlabVfx";
-import { kartHitByMeteor, pickMeteorTarget, rivalInMeteorRange, spawnMeteor, startBarrage, type HamsterBarrage, type HamsterMeteor } from "./hamsterMeteor";
+import { kartHitByMeteor, meteorHitRadius, pickGiantMeteorTarget, pickSmallMeteorTarget, rivalInMeteorRange, spawnMeteor, startBarrage, type HamsterBarrage, type HamsterMeteor, type MeteorImpactEvent } from "./hamsterMeteor";
 import { createHamsterMeteorVfx, type HamsterMeteorVfx } from "../vfx/hamsterMeteorVfx";
 import { createBullHornVfx, type BullHornVfx } from "../vfx/bullHornVfx";
 import { applyTanukiPull, kartInTornado, separateTornadoKarts, spawnTanukiTornado, tornadoLive, tornadoWorld, type TanukiTornado } from "./tanukiTornado";
@@ -778,6 +781,8 @@ class Game {
   private ultShakeUntil = 0;
   private bearCamAge = -1;
   private bearIceFlash = 0;
+  private hamsterGiantCamAge = -1;
+  private hamsterMeteorFlash = 0;
   private readonly camShake = new CameraShake();
   private readonly bearCasterScratch: BearSlabCaster[] = [];
   private bearSlabs: BearSlab[] = [];
@@ -1205,6 +1210,7 @@ class Game {
     this.skillVfx.syncTelegraphs(this.telegraphViews);
     this.tickSkillSky(dt);
     if (this.bearIceFlash > 0) this.bearIceFlash = Math.max(0, this.bearIceFlash - dt * (0.35 / 0.08));
+    if (this.hamsterMeteorFlash > 0) this.hamsterMeteorFlash = Math.max(0, this.hamsterMeteorFlash - dt / HAMSTER_METEOR_GIANT_FLASH_SEC);
     this.updatePitBuffFx(dt);
     this.sendPose(dt);
     this.updateCamera(dt);
@@ -2376,6 +2382,14 @@ class Game {
       if (prevCam < 0.35 && t >= 0.35) this.fov = CAMERA.fov + 8;
       if (t >= 1.2) this.bearCamAge = -1;
     }
+    if (this.hamsterGiantCamAge >= 0) {
+      this.hamsterGiantCamAge += dt;
+      const t = this.hamsterGiantCamAge;
+      const punch = t < 0.18 ? 9 : 9 * Math.max(0, 1 - (t - 0.18) / 0.42);
+      targetFov += punch;
+      if (t < 0.05) this.fov += 9;
+      if (t >= 0.62) this.hamsterGiantCamAge = -1;
+    }
     this.fov += (targetFov - this.fov) * (1 - Math.exp(-BOOST_FOV_LAMBDA * dt));
     if (boosting && !this.prevBoostFx) {
       const color = body.pitBoostElapsed > 0 || expressing ? 0x00e5ff : body.startBoostElapsed > 0 ? 0xff9f1c : 0xff5a3a;
@@ -2575,6 +2589,7 @@ class Game {
       ultSpeedlines: ultimateActive(body) && this.state === "RACING",
       ultAura: this.state === "RACING" ? this.ultAura : 0,
       bearIceFlash: this.state === "RACING" ? this.bearIceFlash : 0,
+      hamsterMeteorFlash: this.state === "RACING" ? this.hamsterMeteorFlash : 0,
       rearView: this.rearViewActive(),
       rearCamEnabled: this.rearViewAllowed(),
       bgmMuted: this.audio.getSettings().muted,
@@ -3205,6 +3220,8 @@ class Game {
     this.ultShakeUntil = 0;
     this.bearCamAge = -1;
     this.bearIceFlash = 0;
+    this.hamsterGiantCamAge = -1;
+    this.hamsterMeteorFlash = 0;
     this.camShake.reset();
     this.bearSlabs = [];
     this.bearSlabVfx.reset();
@@ -3616,6 +3633,8 @@ class Game {
     this.ultShakeUntil = 0;
     this.bearCamAge = -1;
     this.bearIceFlash = 0;
+    this.hamsterGiantCamAge = -1;
+    this.hamsterMeteorFlash = 0;
     this.camShake.reset();
     this.restoreSkillSky();
   }
@@ -3698,7 +3717,7 @@ class Game {
     if (cast.character === "tanuki") this.startTanukiUltimate(cast);
     if (localPlayer) {
       this.skillSkyAge = 0;
-      this.skillSkyHold = cast.character === "bear" ? 0.8 : SKILL_VFX.skyHold;
+      this.skillSkyHold = cast.character === "bear" ? 0.8 : cast.character === "hamster" ? HAMSTER_METEOR_SKY_HOLD : SKILL_VFX.skyHold;
       this.skillSkyLeft = this.skillSkyHold + SKILL_VFX.skyRestore;
       this.ultShakeUntil = this.time + ULTIMATE_VFX.shakeSec;
       this.ultCastAge = 0;
@@ -4031,6 +4050,8 @@ class Game {
     this.ultAuraOwner = "";
     this.bearCamAge = -1;
     this.bearIceFlash = 0;
+    this.hamsterGiantCamAge = -1;
+    this.hamsterMeteorFlash = 0;
   }
 
   private meteorAuthority(ownerId: string): boolean {
@@ -4039,6 +4060,19 @@ class Game {
     if (!this.roomCode) return !this.isNetDriven(owner);
     if (owner.isPlayer) return true;
     return this.hostDrives(ownerId);
+  }
+
+  private onMeteorImpact(event: MeteorImpactEvent): void {
+    const player = this.player().body;
+    if (event.type === "giant") {
+      this.camShake.trigger(1.25, HAMSTER_METEOR_GIANT_SHAKE_SEC);
+      if (event.casterId === player.id || this.racers.some((racer) => racer.body.isPlayer)) {
+        this.hamsterGiantCamAge = 0;
+        this.hamsterMeteorFlash = 1;
+      }
+      return;
+    }
+    this.camShake.trigger(0.22, 0.28, event.position, { x: player.x, z: player.z });
   }
 
   private startHamsterBarrage(ownerId: string): void {
@@ -4050,7 +4084,7 @@ class Game {
   private applyRemoteUltMeteor(shot: NetUltMeteor): void {
     if (shot.id === this.player().body.id) return;
     if (this.hamsterMeteors.some((item) => item.ownerId === shot.id && item.index === shot.index)) return;
-    const meteor = spawnMeteor(this.runtime, shot.id, shot.index, shot.s, shot.d, shot.spawnAge, shot.fallSec);
+    const meteor = spawnMeteor(this.runtime, shot.id, shot.index, shot.s, shot.d, shot.spawnAge, shot.fallSec, shot.kind);
     const barrage = this.hamsterBarrages.find((item) => item.ownerId === shot.id);
     if (barrage) meteor.age = Math.max(0, barrage.age - shot.spawnAge);
     if (meteor.age >= meteor.fallSec) meteor.impacted = meteor.age > meteor.fallSec + 0.08;
@@ -4556,8 +4590,11 @@ class Game {
       while (barrage.nextIndex < barrage.schedule.length && barrage.age >= barrage.schedule[barrage.nextIndex].spawn) {
         const slot = barrage.schedule[barrage.nextIndex];
         const prev = barrage.hasLast ? { s: barrage.lastS, d: barrage.lastD } : null;
-        const target = pickMeteorTarget(this.runtime, owner, prev, barrage.bands[barrage.nextIndex] ?? 0);
-        const meteor = spawnMeteor(this.runtime, barrage.ownerId, barrage.nextIndex, target.s, target.d, slot.spawn, slot.fall);
+        const rivals = this.racers.map((racer) => racer.body);
+        const target = slot.kind === "giant"
+          ? pickGiantMeteorTarget(this.runtime, owner, rivals)
+          : pickSmallMeteorTarget(this.runtime, owner, rivals, prev, barrage.bands[barrage.nextIndex] ?? 0);
+        const meteor = spawnMeteor(this.runtime, barrage.ownerId, barrage.nextIndex, target.s, target.d, slot.spawn, slot.fall, slot.kind);
         this.hamsterMeteors.push(meteor);
         barrage.lastS = target.s;
         barrage.lastD = target.d;
@@ -4573,17 +4610,22 @@ class Game {
             d: meteor.d,
             spawnAge: meteor.spawnAge,
             fallSec: meteor.fallSec,
+            kind: meteor.kind,
           });
         }
       }
     }
-    this.hamsterBarrages = this.hamsterBarrages.filter((item) => item.age < 5.2 || item.nextIndex < item.schedule.length);
+    this.hamsterBarrages = this.hamsterBarrages.filter((item) => item.age < 5.4 || item.nextIndex < item.schedule.length);
     for (const meteor of this.hamsterMeteors) {
       meteor.age += dt;
       if (!meteor.impacted && meteor.age >= meteor.fallSec) {
         meteor.impacted = true;
-        const player = this.player().body;
-        this.camShake.trigger(0.3, 0.34, { x: meteor.x, z: meteor.z }, { x: player.x, z: player.z });
+        this.onMeteorImpact({
+          type: meteor.kind,
+          position: { x: meteor.x, y: meteor.y, z: meteor.z },
+          radius: meteorHitRadius(meteor.kind),
+          casterId: meteor.ownerId,
+        });
         // SFX_HOOK: ult_hamster_meteor_impact
         for (const racer of this.racers) {
           if (this.isNetDriven(racer.body) || !kartHitByMeteor(this.runtime, meteor, racer.body)) continue;
@@ -4599,7 +4641,7 @@ class Game {
         }
       }
     }
-    this.hamsterMeteors = this.hamsterMeteors.filter((meteor) => meteor.age < meteor.fallSec + 0.95);
+    this.hamsterMeteors = this.hamsterMeteors.filter((meteor) => meteor.age < meteor.fallSec + (meteor.kind === "giant" ? 2.5 : 0.95));
   }
 
   private spawnBearUltimateSlab(cast: { id: string; x: number; y: number; z: number; yaw: number; s?: number; d?: number }): void {

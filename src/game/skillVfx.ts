@@ -1428,12 +1428,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
             trail.rotation.x = -Math.PI / 2;
             trail.position.set(0, 0.07, -1.7);
             group.add(trail);
-          } else if (item.characterId === "hamster") {
-            const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.06, 8, 22), additiveMat(hdrColor("#ffd84d", 2.2), 0.72));
-            ring.rotation.x = Math.PI / 2;
-            ring.position.y = 0.08;
-            group.add(ring);
-          } else if (item.characterId === "bull" || item.characterId === "tanuki") {
+          } else if (item.characterId === "hamster" || item.characterId === "bull" || item.characterId === "tanuki") {
             group.visible = false;
           } else {
             const cone = new THREE.Mesh(new THREE.ConeGeometry(3.8, 6.4, 18, 1, true), additiveMat(hdrColor(theme, 2.3), 0.76));

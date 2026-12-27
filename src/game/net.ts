@@ -73,6 +73,7 @@ export interface NetUltMeteor {
   d: number;
   spawnAge: number;
   fallSec: number;
+  kind?: "small" | "giant";
 }
 
 export interface NetUltTanuki {
@@ -276,7 +277,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
   };
   const bindMessages = (active: WebSocket): void => {
   active.addEventListener("message", (event) => {
-    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; trackId?: TrackId; roomId?: string; status?: string; startPayload?: NetStartPayload | null; seed?: number; startedAt?: number; aiDifficulty?: string; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; index?: number; spawnAge?: number; fallSec?: number; targetId?: string; castS?: number; startS?: number; endS?: number; startTime?: number; duration?: number; stolen?: string; casterClover?: number; ownerId?: string; s0?: number; d0?: number; s1?: number; d1?: number; s2?: number; d2?: number; roster?: NetRosterSlot[]; peers?: NetPeerInfo[]; karts?: NetPose[] };
+    let msg: { t?: string; code?: string; host?: boolean; id?: string; self?: string; message?: string; track?: TrackId; trackId?: TrackId; roomId?: string; status?: string; startPayload?: NetStartPayload | null; seed?: number; startedAt?: number; aiDifficulty?: string; character?: CharacterId; x?: number; y?: number; z?: number; yaw?: number; s?: number; d?: number; index?: number; spawnAge?: number; fallSec?: number; kind?: string; targetId?: string; castS?: number; startS?: number; endS?: number; startTime?: number; duration?: number; stolen?: string; casterClover?: number; ownerId?: string; s0?: number; d0?: number; s1?: number; d1?: number; s2?: number; d2?: number; roster?: NetRosterSlot[]; peers?: NetPeerInfo[]; karts?: NetPose[] };
     try {
       msg = JSON.parse(String(event.data)) as typeof msg;
     } catch {
@@ -389,6 +390,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
         d: msg.d,
         spawnAge: typeof msg.spawnAge === "number" ? msg.spawnAge : 0,
         fallSec: typeof msg.fallSec === "number" ? msg.fallSec : 0.6,
+        kind: msg.kind === "giant" || msg.index === 7 ? "giant" : "small",
       });
     }
     if (msg.t === "ultTanuki" && msg.id && typeof msg.castS === "number") {

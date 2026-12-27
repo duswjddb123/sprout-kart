@@ -614,11 +614,11 @@ function onMessage(socket, raw) {
       return;
     }
     if (msg.t === "ultMeteor") {
-      const index = clampFinite(msg.index, 0, 6);
+      const index = clampFinite(msg.index, 0, 7);
       const s = clampFinite(msg.s, -80, 4000);
       const d = clampFinite(msg.d, -40, 40);
       const spawnAge = clampFinite(msg.spawnAge, 0, 8);
-      const fallSec = clampFinite(msg.fallSec, 0.4, 0.8);
+      const fallSec = clampFinite(msg.fallSec, 0.4, 1.2);
       if (index === null || s === null || d === null || spawnAge === null || fallSec === null) return;
       broadcast(room, JSON.stringify({
         t: "ultMeteor",
@@ -628,6 +628,7 @@ function onMessage(socket, raw) {
         d,
         spawnAge,
         fallSec,
+        kind: msg.kind === "giant" || index === 7 ? "giant" : "small",
       }), socket);
       return;
     }

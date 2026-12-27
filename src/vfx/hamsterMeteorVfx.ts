@@ -1,36 +1,53 @@
 import * as THREE from "three";
 import {
-  HAMSTER_METEOR_COUNT,
+  HAMSTER_METEOR_AFTERIMAGE_SEC,
   HAMSTER_METEOR_CRATER_SEC,
+  HAMSTER_METEOR_GIANT_CRATER_SEC,
+  HAMSTER_METEOR_GIANT_FIREBALL_SEC,
+  HAMSTER_METEOR_GIANT_SCALE,
+  HAMSTER_METEOR_WARN_LEAD,
   KART_METER_M,
   ROAD_SURFACE_LIFT,
-  TUNNEL_CLEARANCE,
 } from "../config/constants";
 import { meteorWorld, wrapTrackS, type HamsterMeteor } from "../game/hamsterMeteor";
-import { inTunnel, type TrackRuntime } from "../game/tracks/trackData";
+import type { TrackRuntime } from "../game/tracks/trackData";
 
-const POOL = HAMSTER_METEOR_COUNT;
-const SPARK_COUNT = 42;
+const POOL = 16;
+const SPARK_PER = 18;
+const SPARK_POOL = POOL * SPARK_PER;
+const DEBRIS_POOL = 40;
+const AFTER_POOL = 16;
 const Y_MARK = ROAD_SURFACE_LIFT + 0.07;
-const DIAMETER = KART_METER_M * 2;
+const SMALL_SIZE = KART_METER_M * 0.92;
 
 interface MeteorView {
   root: THREE.Group;
   acorn: THREE.Group;
   body: THREE.Mesh;
+  core: THREE.Mesh;
   cap: THREE.Mesh;
-  flame: THREE.Mesh;
-  trail: THREE.Mesh;
-  sparks: THREE.Points;
-  sparkPos: Float32Array;
-  marker: THREE.Group;
-  outerRing: THREE.Mesh;
-  fill: THREE.Mesh;
-  crater: THREE.Mesh;
   shock: THREE.Mesh;
-  flash: THREE.Mesh;
+  coreTrail: THREE.Mesh;
+  coreRibbon: THREE.Mesh;
+  plasma: THREE.Mesh;
+  marker: THREE.Group;
+  warnRing: THREE.Mesh;
+  warnFill: THREE.Mesh;
+  magic: THREE.Group;
+  magicRing: THREE.Mesh;
+  magicInner: THREE.Mesh;
+  crater: THREE.Mesh;
+  shockA: THREE.Mesh;
+  shockB: THREE.Mesh;
+  fireball: THREE.Mesh;
+  after: THREE.Mesh;
   live: boolean;
   id: string;
+  kind: HamsterMeteor["kind"];
+  lastX: number;
+  lastY: number;
+  lastZ: number;
+  afterAge: number;
 }
 
 export interface HamsterMeteorVfx {
@@ -39,78 +56,113 @@ export interface HamsterMeteorVfx {
   dispose: () => void;
 }
 
+const dummy = new THREE.Object3D();
+const hiddenScale = new THREE.Vector3(0, 0, 0);
+
 function disableShadows(root: THREE.Object3D): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
-    if (mesh.isMesh || (obj as THREE.Points).isPoints) {
+    if (mesh.isMesh || (obj as THREE.InstancedMesh).isInstancedMesh) {
       mesh.castShadow = false;
       mesh.receiveShadow = false;
+      mesh.frustumCulled = false;
     }
   });
+}
+
+function additive(color: number, opacity: number): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
+
+function hideInstance(mesh: THREE.InstancedMesh, index: number): void {
+  dummy.position.set(0, -80, 0);
+  dummy.rotation.set(0, 0, 0);
+  dummy.scale.copy(hiddenScale);
+  dummy.updateMatrix();
+  mesh.setMatrixAt(index, dummy.matrix);
 }
 
 function makeView(): MeteorView {
   const root = new THREE.Group();
   const acorn = new THREE.Group();
   const body = new THREE.Mesh(
-    new THREE.SphereGeometry(KART_METER_M * 0.9, 14, 12),
-    new THREE.MeshStandardMaterial({ color: 0xffc44a, emissive: 0xff8a1a, emissiveIntensity: 1.15, roughness: 0.32, metalness: 0.18 }),
+    new THREE.SphereGeometry(SMALL_SIZE * 0.72, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0xff9800 }),
   );
-  body.scale.set(0.96, 1.22, 0.96);
+  body.scale.set(0.92, 1.18, 0.92);
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(SMALL_SIZE * 0.38, 10, 8),
+    additive(0xfffde7, 0.95),
+  );
   const cap = new THREE.Mesh(
-    new THREE.SphereGeometry(KART_METER_M * 0.78, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
-    new THREE.MeshStandardMaterial({ color: 0x8a4514, emissive: 0x5a2808, emissiveIntensity: 0.55, roughness: 0.48 }),
+    new THREE.SphereGeometry(SMALL_SIZE * 0.62, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    new THREE.MeshBasicMaterial({ color: 0xff6a1a }),
   );
-  cap.position.y = KART_METER_M * 0.52;
-  const flame = new THREE.Mesh(
-    new THREE.ConeGeometry(KART_METER_M * 0.62, KART_METER_M * 2.4, 10, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0.82, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+  cap.position.y = SMALL_SIZE * 0.42;
+  const shock = new THREE.Mesh(
+    new THREE.SphereGeometry(SMALL_SIZE * 0.95, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    additive(0x9ad8ff, 0.34),
   );
-  flame.rotation.x = Math.PI / 2;
-  flame.position.z = -KART_METER_M * 1.55;
-  const trail = new THREE.Mesh(
-    new THREE.ConeGeometry(KART_METER_M * 0.38, KART_METER_M * 3.6, 8, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+  shock.rotation.x = Math.PI / 2;
+  shock.position.z = SMALL_SIZE * 0.42;
+  const coreTrail = new THREE.Mesh(
+    new THREE.ConeGeometry(SMALL_SIZE * 0.42, SMALL_SIZE * 7.4, 8, 1, true),
+    additive(0xffe08a, 0.78),
   );
-  trail.rotation.x = Math.PI / 2;
-  trail.position.z = -KART_METER_M * 2.3;
-  const sparkPos = new Float32Array(SPARK_COUNT * 3);
-  const sparkGeo = new THREE.BufferGeometry();
-  sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
-  const sparks = new THREE.Points(
-    sparkGeo,
-    new THREE.PointsMaterial({ color: 0xffd27a, size: 0.22, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }),
+  coreTrail.rotation.x = Math.PI / 2;
+  coreTrail.position.z = -SMALL_SIZE * 3.8;
+  const coreRibbon = new THREE.Mesh(
+    new THREE.PlaneGeometry(SMALL_SIZE * 0.72, SMALL_SIZE * 7.8),
+    additive(0xffb347, 0.62),
   );
-  acorn.add(body, cap, flame, trail, sparks);
+  coreRibbon.position.z = -SMALL_SIZE * 3.9;
+  const plasma = new THREE.Mesh(
+    new THREE.ConeGeometry(SMALL_SIZE * 0.16, SMALL_SIZE * 12.5, 6, 1, true),
+    additive(0xd7f3ff, 0.55),
+  );
+  plasma.rotation.x = Math.PI / 2;
+  plasma.position.z = -SMALL_SIZE * 6.4;
+  acorn.add(body, core, cap, shock, coreTrail, coreRibbon, plasma);
 
   const marker = new THREE.Group();
-  const outerRing = new THREE.Mesh(
-    new THREE.RingGeometry(DIAMETER * 0.42, DIAMETER * 0.52, 28),
-    new THREE.MeshBasicMaterial({ color: 0xffb020, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }),
-  );
-  const fill = new THREE.Mesh(
-    new THREE.CircleGeometry(DIAMETER * 0.4, 24),
-    new THREE.MeshBasicMaterial({ color: 0xffd84d, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide }),
-  );
-  marker.add(outerRing, fill);
+  const warnRing = new THREE.Mesh(new THREE.RingGeometry(SMALL_SIZE * 0.72, SMALL_SIZE * 0.92, 24), additive(0xff9a2a, 0.88));
+  const warnFill = new THREE.Mesh(new THREE.CircleGeometry(SMALL_SIZE * 0.7, 20), additive(0xffd27a, 0.22));
+  marker.add(warnRing, warnFill);
+
+  const magic = new THREE.Group();
+  const magicRing = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.15, 36), additive(0xffc44a, 0.82));
+  const magicInner = new THREE.Mesh(new THREE.RingGeometry(0.7, 1.05, 28), additive(0xfff1b0, 0.7));
+  magic.add(magicRing, magicInner);
 
   const crater = new THREE.Mesh(
-    new THREE.CircleGeometry(DIAMETER * 0.48, 22),
-    new THREE.MeshBasicMaterial({ color: 0x6a2a10, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }),
+    new THREE.CircleGeometry(SMALL_SIZE * 0.7, 20),
+    new THREE.MeshBasicMaterial({ color: 0x5a2410, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }),
   );
-  const shock = new THREE.Mesh(
-    new THREE.RingGeometry(0.35, 0.62, 26),
-    new THREE.MeshBasicMaterial({ color: 0xff9a2a, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }),
+  const shockA = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.52, 24), additive(0xff9a2a, 0));
+  const shockB = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.7, 24), additive(0xffe08a, 0));
+  const fireball = new THREE.Mesh(new THREE.SphereGeometry(0.7, 12, 10), additive(0xffb347, 0));
+  const after = new THREE.Mesh(
+    new THREE.ConeGeometry(SMALL_SIZE * 0.22, SMALL_SIZE * 8.5, 6, 1, true),
+    additive(0xffe7b0, 0),
   );
-  const flash = new THREE.Mesh(
-    new THREE.SphereGeometry(0.55, 10, 8),
-    new THREE.MeshBasicMaterial({ color: 0xfff1b0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
-  );
+  after.rotation.x = Math.PI / 2;
 
-  root.add(acorn, marker, crater, shock, flash);
+  root.add(acorn, marker, magic, crater, shockA, shockB, fireball, after);
   root.visible = false;
   disableShadows(root);
-  return { root, acorn, body, cap, flame, trail, sparks, sparkPos, marker, outerRing, fill, crater, shock, flash, live: false, id: "" };
+  return {
+    root, acorn, body, core, cap, shock, coreTrail, coreRibbon, plasma,
+    marker, warnRing, warnFill, magic, magicRing, magicInner,
+    crater, shockA, shockB, fireball, after,
+    live: false, id: "", kind: "small", lastX: 0, lastY: 0, lastZ: 0, afterAge: 99,
+  };
 }
 
 const alignScratch = {
@@ -136,6 +188,10 @@ function alignToTrack(obj: THREE.Object3D, track: TrackRuntime, s: number, d: nu
   obj.quaternion.setFromRotationMatrix(alignScratch.mat);
 }
 
+function meteorScale(kind: HamsterMeteor["kind"]): number {
+  return kind === "giant" ? HAMSTER_METEOR_GIANT_SCALE : 1;
+}
+
 export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
   const views: MeteorView[] = [];
   for (let i = 0; i < POOL; i += 1) {
@@ -144,10 +200,57 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
     views.push(view);
   }
 
+  const sparkMesh = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.06, 0.06, 0.72),
+    additive(0xff9a2a, 0.9),
+    SPARK_POOL,
+  );
+  sparkMesh.frustumCulled = false;
+  sparkMesh.castShadow = false;
+  sparkMesh.receiveShadow = false;
+  scene.add(sparkMesh);
+
+  const debrisMesh = new THREE.InstancedMesh(
+    new THREE.TetrahedronGeometry(0.22, 0),
+    additive(0xff7a1a, 0.88),
+    DEBRIS_POOL,
+  );
+  debrisMesh.frustumCulled = false;
+  debrisMesh.castShadow = false;
+  debrisMesh.receiveShadow = false;
+  scene.add(debrisMesh);
+
+  const afterMesh = new THREE.InstancedMesh(
+    new THREE.ConeGeometry(0.18, 6.4, 6, 1, true),
+    additive(0xffe7b0, 0.28),
+    AFTER_POOL,
+  );
+  afterMesh.frustumCulled = false;
+  afterMesh.castShadow = false;
+  afterMesh.receiveShadow = false;
+  scene.add(afterMesh);
+
+  for (let i = 0; i < SPARK_POOL; i += 1) hideInstance(sparkMesh, i);
+  for (let i = 0; i < DEBRIS_POOL; i += 1) hideInstance(debrisMesh, i);
+  for (let i = 0; i < AFTER_POOL; i += 1) hideInstance(afterMesh, i);
+  sparkMesh.instanceMatrix.needsUpdate = true;
+  debrisMesh.instanceMatrix.needsUpdate = true;
+  afterMesh.instanceMatrix.needsUpdate = true;
+
   const hide = (view: MeteorView): void => {
     view.live = false;
     view.id = "";
     view.root.visible = false;
+    view.afterAge = 99;
+  };
+
+  const resetInstances = (): void => {
+    for (let i = 0; i < SPARK_POOL; i += 1) hideInstance(sparkMesh, i);
+    for (let i = 0; i < DEBRIS_POOL; i += 1) hideInstance(debrisMesh, i);
+    for (let i = 0; i < AFTER_POOL; i += 1) hideInstance(afterMesh, i);
+    sparkMesh.instanceMatrix.needsUpdate = true;
+    debrisMesh.instanceMatrix.needsUpdate = true;
+    afterMesh.instanceMatrix.needsUpdate = true;
   };
 
   return {
@@ -155,6 +258,11 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
       for (const view of views) {
         if (view.live && !meteors.some((meteor) => meteor.id === view.id)) hide(view);
       }
+      resetInstances();
+      let sparkCursor = 0;
+      let debrisCursor = 0;
+      let afterCursor = 0;
+
       for (const meteor of meteors) {
         let view = views.find((item) => item.live && item.id === meteor.id);
         if (!view) {
@@ -164,73 +272,145 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
           view.id = meteor.id;
         }
         view.root.visible = true;
+        view.kind = meteor.kind;
+        const scale = meteorScale(meteor.kind);
         const world = meteorWorld(track, meteor.s, meteor.d);
         const fallU = Math.min(1, meteor.age / Math.max(0.01, meteor.fallSec));
-        const dropH = inTunnel(track, meteor.s) ? TUNNEL_CLEARANCE + 26 : 40;
-        const ease = fallU * fallU;
-        const startX = world.x - world.tx * 8;
-        const startZ = world.z - world.tz * 8;
-        const startY = world.y + dropH;
+        const ease = fallU * fallU * (3 - 2 * fallU);
+        const back = meteor.kind === "giant" ? 46 : 18;
+        const startX = world.x - world.tx * back + world.nx * (meteor.kind === "giant" ? 8 : 3.2);
+        const startZ = world.z - world.tz * back + world.nz * (meteor.kind === "giant" ? 8 : 3.2);
+        const startY = world.y + meteor.dropH;
         const x = startX + (world.x - startX) * ease;
         const z = startZ + (world.z - startZ) * ease;
-        const y = startY + (world.y + Y_MARK + KART_METER_M * 0.7 - startY) * ease;
+        const y = startY + (world.y + Y_MARK + SMALL_SIZE * 0.55 * scale - startY) * ease;
+        const falling = !meteor.impacted;
+        const warnOn = meteor.age >= Math.max(0, meteor.fallSec - HAMSTER_METEOR_WARN_LEAD) || falling;
 
         alignToTrack(view.marker, track, meteor.s, meteor.d, Y_MARK);
+        alignToTrack(view.magic, track, meteor.s, meteor.d, Y_MARK + 0.01);
         alignToTrack(view.crater, track, meteor.s, meteor.d, Y_MARK - 0.01);
-        alignToTrack(view.shock, track, meteor.s, meteor.d, Y_MARK + 0.02);
-        view.flash.position.set(world.x, world.y + 1.1, world.z);
+        alignToTrack(view.shockA, track, meteor.s, meteor.d, Y_MARK + 0.02);
+        alignToTrack(view.shockB, track, meteor.s, meteor.d, Y_MARK + 0.03);
+        view.fireball.position.set(world.x, world.y + 1.2 * scale, world.z);
 
-        const falling = !meteor.impacted;
-        view.marker.visible = falling;
+        view.marker.visible = falling && meteor.kind === "small" && warnOn;
+        view.magic.visible = falling && meteor.kind === "giant";
         view.acorn.visible = falling;
+        view.acorn.scale.setScalar(scale);
+
         if (falling) {
           const fillU = Math.min(1, fallU * 1.08);
-          view.fill.scale.setScalar(0.18 + fillU * 0.82);
-          view.outerRing.rotation.z += dt * 4.6;
-          (view.outerRing.material as THREE.MeshBasicMaterial).opacity = 0.55 + 0.4 * Math.sin(meteor.age * 16);
-          (view.fill.material as THREE.MeshBasicMaterial).opacity = 0.16 + fillU * 0.28;
+          view.warnFill.scale.setScalar(0.2 + fillU * 0.8);
+          view.warnRing.rotation.z += dt * 5.2;
+          (view.warnRing.material as THREE.MeshBasicMaterial).opacity = 0.55 + 0.35 * Math.sin(meteor.age * 16);
+          if (meteor.kind === "giant") {
+            const grow = 1.1 + fallU * 3.4;
+            view.magic.scale.setScalar(grow);
+            view.magicRing.rotation.z += dt * 2.4;
+            view.magicInner.rotation.z -= dt * 3.1;
+          }
           view.acorn.position.set(x, y, z);
           view.acorn.lookAt(world.x, world.y + 0.4, world.z);
           view.acorn.rotateX(Math.PI / 2);
-          view.body.rotation.y += dt * 9;
-          view.cap.rotation.y -= dt * 7;
-          view.flame.scale.setScalar(0.85 + ease * 0.45);
+          view.body.rotation.y += dt * 8;
+          view.cap.rotation.y -= dt * 6;
           const camDist = camera.position.distanceTo(view.acorn.position);
-          const fade = camDist < 7.5 ? Math.max(0.18, camDist / 7.5) : 1;
-          (view.body.material as THREE.MeshStandardMaterial).opacity = fade;
-          (view.body.material as THREE.MeshStandardMaterial).transparent = fade < 0.99;
-          (view.flame.material as THREE.MeshBasicMaterial).opacity = 0.82 * fade;
-          (view.trail.material as THREE.MeshBasicMaterial).opacity = 0.55 * fade;
-          for (let i = 0; i < SPARK_COUNT; i += 1) {
-            const u = (i / SPARK_COUNT + meteor.age * 1.8) % 1;
-            view.sparkPos[i * 3] = (Math.sin(i * 1.7 + meteor.age * 8) * 0.35) * (1 - u);
-            view.sparkPos[i * 3 + 1] = (Math.cos(i * 1.3) * 0.28) * (1 - u);
-            view.sparkPos[i * 3 + 2] = -u * KART_METER_M * 2.8;
+          const fade = camDist < 7.5 ? Math.max(0.2, camDist / 7.5) : 1;
+          (view.coreTrail.material as THREE.MeshBasicMaterial).opacity = 0.78 * fade;
+          (view.coreRibbon.material as THREE.MeshBasicMaterial).opacity = 0.62 * fade;
+          (view.plasma.material as THREE.MeshBasicMaterial).opacity = 0.55 * fade;
+          (view.shock.material as THREE.MeshBasicMaterial).opacity = 0.34 * fade;
+          view.core.scale.setScalar(0.92 + Math.sin(meteor.age * 18) * 0.08);
+
+          const dirX = world.x - startX;
+          const dirY = world.y - startY;
+          const dirZ = world.z - startZ;
+          const dirLen = Math.hypot(dirX, dirY, dirZ) || 1;
+          for (let i = 0; i < SPARK_PER && sparkCursor < SPARK_POOL; i += 1) {
+            const u = (i / SPARK_PER + meteor.age * 2.4) % 1;
+            dummy.position.set(
+              x - (dirX / dirLen) * (1.2 + u * 7.5) * scale + Math.sin(i * 1.7 + meteor.age * 9) * 0.18,
+              y - (dirY / dirLen) * (1.2 + u * 7.5) * scale + Math.cos(i * 1.3) * 0.12,
+              z - (dirZ / dirLen) * (1.2 + u * 7.5) * scale,
+            );
+            dummy.scale.set(0.7 * (1 - u * 0.6), 0.7 * (1 - u * 0.6), (1.1 + (1 - u) * 1.4) * scale);
+            dummy.lookAt(x, y, z);
+            dummy.updateMatrix();
+            sparkMesh.setMatrixAt(sparkCursor, dummy.matrix);
+            sparkCursor += 1;
           }
-          (view.sparks.geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
-          view.flash.visible = meteor.age < 0.08;
-          (view.flash.material as THREE.MeshBasicMaterial).opacity = meteor.age < 0.08 ? 0.85 * (1 - meteor.age / 0.08) : 0;
-          view.flash.position.set(startX, startY, startZ);
+
+          view.lastX = x;
+          view.lastY = y;
+          view.lastZ = z;
+          view.afterAge = 0;
         } else {
-          view.flash.visible = false;
+          view.afterAge += dt;
         }
 
+        if (view.afterAge < HAMSTER_METEOR_AFTERIMAGE_SEC && afterCursor < AFTER_POOL) {
+          const fade = 1 - view.afterAge / HAMSTER_METEOR_AFTERIMAGE_SEC;
+          dummy.position.set(view.lastX, view.lastY, view.lastZ);
+          dummy.scale.set(scale * fade, scale * fade, scale * (1.4 + fade));
+          dummy.lookAt(world.x, world.y, world.z);
+          dummy.rotateX(Math.PI / 2);
+          dummy.updateMatrix();
+          afterMesh.setMatrixAt(afterCursor, dummy.matrix);
+          afterCursor += 1;
+        }
+
+        const craterLife = meteor.kind === "giant" ? HAMSTER_METEOR_GIANT_CRATER_SEC : HAMSTER_METEOR_CRATER_SEC;
         const craterAge = meteor.impacted ? meteor.age - meteor.fallSec : -1;
-        const craterLive = craterAge >= 0 && craterAge < HAMSTER_METEOR_CRATER_SEC;
+        const craterLive = craterAge >= 0 && craterAge < craterLife;
         view.crater.visible = craterLive;
-        view.shock.visible = craterLive && craterAge < 0.38;
+        view.shockA.visible = craterLive && craterAge < 0.42;
+        view.shockB.visible = meteor.kind === "giant" && craterLive && craterAge < 0.55;
+        const fireLife = meteor.kind === "giant" ? HAMSTER_METEOR_GIANT_FIREBALL_SEC : 0.28;
+        view.fireball.visible = craterLive && craterAge < fireLife;
         if (craterLive) {
-          const cool = craterAge / HAMSTER_METEOR_CRATER_SEC;
-          (view.crater.material as THREE.MeshBasicMaterial).opacity = 0.62 * (1 - cool);
-          (view.crater.material as THREE.MeshBasicMaterial).color.setHex(cool < 0.35 ? 0xff6a22 : 0x5a2410);
-          const shockU = Math.min(1, craterAge / 0.38);
-          view.shock.scale.setScalar(1 + shockU * ((KART_METER_M * 2.6) / 0.62));
-          (view.shock.material as THREE.MeshBasicMaterial).opacity = 0.88 * (1 - shockU);
+          const cool = craterAge / craterLife;
+          (view.crater.material as THREE.MeshBasicMaterial).opacity = (meteor.kind === "giant" ? 0.72 : 0.58) * (1 - cool);
+          (view.crater.material as THREE.MeshBasicMaterial).color.setHex(cool < 0.35 ? 0xff6a22 : 0x4a1c0c);
+          view.crater.scale.setScalar(meteor.kind === "giant" ? 3.4 : 1);
+          const shockU = Math.min(1, craterAge / 0.42);
+          view.shockA.scale.setScalar((meteor.kind === "giant" ? 2.4 : 1) + shockU * (meteor.kind === "giant" ? 8.5 : 3.4));
+          (view.shockA.material as THREE.MeshBasicMaterial).opacity = 0.88 * (1 - shockU);
+          if (meteor.kind === "giant") {
+            const shockV = Math.min(1, craterAge / 0.55);
+            view.shockB.scale.setScalar(1.6 + shockV * 10.5);
+            (view.shockB.material as THREE.MeshBasicMaterial).opacity = 0.7 * (1 - shockV);
+          }
+          const fireU = Math.min(1, craterAge / fireLife);
+          view.fireball.scale.setScalar((meteor.kind === "giant" ? 5.6 : 1.5) * (0.55 + fireU * 0.9));
+          (view.fireball.material as THREE.MeshBasicMaterial).opacity = (meteor.kind === "giant" ? 0.72 : 0.8) * (1 - fireU);
+
+          const debrisCount = meteor.kind === "giant" ? 36 : 10;
+          for (let i = 0; i < debrisCount && debrisCursor < DEBRIS_POOL; i += 1) {
+            const ang = (i / debrisCount) * Math.PI * 2 + meteor.index;
+            const dist = (meteor.kind === "giant" ? 1.4 : 0.55) + craterAge * (meteor.kind === "giant" ? 11 : 5.2);
+            dummy.position.set(
+              world.x + Math.cos(ang) * dist,
+              world.y + 0.4 + Math.sin(craterAge * 9 + i) * 0.35 + craterAge * (meteor.kind === "giant" ? 3.2 : 1.6),
+              world.z + Math.sin(ang) * dist,
+            );
+            const shard = Math.max(0.05, (meteor.kind === "giant" ? 0.55 : 0.28) * (1 - cool));
+            dummy.scale.set(shard, shard, shard);
+            dummy.rotation.set(craterAge * 6 + i, craterAge * 4, i);
+            dummy.updateMatrix();
+            debrisMesh.setMatrixAt(debrisCursor, dummy.matrix);
+            debrisCursor += 1;
+          }
         }
       }
+
+      sparkMesh.instanceMatrix.needsUpdate = true;
+      debrisMesh.instanceMatrix.needsUpdate = true;
+      afterMesh.instanceMatrix.needsUpdate = true;
     },
     reset() {
       for (const view of views) hide(view);
+      resetInstances();
     },
     dispose() {
       this.reset();
@@ -244,6 +424,15 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
           else mat?.dispose();
         });
       }
+      sparkMesh.removeFromParent();
+      debrisMesh.removeFromParent();
+      afterMesh.removeFromParent();
+      sparkMesh.geometry.dispose();
+      debrisMesh.geometry.dispose();
+      afterMesh.geometry.dispose();
+      (sparkMesh.material as THREE.Material).dispose();
+      (debrisMesh.material as THREE.Material).dispose();
+      (afterMesh.material as THREE.Material).dispose();
     },
   };
 }
