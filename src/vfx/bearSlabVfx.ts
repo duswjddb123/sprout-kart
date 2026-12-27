@@ -17,6 +17,7 @@ import {
   type BearSlab,
 } from "../game/bearSlab";
 import type { TrackRuntime } from "../game/tracks/trackData";
+import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "./alphaMaps";
 
 const POOL = 4;
 const FROST_COUNT = 36;
@@ -418,18 +419,20 @@ function updateSpikes(track: TrackRuntime, slab: BearSlab, spikes: THREE.Instanc
 
 export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
   const iceTexture = makeIceTexture();
-  const spikeGeo = new THREE.ConeGeometry(0.28, 1.55, 5);
+  const spikeGeo = new THREE.ConeGeometry(0.28, 1.55, 12);
   spikeGeo.translate(0, 0.775, 0);
   const spikeMat = new THREE.MeshBasicMaterial({
     color: 0xb7f4ff,
+    map: FLAME_ALPHA_MAP,
     transparent: true,
     opacity: 0.92,
     depthWrite: false,
   });
   spikeMat.toneMapped = false;
-  const shardGeo = new THREE.OctahedronGeometry(0.22, 0);
+  const shardGeo = new THREE.SphereGeometry(0.18, 8, 6);
   const shardMat = new THREE.MeshBasicMaterial({
     color: 0xd7fbff,
+    map: CIRCLE_ALPHA_MAP,
     transparent: true,
     opacity: 0.95,
     depthWrite: false,
@@ -507,6 +510,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
       new THREE.TorusGeometry(1.35 + i * 0.42, 0.07 + i * 0.015, 8, 28),
       new THREE.MeshBasicMaterial({
         color: i === 2 ? 0xffffff : 0x5ad8ff,
+        map: CIRCLE_ALPHA_MAP,
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -526,6 +530,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
     new THREE.RingGeometry(1.15, 2.15, 40),
     new THREE.MeshBasicMaterial({
       color: 0x7ee8ff,
+      map: CIRCLE_ALPHA_MAP,
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -579,8 +584,8 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
   }));
 
   const exhaustL = new THREE.Mesh(
-    new THREE.ConeGeometry(0.2, 1.35, 6),
-    new THREE.MeshBasicMaterial({ color: 0x49d7ff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.ConeGeometry(0.2, 1.35, 12),
+    new THREE.MeshBasicMaterial({ color: 0x49d7ff, map: FLAME_ALPHA_MAP, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   const exhaustR = exhaustL.clone();
   exhaustL.castShadow = false;

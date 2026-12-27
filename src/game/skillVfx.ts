@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { BRAKE_GUARD_SPARK_SEC, KART_BODY_WIDTH, SKILL_MUZZLE_SEC, SKILL_SIDE_FORWARD, SKILL_SIDE_OUTSET, SKILL_SIDE_Y, SKILL_VFX, ULTIMATE_VFX, getUltimate, getUniqueSkill, type CharacterId } from "../config/constants";
+import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "../vfx/alphaMaps";
 
 export interface SkillCastPose {
   id: string;
@@ -279,9 +280,10 @@ function makeFadeTexture(): THREE.CanvasTexture {
 
 const SKILL_FADE_MAP = makeFadeTexture();
 
-function additiveMat(color: THREE.Color, opacity: number): THREE.MeshBasicMaterial {
+function additiveMat(color: THREE.Color, opacity: number, flame = false): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     color,
+    map: flame ? FLAME_ALPHA_MAP : CIRCLE_ALPHA_MAP,
     transparent: true,
     opacity,
     depthWrite: false,
@@ -290,10 +292,10 @@ function additiveMat(color: THREE.Color, opacity: number): THREE.MeshBasicMateri
   });
 }
 
-function additivePlaneMat(color: THREE.Color, opacity: number): THREE.MeshBasicMaterial {
+function additivePlaneMat(color: THREE.Color, opacity: number, flame = false): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     color,
-    map: SKILL_FADE_MAP,
+    map: flame ? FLAME_ALPHA_MAP : SKILL_FADE_MAP,
     transparent: true,
     opacity,
     depthWrite: false,
@@ -367,7 +369,7 @@ function createCinematic(): CinematicSet {
   const boltCore = makeBoltLine(new THREE.Color("#ffffff"), 0);
   const boltGlow = makeBoltLine(color, 0);
   const spikes = Array.from({ length: 6 }, (_, index) => {
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.12, 1.8, 5), additiveMat(color, 0));
+    const spike = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 1.8), additivePlaneMat(color, 0, true));
     spike.frustumCulled = false;
     spike.rotation.z = Math.PI / 2;
     spike.rotation.y = (index / 6) * Math.PI * 2;
@@ -539,10 +541,10 @@ function makeAttackShot(kind: CharacterId): AttackShot {
   root.visible = false;
   if (kind === "bear") {
     // 3.6m Giant HDR Blue Ice Spear + Blinding White Core + Frost Ground Wave + Spiral Cold Lightning
-    const spear = new THREE.Mesh(new THREE.ConeGeometry(0.58, 3.6, 6), additiveMat(hdrColor("#52e0ff", 2.5), 0.94));
+    const spear = new THREE.Mesh(new THREE.ConeGeometry(0.58, 3.6, 14), additiveMat(hdrColor("#52e0ff", 2.5), 0.94, true));
     spear.rotation.x = Math.PI / 2;
     spear.position.z = 0.35;
-    const innerCore = new THREE.Mesh(new THREE.ConeGeometry(0.28, 3.2, 6), additiveMat(hdrColor("#ffffff", 3.4), 0.98));
+    const innerCore = new THREE.Mesh(new THREE.ConeGeometry(0.28, 3.2, 12), additiveMat(hdrColor("#ffffff", 3.4), 0.98, true));
     innerCore.rotation.x = Math.PI / 2;
     innerCore.position.z = 0.42;
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.09, 8, 24), additiveMat(hdrColor("#baf4ff", 2.8), 0.92));
@@ -555,7 +557,7 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     arcs.add(makeArcLine(hdrColor("#ffffff", 3.3), 0.95), makeArcLine(hdrColor("#4fe3ff", 2.8), 0.92));
     const fins = new THREE.Group();
     for (let i = 0; i < 4; i += 1) {
-      const fin = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), additiveMat(hdrColor("#dffaff", 2.8), 0.9));
+      const fin = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), additiveMat(hdrColor("#dffaff", 2.8), 0.9));
       const ang = (i / 4) * Math.PI * 2;
       fin.scale.set(0.45, 0.45, 1.9);
       fin.position.set(Math.cos(ang) * 0.55, Math.sin(ang) * 0.55, -0.6);
@@ -574,11 +576,11 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     ringB.rotation.x = -Math.PI / 2;
     const horns = new THREE.Group();
     for (const side of [-1, 1]) {
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.44, 3.2, 8), additiveMat(hdrColor("#ff4d26", 2.8), 0.95));
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.44, 3.2, 14), additiveMat(hdrColor("#ff4d26", 2.8), 0.95, true));
       horn.rotation.x = Math.PI / 2.35;
       horn.rotation.z = side * 0.52;
       horn.position.set(side * 1.05, 1.15, 1.65);
-      const hornCore = new THREE.Mesh(new THREE.ConeGeometry(0.2, 2.7, 6), additiveMat(hdrColor("#fff0b8", 3.3), 0.95));
+      const hornCore = new THREE.Mesh(new THREE.ConeGeometry(0.2, 2.7, 12), additiveMat(hdrColor("#fff0b8", 3.3), 0.95, true));
       hornCore.rotation.copy(horn.rotation);
       hornCore.position.copy(horn.position);
       horns.add(horn, hornCore);
@@ -609,8 +611,8 @@ function makeAttackShot(kind: CharacterId): AttackShot {
       wing.rotation.z = side * 0.85;
       wing.position.set(side * 1.55, 0.55, 0.35);
       const stream = new THREE.Mesh(
-        new THREE.ConeGeometry(0.28, 2.4, 8),
-        additiveMat(hdrColor("#ff6a2a", 2.7), 0.88),
+        new THREE.ConeGeometry(0.28, 2.4, 14),
+        additiveMat(hdrColor("#ff6a2a", 2.7), 0.88, true),
       );
       stream.rotation.z = side * (Math.PI / 2);
       stream.position.set(side * 1.85, 0.62, 0.2);
@@ -651,8 +653,8 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     );
     cap.position.y = 0.4;
     const stem = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.11, 0.38, 6),
-      new THREE.MeshStandardMaterial({ color: 0x5a2d0c, emissive: 0x3b1b05, emissiveIntensity: 0.6, roughness: 0.5 }),
+      new THREE.CylinderGeometry(0.08, 0.11, 0.38, 10),
+      new THREE.MeshStandardMaterial({ color: 0x5a2d0c, emissive: 0x3b1b05, emissiveIntensity: 0.6, roughness: 0.5, transparent: true, depthWrite: false }),
     );
     stem.position.y = 0.92;
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.08, 8, 22), additiveMat(hdrColor("#fff08a", 3.0), 0.94));
@@ -715,7 +717,7 @@ function makeSideMuzzle(): {
   root.add(ring);
   const sparks: THREE.Mesh[] = [];
   for (let i = 0; i < 6; i += 1) {
-    const spark = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), additiveMat(hdrColor("#ffffff", 3.2), 0.96));
+    const spark = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), additiveMat(hdrColor("#ffffff", 3.2), 0.96));
     sparks.push(spark);
     root.add(spark);
   }
@@ -731,8 +733,8 @@ function makeHitBurst(kind: CharacterId | "block" | "spark" | "guard"): HitBurst
     // 6 Tall Sharp 3D Ice Pillars erupting from ground + HDR frost flash ring
     for (let i = 0; i < 6; i += 1) {
       const pillar = new THREE.Mesh(
-        new THREE.ConeGeometry(0.38, 2.9, 6),
-        additiveMat(hdrColor(i % 2 === 0 ? "#8ef0ff" : "#ffffff", 2.9), 0.95),
+        new THREE.ConeGeometry(0.38, 2.9, 12),
+        additiveMat(hdrColor(i % 2 === 0 ? "#8ef0ff" : "#ffffff", 2.9), 0.95, true),
       );
       root.add(pillar);
     }
@@ -743,10 +745,10 @@ function makeHitBurst(kind: CharacterId | "block" | "spark" | "guard"): HitBurst
   } else if (kind === "hamster") {
     // Golden shards + bright 3D stars + flash ring explosion
     for (let i = 0; i < 10; i += 1) {
-      root.add(new THREE.Mesh(new THREE.TetrahedronGeometry(0.28, 0), additiveMat(hdrColor("#ffc400", 2.9), 0.96)));
+      root.add(new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), additiveMat(hdrColor("#ffc400", 2.9), 0.96)));
     }
     for (let i = 0; i < 6; i += 1) {
-      root.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), additiveMat(hdrColor("#fff9c4", 3.4), 0.98)));
+      root.add(new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), additiveMat(hdrColor("#fff9c4", 3.4), 0.98)));
     }
     const goldRing = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.12, 8, 26), additiveMat(hdrColor("#ffe14a", 3.0), 0.95));
     goldRing.rotation.x = Math.PI / 2;
@@ -794,7 +796,7 @@ function makeDebuff(kind: "ice" | "leaf"): DebuffFx {
     ring.rotation.x = Math.PI / 2;
     root.add(ring);
     for (let i = 0; i < 8; i += 1) {
-      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), additiveMat(hdrColor("#e4fbff", 3.0), 0.95));
+      const crystal = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), additiveMat(hdrColor("#e4fbff", 3.0), 0.95));
       crystal.scale.set(0.75, 1.45, 0.75);
       root.add(crystal);
     }
@@ -829,7 +831,7 @@ function makeMeteorFx(): AcornFx {
     new THREE.MeshStandardMaterial({ color: 0x7a3b10, emissive: 0x5c2604, emissiveIntensity: 0.85, roughness: 0.4 }),
   );
   cap.position.y = 0.52;
-  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.78, 2.6, 10, 1, true), additiveMat(hdrColor("#ff5912", 2.7), 0.86));
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.78, 2.6, 14, 1, true), additiveMat(hdrColor("#ff5912", 2.7), 0.86, true));
   flame.rotation.x = Math.PI / 2;
   flame.position.z = -1.45;
   const ring = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.09, 8, 22), additiveMat(hdrColor("#fff27a", 3.1), 0.94));
@@ -1497,10 +1499,13 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
             }),
           );
           hex.position.y = 0.78;
+          (hex.material as THREE.MeshBasicMaterial).map = CIRCLE_ALPHA_MAP;
+          (hex.material as THREE.MeshBasicMaterial).needsUpdate = true;
           const ring = new THREE.Mesh(
             new THREE.TorusGeometry(1.38, 0.045, 8, 28),
             new THREE.MeshBasicMaterial({
               color: 0x9be7ff,
+              map: CIRCLE_ALPHA_MAP,
               transparent: true,
               opacity: 0.55,
               depthWrite: false,
@@ -1738,8 +1743,13 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       cinematic.themeRing.rotation.z -= dt * 3.4;
       cinematic.goldRing.position.y = cinematic.ult ? 2.4 : 0;
       cinematic.themeRing.position.y = cinematic.ult ? 2.7 : 0;
-      (cinematic.goldRing.material as THREE.MeshBasicMaterial).opacity = cinematic.ult ? 0.85 * fade : 0;
-      (cinematic.themeRing.material as THREE.MeshBasicMaterial).opacity = cinematic.ult ? 0.75 * fade : 0;
+      const hamsterUlt = cinematic.ult && cinematic.characterId === "hamster";
+      const goldOpacity = cinematic.ult && !hamsterUlt ? 0.85 * fade : 0;
+      const themeOpacity = cinematic.ult && !hamsterUlt ? 0.75 * fade : 0;
+      (cinematic.goldRing.material as THREE.MeshBasicMaterial).opacity = goldOpacity;
+      (cinematic.themeRing.material as THREE.MeshBasicMaterial).opacity = themeOpacity;
+      cinematic.goldRing.visible = goldOpacity > 0.01;
+      cinematic.themeRing.visible = themeOpacity > 0.01;
       const boltOn = t <= SKILL_VFX.lightningEnd;
       if (boltOn) {
         const stamp = Math.floor(t / SKILL_VFX.lightningRefresh);
@@ -1759,7 +1769,9 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         const ang = (index / cinematic.spikes.length) * Math.PI * 2;
         spike.position.set(Math.cos(ang) * reach, 0.22, Math.sin(ang) * reach);
         spike.scale.set(1, 0.45 + spikeU * 1.15, 1);
-        (spike.material as THREE.MeshBasicMaterial).opacity = spikeOn ? 0.88 * (1 - spikeU) : 0;
+        const spikeOpacity = spikeOn ? 0.88 * (1 - spikeU) : 0;
+        (spike.material as THREE.MeshBasicMaterial).opacity = spikeOpacity;
+        spike.visible = spikeOpacity > 0.01;
       });
 
       const skyFlash = (t >= 0.15 && t <= 0.28) || (t >= 0.55 && t <= 0.68);
@@ -1772,8 +1784,12 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       cinematic.toruses[1].rotation.z -= dt * 4.4;
       cinematic.toruses[0].position.y = 0.16;
       cinematic.toruses[1].position.y = 0.26;
-      (cinematic.toruses[0].material as THREE.MeshBasicMaterial).opacity = whirl ? 0.8 * fade : 0;
-      (cinematic.toruses[1].material as THREE.MeshBasicMaterial).opacity = whirl ? 0.62 * fade : 0;
+      const torusA = whirl ? 0.8 * fade : 0;
+      const torusB = whirl ? 0.62 * fade : 0;
+      (cinematic.toruses[0].material as THREE.MeshBasicMaterial).opacity = torusA;
+      (cinematic.toruses[1].material as THREE.MeshBasicMaterial).opacity = torusB;
+      cinematic.toruses[0].visible = torusA > 0.01;
+      cinematic.toruses[1].visible = torusB > 0.01;
 
       cinematic.exhaustL.position.set(-0.62, 0.28, -2.85);
       cinematic.exhaustR.position.set(0.62, 0.28, -2.85);

@@ -17,6 +17,7 @@ import {
   type TanukiTornado,
 } from "../game/tanukiTornado";
 import { inTunnel, type TrackRuntime } from "../game/tracks/trackData";
+import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "./alphaMaps";
 
 const STORM_POOL = 6;
 const STEAL_POOL = 8;
@@ -112,9 +113,10 @@ function disableShadows(root: THREE.Object3D): void {
   });
 }
 
-function additive(color: number, opacity: number): THREE.MeshBasicMaterial {
+function additive(color: number, opacity: number, flame = false): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     color,
+    map: flame ? FLAME_ALPHA_MAP : CIRCLE_ALPHA_MAP,
     transparent: true,
     opacity,
     depthWrite: false,
@@ -126,6 +128,7 @@ function additive(color: number, opacity: number): THREE.MeshBasicMaterial {
 function cloudMat(color: number, opacity: number): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     color,
+    map: CIRCLE_ALPHA_MAP,
     transparent: true,
     opacity,
     depthWrite: false,
@@ -288,7 +291,7 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
   const innerBoltCount = STORM_POOL * INNER_BOLTS * BOLT_SEGS;
   const boltMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 1, 0.08), additive(LIGHTNING_CYAN, 0.92), boltCount);
   const innerBoltMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 1, 0.1), additive(CORE_GOLD, 0.95), innerBoltCount);
-  const cloverMesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.16, 0), additive(0x4ade80, 0.88), STORM_POOL * CLOVER_PER * 3);
+  const cloverMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.14, 8, 6), additive(0x4ade80, 0.88), STORM_POOL * CLOVER_PER * 3);
   const dustMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.22, 6, 5), cloudMat(0x9ca3af, 0.34), STORM_POOL * DUST_PER * 3);
   const streakMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 0.08, 0.72), additive(0x6ee7b7, 0.9), STORM_POOL * STREAK_POOL);
   const smokeMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.7, 7, 6), cloudMat(0x374151, 0.4), STORM_POOL * SMOKE_POOL);

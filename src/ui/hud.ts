@@ -254,6 +254,9 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   lapBadge.append(lap);
   const time = el("div", "time-badge");
   time.dataset.testid = "hud-time";
+  const cloverBadge = el("div", "clover-badge");
+  cloverBadge.dataset.testid = "hud-clover-badge";
+  let lastCloverBadgeText = "";
   const delta = el("div", "ghost-delta hidden");
   delta.dataset.testid = "ghost-delta";
   const lobbyConfirm = el("div", "lobby-exit-modal hidden");
@@ -319,7 +322,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     handlers.onBgmToggle();
   });
   tools.append(bgmBtn, lobbyBtn, restart);
-  right.append(map, lapBadge, time, delta, tools, tech);
+  right.append(map, lapBadge, time, cloverBadge, tech, delta, tools);
 
   const lights = el("div", "start-lights hidden");
   lights.dataset.testid = "start-lights";
@@ -487,13 +490,16 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       const meteorFlash = model.visible ? Math.max(0, Math.min(1, model.hamsterMeteorFlash)) : 0;
       hamsterMeteorFlash.classList.toggle("hidden", meteorFlash <= 0.001);
       hamsterMeteorFlash.style.opacity = String(meteorFlash);
+      const raceHud = model.visible && !model.hideDriveHud;
       root.classList.toggle("hidden", !model.visible);
+      root.classList.toggle("is-race-hud", raceHud);
       if (!model.visible) closeLobbyConfirm();
       root.classList.toggle("is-pit-service", model.hideDriveHud);
       restart.classList.toggle("hidden", model.online);
       dash.classList.toggle("hidden", model.hideDriveHud);
       ultWrap.classList.toggle("hidden", model.hideDriveHud);
-      skillPad.classList.toggle("hidden", !model.visible || model.hideDriveHud);
+      skillPad.classList.toggle("hidden", !raceHud);
+      cloverBadge.classList.toggle("hidden", !raceHud);
       rearBtn.classList.toggle("hidden", !model.visible || !model.rearCamEnabled);
       rearViewBadge.classList.toggle("hidden", !model.rearView);
       if (!model.rearCamEnabled) releaseRearHold();
@@ -537,6 +543,11 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
           dot.classList.toggle("hidden", index >= cloverGoal);
           dot.classList.toggle("is-on", index < model.clovers);
         });
+      }
+      const cloverBadgeText = `★ ${model.cloverText || `클로버 ${model.clovers}/${cloverGoal}`}`;
+      if (cloverBadgeText !== lastCloverBadgeText) {
+        lastCloverBadgeText = cloverBadgeText;
+        cloverBadge.textContent = cloverBadgeText;
       }
       if (model.tireText !== lastTireText) {
         lastTireText = model.tireText;
@@ -700,7 +711,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       splash.classList.toggle("hidden", !model.splash);
       awakenGlow.classList.toggle("hidden", !model.awakenGlow);
       const me = model.ranks.find((row) => row.me);
-      const showRank = Boolean(me) && model.visible && !model.hideDriveHud;
+      const showRank = (Boolean(me) || lastRankPlace > 0) && raceHud;
       rankBadge.classList.toggle("hidden", !showRank);
       if (me && showRank) {
         if (rankPlace.textContent !== `${me.place}`) rankPlace.textContent = `${me.place}`;
@@ -716,6 +727,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
           rankBadge.classList.add("is-pop");
         }
         lastRankPlace = me.place;
+      } else if (!raceHud) {
+        lastRankPlace = 0;
       }
       finalLap.classList.toggle("hidden", !model.finalLap);
       lapBadge.classList.toggle("is-last-lap", model.lapBadgePulse);
@@ -735,7 +748,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       finishBanner.classList.toggle("hidden", model.finishText.length === 0);
       finishBanner.classList.toggle("is-record", model.recordFlash);
       startFlame.classList.toggle("hidden", !model.startFlame);
-      skillPad.classList.toggle("hidden", !model.visible || model.hideDriveHud);
+      skillPad.classList.toggle("hidden", !raceHud);
       rearBtn.classList.toggle("hidden", !model.visible || !model.rearCamEnabled);
       skillBtn.style.setProperty("--skill-theme", model.skillTheme);
       const cdRatio = model.skillCooldown > 0 ? Math.max(0, Math.min(1, model.skillRemain / model.skillCooldown)) : 0;
@@ -786,6 +799,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       }
       ultBanner.textContent = model.ultBanner;
       ultBanner.classList.toggle("hidden", model.ultBanner.length === 0);
+      root.classList.toggle("is-ult-banner", model.ultBanner.length > 0);
       ultSpeedlines.classList.toggle("hidden", !model.ultSpeedlines);
       const aura = model.visible ? Math.max(0, Math.min(1, model.ultAura)) : 0;
       ultAura.classList.toggle("hidden", aura <= 0.01);

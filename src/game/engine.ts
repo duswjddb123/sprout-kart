@@ -2585,7 +2585,7 @@ class Game {
     if (this.time > this.techUntil) this.techText = "";
     this.hud.update({
       visible: this.state !== "MENU",
-      hideDriveHud: isPitLocked(this.state) || isPitCutscene(this.state) || isPitExpress(this.state),
+      hideDriveHud: this.state !== "RACING" && (isPitLocked(this.state) || isPitCutscene(this.state) || isPitExpress(this.state)),
       speedText: `${kmh}`,
       boosting,
       hot: body.speed / Math.max(1, DRIVE_SPEED * getCharacter(body.characterId).speed) >= 1.02 || boosting,

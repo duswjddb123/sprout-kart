@@ -124,8 +124,10 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
       const seen = new Set<string>();
       const dash = parent.querySelector<HTMLElement>(".race-dash");
       const tech = document.querySelector<HTMLElement>(".tech-badge:not(.hidden)");
+      const cloverHud = document.querySelector<HTMLElement>(".clover-badge:not(.hidden)");
       const dashRect = dash && !dash.classList.contains("hidden") ? dash.getBoundingClientRect() : null;
       const techRect = tech ? tech.getBoundingClientRect() : null;
+      const cloverRect = cloverHud ? cloverHud.getBoundingClientRect() : null;
       for (const kart of karts) {
         seen.add(kart.id);
         const node = nodeFor(kart.id);
@@ -133,7 +135,7 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
         const dy = kart.y - camPos.y;
         const dz = kart.z - camPos.z;
         const far = !kart.player && dx * dx + dy * dy + dz * dz > CULL_DIST_SQ;
-        projected.set(kart.x, kart.y + kart.headHeight + 0.65, kart.z);
+        projected.set(kart.x, kart.y + kart.headHeight + (kart.player ? 1.05 : 0.65), kart.z);
         projected.project(camera);
         const behind = projected.z < -1 || projected.z > 1;
         const sx = (projected.x * 0.5 + 0.5) * width;
@@ -150,6 +152,10 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
           node.wrap.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -100%) scale(${scale})`;
         }
         if (techRect && rectsOverlap(node.wrap.getBoundingClientRect(), techRect, 8)) {
+          setCulled(node, true);
+          continue;
+        }
+        if (cloverRect && rectsOverlap(node.wrap.getBoundingClientRect(), cloverRect, 8)) {
           setCulled(node, true);
           continue;
         }

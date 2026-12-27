@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { ITEM_LOCKON_SEC, ITEM_VFX_LITE_SCALE, VFX_HEATSAVE_SCALE } from "../config/constants";
+import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "./alphaMaps";
 
 export type ItemBurstKind = "clover" | "rose" | "cube";
 
@@ -66,7 +67,7 @@ const RING_POOL = 16;
 function particleMesh(color: number): THREE.Mesh {
   const mesh = new THREE.Mesh(
     new THREE.SphereGeometry(0.07, 5, 4),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0, depthWrite: false }),
   );
   mesh.visible = false;
   mesh.frustumCulled = false;
@@ -78,6 +79,7 @@ function ringMesh(): THREE.Mesh {
     new THREE.TorusGeometry(0.55, 0.045, 6, 22),
     new THREE.MeshBasicMaterial({
       color: 0xffffff,
+      map: CIRCLE_ALPHA_MAP,
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -104,9 +106,10 @@ export function createItemVfx(scene: THREE.Scene): ItemVfx {
 
   for (let i = 0; i < 8; i += 1) {
     const mesh = new THREE.Mesh(
-      new THREE.ConeGeometry(0.16, 1.15, 5),
+      new THREE.ConeGeometry(0.16, 1.15, 12),
       new THREE.MeshBasicMaterial({
         color: 0x9ad7ff,
+        map: FLAME_ALPHA_MAP,
         transparent: true,
         opacity: 0,
         depthWrite: false,

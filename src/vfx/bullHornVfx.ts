@@ -4,6 +4,7 @@ import {
   BULL_MANTLE_WARN_SEC,
   KART_METER_M,
 } from "../config/constants";
+import { CIRCLE_ALPHA_MAP } from "./alphaMaps";
 
 const MANTLE_POOL = 4;
 const BURST_POOL = 6;
@@ -171,19 +172,19 @@ function makeMantle(): MantleFx {
   visor.rotation.x = 0.72;
   const ring = new THREE.Mesh(
     new THREE.TorusGeometry(1.22, 0.055, 8, 28),
-    new THREE.MeshBasicMaterial({ color: 0xff3b1f, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.MeshBasicMaterial({ color: 0xff3b1f, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.1;
   const ringInner = new THREE.Mesh(
     new THREE.TorusGeometry(0.86, 0.035, 8, 24),
-    new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.82, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.MeshBasicMaterial({ color: 0xffd27a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.82, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   ringInner.rotation.x = Math.PI / 2;
   ringInner.position.y = 0.12;
   const wave = new THREE.Mesh(
     new THREE.TorusGeometry(1.05, 0.028, 6, 26),
-    new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.MeshBasicMaterial({ color: 0xffe08a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   wave.rotation.x = Math.PI / 2;
   wave.position.y = 0.55;
@@ -215,17 +216,17 @@ function makeBurst(): BurstFx {
   const root = new THREE.Group();
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.22, 0.48, 22),
-    new THREE.MeshBasicMaterial({ color: 0xff3a1a, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+    new THREE.MeshBasicMaterial({ color: 0xff3a1a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
   );
   ring.rotation.x = -Math.PI / 2;
   const ringGold = new THREE.Mesh(
     new THREE.RingGeometry(0.12, 0.28, 18),
-    new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+    new THREE.MeshBasicMaterial({ color: 0xffe08a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
   );
   ringGold.rotation.x = -Math.PI / 2;
   const shards = new THREE.InstancedMesh(
-    new THREE.TetrahedronGeometry(0.11, 0),
-    new THREE.MeshBasicMaterial({ color: 0xff6a22, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.SphereGeometry(0.11, 8, 6),
+    new THREE.MeshBasicMaterial({ color: 0xff6a22, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }),
     10,
   );
   shards.frustumCulled = false;
@@ -256,7 +257,7 @@ function makeStar(): THREE.Mesh {
   shape.closePath();
   const mesh = new THREE.Mesh(
     new THREE.ShapeGeometry(shape),
-    new THREE.MeshBasicMaterial({ color: 0xffe27a, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide }),
+    new THREE.MeshBasicMaterial({ color: 0xffe27a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide }),
   );
   mesh.frustumCulled = false;
   return mesh;
@@ -268,7 +269,7 @@ function makeStars(): StarFx {
   for (const star of stars) root.add(star);
   const ring = new THREE.Mesh(
     new THREE.TorusGeometry(0.42, 0.03, 6, 18),
-    new THREE.MeshBasicMaterial({ color: 0xfff1b0, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.MeshBasicMaterial({ color: 0xfff1b0, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   ring.rotation.x = Math.PI / 2;
   root.add(ring);

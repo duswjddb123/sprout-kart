@@ -6,6 +6,7 @@ import {
   VFX_HEATSAVE_SCALE,
   VFX_LITE_SCALE,
 } from "../config/constants";
+import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "./alphaMaps";
 
 export interface DrivingVfxKart {
   id: string;
@@ -77,10 +78,11 @@ function tierColor(tier: 0 | 1 | 2 | 3): number {
 }
 
 function makeSparkMesh(): THREE.Mesh {
-  const geo = new THREE.ConeGeometry(0.045, 0.22, 3);
+  const geo = new THREE.ConeGeometry(0.045, 0.22, 10);
   geo.rotateX(Math.PI / 2);
   const mat = new THREE.MeshBasicMaterial({
     color: 0x00e5ff,
+    map: FLAME_ALPHA_MAP,
     transparent: true,
     opacity: 0,
     depthWrite: false,
@@ -97,6 +99,7 @@ function makeRingMesh(): THREE.Mesh {
     new THREE.TorusGeometry(0.42, 0.035, 6, 20),
     new THREE.MeshBasicMaterial({
       color: 0xffffff,
+      map: CIRCLE_ALPHA_MAP,
       transparent: true,
       opacity: 0,
       depthWrite: false,

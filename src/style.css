@@ -358,6 +358,17 @@ button, input { font-family: inherit; }
 .ghost-btn { background: #fff; }
 
 .hud { position: absolute; inset: 0; pointer-events: none; z-index: 60; }
+.hud.is-race-hud {
+  visibility: visible;
+}
+.hud.is-race-hud .race-dash:not(.hidden),
+.hud.is-race-hud .skill-pad:not(.hidden),
+.hud.is-race-hud .rank-place-badge:not(.hidden),
+.hud.is-race-hud .hud-left,
+.hud.is-race-hud .hud-right {
+  visibility: visible;
+  opacity: 1;
+}
 .ult-edge-aura {
   position: absolute;
   inset: 0;
@@ -447,7 +458,8 @@ button, input { font-family: inherit; }
 }
 .hud.is-pit-service .ult-gauge-wrap,
 .hud.is-pit-service .race-dash,
-.hud.is-pit-service .skill-pad { display: none !important; }
+.hud.is-pit-service .skill-pad,
+.hud.is-pit-service .clover-badge { display: none !important; }
 .hud-left, .hud-right {
   position: absolute;
   top: calc(12px + env(safe-area-inset-top));
@@ -503,6 +515,9 @@ button, input { font-family: inherit; }
   color: #7dffb0;
   font-size: 13px;
   font-weight: 800;
+  min-width: 108px;
+  justify-content: center;
+  white-space: nowrap;
 }
 .minimap {
   width: clamp(84px, 12vw, 118px);
@@ -545,6 +560,7 @@ button, input { font-family: inherit; }
   width: 112px;
   height: 22px;
   margin-top: 8px;
+  margin-bottom: 8px;
   padding: 0 8px;
   border-radius: 999px;
   font-weight: 800;
@@ -708,9 +724,9 @@ button, input { font-family: inherit; }
 .hud-alert-stack {
   position: absolute;
   left: 50%;
-  top: calc(10px + env(safe-area-inset-top));
+  top: calc(50px + env(safe-area-inset-top));
   transform: translateX(-50%);
-  z-index: 66;
+  z-index: 64;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -731,6 +747,9 @@ button, input { font-family: inherit; }
 .hud-alert-stack .is-stack-overflow { display: none !important; }
 .hud.is-countdown .hud-alert-stack {
   top: calc(118px + env(safe-area-inset-top));
+}
+.hud.is-ult-banner .hud-alert-stack {
+  top: calc(52px + env(safe-area-inset-top));
 }
 .hud.is-reward-open .hud-alert-stack,
 .hud.is-countdown.is-reward-open .hud-alert-stack {
@@ -1605,7 +1624,7 @@ button, input { font-family: inherit; }
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 8px;
   will-change: transform;
   transform: translate3d(0, 0, 0);
 }
@@ -1962,6 +1981,8 @@ button, input { font-family: inherit; }
   height: auto;
   min-height: 18px;
   display: flex;
+  flex-wrap: nowrap;
+  overflow: hidden;
   visibility: visible;
   align-items: center;
   gap: 6px;
@@ -2045,9 +2066,9 @@ button, input { font-family: inherit; }
 .ult-banner {
   position: absolute;
   left: 50%;
-  top: calc(16px + env(safe-area-inset-top));
+  top: calc(8px + env(safe-area-inset-top));
   transform: translateX(-50%);
-  z-index: 65;
+  z-index: 72;
   max-height: 34px;
   padding: 5px 14px;
   border-radius: 999px;
@@ -2083,7 +2104,7 @@ button, input { font-family: inherit; }
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  gap: 8px;
+  gap: 10px;
   min-width: min(268px, 50vw);
   max-width: min(320px, 62vw);
   padding: 6px 10px 7px;
@@ -2106,10 +2127,11 @@ button, input { font-family: inherit; }
 .dash-row-speed,
 .dash-row-ult {
   flex: 0 0 auto;
-  min-height: 26px;
+  min-height: 28px;
+  overflow: hidden;
 }
 .dash-row-ult {
-  min-height: 20px;
+  min-height: 22px;
 }
 .dash-row-status {
   flex-direction: column;
@@ -2509,14 +2531,17 @@ button, input { font-family: inherit; }
   .rank-place-num { font-size: 22px; }
   .rank-place-total { font-size: 11px; }
   .race-dash { bottom: calc(6px + env(safe-area-inset-bottom)); padding: 4px 8px; max-width: min(312px, 56vw); min-width: min(236px, 50vw); gap: 6px; }
-  .tech-badge { width: 104px; height: 20px; margin-top: 8px; font-size: 10px; }
+  .tech-badge { width: 104px; height: 20px; margin-top: 8px; margin-bottom: 8px; font-size: 10px; }
   .ult-gauge-wrap { width: 100%; }
   .item-sheet {
     top: calc(10px + env(safe-area-inset-top));
     width: min(58vw, 500px);
     max-width: min(58vw, 500px, calc(100vw - 176px - env(safe-area-inset-left) - env(safe-area-inset-right)));
   }
+  .hud-alert-stack { top: calc(46px + env(safe-area-inset-top)); }
+  .hud.is-ult-banner .hud-alert-stack { top: calc(48px + env(safe-area-inset-top)); }
   .hud.is-countdown .hud-alert-stack { top: calc(112px + env(safe-area-inset-top)); }
+  .clover-badge { min-width: 96px; font-size: 11px; padding: 3px 7px; }
   .hud.is-reward-open .hud-alert-stack,
   .hud.is-countdown.is-reward-open .hud-alert-stack {
     top: var(--hud-alert-top, calc(78px + env(safe-area-inset-top)));
