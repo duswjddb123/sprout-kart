@@ -24,6 +24,7 @@ import {
   PIT_FORK_LANE_M,
   PIT_DIVIDER_START_AHEAD,
   PIT_APPROACH_WIDTH,
+  PIT_MOUTH_EXTRA,
   PIT_APPROACH_GAP,
   PIT_TRIGGER_DEPTH,
   PIT_TRIGGER_INSIDE,
@@ -289,7 +290,7 @@ function approachStepRatios(track: TrackRuntime, entryT: number): { divMin: numb
   const side = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
   const entryS = entryT * track.length;
   const divLat = side * (track.def.roadHalfWidth + PIT_APPROACH_GAP * 0.5);
-  const ctrLat = side * (track.def.roadHalfWidth + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH * 0.5 + PIT_APPROACH_CLEAR_OFFSET);
+  const ctrLat = side * (track.def.roadHalfWidth + PIT_APPROACH_GAP + pitApproachWidthOf(track) * 0.5 + PIT_APPROACH_CLEAR_OFFSET);
   const step = 4;
   let divMin = Infinity;
   let ctrMin = Infinity;
@@ -837,11 +838,11 @@ export function pitForkShift(track: TrackRuntime): number {
 }
 
 export function pitApproachWidthOf(track: TrackRuntime): number {
-  return PIT_APPROACH_WIDTH + (track.def.id === "ice" ? 2.6 : 0);
+  return PIT_APPROACH_WIDTH + PIT_MOUTH_EXTRA + (track.def.id === "ice" ? 2.6 : 0);
 }
 
 export function pitOuterWiden(along: number, track?: TrackRuntime): number {
-  const width = track ? pitApproachWidthOf(track) : PIT_APPROACH_WIDTH;
+  const width = track ? pitApproachWidthOf(track) : PIT_APPROACH_WIDTH + PIT_MOUTH_EXTRA;
   const full = PIT_APPROACH_GAP + width;
   const ramp = Math.max(1, PIT_FORK_PREVIEW_M * 0.72);
   if (along >= ramp) return full;
@@ -1967,7 +1968,7 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
     }
     root.add(gate);
     const nearest = Math.hypot(gate.position.x - frameAt(track, lane.entryTrackT * track.length).x, gate.position.z - frameAt(track, lane.entryTrackT * track.length).z) - track.def.roadHalfWidth;
-    console.info(`[pit-portal] P${lane.id} t=${lane.entryTrackT.toFixed(3)} side=${lane.entrySide} xz=(${gate.position.x.toFixed(1)}, ${gate.position.z.toFixed(1)}) inner=${innerW.toFixed(2)}x${innerH.toFixed(2)} approach=${lane.approachLength.toFixed(1)}x${PIT_APPROACH_WIDTH.toFixed(2)} clear=${nearest.toFixed(2)} sep=${PIT_SEPARATOR_HEIGHT.toFixed(2)}`);
+    console.info(`[pit-portal] P${lane.id} t=${lane.entryTrackT.toFixed(3)} side=${lane.entrySide} xz=(${gate.position.x.toFixed(1)}, ${gate.position.z.toFixed(1)}) inner=${innerW.toFixed(2)}x${innerH.toFixed(2)} approach=${lane.approachLength.toFixed(1)}x${pitApproachWidthOf(track).toFixed(2)} clear=${nearest.toFixed(2)} sep=${PIT_SEPARATOR_HEIGHT.toFixed(2)}`);
   }
   root.userData.pitPortals = true;
   return bulbs;

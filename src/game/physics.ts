@@ -118,7 +118,6 @@ import {
   TANUKI_STORM_STUN_SEC,
   TANUKI_TORNADO_HIT_CD,
   getUltimate,
-  PIT_APPROACH_WIDTH,
   PIT_APPROACH_GAP,
   PIT_APPROACH_CLEAR_OFFSET,
   PIT_DIVIDER_START_AHEAD,
@@ -136,7 +135,7 @@ import {
 } from "../config/constants";
 import { clamp, damp, lerp, positiveMod, wrapAngle } from "./math";
 import { aiDifficultyPreset } from "./aiDifficulty";
-import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachHit, pitApproachOpen, pitForkShift, pitSurfaceY, pitTunnelTrigger } from "./pitHub";
+import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachHit, pitApproachOpen, pitApproachWidthOf, pitForkShift, pitSurfaceY, pitTunnelTrigger } from "./pitHub";
 import { rampAt, rampSidePush, rampSurfaceY, straightRunway } from "./ramps";
 import { resolveSolidWalls, substepCount, wallPenetration } from "./solidWalls";
 import { boundaryAt, checkpointCursor, frameAt, loopDelta, onShortcut, pitApproach, pitAt, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
@@ -2632,7 +2631,7 @@ function clampDriveCorridor(body: KartBody, track: TrackRuntime, s: number): { n
     return { nx: pitSide > 0 ? -proj.frame.nx * 0.78 - proj.frame.tx * 0.62 : proj.frame.nx * 0.78 - proj.frame.tx * 0.62, nz: pitSide > 0 ? -proj.frame.nz * 0.78 - proj.frame.tz * 0.62 : proj.frame.nz * 0.78 - proj.frame.tz * 0.62 };
   }
   if (onPitSide && pit && pit.sample.s >= PIT_DIVIDER_START_AHEAD) {
-    const limit = PIT_APPROACH_WIDTH * 0.5 - margin;
+    const limit = pitApproachWidthOf(track) * 0.5 - margin;
     if (Math.abs(pit.lateral) > limit) {
       const push = (pit.lateral > 0 ? limit : -limit) - pit.lateral;
       body.x += pit.sample.nx * push;
@@ -2712,7 +2711,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   const corridorNow = driveCorridor(track, proj.s);
   const pitSideNow = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
   const onApproach = USE_BLACKHOLE_PIT_TUNNEL && (pitHitNow !== null || (corridorNow.lane !== null && proj.lateral * pitSideNow > half + pitForkShift(track) - 0.6));
-  const pitOuter = half + pitForkShift(track) + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH + PIT_APPROACH_CLEAR_OFFSET - body.radius * 0.35;
+  const pitOuter = half + pitForkShift(track) + PIT_APPROACH_GAP + pitApproachWidthOf(track) + PIT_APPROACH_CLEAR_OFFSET - body.radius * 0.35;
   const leftPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, 1);
   const rightPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, -1);
   if (!onApproach && leftCommitted && proj.lateral > positiveOuter) {
@@ -2767,7 +2766,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   }
   const approach = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z, body.s, body.y) : null;
   if (approach && approach.sample.s >= PIT_DIVIDER_START_AHEAD && (body.isPlayer || onApproach)) {
-    const limitA = PIT_APPROACH_WIDTH * 0.5 - body.radius - 0.06;
+    const limitA = pitApproachWidthOf(track) * 0.5 - body.radius - 0.06;
     if (Math.abs(approach.lateral) > limitA) {
       const push = (approach.lateral > 0 ? limitA : -limitA) - approach.lateral;
       body.x += approach.sample.nx * push;
@@ -2788,7 +2787,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
       const ahead = loopDelta(proj.s, mouthS, track.length);
       return ahead >= -1 && ahead <= lane.approachLength + 1.2;
     });
-    const outer = inTunnelMouth && side === tunnelSide ? half + pitForkShift(track) + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH + PIT_APPROACH_CLEAR_OFFSET - body.radius * 0.35 : limit;
+    const outer = inTunnelMouth && side === tunnelSide ? half + pitForkShift(track) + PIT_APPROACH_GAP + pitApproachWidthOf(track) + PIT_APPROACH_CLEAR_OFFSET - body.radius * 0.35 : limit;
     if ((closed || (inTunnelMouth && side === tunnelSide)) && dist > outer + 0.02) {
       const pull = dist - outer;
       body.x -= (dx / dist) * pull;
@@ -2833,7 +2832,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   body.inPitLane = body.committedPit !== 0;
 
   proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
-  if (Math.hypot(body.x - proj.frame.x, body.z - proj.frame.z) > half + PIT_APPROACH_WIDTH + 6) {
+  if (Math.hypot(body.x - proj.frame.x, body.z - proj.frame.z) > half + pitApproachWidthOf(track) + 6) {
     proj = projectNear(track, body.x, body.z, body.lastValidS, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
   }
   if (body.flying) {

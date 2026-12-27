@@ -346,6 +346,8 @@ export const PIT_FORK_LANE_M = 54;
 export const PIT_APPROACH_LENGTH = PIT_FORK_LANE_M;
 export const PIT_FORK_LEAD = PIT_FORK_PREVIEW_M;
 export const PIT_APPROACH_WIDTH = 10.5;
+/** 피트 입구를 메인 차선 밖, 외곽 쪽으로만 추가로 여는 폭. 울타리·충돌·포털이 같이 쓴다. */
+export const PIT_MOUTH_EXTRA = 3.0;
 export const PIT_APPROACH_GAP = 1.2;
 export const PIT_ENTRY_FUNNEL_EXTRA = 1.8;
 export const PIT_SEPARATOR_HEIGHT = 1.65;

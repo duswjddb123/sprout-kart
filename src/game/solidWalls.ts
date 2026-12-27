@@ -10,7 +10,6 @@ import {
   SIDE_FENCE_HEIGHT,
   USE_BLACKHOLE_PIT_TUNNEL,
   PIT_APPROACH_GAP,
-  PIT_APPROACH_WIDTH,
   PIT_DIVIDER_START_AHEAD,
   PIT_SEPARATOR_HEIGHT,
   PIT_TUNNEL_SIDE,
@@ -20,7 +19,7 @@ import {
 } from "../config/constants";
 import { clamp } from "./math";
 import type { KartBody } from "./physics";
-import { driveCorridor, pitForkShift, pitRailBlocked } from "./pitHub";
+import { driveCorridor, pitApproachWidthOf, pitForkShift, pitRailBlocked } from "./pitHub";
 import { gridFor } from "./sampleGrid";
 import { frameAt, loopDelta, projectNear, safeFenceLateral, type Frame, type TrackRuntime } from "./tracks/trackData";
 import { nearIceLoopRail } from "./tracks/iceLoop";
@@ -247,7 +246,7 @@ function wallInvadesRoad(track: TrackRuntime, x: number, z: number, y: number): 
     for (const lane of track.pitLanes) {
       for (const sample of lane.approachSamples) {
         if (Math.abs(sample.y - y) >= 2.4) continue;
-        if (Math.hypot(sample.x - x, sample.z - z) < PIT_APPROACH_WIDTH * 0.42) return true;
+        if (Math.hypot(sample.x - x, sample.z - z) < pitApproachWidthOf(track) * 0.42) return true;
       }
     }
   }
@@ -306,7 +305,7 @@ function wallCrossesDriveLane(track: TrackRuntime, seg: SolidWallSegment): boole
       }
     }
   } else {
-    const pitHalf = PIT_APPROACH_WIDTH * 0.5;
+    const pitHalf = pitApproachWidthOf(track) * 0.5;
     for (const lane of track.pitLanes) {
       const samples = lane.approachSamples;
       for (let i = 0; i < samples.length - 1; i += 1) {
@@ -363,7 +362,7 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
       const cb = driveCorridor(track, mouthS + b.s);
       const outerA = side < 0 ? -(ca.rightWall + 0.12) : ca.leftWall + 0.12;
       const outerB = side < 0 ? -(cb.rightWall + 0.12) : cb.leftWall + 0.12;
-      const pitLat = side * (half + pitForkShift(track) + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH * 0.5);
+      const pitLat = side * (half + pitForkShift(track) + PIT_APPROACH_GAP + pitApproachWidthOf(track) * 0.5);
       const insideLat = ca.split ? pitLat : 0;
       pushSegment(
         segments,
@@ -408,7 +407,7 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
     const postF = frameAt(track, endS + 2.4);
     const forkShift = pitForkShift(track);
     const endDivLat = side * (half + forkShift + PIT_APPROACH_GAP * 0.5);
-    const endOuterLat = side * (half + forkShift + PIT_APPROACH_GAP + PIT_APPROACH_WIDTH + 0.12);
+    const endOuterLat = side * (half + forkShift + PIT_APPROACH_GAP + pitApproachWidthOf(track) + 0.12);
     pushSegment(
       segments,
       endF.x + endF.nx * endDivLat + endF.tx * 2.2,

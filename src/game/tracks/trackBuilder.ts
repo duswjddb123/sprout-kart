@@ -1347,6 +1347,64 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     noseCap.position.set(nose.x + nose.nx * noseLat, nose.y + ROAD_SURFACE_LIFT + PIT_SEPARATOR_HEIGHT + 0.12, nose.z + nose.nz * noseLat);
     noseCap.userData.pitDivider = true;
     root.add(noseCap);
+    const pitOnLeft = lane.entrySide === "left";
+    const tireLabel = pitOnLeft ? "← 타이어 교체" : "타이어 교체 →";
+    const tireSignMap = signTexture((ctx, width, height) => {
+      ctx.fillStyle = "#071426";
+      ctx.fillRect(0, 0, width, height);
+      ctx.strokeStyle = "#5EEAD4";
+      ctx.lineWidth = 20;
+      ctx.strokeRect(16, 16, width - 32, height - 32);
+      const tireX = pitOnLeft ? width - 148 : 148;
+      ctx.fillStyle = "#FACC15";
+      ctx.beginPath();
+      ctx.arc(tireX, height * 0.5, 68, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#071426";
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.arc(tireX, height * 0.5, 30, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = "#071426";
+      ctx.lineWidth = 8;
+      for (let i = 0; i < 8; i += 1) {
+        const ang = (i / 8) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(tireX + Math.cos(ang) * 42, height * 0.5 + Math.sin(ang) * 42);
+        ctx.lineTo(tireX + Math.cos(ang) * 62, height * 0.5 + Math.sin(ang) * 62);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#FDE047";
+      ctx.font = "900 92px Malgun Gothic, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tireLabel, width * 0.5, height * 0.5);
+      const arrowX = pitOnLeft ? 78 : width - 78;
+      const dir = pitOnLeft ? -1 : 1;
+      ctx.fillStyle = "#5EEAD4";
+      ctx.beginPath();
+      ctx.moveTo(arrowX + dir * 36, height * 0.5);
+      ctx.lineTo(arrowX - dir * 18, height * 0.5 - 42);
+      ctx.lineTo(arrowX - dir * 18, height * 0.5 + 42);
+      ctx.closePath();
+      ctx.fill();
+    }, 1536, 384);
+    store.textures.push(tireSignMap);
+    const tirePole = new THREE.Mesh(
+      geo(store, new THREE.BoxGeometry(0.16, 1.15, 0.16)),
+      mat(store, new THREE.MeshBasicMaterial({ color: 0xfacc15 })),
+    );
+    tirePole.position.set(nose.x + nose.nx * noseLat, nose.y + ROAD_SURFACE_LIFT + PIT_SEPARATOR_HEIGHT + 0.7, nose.z + nose.nz * noseLat);
+    tirePole.userData.pitDivider = true;
+    root.add(tirePole);
+    const tireSign = new THREE.Mesh(
+      geo(store, new THREE.PlaneGeometry(3.45, 0.9)),
+      mat(store, new THREE.MeshBasicMaterial({ map: tireSignMap, side: THREE.DoubleSide })),
+    );
+    tireSign.position.set(nose.x + nose.nx * noseLat, nose.y + ROAD_SURFACE_LIFT + PIT_SEPARATOR_HEIGHT + 1.55, nose.z + nose.nz * noseLat);
+    tireSign.rotation.y = Math.atan2(-nose.tx, -nose.tz);
+    tireSign.userData.pitDivider = true;
+    root.add(tireSign);
     // Rounded V-shaped buffer wings tapering smoothly from nose into divider rail
     const noseYaw = Math.atan2(nose.tx, nose.tz);
     for (const wingSign of [-1, 1]) {
