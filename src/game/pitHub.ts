@@ -1961,21 +1961,6 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
     roof.userData.pitBay = bay.id;
     interior.add(roof);
     occluders.push(roof);
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.45, 0.7), new THREE.MeshStandardMaterial({ color: 0x8b5a32, roughness: 0.68 }));
-    const benchYaw = Math.atan2(-bay.forwardZ, bay.forwardX);
-    bench.position.set(bay.x + bay.forwardZ * 4.4, bay.y + ROAD_SURFACE_LIFT + 0.225, bay.z - bay.forwardX * 4.4);
-    bench.rotation.y = benchYaw;
-    interior.add(bench);
-    for (let seat = 0; seat < 7; seat += 1) {
-      const mark = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.32), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.55 }));
-      mark.position.set(
-        bench.position.x + (seat - 3) * 0.42 * bay.forwardX,
-        bench.position.y + 0.315,
-        bench.position.z + (seat - 3) * 0.42 * bay.forwardZ,
-      );
-      mark.rotation.y = benchYaw;
-      interior.add(mark);
-    }
   }
 
   const fenceMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.52 });

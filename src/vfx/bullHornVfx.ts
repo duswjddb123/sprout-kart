@@ -225,7 +225,7 @@ function makeBurst(): BurstFx {
   ringGold.rotation.x = -Math.PI / 2;
   const shards = new THREE.InstancedMesh(
     new THREE.TetrahedronGeometry(0.11, 0),
-    new THREE.MeshBasicMaterial({ color: 0xff6a22, transparent: true, opacity: 0.92, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: 0xff6a22, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }),
     10,
   );
   shards.frustumCulled = false;

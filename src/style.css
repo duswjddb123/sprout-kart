@@ -1143,6 +1143,7 @@ button, input { font-family: inherit; }
   max-height: none;
   padding: 4px 8px;
   background: transparent;
+  border: none;
   box-shadow: none;
   pointer-events: none;
 }
@@ -1271,9 +1272,15 @@ button, input { font-family: inherit; }
   word-break: keep-all;
 }
 .pit-service, .pit-go {
-  display: grid;
-  justify-items: center;
-  gap: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 4px 0 2px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .pit-service-label {
   margin: 0;
@@ -1805,11 +1812,11 @@ button, input { font-family: inherit; }
   inset: 0;
   pointer-events: none;
   z-index: 64;
-  background: radial-gradient(circle at 50% 52%, transparent 42%, rgba(180, 16, 32, 0.55) 100%);
+  background: radial-gradient(circle at 50% 52%, transparent 72%, rgba(180, 16, 32, 0.32) 100%);
   animation: rose-flash 0.35s ease-out both;
 }
 @keyframes rose-flash {
-  0% { opacity: 0.95; }
+  0% { opacity: 0.32; }
   100% { opacity: 0; }
 }
 .rose-splash {
@@ -1818,12 +1825,11 @@ button, input { font-family: inherit; }
   pointer-events: none;
   z-index: 65;
   background:
-    radial-gradient(circle at 18% 16%, rgba(176, 32, 64, 0.72) 0 9%, transparent 16%),
-    radial-gradient(circle at 82% 18%, rgba(120, 40, 160, 0.62) 0 8%, transparent 15%),
-    radial-gradient(circle at 12% 78%, rgba(196, 48, 72, 0.55) 0 10%, transparent 18%),
-    radial-gradient(circle at 88% 74%, rgba(132, 36, 150, 0.5) 0 9%, transparent 16%),
-    radial-gradient(circle at 50% 8%, rgba(168, 28, 70, 0.45) 0 7%, transparent 14%);
-  mask-image: radial-gradient(circle at 50% 54%, transparent 35%, #000 52%);
+    radial-gradient(circle at 8% 8%, rgba(176, 32, 64, 0.28) 0 6%, transparent 12%),
+    radial-gradient(circle at 92% 10%, rgba(120, 40, 160, 0.24) 0 5%, transparent 11%),
+    radial-gradient(circle at 6% 90%, rgba(196, 48, 72, 0.22) 0 6%, transparent 12%),
+    radial-gradient(circle at 94% 88%, rgba(132, 36, 150, 0.22) 0 5%, transparent 11%);
+  mask-image: radial-gradient(circle at 50% 54%, transparent 68%, #000 86%);
   animation: splash-drip 2.5s ease-in both;
 }
 @keyframes splash-drip {
@@ -2393,13 +2399,25 @@ button, input { font-family: inherit; }
 .pit-sheet.is-roster .pit-char.is-selected,
 .pit-sheet.is-roster .pit-char.is-selected strong,
 .pit-sheet.is-roster .pit-char.is-selected em,
-.pit-sheet.is-roster .pit-char.is-selected .pit-char-stats {
+.pit-sheet.is-roster .pit-char.is-selected .pit-char-stats,
+.pit-sheet.is-roster .pit-char.is-selected .pit-ride-badge,
+.pit-sheet.is-roster .pit-char.is-selected .used-badge {
   color: #111827;
 }
 .pit-card span, .pit-char em, .pit-char-stats { color: #d7e4ee; }
+.pit-sheet.is-roster .pit-char.is-selected em,
+.pit-sheet.is-roster .pit-char.is-selected .pit-char-stats,
+.pit-sheet.is-roster .pit-char.is-selected strong {
+  color: #111827;
+}
 .pit-card.is-emphasis span { color: #1e293b; }
 .pit-kicker { color: #ffe08a; font-weight: 800; }
-.pit-ride-badge { background: #f0c14a; color: #3a2208; }
+.pit-ride-badge { background: #f0c14a; color: #111827; }
+.pit-sheet.is-cinema {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
 .modal-card {
   background: rgba(12, 16, 24, 0.92);
   color: #fffaf4;

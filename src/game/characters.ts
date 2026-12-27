@@ -549,11 +549,39 @@ function addScarfTails(store: Bag, scarf: THREE.Group, color: number, stripe: nu
   box(store, scarf, 0.1, 0.05, 0.085, stripe, 0.16, -0.06, -0.1);
 }
 
+function makeSoftPointMap(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const gradient = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    gradient.addColorStop(0, "rgba(255,255,255,1)");
+    gradient.addColorStop(0.45, "rgba(255,255,255,0.7)");
+    gradient.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+const SOFT_POINT_MAP = makeSoftPointMap();
+
 function pointCloud(store: Bag, parent: THREE.Object3D, count: number, color: number, size: number, opacity: number): { points: THREE.Points; parts: Particle[] } {
   const positions = new Float32Array(count * 3);
   const geometry = geo(store, new THREE.BufferGeometry());
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  const material = mat(store, new THREE.PointsMaterial({ color, size, transparent: true, opacity, depthWrite: false }));
+  const material = mat(store, new THREE.PointsMaterial({
+    color,
+    map: SOFT_POINT_MAP,
+    size,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  }));
   const points = new THREE.Points(geometry, material);
   points.visible = false;
   points.frustumCulled = false;
@@ -662,6 +690,7 @@ function finishRig(
 ): KartVisual {
   const sparks = pointCloud(store, tilt, 36, 0xffe7a0, 0.42, 0.95);
   const smoke = pointCloud(store, tilt, 28, 0xd5dde6, 0.7, 0.45);
+  (smoke.points.material as THREE.PointsMaterial).blending = THREE.NormalBlending;
   const boostLight = new THREE.PointLight(0xffd27a, 0, 5, 2);
   boostLight.position.set(0, 0.45, -0.8);
   tilt.add(boostLight);

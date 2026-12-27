@@ -718,11 +718,7 @@ function addTunnelAndDeck(store: Store, root: THREE.Group, track: TrackRuntime):
     const texture = new THREE.CanvasTexture(canvas);
     store.textures.push(texture);
     const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(8, 2)), mat(store, new THREE.MeshBasicMaterial({ map: texture, transparent: false, opacity: 1, depthWrite: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
-    if (track.def.id === "forest") alignDesertDecal(arrow, frame, frame.x, frame.z, 0.08);
-    else {
-      arrow.rotation.x = -Math.PI / 2;
-      arrow.position.set(frame.x, frame.y + ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT, frame.z);
-    }
+    layTrackArrow(track, arrow, frame, frame.x, frame.z, 0.05);
     arrow.userData.driveSurface = true;
     arrow.userData.visualOnly = true;
     root.add(arrow);
@@ -895,19 +891,53 @@ function turnSideDot(frame: Frame, next: Frame): number {
   return (next.tx / nLen) * rx + (next.tz / nLen) * rz;
 }
 
-function layRoadArrow(arrow: THREE.Mesh, tx: number, tz: number): void {
-  arrow.rotation.order = "YXZ";
-  arrow.rotation.y = Math.atan2(tx, tz) + Math.PI;
-  arrow.rotation.x = -Math.PI / 2;
+function roadPadHalfLimit(track: TrackRuntime, padHalfWidth: number): number {
+  return Math.max(0, track.def.roadHalfWidth - padHalfWidth - 1);
 }
 
-function layTrackArrow(track: TrackRuntime, arrow: THREE.Mesh, frame: Frame, x: number, z: number, lift: number): void {
-  if (track.def.id === "forest") {
-    alignDesertDecal(arrow, frame, x, z, 0.08);
-    return;
-  }
-  layRoadArrow(arrow, frame.tx, frame.tz);
-  arrow.position.set(x, frame.y + lift, z);
+function clampRoadLateral(track: TrackRuntime, frame: Frame, x: number, z: number, padHalfWidth: number): { x: number; z: number } {
+  const lat = (x - frame.x) * frame.nx + (z - frame.z) * frame.nz;
+  const limit = roadPadHalfLimit(track, padHalfWidth);
+  const clamped = Math.max(-limit, Math.min(limit, lat));
+  return {
+    x: frame.x + frame.nx * clamped,
+    z: frame.z + frame.nz * clamped,
+  };
+}
+
+function alignRoadDecal(mesh: THREE.Object3D, frame: Frame, x: number, z: number, lift: number): void {
+  const basis = desertRoadBasis(frame);
+  const right = new THREE.Vector3(basis.nx, basis.ny, basis.nz);
+  const up = new THREE.Vector3(basis.ux, basis.uy, basis.uz);
+  const back = new THREE.Vector3(-basis.tx, -basis.ty, -basis.tz);
+  mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, back, up));
+  mesh.position.set(
+    x + basis.ux * lift,
+    frame.y + ROAD_SURFACE_LIFT + basis.uy * lift,
+    z + basis.uz * lift,
+  );
+}
+
+function alignRoadBox(mesh: THREE.Object3D, frame: Frame, x: number, z: number, lift: number): void {
+  const basis = desertRoadBasis(frame);
+  const right = new THREE.Vector3(basis.nx, basis.ny, basis.nz);
+  const up = new THREE.Vector3(basis.ux, basis.uy, basis.uz);
+  const forward = new THREE.Vector3(basis.tx, basis.ty, basis.tz);
+  mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, forward));
+  mesh.position.set(
+    x + basis.ux * lift,
+    frame.y + ROAD_SURFACE_LIFT + basis.uy * lift,
+    z + basis.uz * lift,
+  );
+}
+
+function layTrackArrow(track: TrackRuntime, arrow: THREE.Mesh, frame: Frame, x: number, z: number, _lift: number): void {
+  arrow.geometry.computeBoundingBox();
+  const box = arrow.geometry.boundingBox;
+  const padHalf = Math.max(0.6, box ? (box.max.x - box.min.x) * 0.5 : 1.7);
+  const seated = clampRoadLateral(track, frame, x, z, padHalf);
+  alignRoadDecal(arrow, frame, seated.x, seated.z, 0.05);
+  arrow.userData.driveSurface = true;
 }
 
 function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime): number {
@@ -1075,9 +1105,9 @@ function addChevronRails(store: Store, root: THREE.Group, track: TrackRuntime, l
 
 function desertBoostPadGeometry(track: TrackRuntime, ramp: BoostRamp): THREE.BufferGeometry {
   const segs = 12;
-  const halfW = ramp.width * 0.5;
-  const topLift = ROAD_SURFACE_LIFT + 0.06;
-  const botLift = ROAD_SURFACE_LIFT - 0.02;
+  const halfW = Math.min(ramp.width * 0.5, Math.max(0.8, track.def.roadHalfWidth - 1));
+  const topLift = ROAD_SURFACE_LIFT + 0.05;
+  const botLift = ROAD_SURFACE_LIFT + 0.01;
   const positions: number[] = [];
   const indices: number[] = [];
   for (let i = 0; i <= segs; i += 1) {
@@ -1129,6 +1159,10 @@ function addBoostRamps(store: Store, root: THREE.Group, track: TrackRuntime): { 
   const chevronMat = mat(store, new THREE.MeshStandardMaterial({ color: 0x7af0ff, emissive: 0x39d0ff, emissiveIntensity: 1.4, roughness: 0.28 }));
   const movers: { mesh: THREE.Mesh; rampIndex: number; offset: number }[] = [];
   track.ramps.forEach((ramp, rampIndex) => {
+    const padHalf = Math.min(ramp.width * 0.5, Math.max(0.8, track.def.roadHalfWidth - 1));
+    const padWidth = padHalf * 2;
+    const frame = frameAt(track, ramp.s);
+    const seated = clampRoadLateral(track, frame, ramp.x, ramp.z, padHalf);
     if (isDesert) {
       const padMesh = new THREE.Mesh(geo(store, desertBoostPadGeometry(track, ramp)), rampMat);
       padMesh.castShadow = false;
@@ -1136,21 +1170,13 @@ function addBoostRamps(store: Store, root: THREE.Group, track: TrackRuntime): { 
       padMesh.userData.driveSurface = true;
       root.add(padMesh);
     } else {
-      const geoRamp = geo(store, new THREE.BoxGeometry(ramp.width, 0.18, ramp.length));
+      const geoRamp = geo(store, new THREE.BoxGeometry(padWidth, 0.18, ramp.length));
       const mesh = new THREE.Mesh(geoRamp, rampMat);
-      mesh.position.set(ramp.x, ramp.y + ramp.height * 0.5 + ROAD_SURFACE_LIFT, ramp.z);
-      mesh.rotation.order = "YXZ";
-      mesh.rotation.y = Math.atan2(ramp.tx, ramp.tz);
-      mesh.rotation.x = -Math.atan(ramp.height / (ramp.length * 0.58));
+      alignRoadBox(mesh, frame, seated.x, seated.z, ramp.height * 0.5 + 0.05);
       mesh.userData.driveSurface = true;
       root.add(mesh);
-      const nose = new THREE.Mesh(geo(store, new THREE.BoxGeometry(ramp.width, ramp.height, 0.35)), rampMat);
-      nose.position.set(
-        ramp.x + ramp.tx * ramp.length * 0.08,
-        ramp.y + ramp.height,
-        ramp.z + ramp.tz * ramp.length * 0.08,
-      );
-      nose.rotation.y = mesh.rotation.y;
+      const nose = new THREE.Mesh(geo(store, new THREE.BoxGeometry(padWidth, ramp.height, 0.35)), rampMat);
+      alignRoadBox(nose, frame, seated.x + frame.tx * ramp.length * 0.08, seated.z + frame.tz * ramp.length * 0.08, ramp.height + 0.05);
       nose.userData.driveSurface = true;
       root.add(nose);
     }
@@ -1166,19 +1192,11 @@ function addBoostRamps(store: Store, root: THREE.Group, track: TrackRuntime): { 
       for (const mover of movers) {
         const ramp = track.ramps[mover.rampIndex];
         const along = ((mover.offset + time * 0.55) % 1) * ramp.length;
-        if (isDesert) {
-          const f = frameAt(track, ramp.s - ramp.length * 0.5 + along);
-          alignDesertBox(mover.mesh, f, f.x, f.z, ROAD_SURFACE_LIFT + 0.11);
-          mover.mesh.rotateX(Math.PI / 2);
-        } else {
-          const y = ramp.y + rampHeightAt(ramp, along) + 0.16;
-          mover.mesh.position.set(
-            ramp.x + ramp.tx * (along - ramp.length * 0.5),
-            y,
-            ramp.z + ramp.tz * (along - ramp.length * 0.5),
-          );
-          mover.mesh.rotation.y = Math.atan2(ramp.tx, ramp.tz);
-        }
+        const f = frameAt(track, ramp.s - ramp.length * 0.5 + along);
+        const padHalf = Math.min(ramp.width * 0.5, Math.max(0.8, track.def.roadHalfWidth - 1));
+        const seated = clampRoadLateral(track, f, f.x, f.z, padHalf);
+        alignRoadBox(mover.mesh, f, seated.x, seated.z, isDesert ? 0.11 : rampHeightAt(ramp, along) + 0.16);
+        mover.mesh.rotateX(Math.PI / 2);
       }
     },
   };

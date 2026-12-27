@@ -586,7 +586,7 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     const debris = new THREE.Group();
     for (let i = 0; i < 16; i += 1) {
       const bit = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.28, 0),
+        new THREE.SphereGeometry(0.22, 8, 6),
         additiveMat(hdrColor(i % 2 ? "#ffd04d" : "#ff451f", 2.8), 0.95),
       );
       debris.add(bit);
@@ -768,7 +768,7 @@ function makeHitBurst(kind: CharacterId | "block" | "spark" | "guard"): HitBurst
   } else {
     const count = kind === "spark" ? 10 : 16;
     for (let i = 0; i < count; i += 1) {
-      root.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), additiveMat(hdrColor(color, 3.0), 0.96)));
+      root.add(new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), additiveMat(hdrColor(color, 3.0), 0.96)));
     }
     if (kind === "bull") {
       const fireRing = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.15, 8, 26), additiveMat(hdrColor("#ff7b29", 3.1), 0.95));
@@ -1388,7 +1388,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           const targetCross = new THREE.Group();
           for (let c = 0; c < 4; c += 1) {
             const bar = new THREE.Mesh(
-              new THREE.BoxGeometry(0.18, 0.06, 0.72),
+              new THREE.SphereGeometry(0.16, 8, 6),
               additiveMat(hdrColor("#ffffff", 3.0), 0.9),
             );
             const ang = (c / 4) * Math.PI * 2;
