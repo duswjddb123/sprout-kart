@@ -17,7 +17,6 @@ import {
   TUTORIAL_TIRE_PRACTICE_HEALTH,
   TUTORIAL_TRAIT_FEEL_SEC,
   TUTORIAL_ULT_WATCH_SEC,
-  cloverRewardCatalogLines,
   nextTutorialStepId,
   skillResultCopy,
   stepMissionCard,
@@ -30,7 +29,7 @@ import { getCloverRewardThreshold } from "../config/constants";
 
 export type TutorialLessonId = TutorialStepId | "done";
 export type TutorialPhase = "intro" | "active" | "clear";
-type Step3Sub = "rose" | "clover" | "catalog";
+type Step3Sub = "rose" | "clover";
 type Step7Sub = "trait" | "skill" | "ult";
 
 export interface TutorialControllerHost {
@@ -115,7 +114,6 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
   let itemChosen = false;
   let step3: Step3Sub = "rose";
   let roseArmed = false;
-  let catalogOpen = false;
   let feelLeft = 0;
   let retryWait = 0;
   let startArmed = false;
@@ -252,8 +250,6 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     host.clearStartCountdown();
     host.guides.setAllZonesVisible(false);
     host.hideFinale();
-    host.overlay.hideCatalog();
-    catalogOpen = false;
     retryWait = 0;
     startArmed = false;
     driftArmed = false;
@@ -393,7 +389,6 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
     hideDummy();
     host.guides.setChevronVisible(false);
     host.guides.setAllZonesVisible(false);
-    host.overlay.hideCatalog();
     host.showFinale();
     lastPaint = "";
     paint();
@@ -485,17 +480,7 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
 
   const tickStep3 = (dt: number): void => {
     void dt;
-    if (host.offerOpen() && !catalogOpen && !itemChosen) {
-      catalogOpen = true;
-      setHold(true);
-      host.overlay.showCatalog(cloverRewardCatalogLines(), () => {
-        catalogOpen = false;
-        setHold(false);
-        lastPaint = "";
-        paint();
-      });
-      return;
-    }
+    if (host.offerOpen()) return;
     if (step3 === "rose") {
       if (host.roseHit()) {
         roseArmed = true;
@@ -676,7 +661,6 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
       setHold(false);
       hideDummy();
       host.pickups.reset();
-      host.overlay.hideCatalog();
       host.resetControls();
       host.overlay.onAdvance(null);
       host.overlay.onSkip(null);

@@ -1,5 +1,4 @@
 import {
-  CLOVER_REWARDS,
   ULTIMATE_CHARGE,
   getCloverRewardThreshold,
   getUltimate,
@@ -71,10 +70,6 @@ export function characterPracticeBlurb(id: CharacterId): string {
   if (id === "hamster") return "최고속 · 도토리";
   if (id === "bull") return "충돌 가속";
   return "6클로버 보상";
-}
-
-export function cloverRewardCatalogLines(): string[] {
-  return CLOVER_REWARDS.map((reward) => `${reward.icon} ${reward.name}`);
 }
 
 export function finaleRaceNoteLines(): string[] {

@@ -3464,7 +3464,7 @@ body.tutorial-open .lobby {
   50% { transform: translateY(4px); }
 }
 body.tutorial-run [data-testid="restart"] { display: none !important; }
-body.tutorial-run .item-sheet { z-index: 72; }
+body.tutorial-run .item-sheet { z-index: 80; }
 body.tutorial-run .tut-run { z-index: 74; }
 
 @media (orientation: portrait) {
@@ -3901,38 +3901,6 @@ body.tutorial-run .tut-run { z-index: 74; }
   font-weight: 800;
   cursor: pointer;
   touch-action: manipulation;
-}
-.tut-catalog {
-  position: absolute;
-  inset: 0;
-  z-index: 20;
-  display: grid;
-  place-items: center;
-  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
-  background: rgba(12, 18, 28, 0.55);
-  pointer-events: auto;
-}
-.tut-catalog.hidden { display: none; }
-.tut-catalog-card {
-  width: min(560px, 100%);
-  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
-  overflow: auto;
-  padding: 14px;
-  border-radius: 18px;
-  background: #fffaf4;
-  color: #2c3a4a;
-}
-.tut-catalog-list { display: grid; gap: 6px; margin: 10px 0; }
-.tut-catalog-line { margin: 0; font-size: 12px; line-height: 1.35; font-weight: 700; }
-.tut-catalog-go {
-  width: 100%;
-  min-height: 44px;
-  border: 0;
-  border-radius: 14px;
-  background: #1a75d1;
-  color: #fff;
-  font: inherit;
-  font-weight: 800;
 }
 .tut-prompt {
   position: absolute;

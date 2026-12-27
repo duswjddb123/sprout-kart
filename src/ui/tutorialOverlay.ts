@@ -42,8 +42,6 @@ export interface TutorialOverlay {
   hideAll: () => void;
   showFinale: (onLobby: () => void, onRetryChar?: () => void) => void;
   hideFinale: () => void;
-  showCatalog: (lines: string[], onContinue: () => void) => void;
-  hideCatalog: () => void;
   onAdvance: (handler: (() => void) | null) => void;
   onSkip: (handler: (() => void) | null) => void;
   onRetry: (handler: (() => void) | null) => void;
@@ -137,16 +135,6 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
     pool.push({ ring, arrow });
   }
 
-  const catalog = el("div", "tut-catalog hidden");
-  catalog.dataset.testid = "tutorial-reward-catalog";
-  const catalogCard = el("div", "tut-catalog-card");
-  catalogCard.append(el("strong", undefined, "보상 고르기"));
-  const catalogList = el("div", "tut-catalog-list");
-  const catalogBtn = el("button", "tut-catalog-go", "보상 고르기");
-  catalogBtn.type = "button";
-  catalogCard.append(catalogList, catalogBtn);
-  catalog.append(catalogCard);
-
   const finale = el("div", "tut-finale hidden");
   finale.dataset.testid = "tutorial-finale";
   const finaleCard = el("div", "tut-finale-card");
@@ -202,7 +190,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   }
   paintChamp();
 
-  root.append(dialog, actions, banner, result, nice, keys, rings, catalog, finale);
+  root.append(dialog, actions, banner, result, nice, keys, rings, finale);
   parent.append(root);
   const confetti: TutorialConfetti = createTutorialConfetti(parent);
 
@@ -211,7 +199,6 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   let retryHandler: (() => void) | null = null;
   let lobbyHandler: (() => void) | null = null;
   let retryCharHandler: (() => void) | null = null;
-  let catalogHandler: (() => void) | null = null;
   let bannerTimer = 0;
   let niceTimer = 0;
   let lastHighlights = "";
@@ -294,15 +281,6 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
     event.stopPropagation();
     retryCharHandler?.();
   });
-  catalogBtn.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    catalog.classList.add("hidden");
-    const next = catalogHandler;
-    catalogHandler = null;
-    next?.();
-  });
-
   const onKey = (event: KeyboardEvent): void => {
     if (root.classList.contains("hidden") || !hintOpen) return;
     if (event.code !== "Space" && event.code !== "Enter") return;
@@ -403,7 +381,6 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       nice.classList.add("hidden");
       keys.classList.add("hidden");
       finale.classList.add("hidden");
-      catalog.classList.add("hidden");
       confetti.stop();
       hideRings();
       document.body.classList.remove("tutorial-run");
@@ -412,7 +389,6 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       hintOpen = false;
       lobbyHandler = null;
       retryCharHandler = null;
-      catalogHandler = null;
     },
     showFinale(onLobby, onRetryChar) {
       lobbyHandler = onLobby;
@@ -440,16 +416,6 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       confetti.stop();
       lobbyHandler = null;
       retryCharHandler = null;
-    },
-    showCatalog(lines, onContinue) {
-      catalogHandler = onContinue;
-      catalogList.replaceChildren();
-      for (const text of lines) catalogList.append(el("p", "tut-catalog-line", text));
-      catalog.classList.remove("hidden");
-    },
-    hideCatalog() {
-      catalog.classList.add("hidden");
-      catalogHandler = null;
     },
     onAdvance(handler) {
       advance = handler;

@@ -6523,7 +6523,6 @@ class Game {
           this.offerOpen = false;
           this.pendingOffers = 0;
           this.itemPick.close();
-          this.tutorialOverlay?.hideCatalog();
         }
       },
       showFinale: () => this.tutorialOverlay?.showFinale(() => this.exitToLobby(), () => this.retryTutorialOtherCharacter()),
