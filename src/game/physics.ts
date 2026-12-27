@@ -93,6 +93,15 @@ import {
   PIT_POST_MERGE_BOOST_DECAY_SEC,
   PIT_POST_MERGE_BOOST_MULT,
   DRIVE_SPEED,
+  ICE_DRIFT_SLIP_MUL,
+  ICE_GRIP_AI,
+  ICE_GRIP_PLAYER_DRIFT,
+  ICE_GRIP_PLAYER_STEER,
+  ICE_GRIP_PLAYER_STRAIGHT,
+  ICE_MICRO_SLIDE_AI,
+  ICE_MICRO_SLIDE_PLAYER,
+  ICE_SLIP_ANGLE_MAX,
+  ICE_SLIP_KEEP,
   GLOBAL_SPEED_SCALE,
   HUD_KMH_PER_MPS,
   MAX_TOTAL_SPEED_MULT,
@@ -1872,14 +1881,14 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   let wantVx = fx;
   let wantVz = fz;
   if (body.mode === "DRIFTING" && body.wallKnockTimer <= 0) {
-    const slide = -body.steerVisual * (isIce ? DRIFT.slip * 1.55 : DRIFT.slip);
+    const slide = -body.steerVisual * (isIce ? DRIFT.slip * ICE_DRIFT_SLIP_MUL * ICE_SLIP_KEEP : DRIFT.slip);
     wantVx = fx + fz * slide;
     wantVz = fz - fx * slide;
     const mag = Math.hypot(wantVx, wantVz) || 1;
     wantVx /= mag;
     wantVz /= mag;
   } else if (isIce && steer !== 0 && body.wallKnockTimer <= 0) {
-    const microSlide = -steer * (body.isPlayer ? 0.24 : 0.08);
+    const microSlide = -steer * (body.isPlayer ? ICE_MICRO_SLIDE_PLAYER : ICE_MICRO_SLIDE_AI) * ICE_SLIP_KEEP;
     wantVx = fx + fz * microSlide;
     wantVz = fz - fx * microSlide;
     const mag = Math.hypot(wantVx, wantVz) || 1;
@@ -1895,13 +1904,13 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
       body.iceVz = wantVz;
       body.iceReady = true;
     } else {
-      const grip = body.isPlayer
+      const grip = (body.isPlayer
         ? body.mode === "DRIFTING"
-          ? 1.72
+          ? ICE_GRIP_PLAYER_DRIFT
           : steer !== 0
-            ? 2.38
-            : 3.45
-        : 5.4;
+            ? ICE_GRIP_PLAYER_STEER
+            : ICE_GRIP_PLAYER_STRAIGHT
+        : ICE_GRIP_AI) / ICE_SLIP_KEEP;
       const blend = 1 - Math.exp(-grip * dt);
       body.iceVx += (wantVx - body.iceVx) * blend;
       body.iceVz += (wantVz - body.iceVz) * blend;
@@ -1915,7 +1924,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
       }
       const noseAngle = Math.atan2(fx, fz);
       const velAngle = Math.atan2(body.iceVx, body.iceVz);
-      const slipAngle = clamp(wrapAngle(velAngle - noseAngle), -0.88, 0.88);
+      const slipAngle = clamp(wrapAngle(velAngle - noseAngle), -ICE_SLIP_ANGLE_MAX * ICE_SLIP_KEEP, ICE_SLIP_ANGLE_MAX * ICE_SLIP_KEEP);
       const clampedAngle = noseAngle + slipAngle;
       body.iceVx = Math.sin(clampedAngle);
       body.iceVz = Math.cos(clampedAngle);

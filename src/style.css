@@ -1048,6 +1048,13 @@ button, input { font-family: inherit; }
 }
 .track-meta { display: flex; flex-direction: column; }
 .track-meta span { font-size: 11px; color: #7d6458; }
+.track-name { display: inline-flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.track-meta .track-diff {
+  font-size: 13px;
+  font-weight: 800;
+  color: #2563eb;
+  letter-spacing: -0.02em;
+}
 
 .stat { display: flex; align-items: center; gap: 4px; }
 .stat em { width: 42px; font-style: normal; font-size: 10px; color: #7d6458; }

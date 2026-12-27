@@ -1,4 +1,4 @@
-import { AI_DIFFICULTY_PRESETS, CHARACTERS, RACE_TOTAL_RACERS, TRACKS, championSelectBlurb, characterBaseKmh, getCharacter, parseAiDifficulty, type AiDifficultyId, type CharacterId, type TrackId } from "../config/constants";
+import { AI_DIFFICULTY_PRESETS, CHARACTERS, RACE_TOTAL_RACERS, TRACKS, championSelectBlurb, characterBaseKmh, getCharacter, parseAiDifficulty, trackDifficultyLabel, type AiDifficultyId, type CharacterId, type TrackId } from "../config/constants";
 import type { NetPeerInfo } from "../game/net";
 import { fillPortrait } from "../game/characters";
 import type { RaceAudio } from "../game/audio";
@@ -70,8 +70,10 @@ export function createLobby(handlers: {
   trackCard.dataset.testid = "track-card";
   const trackThumb = el("span", "thumb thumb-village");
   const trackMeta = el("span", "track-meta");
-  const trackName = el("strong");
+  const trackName = el("strong", "track-name");
+  const trackDiff = el("span", "track-diff");
   const trackBlurb = el("span");
+  trackName.append(trackDiff);
   trackMeta.append(trackName, trackBlurb);
   trackCard.append(trackThumb, trackMeta);
   trackCarousel.append(trackPrev, trackCard, trackNext);
@@ -254,7 +256,9 @@ export function createLobby(handlers: {
     const track = TRACKS[trackIndex];
     const goal = `${Math.floor(track.targetTime / 60)}:${String(track.targetTime % 60).padStart(2, "0")}`;
     trackThumb.className = `thumb thumb-${track.id}`;
-    trackName.textContent = track.name;
+    trackName.replaceChildren(document.createTextNode(track.name), trackDiff);
+    trackDiff.textContent = trackDifficultyLabel(track);
+    trackDiff.hidden = !track.difficulty;
     trackBlurb.textContent = `${track.blurb} · 목표 ${goal}`;
     trackCard.dataset.testid = `track-${track.id}`;
     trackIndexLabel.textContent = `${trackIndex + 1} / ${TRACKS.length}`;

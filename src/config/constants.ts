@@ -476,8 +476,21 @@ export const BULL_BASE_SPEED_BEFORE = 0.88;
 export const STANDARD_REF_SPEED = 0.94;
 /** HUD km/h = DRIVE_SPEED × 배율 × HUD_KMH_PER_MPS = 168 × 배율. */
 export const HUD_KMH_PER_SPEED_MUL = DRIVE_SPEED * HUD_KMH_PER_MPS;
-export const BEAR_TARGET_KMH = 175;
-export const TANUKI_TARGET_KMH = 173;
+/** 도토리햄을 제외한 챔피언 기본속도 상향. 비율 로직은 그대로 두고 베이스만 올린다. */
+export const NON_HAMSTER_SPEED_BOOST_KMH = 9;
+export const BEAR_TARGET_KMH = 175 + NON_HAMSTER_SPEED_BOOST_KMH;
+export const TANUKI_TARGET_KMH = 173 + NON_HAMSTER_SPEED_BOOST_KMH;
+export const BULL_TARGET_KMH = 170 + NON_HAMSTER_SPEED_BOOST_KMH;
+/** 아이스 코스트 횡슬립. 0.5면 기존 미끄러짐의 절반. 그립은 이 값의 역수로 맞춘다. */
+export const ICE_SLIP_KEEP = 0.5;
+export const ICE_DRIFT_SLIP_MUL = 1.55;
+export const ICE_MICRO_SLIDE_PLAYER = 0.24;
+export const ICE_MICRO_SLIDE_AI = 0.08;
+export const ICE_SLIP_ANGLE_MAX = 0.88;
+export const ICE_GRIP_PLAYER_DRIFT = 1.72;
+export const ICE_GRIP_PLAYER_STEER = 2.38;
+export const ICE_GRIP_PLAYER_STRAIGHT = 3.45;
+export const ICE_GRIP_AI = 5.4;
 export function speedMulForHudKmh(kmh: number): number {
   return kmh / HUD_KMH_PER_SPEED_MUL;
 }
@@ -802,7 +815,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "bear",
     name: "새싹곰",
     number: "01",
-    concept: "175 km/h · 15초 타이어 -6% 최고 지구력 · A 얼음 창 14초 · Z 4×20 빙하 장판",
+    concept: `${BEAR_TARGET_KMH} km/h · 15초 타이어 -6% 최고 지구력 · A 얼음 창 14초 · Z 4×20 빙하 장판`,
     scale: 1,
     speed: speedMulForHudKmh(BEAR_TARGET_KMH),
     speedGrade: "밸런스",
@@ -850,9 +863,9 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "bull",
     name: "뿔황소",
     number: "03",
-    concept: "170 km/h · 15초 타이어 -11% · 카트 충돌 감속 없음·타이어 무손실·2초 +30% · 벽 -6% · A 용암 돔 15초 · Z 붉은 뿔 3초 +40%",
+    concept: `${BULL_TARGET_KMH} km/h · 15초 타이어 -11% · 카트 충돌 감속 없음·타이어 무손실·2초 +30% · 벽 -6% · A 용암 돔 15초 · Z 붉은 뿔 3초 +40%`,
     scale: 1.05,
-    speed: BULL_BASE_SPEED_BEFORE * 1.15,
+    speed: speedMulForHudKmh(BULL_TARGET_KMH),
     speedGrade: "돌파형",
     accel: 0.82,
     corner: 0.84,
@@ -874,7 +887,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "tanuki",
     name: "클로버너구리",
     number: "04",
-    concept: "173 km/h · 15초 타이어 -8% · 클로버 6개 보상 · 밟기 1초 +20%(쿨 2초) · 장미 -30% · A 토네이도 17초 · Z 강탈 +5",
+    concept: `${TANUKI_TARGET_KMH} km/h · 15초 타이어 -8% · 클로버 6개 보상 · 밟기 1초 +20%(쿨 2초) · 장미 -30% · A 토네이도 17초 · Z 강탈 +5`,
     scale: 1,
     speed: speedMulForHudKmh(TANUKI_TARGET_KMH),
     speedGrade: "민첩",
@@ -896,6 +909,8 @@ export const CHARACTERS: readonly CharacterDef[] = [
   },
 ];
 
+export type TrackDifficulty = "쉬움" | "보통" | "어려움";
+
 export interface TrackDef {
   id: TrackId;
   name: string;
@@ -906,6 +921,11 @@ export interface TrackDef {
   roadHalfWidth: number;
   speedMul: number;
   steerMul: number;
+  difficulty?: TrackDifficulty;
+}
+
+export function trackDifficultyLabel(track: TrackDef): string {
+  return track.difficulty ? `(${track.difficulty})` : "";
 }
 
 export const TUTORIAL_TRACK: TrackDef = {
@@ -929,6 +949,7 @@ export const TRACKS: readonly TrackDef[] = [
     roadHalfWidth: 7.8,
     speedMul: 1,
     steerMul: 1,
+    difficulty: "쉬움",
   },
   {
     id: "forest",
@@ -939,6 +960,7 @@ export const TRACKS: readonly TrackDef[] = [
     roadHalfWidth: 8.5,
     speedMul: 1,
     steerMul: 1,
+    difficulty: "보통",
   },
   {
     id: "ice",
@@ -949,6 +971,7 @@ export const TRACKS: readonly TrackDef[] = [
     roadHalfWidth: 12,
     speedMul: 1.02,
     steerMul: 1.06,
+    difficulty: "어려움",
   },
   {
     id: "mine",
@@ -959,6 +982,7 @@ export const TRACKS: readonly TrackDef[] = [
     roadHalfWidth: 7,
     speedMul: 1,
     steerMul: 1,
+    difficulty: "쉬움",
   },
 ];
 
