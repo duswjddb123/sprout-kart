@@ -2309,7 +2309,7 @@ export function clearMeteorDebuffs(body: KartBody): void {
   body.smallMeteorImmuneTimer = 0;
 }
 
-function tickMeteorDebuffs(body: KartBody, dt: number): void {
+export function tickMeteorDebuffs(body: KartBody, dt: number): void {
   if (body.meteorSlowTimer > 0) {
     body.meteorSlowTimer = Math.max(0, body.meteorSlowTimer - dt);
     if (body.meteorSlowTimer <= 0) {

@@ -388,6 +388,11 @@ function readPose(msg, id) {
   if (finiteIn(msg.squashStun, 0.01, 3)) pose.squashStun = round2(msg.squashStun);
   if (finiteIn(msg.squashAge, 0.01, 4)) pose.squashAge = round2(msg.squashAge);
   if (finiteIn(msg.squashRecover, 0.01, 1)) pose.squashRecover = round2(msg.squashRecover);
+  if (finiteIn(msg.meteorSlow, 0.01, 2)) pose.meteorSlow = round2(msg.meteorSlow);
+  if (finiteIn(msg.meteorSlowFactor, 0.5, 0.7)) pose.meteorSlowFactor = round2(msg.meteorSlowFactor);
+  if (finiteIn(msg.meteorSpin, 0.01, 0.8)) pose.meteorSpin = round2(msg.meteorSpin);
+  if (finiteIn(msg.meteorSpinSec, 0.7, 0.8)) pose.meteorSpinSec = round2(msg.meteorSpinSec);
+  if (finiteIn(msg.reverseControl, 0.01, 2)) pose.reverseControl = round2(msg.reverseControl);
   return pose;
 }
 

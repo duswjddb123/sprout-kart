@@ -90,6 +90,8 @@ export interface HudModel {
   ultAura: number;
   bearIceFlash: number;
   hamsterMeteorFlash: number;
+  reverseText: string;
+  reverseVignette: boolean;
   rearView: boolean;
   rearCamEnabled: boolean;
   bgmMuted: boolean;
@@ -336,6 +338,11 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   const rearIcon = el("strong");
   rearWarn.append(rearIcon);
   const roseVignette = el("div", "rose-vignette hidden");
+  const reverseBadge = el("div", "meteor-reverse-badge hidden");
+  reverseBadge.dataset.testid = "meteor-reverse-badge";
+  const reverseVignette = el("div", "meteor-reverse-vignette hidden");
+  reverseVignette.dataset.testid = "meteor-reverse-vignette";
+  let lastReverseText = "";
   const splash = el("div", "rose-splash hidden");
   splash.dataset.testid = "rose-splash";
   const awakenGlow = el("div", "awaken-glow hidden");
@@ -443,6 +450,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     veil,
     rearWarn,
     roseVignette,
+    reverseVignette,
+    reverseBadge,
     splash,
     awakenGlow,
     finalLap,
@@ -657,6 +666,13 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       rearWarn.classList.toggle("hidden", !model.rearWarn);
       rearIcon.textContent = model.rearWarnIcon;
       roseVignette.classList.toggle("hidden", !model.roseVignette);
+      const reverseOn = model.visible && !model.hideDriveHud && model.reverseText.length > 0;
+      if (model.reverseText !== lastReverseText) {
+        lastReverseText = model.reverseText;
+        reverseBadge.textContent = model.reverseText;
+      }
+      reverseBadge.classList.toggle("hidden", !reverseOn);
+      reverseVignette.classList.toggle("hidden", !(model.visible && !model.hideDriveHud && model.reverseVignette));
       splash.classList.toggle("hidden", !model.splash);
       awakenGlow.classList.toggle("hidden", !model.awakenGlow);
       const me = model.ranks.find((row) => row.me);

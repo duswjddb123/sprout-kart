@@ -204,7 +204,7 @@ import { CameraShake } from "./cameraShake";
 import { clampSlabCenterD, kartOnBearSlab, slabIsActive, slabIsLive, slabSpeedTarget, spawnBearSlab, type BearSlab } from "./bearSlab";
 import { createBearSlabVfx, type BearSlabCaster, type BearSlabVfx } from "../vfx/bearSlabVfx";
 import { kartHitByMeteor, meteorHitRadius, pickGiantMeteorTarget, pickSmallMeteorTarget, rivalInMeteorRange, spawnMeteor, startBarrage, type HamsterBarrage, type HamsterMeteor, type MeteorImpactEvent } from "./hamsterMeteor";
-import { createHamsterMeteorVfx, type HamsterMeteorVfx } from "../vfx/hamsterMeteorVfx";
+import { createHamsterMeteorVfx, type HamsterConfuseView, type HamsterMeteorVfx } from "../vfx/hamsterMeteorVfx";
 import { createBullHornVfx, type BullHornVfx } from "../vfx/bullHornVfx";
 import { applyTanukiPull, kartInTornado, separateTornadoKarts, spawnTanukiTornado, tornadoLive, tornadoWorld, type TanukiTornado } from "./tanukiTornado";
 import { createTanukiTornadoVfx, type TanukiPullView, type TanukiStealFx, type TanukiTornadoVfx } from "../vfx/tanukiTornadoVfx";
@@ -251,6 +251,7 @@ import {
   applySkillSlow,
   skillProjectileHitsWall,
   applyUltMeteorHit,
+  tickMeteorDebuffs,
   applySlow,
   addUltimateCharge,
   beginUltimate,
@@ -790,6 +791,7 @@ class Game {
   private hamsterBarrages: HamsterBarrage[] = [];
   private hamsterMeteors: HamsterMeteor[] = [];
   private hamsterMeteorVfx!: HamsterMeteorVfx;
+  private readonly confuseViews: HamsterConfuseView[] = [];
   private bullHornVfx!: BullHornVfx;
   private readonly bullMantleAge = new Map<string, number>();
   private tanukiStorms: TanukiTornado[] = [];
@@ -1203,6 +1205,7 @@ class Game {
     this.skillVfx.syncMeteors(EMPTY_SHOTS);
     this.bearSlabVfx.sync(this.runtime, this.bearSlabs, dt, this.bearCasterViews());
     this.hamsterMeteorVfx.sync(this.runtime, this.hamsterMeteors, this.camera, dt);
+    this.syncHamsterConfuse(dt);
     this.syncBullHornVfx(dt);
     this.syncTanukiTornadoVfx(dt);
     this.bearSlabVfx.syncKartRings(this.slabRingViews());
@@ -2023,6 +2026,7 @@ class Game {
         racer.body.goldShieldCharges = netPose.goldShield ? 1 : 0;
         racer.body.cloverMagnetTimer = netPose.cloverMagnet ? Math.max(racer.body.cloverMagnetTimer, 0.25) : 0;
         racer.body.tireCoolTimer = netPose.tireCool ? Math.max(racer.body.tireCoolTimer, 0.25) : 0;
+        tickMeteorDebuffs(racer.body, dt);
         if (typeof netPose.badgeSeq === "number" && netPose.badgeSeq !== this.remoteBadgeSeq.get(netPose.id) && typeof netPose.badge === "number" && (netPose.badgeKind === "fast" || netPose.badgeKind === "slow")) {
           this.remoteBadgeSeq.set(netPose.id, netPose.badgeSeq);
           this.overhead?.emit(netPose.id, netPose.badge, netPose.badgeKind, netPose.badgeKind === "fast" ? `+${netPose.badge}%↑` : undefined);
@@ -2599,6 +2603,8 @@ class Game {
       ultAura: this.state === "RACING" ? this.ultAura : 0,
       bearIceFlash: this.state === "RACING" ? this.bearIceFlash : 0,
       hamsterMeteorFlash: this.state === "RACING" ? this.hamsterMeteorFlash : 0,
+      reverseText: this.state === "RACING" && body.reverseControlTimer > 0 ? `좌우 조작 반전! (${body.reverseControlTimer.toFixed(1)}s)` : "",
+      reverseVignette: this.state === "RACING" && body.reverseControlTimer > 0,
       rearView: this.rearViewActive(),
       rearCamEnabled: this.rearViewAllowed(),
       bgmMuted: this.audio.getSettings().muted,
@@ -4088,6 +4094,7 @@ class Game {
   private onMeteorImpact(event: MeteorImpactEvent): void {
     const player = this.player().body;
     if (event.type === "giant") {
+      this.audio.hamsterGiantImpact();
       this.camShake.trigger(1.25, HAMSTER_METEOR_GIANT_SHAKE_SEC);
       if (event.casterId === player.id || this.racers.some((racer) => racer.body.isPlayer)) {
         this.hamsterGiantCamAge = 0;
@@ -4095,6 +4102,7 @@ class Game {
       }
       return;
     }
+    this.audio.hamsterMeteorImpact();
     this.camShake.trigger(0.22, 0.28, event.position, { x: player.x, z: player.z });
   }
 
@@ -4112,8 +4120,7 @@ class Game {
     if (barrage) meteor.age = Math.max(0, barrage.age - shot.spawnAge);
     if (meteor.age >= meteor.fallSec) meteor.impacted = meteor.age > meteor.fallSec + 0.08;
     this.hamsterMeteors.push(meteor);
-    // SFX_HOOK: ult_hamster_meteor_spawn
-    // SFX_HOOK: ult_hamster_meteor_fall
+    this.playMeteorFallSfx(meteor.kind);
   }
 
   private hamsterAiShouldCast(body: KartBody): boolean {
@@ -4623,8 +4630,7 @@ class Game {
         barrage.lastD = target.d;
         barrage.hasLast = true;
         barrage.nextIndex += 1;
-        // SFX_HOOK: ult_hamster_meteor_spawn
-        // SFX_HOOK: ult_hamster_meteor_fall
+        this.playMeteorFallSfx(meteor.kind);
         if (this.roomCode) {
           this.net?.sendUltMeteor({
             id: owner.isPlayer ? undefined : owner.id,
@@ -4658,6 +4664,8 @@ class Game {
           }
           if (applyUltMeteorHit(racer.body, meteor.kind)) {
             this.skillVfx.playHit({ kind: "hamster", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
+            this.audio.hamsterConfuseHit();
+            if (racer.body.isPlayer && meteor.kind === "small") this.pushToast("유성 피격! -50%");
             if (meteor.kind === "giant" && racer.body.isPlayer) {
               this.camShake.trigger(1.85, 0.9);
             }
@@ -5928,6 +5936,11 @@ class Game {
       goldShield: body.goldShieldTimer > 0 && body.goldShieldCharges > 0 ? true : undefined,
       cloverMagnet: body.cloverMagnetTimer > 0 ? true : undefined,
       tireCool: body.tireCoolTimer > 0 ? true : undefined,
+      meteorSlow: body.meteorSlowTimer > 0 ? q2(body.meteorSlowTimer) : undefined,
+      meteorSlowFactor: body.meteorSlowTimer > 0 ? q2(body.meteorSlowFactor) : undefined,
+      meteorSpin: body.meteorSpinTimer > 0 ? q2(body.meteorSpinTimer) : undefined,
+      meteorSpinSec: body.meteorSpinTimer > 0 ? q2(body.meteorSpinSec) : undefined,
+      reverseControl: body.reverseControlTimer > 0 ? q2(body.reverseControlTimer) : undefined,
       ceremony: body.ceremonyTimer > 0 ? q2(body.ceremonyTimer) : undefined,
       squashStun: body.squashStunTimer > 0 ? q2(body.squashStunTimer) : undefined,
       squashAge: body.squashAge > 0 ? q2(body.squashAge) : undefined,
@@ -6069,6 +6082,7 @@ class Game {
       if (typeof pose.clover === "number") body.cloverCount = Math.max(0, pose.clover);
       if (typeof pose.cloverGrace === "number") body.cloverGraceTimer = Math.max(0, pose.cloverGrace);
       if (typeof pose.cloverGraceCd === "number") body.cloverGraceCooldown = Math.max(0, pose.cloverGraceCd);
+      this.applyMeteorPose(body, pose);
       body.kartChargeTimer = typeof pose.kartCharge === "number" ? Math.max(0, pose.kartCharge) : 0;
       body.kartChargeMul = body.kartChargeTimer > 0 ? getCharacter(body.characterId).kartChargeMul : 1;
       body.kartChargeCooldown = typeof pose.kartChargeCd === "number" ? Math.max(0, pose.kartChargeCd) : 0;
@@ -6086,6 +6100,41 @@ class Game {
       syncBodyStats(racer.body);
       this.rebuildVisual(racer);
     }
+    this.applyMeteorPose(racer.body, pose);
+  }
+
+  private applyMeteorPose(body: KartBody, pose: NetPose): void {
+    const nextSpin = typeof pose.meteorSpin === "number" ? Math.max(0, pose.meteorSpin) : 0;
+    const nextReverse = typeof pose.reverseControl === "number" ? Math.max(0, pose.reverseControl) : 0;
+    const started = (nextSpin > 0 && body.meteorSpinTimer <= 0) || (nextReverse > 0 && body.reverseControlTimer <= 0);
+    body.meteorSlowTimer = typeof pose.meteorSlow === "number" ? Math.max(0, pose.meteorSlow) : 0;
+    body.meteorSlowFactor = body.meteorSlowTimer > 0 && typeof pose.meteorSlowFactor === "number" ? pose.meteorSlowFactor : 1;
+    body.meteorSpinTimer = nextSpin;
+    body.meteorSpinSec = nextSpin > 0 && typeof pose.meteorSpinSec === "number" ? pose.meteorSpinSec : 0;
+    body.reverseControlTimer = nextReverse;
+    if (started) this.audio.hamsterConfuseHit();
+  }
+
+  private playMeteorFallSfx(kind: "small" | "giant"): void {
+    if (kind === "giant") this.audio.hamsterGiantFall();
+    else this.audio.hamsterMeteorWhistle();
+  }
+
+  private syncHamsterConfuse(dt: number): void {
+    this.confuseViews.length = 0;
+    if (this.state === "RACING") {
+      for (const racer of this.racers) {
+        if (racer.body.asleep || racer.body.reverseControlTimer <= 0) continue;
+        this.confuseViews.push({
+          id: racer.body.id,
+          x: racer.body.x,
+          y: racer.body.y,
+          z: racer.body.z,
+          remain: racer.body.reverseControlTimer,
+        });
+      }
+    }
+    this.hamsterMeteorVfx.syncConfuse(this.confuseViews, this.camera, dt);
   }
 
   private removeRemote(id: string): void {

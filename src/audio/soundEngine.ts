@@ -68,6 +68,11 @@ export interface SoundEngine {
   finish: (place: number) => void;
   bearThunder: () => void;
   bearCrystal: () => void;
+  hamsterMeteorWhistle: () => void;
+  hamsterMeteorImpact: () => void;
+  hamsterGiantFall: () => void;
+  hamsterGiantImpact: () => void;
+  hamsterConfuseHit: () => void;
   dispose: () => void;
 }
 
@@ -257,7 +262,7 @@ export function createSoundEngine(onSfxPlay?: (durationSec: number) => void): So
     delay = 0,
   ): void => {
     const audio = ensure();
-    if (!audio || !dest || settings.muted || voices >= 10) return;
+    if (!audio || !dest || settings.muted || voices >= 16) return;
     const t = audio.currentTime + delay;
     const osc = audio.createOscillator();
     const g = audio.createGain();
@@ -282,7 +287,7 @@ export function createSoundEngine(onSfxPlay?: (durationSec: number) => void): So
 
   const noiseBurst = (dur: number, gain: number, freq: number, delay = 0): void => {
     const audio = ensure();
-    if (!audio || !sfxGain || !noiseBuffer || settings.muted || voices >= 10) return;
+    if (!audio || !sfxGain || !noiseBuffer || settings.muted || voices >= 16) return;
     const t = audio.currentTime + delay;
     const src = audio.createBufferSource();
     const filter = audio.createBiquadFilter();
@@ -523,6 +528,41 @@ export function createSoundEngine(onSfxPlay?: (durationSec: number) => void): So
       tone(2460, 0.14, "triangle", 0.05, sfxGain, 780, 0.02);
       noiseBurst(0.12, 0.12, 4600);
       noiseBurst(0.08, 0.07, 7200, 0.03);
+    },
+    hamsterMeteorWhistle() {
+      unlock();
+      if (settings.muted) return;
+      tone(1860, 0.28, "sine", 0.07, sfxGain, 420);
+      tone(2480, 0.22, "triangle", 0.035, sfxGain, 640, 0.02);
+    },
+    hamsterMeteorImpact() {
+      unlock();
+      if (settings.muted) return;
+      tone(92, 0.18, "sine", 0.16, sfxGain, 42);
+      tone(180, 0.12, "triangle", 0.08, sfxGain, 70);
+      noiseBurst(0.12, 0.12, 280);
+    },
+    hamsterGiantFall() {
+      unlock();
+      if (settings.muted) return;
+      tone(420, 1.02, "sawtooth", 0.07, sfxGain, 70);
+      tone(180, 0.98, "sine", 0.09, sfxGain, 38);
+      noiseBurst(0.95, 0.08, 900);
+    },
+    hamsterGiantImpact() {
+      unlock();
+      if (settings.muted) return;
+      tone(36, 0.72, "sine", 0.28, sfxGain, 22);
+      tone(58, 0.48, "triangle", 0.12, sfxGain, 28, 0.02);
+      noiseBurst(0.28, 0.18, 140);
+      noiseBurst(0.42, 0.08, 90, 0.08);
+    },
+    hamsterConfuseHit() {
+      unlock();
+      if (settings.muted) return;
+      tone(740, 0.22, "triangle", 0.08, sfxGain, 220);
+      tone(1180, 0.16, "sine", 0.05, sfxGain, 360, 0.04);
+      tone(520, 0.18, "square", 0.03, sfxGain, 180, 0.08);
     },
     dispose() {
       disposed = true;

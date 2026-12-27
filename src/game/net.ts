@@ -32,6 +32,11 @@ export interface NetPose {
   goldShield?: boolean;
   cloverMagnet?: boolean;
   tireCool?: boolean;
+  meteorSlow?: number;
+  meteorSlowFactor?: number;
+  meteorSpin?: number;
+  meteorSpinSec?: number;
+  reverseControl?: number;
 }
 
 export interface NetRewardDrop {

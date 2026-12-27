@@ -12,6 +12,8 @@ import {
 import { meteorWorld, wrapTrackS, type HamsterMeteor } from "../game/hamsterMeteor";
 import type { TrackRuntime } from "../game/tracks/trackData";
 
+const CONFUSE_POOL = 6;
+const CONFUSE_HIDE_M = 55;
 const POOL = 16;
 const SPARK_PER = 18;
 const SPARK_POOL = POOL * SPARK_PER;
@@ -19,6 +21,14 @@ const DEBRIS_POOL = 40;
 const AFTER_POOL = 16;
 const Y_MARK = ROAD_SURFACE_LIFT + 0.07;
 const SMALL_SIZE = KART_METER_M * 0.92;
+
+interface ConfuseFx {
+  root: THREE.Group;
+  ring: THREE.Mesh;
+  stars: THREE.Mesh[];
+  live: boolean;
+  id: string;
+}
 
 interface MeteorView {
   root: THREE.Group;
@@ -50,8 +60,17 @@ interface MeteorView {
   afterAge: number;
 }
 
+export interface HamsterConfuseView {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  remain: number;
+}
+
 export interface HamsterMeteorVfx {
   sync: (track: TrackRuntime, meteors: readonly HamsterMeteor[], camera: THREE.Camera, dt: number) => void;
+  syncConfuse: (items: readonly HamsterConfuseView[], camera: THREE.Camera, dt: number) => void;
   reset: () => void;
   dispose: () => void;
 }
@@ -237,6 +256,32 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
   debrisMesh.instanceMatrix.needsUpdate = true;
   afterMesh.instanceMatrix.needsUpdate = true;
 
+  const confuseViews: ConfuseFx[] = [];
+  const starGeo = new THREE.OctahedronGeometry(0.16, 0);
+  const ringGeo = new THREE.TorusGeometry(0.62, 0.045, 8, 20);
+  const arrowGeo = new THREE.ConeGeometry(0.09, 0.22, 6);
+  for (let i = 0; i < CONFUSE_POOL; i += 1) {
+    const root = new THREE.Group();
+    const ring = new THREE.Mesh(ringGeo, additive(0xc084fc, 0.88));
+    ring.rotation.x = Math.PI / 2;
+    const left = new THREE.Mesh(arrowGeo, additive(0xfacc15, 0.95));
+    const right = new THREE.Mesh(arrowGeo, additive(0xfacc15, 0.95));
+    left.position.set(-0.62, 0, 0);
+    right.position.set(0.62, 0, 0);
+    left.rotation.z = Math.PI / 2;
+    right.rotation.z = -Math.PI / 2;
+    const stars = [0, 1, 2].map((index) => {
+      const star = new THREE.Mesh(starGeo, additive(index === 1 ? 0xfde68a : 0xa855f7, 0.96));
+      root.add(star);
+      return star;
+    });
+    root.add(ring, left, right);
+    root.visible = false;
+    disableShadows(root);
+    scene.add(root);
+    confuseViews.push({ root, ring, stars, live: false, id: "" });
+  }
+
   const hide = (view: MeteorView): void => {
     view.live = false;
     view.id = "";
@@ -408,12 +453,59 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
       debrisMesh.instanceMatrix.needsUpdate = true;
       afterMesh.instanceMatrix.needsUpdate = true;
     },
+    syncConfuse(items, camera, dt) {
+      for (const view of confuseViews) {
+        if (view.live && !items.some((item) => item.id === view.id && item.remain > 0)) {
+          view.live = false;
+          view.id = "";
+          view.root.visible = false;
+        }
+      }
+      for (const item of items) {
+        if (item.remain <= 0) continue;
+        let view = confuseViews.find((entry) => entry.live && entry.id === item.id);
+        if (!view) view = confuseViews.find((entry) => !entry.live);
+        if (!view) continue;
+        view.live = true;
+        view.id = item.id;
+        view.root.position.set(item.x, item.y + 2.35, item.z);
+        const hideFar = camera.position.distanceTo(view.root.position) > CONFUSE_HIDE_M;
+        view.root.visible = !hideFar;
+        view.root.rotation.y += dt * 5.4;
+        view.ring.rotation.z += dt * 7.2;
+        for (let i = 0; i < view.stars.length; i += 1) {
+          const ang = view.root.rotation.y * 1.6 + (i * Math.PI * 2) / view.stars.length;
+          view.stars[i].position.set(Math.cos(ang) * 0.58, 0.12 + Math.sin(ang * 2) * 0.08, Math.sin(ang) * 0.58);
+          view.stars[i].rotation.y += dt * 8;
+        }
+        const fade = Math.max(0.25, Math.min(1, item.remain / 0.35));
+        (view.ring.material as THREE.MeshBasicMaterial).opacity = 0.88 * fade;
+      }
+    },
     reset() {
       for (const view of views) hide(view);
+      for (const view of confuseViews) {
+        view.live = false;
+        view.id = "";
+        view.root.visible = false;
+      }
       resetInstances();
     },
     dispose() {
       this.reset();
+      for (const view of confuseViews) {
+        view.root.removeFromParent();
+      }
+      starGeo.dispose();
+      ringGeo.dispose();
+      arrowGeo.dispose();
+      for (const view of confuseViews) {
+        view.root.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          const mat = mesh.material as THREE.Material | undefined;
+          mat?.dispose();
+        });
+      }
       for (const view of views) {
         view.root.removeFromParent();
         view.root.traverse((obj) => {
