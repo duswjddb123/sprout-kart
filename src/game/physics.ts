@@ -2859,40 +2859,33 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
       ? frameAt(track, body.s + clamp(progressDelta, -6, 6)).y
       : proj.frame.y;
   const targetY = rampY ?? roadY;
-  const prevY = body.y;
-  const follow = 1 - Math.exp(-SUSPENSION_Y_LAMBDA * dt);
-  body.y += (targetY - body.y) * follow;
-  if (!body.isPlayer && !body.flying && body.airTime <= 0) {
-    const maxRise = Math.max(0.08, 11.5 * dt);
-    const maxDrop = Math.max(0.1, 15.0 * dt);
-    body.y = clamp(body.y, prevY - maxDrop, prevY + maxRise);
-    if (Math.abs(body.y - roadY) < 1.35 && body.y < roadY) body.y = roadY;
-    else if (Math.abs(body.y - roadY) > 3.2) body.y = local.y;
+  const grounded = !body.flying && body.airTime <= 0;
+  if (grounded) {
+    body.y = targetY;
   } else {
-    if (Math.abs(proj.lateral) <= track.def.roadHalfWidth + 0.2 && body.y < roadY - 0.35) body.y = roadY;
-    if (!body.flying && body.airTime <= 0 && Math.abs(proj.lateral) <= track.def.roadHalfWidth + 0.45) {
-      if (Math.abs(body.y - roadY) > 1.15) body.y = roadY;
-      else if (body.y < roadY) body.y = roadY;
-    }
+    const follow = 1 - Math.exp(-SUSPENSION_Y_LAMBDA * dt);
+    body.y += (targetY - body.y) * follow;
   }
   const pitFloor = pitSurfaceY(track, body.x, body.z, body.s, body.y);
   if (pitFloor !== null && body.y < pitFloor) body.y = pitFloor;
+  const roadPitch = Math.atan2(proj.frame.ty, Math.hypot(proj.frame.tx, proj.frame.tz) || 1);
   if (ramp) {
     if (track.def.id === "forest") {
-      body.pitch += (Math.atan2(proj.frame.ty, 1) - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
+      body.pitch = grounded ? roadPitch : body.pitch + (roadPitch - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
     } else {
       const along = (body.x - ramp.x) * ramp.tx + (body.z - ramp.z) * ramp.tz + ramp.length * 0.5;
       const slope = along < ramp.length * 0.58 ? ramp.height / (ramp.length * 0.58) : -ramp.height / (ramp.length * 0.42);
-      body.pitch += (Math.atan(slope) - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
+      const rampPitch = Math.atan(slope);
+      body.pitch = grounded ? rampPitch : body.pitch + (rampPitch - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
     }
     const facing = Math.sin(body.yaw) * ramp.tx + Math.cos(body.yaw) * ramp.tz;
     if (!body.rampLatch && facing > 0.35 && body.stairBoostCooldown <= 0) beginFlight(body, track);
     body.rampLatch = true;
   } else {
     body.rampLatch = false;
-    body.pitch += (Math.atan2(proj.frame.ty, 1) - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
+    body.pitch = grounded ? roadPitch : body.pitch + (roadPitch - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
   }
-  const maxPitch = (MAX_TRACK_SLOPE_DEG * Math.PI) / 180 + 0.06;
+  const maxPitch = grounded ? Math.PI * 0.42 : (MAX_TRACK_SLOPE_DEG * Math.PI) / 180 + 0.06;
   body.pitch = clamp(body.pitch, -maxPitch, maxPitch);
   const forward = Math.sin(body.yaw) * proj.frame.tx + Math.cos(body.yaw) * proj.frame.tz;
   if (Math.abs(proj.lateral) < track.def.roadHalfWidth - 0.8 && forward > 0.25 && Math.abs(body.y - roadY) < 1.4) {

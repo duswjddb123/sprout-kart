@@ -304,6 +304,7 @@ import {
   type KartBody,
 } from "./physics";
 import { buildTrackView, getTrackAtmosphere, type TrackView } from "./tracks/trackBuilder";
+import { rampSurfaceY } from "./ramps";
 import { boundaryAt, createTrackRuntime, frameAt, inTunnel, loopDelta, pitApproach, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
 import { iceLoopFrameAt, inIceLoopRail, syncKartToIceLoop } from "./tracks/iceLoop";
 import { surfaceAt } from "./tracks/trackLayouts";
@@ -2000,6 +2001,7 @@ class Game {
       if (netPose) {
         this.blendRemotePose(racer.body, netPose, dt);
         if (this.runtime.iceLoop) syncKartToIceLoop(racer.body, this.runtime);
+        this.stickKartToRoad(racer.body, netPose);
         racer.body.speed = netPose.speed;
         racer.body.lapsCompleted = netPose.lap;
         racer.body.finished = Boolean(netPose.finished);
@@ -2080,10 +2082,12 @@ class Game {
       racer.landDip += (0 - racer.landDip) * (1 - Math.exp(-9 * dt));
       if (racer.body.flying || racer.body.airTime > 0) racer.trickSpin += dt * Math.PI * 2 * 0.85;
       else racer.trickSpin += (0 - racer.trickSpin) * (1 - Math.exp(-10 * dt));
-      if (!racer.visReady) {
+      const groundedVisual = !racer.body.flying && racer.body.airTime <= 0 && !onLoop;
+      if (!racer.visReady || groundedVisual) {
         racer.visY = targetY;
         racer.visPitch = targetPitch;
-        racer.visRoll = targetRoll;
+        if (!racer.visReady) racer.visRoll = targetRoll;
+        else racer.visRoll += (targetRoll - racer.visRoll) * (1 - Math.exp(-SUSPENSION_ROLL_LAMBDA * dt));
         racer.visReady = true;
       } else {
         racer.visY += (targetY - racer.visY) * (1 - Math.exp(-SUSPENSION_Y_LAMBDA * dt));
@@ -2124,7 +2128,8 @@ class Game {
           racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + hitU * Math.PI * 2 + meteorSpinU * Math.PI * 2 + stormStunU * Math.PI * 8 + tumbleYaw;
           const tumblePitch = airAge > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0;
           const tumbleRoll = airAge > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0;
-          racer.visual.root.rotation.x = Math.max(-0.72, Math.min(0.72, racer.visPitch + tumblePitch));
+          const pitchLimit = groundedVisual ? 0.95 : 0.72;
+          racer.visual.root.rotation.x = Math.max(-pitchLimit, Math.min(pitchLimit, racer.visPitch + tumblePitch));
           racer.visual.root.rotation.z = Math.max(-0.72, Math.min(0.72, racer.visRoll + tumbleRoll));
         }
         if (racer.body.loopLocked && (racer.body.airborneTimer > 0 || racer.body.stormStunTimer > 0)) {
@@ -6078,6 +6083,20 @@ class Game {
       vyaw = wrapAngle(pose.yaw - prev.pose.yaw) / span;
     }
     this.netMotion.set(pose.id, { pose, vx, vy, vz, vyaw, receivedAt: now });
+  }
+
+  private stickKartToRoad(body: KartBody, pose: NetPose): void {
+    if (body.asleep || body.flying || body.airTime > 0 || body.loopLocked || inIceLoopRail(this.runtime, body.s)) return;
+    const poseProj = projectNear(this.runtime, pose.x, pose.z, body.s, pose.y, Math.sin(pose.yaw), Math.cos(pose.yaw));
+    const posePit = pitSurfaceY(this.runtime, pose.x, pose.z, poseProj.s, pose.y);
+    const poseRamp = rampSurfaceY(this.runtime, pose.x, pose.z, 0.55);
+    const poseRoad = posePit ?? poseRamp ?? poseProj.frame.y;
+    if (pose.y > poseRoad + 1.15) return;
+    const proj = projectNear(this.runtime, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
+    const pitY = pitSurfaceY(this.runtime, body.x, body.z, body.s, body.y);
+    const rampY = rampSurfaceY(this.runtime, body.x, body.z, body.rampHold ? 0.55 : 0);
+    body.y = pitY ?? rampY ?? proj.frame.y;
+    body.pitch = Math.atan2(proj.frame.ty, Math.hypot(proj.frame.tx, proj.frame.tz) || 1);
   }
 
   private blendRemotePose(body: KartBody, pose: NetPose, dt: number): void {
