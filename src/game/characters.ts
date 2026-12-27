@@ -1215,6 +1215,7 @@ export interface KartFeel {
   overtake?: boolean;
   jumped?: boolean;
   ceremony?: number;
+  skipFx?: boolean;
 }
 
 export function updateKartVisual(
@@ -1291,8 +1292,13 @@ export function updateKartVisual(
   const sparkMat = visual.sparks.material as THREE.PointsMaterial;
   const tier = feel?.driftChargeTier ?? 0;
   sparkMat.color.setHex(tier >= 3 ? 0xd946ef : tier === 2 ? 0xff9f1c : 0x00e5ff);
-  simParticles(visual.sparkParts, visual.sparks, dt, emit || boosting, false, boosting ? 0.7 : 1);
-  simParticles(visual.smokeParts, visual.smoke, dt, emit || thinSmoke || boosting, true, thinSmoke ? 0.28 : 1);
+  if (feel?.skipFx) {
+    visual.sparks.visible = false;
+    visual.smoke.visible = false;
+  } else {
+    simParticles(visual.sparkParts, visual.sparks, dt, emit || boosting, false, boosting ? 0.7 : 1);
+    simParticles(visual.smokeParts, visual.smoke, dt, emit || thinSmoke || boosting, true, thinSmoke ? 0.28 : 1);
+  }
   visual.flames.visible = boosting;
   visual.flames.scale.set(1, 1, boosting ? (express ? 1.8 : 1.4) + Math.sin(time * 28) * 0.25 : 1);
   visual.flames.traverse((node) => {

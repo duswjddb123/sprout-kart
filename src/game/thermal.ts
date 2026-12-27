@@ -10,6 +10,10 @@ import {
   MOBILE_SIM_HZ,
   PC_CAMERA_FAR,
   PC_DPR_CAP,
+  PC_FPS_CAP,
+  PC_IGPU_CAMERA_FAR,
+  PC_IGPU_DPR_CAP,
+  PC_IGPU_DPR_FLOOR,
 } from "../config/constants";
 
 export interface FramePace {
@@ -21,6 +25,37 @@ export function isMobileGpu(): boolean {
   if (window.matchMedia("(pointer: coarse)").matches) return true;
   const shortSide = Math.min(window.innerWidth || 0, window.innerHeight || 0);
   return navigator.maxTouchPoints > 0 && shortSide > 0 && shortSide <= 920;
+}
+
+let integratedGpuCache: boolean | null = null;
+
+/** Intel/AMD 내장·모바일 GPU. 이산 NVIDIA/라데온 RX는 제외한다. */
+export function isIntegratedGpu(): boolean {
+  if (integratedGpuCache !== null) return integratedGpuCache;
+  if (typeof document === "undefined") {
+    integratedGpuCache = false;
+    return false;
+  }
+  try {
+    const canvas = document.createElement("canvas");
+    const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+    if (!gl) {
+      integratedGpuCache = false;
+      return false;
+    }
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const renderer = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)).toLowerCase();
+    const discrete = /nvidia|geforce|rtx|gtx|quadro|radeon rx|radeon pro/.test(renderer);
+    integratedGpuCache = !discrete && /intel|uhd|iris|hd graphics|radeon graphics|apple gpu|mali|adreno|powervr/.test(renderer);
+    return integratedGpuCache;
+  } catch {
+    integratedGpuCache = false;
+    return false;
+  }
+}
+
+export function isLowPowerGpu(): boolean {
+  return isMobileGpu() || isIntegratedGpu();
 }
 
 export function readHeatSave(): boolean {
@@ -40,13 +75,21 @@ export function writeHeatSave(on: boolean): void {
 }
 
 export function mobilePixelCap(heatSave: boolean, adaptiveFloor: boolean): number {
-  if (!isMobileGpu()) return PC_DPR_CAP;
-  if (heatSave || adaptiveFloor) return MOBILE_DPR_FLOOR;
-  return MOBILE_DPR_CAP;
+  if (isMobileGpu()) {
+    if (heatSave || adaptiveFloor) return MOBILE_DPR_FLOOR;
+    return MOBILE_DPR_CAP;
+  }
+  if (isIntegratedGpu()) {
+    if (heatSave || adaptiveFloor) return PC_IGPU_DPR_FLOOR;
+    return PC_IGPU_DPR_CAP;
+  }
+  return PC_DPR_CAP;
 }
 
 export function mobileCameraFar(): number {
-  return isMobileGpu() ? MOBILE_CAMERA_FAR : PC_CAMERA_FAR;
+  if (isMobileGpu()) return MOBILE_CAMERA_FAR;
+  if (isIntegratedGpu()) return PC_IGPU_CAMERA_FAR;
+  return PC_CAMERA_FAR;
 }
 
 export function simIntervalMs(idleSim: boolean): number {
@@ -55,9 +98,12 @@ export function simIntervalMs(idleSim: boolean): number {
 }
 
 export function renderIntervalMs(idleRender: boolean, heatSave: boolean): number {
-  if (!isMobileGpu()) return 0;
+  if (isMobileGpu()) {
+    if (idleRender) return 1000 / MOBILE_IDLE_FPS_CAP;
+    return 1000 / (heatSave ? MOBILE_HEATSAVE_FPS_CAP : MOBILE_FPS_CAP);
+  }
   if (idleRender) return 1000 / MOBILE_IDLE_FPS_CAP;
-  return 1000 / (heatSave ? MOBILE_HEATSAVE_FPS_CAP : MOBILE_FPS_CAP);
+  return 1000 / PC_FPS_CAP;
 }
 
 export function hudIntervalMs(): number {

@@ -7,6 +7,7 @@ import { frameAt, tInRange, type TrackRuntime } from "./trackData";
 
 export const ICE_DECOR_CLEAR_M = 4.5;
 const SNOW_COUNT = 200;
+const SNOW_COUNT_LITE = 80;
 const SNOW_BOX = 34;
 const SNOW_HEIGHT = 16;
 
@@ -172,9 +173,10 @@ export function buildIceTheme(store: MeshStore, root: THREE.Group, track: TrackR
   store.geos.push(auroraA.geometry, auroraB.geometry);
   store.mats.push(auroraA.material as THREE.Material, auroraB.material as THREE.Material);
 
-  const snowPos = new Float32Array(SNOW_COUNT * 3);
-  const snowVel = new Float32Array(SNOW_COUNT);
-  for (let i = 0; i < SNOW_COUNT; i += 1) {
+  const snowCount = lite ? SNOW_COUNT_LITE : SNOW_COUNT;
+  const snowPos = new Float32Array(snowCount * 3);
+  const snowVel = new Float32Array(snowCount);
+  for (let i = 0; i < snowCount; i += 1) {
     snowPos[i * 3] = (Math.random() - 0.5) * SNOW_BOX;
     snowPos[i * 3 + 1] = Math.random() * SNOW_HEIGHT;
     snowPos[i * 3 + 2] = (Math.random() - 0.5) * SNOW_BOX;
@@ -276,19 +278,23 @@ export function buildIceTheme(store: MeshStore, root: THREE.Group, track: TrackR
     return value;
   };
 
+  let lastFx = -1;
   return {
     object: group,
     update(time: number, camera?: THREE.Camera) {
-      waveAurora(auroraA, time);
-      waveAurora(auroraB, time + 1.3);
-      const attr = snow.geometry.getAttribute("position") as THREE.BufferAttribute;
       const cx = camera?.position.x ?? 0;
       const cy = camera?.position.y ?? 2;
       const cz = camera?.position.z ?? 0;
       snow.position.set(cx, cy, cz);
-      for (let i = 0; i < SNOW_COUNT; i += 1) {
+      if (lastFx >= 0 && time - lastFx < 1 / 30) return;
+      const dtFx = lastFx < 0 ? 0.016 : Math.min(0.05, time - lastFx);
+      lastFx = time;
+      waveAurora(auroraA, time);
+      waveAurora(auroraB, time + 1.3);
+      const attr = snow.geometry.getAttribute("position") as THREE.BufferAttribute;
+      for (let i = 0; i < snowCount; i += 1) {
         let x = attr.getX(i) + Math.sin(time * 0.7 + i) * 0.01;
-        let y = attr.getY(i) - snowVel[i] * 0.016;
+        let y = attr.getY(i) - snowVel[i] * dtFx * 0.96;
         let z = attr.getZ(i) + Math.cos(time * 0.5 + i * 0.3) * 0.008;
         if (y < -2) y += SNOW_HEIGHT;
         x = wrap(x, SNOW_BOX);

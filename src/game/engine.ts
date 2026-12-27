@@ -160,6 +160,8 @@ import {
   SHOW_START_PEDAL_GUIDE,
   TUNNEL_CLEARANCE,
   OCCLUDER_FADE_OPACITY,
+  PC_IGPU_SHADOW_MAP,
+  PC_SHADOW_MAP,
   type CharacterId,
   type GameState,
   type TrackId,
@@ -243,6 +245,8 @@ import { createPitBlackholeScene, type PitBlackholeScene } from "./pitBlackholeS
 import { aiDifficultyPreset, getAiDifficulty, readStoredAiDifficulty, setAiDifficulty } from "./aiDifficulty";
 import {
   hudIntervalMs,
+  isIntegratedGpu,
+  isLowPowerGpu,
   isMobileGpu,
   mobileCameraFar,
   mobilePixelCap,
@@ -940,6 +944,15 @@ class Game {
   private readonly loopCamUp = new THREE.Vector3(0, 1, 0);
   private readonly loopKartQuat = new THREE.Quaternion();
   private readonly loopBasis = new THREE.Matrix4();
+  private readonly loopForward = new THREE.Vector3();
+  private readonly loopUp = new THREE.Vector3();
+  private readonly loopRight = new THREE.Vector3();
+  private readonly loopRollQ = new THREE.Quaternion();
+  private readonly loopTumbleE = new THREE.Euler();
+  private readonly loopTumbleQ = new THREE.Quaternion();
+  private readonly worldUp = new THREE.Vector3(0, 1, 0);
+  private readonly atmoBg = new THREE.Color();
+  private shadowTick = 0;
   private cameraLock = 0;
   private cameraRecover = false;
   private impactContact = false;
@@ -971,9 +984,10 @@ class Game {
     root.append(this.stage);
 
     const mobileGpu = isMobileGpu();
+    const lowPower = isLowPowerGpu();
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !mobileGpu,
-      powerPreference: mobileGpu ? "default" : "high-performance",
+      antialias: !lowPower,
+      powerPreference: lowPower ? "default" : "high-performance",
       alpha: false,
       stencil: false,
     });
@@ -981,7 +995,8 @@ class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = !mobileGpu;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = lowPower ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = !isIntegratedGpu() || mobileGpu;
     this.stage.append(this.renderer.domElement);
     this.speedLines = createSpeedLines(this.stage);
     this.skids = createSkids(this.scene);
@@ -1011,7 +1026,7 @@ class Game {
     this.ambient = new THREE.AmbientLight(0xfff0dc, 0.2);
     this.sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
     this.sun.castShadow = !mobileGpu;
-    const shadowRes = 2048;
+    const shadowRes = isIntegratedGpu() ? PC_IGPU_SHADOW_MAP : PC_SHADOW_MAP;
     this.sun.shadow.mapSize.set(shadowRes, shadowRes);
     this.sun.shadow.bias = -0.00025;
     this.sun.shadow.normalBias = 0.04;
@@ -1024,7 +1039,7 @@ class Game {
     this.sun.shadow.camera.far = 140;
     this.rim = new THREE.DirectionalLight(0xc5e4ff, 0.5);
     this.scene.add(this.hemi, this.ambient, this.sun, this.sun.target, this.rim, this.rim.target);
-    if (mobileGpu) {
+    if (lowPower) {
       this.composer = null;
       this.bloom = null;
     } else {
@@ -2135,12 +2150,13 @@ class Game {
         if (racer.body.loopLocked && (racer.body.airborneTimer > 0 || racer.body.stormStunTimer > 0)) {
           const airAge = racer.body.airborneAge;
           const stormStunU = racer.body.stormStunTimer > 0 ? 1 - racer.body.stormStunTimer / TANUKI_STORM_STUN_SEC : 0;
-          const tumble = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+          this.loopTumbleE.set(
             racer.body.airborneTimer > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0,
             (racer.body.airborneTimer > 0 ? airAge * 5.4 : 0) + stormStunU * Math.PI * 8,
             racer.body.airborneTimer > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0,
-          ));
-          racer.visual.root.quaternion.multiply(tumble);
+          );
+          this.loopTumbleQ.setFromEuler(this.loopTumbleE);
+          racer.visual.root.quaternion.multiply(this.loopTumbleQ);
         }
       }
       const farFx = !racer.body.isPlayer && this.camera.position.distanceToSquared(racer.visual.root.position) > 55 * 55;
@@ -2184,9 +2200,9 @@ class Game {
         emblem: this.kartEmblem(racer),
       });
       const glow = racer.body.isPlayer && inTunnel(this.runtime, racer.body.s);
-      racer.visual.headLight.intensity = !isMobileGpu() && glow ? 7 : 0;
-      racer.visual.boostLight.visible = !isMobileGpu();
-      racer.visual.headLight.visible = !isMobileGpu();
+      racer.visual.headLight.intensity = !isLowPowerGpu() && glow ? 7 : 0;
+      racer.visual.boostLight.visible = !isLowPowerGpu();
+      racer.visual.headLight.visible = !isLowPowerGpu();
       for (const bulb of racer.visual.headBulbs) {
         const material = bulb.material as THREE.MeshStandardMaterial;
         material.emissiveIntensity = glow ? 2.6 : 0.05;
@@ -2207,6 +2223,7 @@ class Game {
         overtake: this.time < racer.overtakeUntil,
         jumped: racer.body.airTime > 0 || racer.body.flying,
         ceremony: racer.body.ceremonyTimer > 0 ? bullCeremonyRaise(BULL_CEREMONY_SEC - racer.body.ceremonyTimer, BULL_CEREMONY_SEC) : 0,
+        skipFx: farFx,
       };
       const tireService = this.service?.kind === "tire" ? this.service.time : -1;
       if (racer.body.isPlayer) {
@@ -2255,13 +2272,17 @@ class Game {
     this.tutorialProps?.update(dt, this.time, guideKart, brakeGuarding(guideKart));
     const dummyRacer = this.racers.find((racer) => racer.body.tutorialDummy && !racer.body.asleep);
     this.tutorialProps?.updateDummy(dummyRacer?.body ?? null, dummyRacer?.body.cloverCount ?? 0, this.time);
-    this.pickups?.update(this.time, dt);
+    this.pickups?.update(this.time, dt, this.camera.position.x, this.camera.position.z);
     this.syncRewardVfx();
     this.updateLamps();
     const player = this.player();
     this.sun.position.set(player.body.x + 16, player.body.y + 28, player.body.z + 8);
     this.sun.target.position.set(player.body.x, player.body.y + 0.6, player.body.z);
     this.sun.target.updateMatrixWorld();
+    if (this.renderer.shadowMap.enabled && !this.renderer.shadowMap.autoUpdate) {
+      this.shadowTick += 1;
+      this.renderer.shadowMap.needsUpdate = this.shadowTick % 2 === 0;
+    }
     this.rim.position.set(player.body.x - 12, player.body.y + 7, player.body.z - 14);
     this.rim.target.position.set(player.body.x, player.body.y + 0.8, player.body.z);
     this.rim.target.updateMatrixWorld();
@@ -2351,7 +2372,7 @@ class Game {
       this.updateLoopCamera(body, pose, dt);
       return;
     }
-    this.loopCamUp.lerp(new THREE.Vector3(0, 1, 0), 1 - Math.exp(-8 * dt)).normalize();
+    this.loopCamUp.lerp(this.worldUp, 1 - Math.exp(-8 * dt)).normalize();
     this.camera.up.copy(this.loopCamUp);
     if (this.state === "RACING" && this.introLeft > 0) {
       this.introLeft = Math.max(0, this.introLeft - dt);
@@ -5699,7 +5720,7 @@ class Game {
     this.releaseBuiltTrack();
     const runtime = createTrackRuntime(getTrack(this.trackId));
     this.runtime = runtime;
-    this.view = buildTrackView(runtime, false);
+    this.view = buildTrackView(runtime, isLowPowerGpu());
     this.pitHubInterior = this.view.object.getObjectByName("pitHubInterior") ?? null;
     if (this.pitHubInterior) this.pitHubInterior.visible = false;
     this.pickups = buildPickups(runtime);
@@ -5746,8 +5767,13 @@ class Game {
 
   private applyAtmosphere(atmo: TrackView["atmosphere"]): void {
     this.lastAtmo = atmo;
-    this.scene.background = new THREE.Color(atmo.fog);
-    this.scene.fog = new THREE.FogExp2(atmo.fog, atmo.fogDensity * (isMobileGpu() ? 1.45 : 1));
+    this.scene.background = this.atmoBg.setHex(atmo.fog);
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.setHex(atmo.fog);
+      this.scene.fog.density = atmo.fogDensity * (isMobileGpu() ? 1.45 : 1);
+    } else {
+      this.scene.fog = new THREE.FogExp2(atmo.fog, atmo.fogDensity * (isMobileGpu() ? 1.45 : 1));
+    }
     this.hemi.color.setHex(atmo.hemiSky);
     this.hemi.groundColor.setHex(atmo.hemiGround);
     this.hemi.intensity = atmo.hemiIntensity;
@@ -6226,14 +6252,15 @@ class Game {
   }
 
   private noteAdaptiveDpr(rawDt: number): void {
-    if (!isMobileGpu() || rawDt <= 0) return;
+    if (!isLowPowerGpu() || rawDt <= 0) return;
     if (this.thermalIdleSim() || this.thermalIdleRender()) return;
     const fps = 1 / rawDt;
     this.fpsEma = this.fpsEma * 0.9 + fps * 0.1;
     if (this.fpsEma < 48) this.lowFpsSec += rawDt;
     else this.lowFpsSec = Math.max(0, this.lowFpsSec - rawDt * 0.5);
-    if (this.lowFpsSec >= 1.5 && this.adaptiveDpr !== 0.85) {
-      this.adaptiveDpr = 0.85;
+    const floor = isMobileGpu() ? 0.85 : 1;
+    if (this.lowFpsSec >= 1.5 && this.adaptiveDpr !== floor) {
+      this.adaptiveDpr = floor;
       this.resize();
     }
   }
@@ -6275,16 +6302,18 @@ class Game {
 
   private applyThermalProfile(): void {
     const mobile = isMobileGpu();
-    this.drivingVfx.setLite(mobile, this.heatSave);
-    this.itemVfx.setLite(mobile, this.heatSave);
+    const lowPower = isLowPowerGpu();
+    this.drivingVfx.setLite(lowPower, this.heatSave);
+    this.itemVfx.setLite(lowPower, this.heatSave);
     this.camera.far = mobileCameraFar();
     this.camera.updateProjectionMatrix();
     this.renderer.shadowMap.enabled = !mobile;
+    this.renderer.shadowMap.autoUpdate = !isIntegratedGpu() || mobile;
     this.sun.castShadow = !mobile;
     for (const racer of this.racers) {
-      racer.visual.boostLight.visible = !mobile;
-      racer.visual.headLight.visible = !mobile;
-      if (mobile) {
+      racer.visual.boostLight.visible = !lowPower;
+      racer.visual.headLight.visible = !lowPower;
+      if (lowPower) {
         racer.visual.boostLight.intensity = 0;
         racer.visual.headLight.intensity = 0;
       }
@@ -6725,14 +6754,14 @@ class Game {
     const nx = frame?.nx ?? racer.body.loopUpX;
     const ny = frame?.ny ?? racer.body.loopUpY;
     const nz = frame?.nz ?? racer.body.loopUpZ;
-    const forward = new THREE.Vector3(tx, ty, tz).normalize();
-    const up = new THREE.Vector3(nx, ny, nz).normalize();
-    const right = new THREE.Vector3().crossVectors(up, forward).normalize();
-    up.crossVectors(forward, right).normalize();
-    this.loopBasis.makeBasis(right, up, forward);
+    this.loopForward.set(tx, ty, tz).normalize();
+    this.loopUp.set(nx, ny, nz).normalize();
+    this.loopRight.crossVectors(this.loopUp, this.loopForward).normalize();
+    this.loopUp.crossVectors(this.loopForward, this.loopRight).normalize();
+    this.loopBasis.makeBasis(this.loopRight, this.loopUp, this.loopForward);
     this.loopKartQuat.setFromRotationMatrix(this.loopBasis);
-    const rollQ = new THREE.Quaternion().setFromAxisAngle(forward, roll);
-    this.loopKartQuat.multiply(rollQ);
+    this.loopRollQ.setFromAxisAngle(this.loopForward, roll);
+    this.loopKartQuat.multiply(this.loopRollQ);
     racer.visual.root.quaternion.slerp(this.loopKartQuat, 0.42);
   }
 
@@ -6744,17 +6773,17 @@ class Game {
     const nx = frame?.nx ?? body.loopUpX;
     const ny = frame?.ny ?? body.loopUpY;
     const nz = frame?.nz ?? body.loopUpZ;
-    const up = new THREE.Vector3(nx, ny, nz).normalize();
-    if (this.loopCamUp.dot(up) < 0.15) this.snapCam = true;
-    this.loopCamUp.lerp(up, this.snapCam ? 1 : 1 - Math.exp(-12 * dt)).normalize();
+    this.loopUp.set(nx, ny, nz).normalize();
+    if (this.loopCamUp.dot(this.loopUp) < 0.15) this.snapCam = true;
+    this.loopCamUp.lerp(this.loopUp, this.snapCam ? 1 : 1 - Math.exp(-12 * dt)).normalize();
     const back = CHASE_CAM_DIST + 4.4;
     const height = CHASE_CAM_HEIGHT + 2.7;
-    const tangent = new THREE.Vector3(tx, ty, tz).normalize();
+    this.loopForward.set(tx, ty, tz).normalize();
     this.desired.set(pose.x, pose.y, pose.z);
-    this.desired.addScaledVector(tangent, -back);
+    this.desired.addScaledVector(this.loopForward, -back);
     this.desired.addScaledVector(this.loopCamUp, height);
     this.look.set(pose.x, pose.y, pose.z);
-    this.look.addScaledVector(tangent, CAM_LOOK_FORWARD + 7);
+    this.look.addScaledVector(this.loopForward, CAM_LOOK_FORWARD + 7);
     this.look.addScaledVector(this.loopCamUp, CAM_LOOK_LIFT + 0.35);
     if (this.snapCam) {
       this.camera.position.copy(this.desired);

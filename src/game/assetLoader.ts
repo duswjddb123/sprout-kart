@@ -228,6 +228,7 @@ export function updateYBillboards(root: THREE.Object3D, camera: THREE.Camera): v
     if (!obj.userData.yBillboard) return;
     const dx = camera.position.x - obj.position.x;
     const dz = camera.position.z - obj.position.z;
+    if (dx * dx + dz * dz > 90 * 90) return;
     obj.rotation.x = 0;
     obj.rotation.z = 0;
     obj.rotation.y = Math.atan2(dx, dz);

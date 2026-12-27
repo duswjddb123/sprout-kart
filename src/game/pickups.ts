@@ -52,7 +52,7 @@ interface Gift {
 
 export interface PickupField {
   object: THREE.Group;
-  update: (time: number, dt: number) => void;
+  update: (time: number, dt: number, camX?: number, camZ?: number) => void;
   gather: (kartId: string, x: number, y: number, z: number, kartRadius: number, cloverBonus?: number) => RoadGift[];
   listActive: () => { kind: RoadGift; x: number; y: number; z: number }[];
   countActiveClovers: () => number;
@@ -246,7 +246,7 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
   const activeBuf: { kind: RoadGift; x: number; y: number; z: number }[] = [];
   return {
     object: root,
-    update(time, dt) {
+    update(time, dt, camX, camZ) {
       for (const gift of gifts) {
         if (gift.dropLife > 0) {
           gift.dropLife = Math.max(0, gift.dropLife - dt);
@@ -275,8 +275,11 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
         gift.mesh.children[1].visible = ready;
         gift.mesh.visible = ready;
         if (ready) {
-          gift.floater.position.y = (0.5 + 0.5 * Math.sin(time * 3 + gift.x)) * 0.08;
-          gift.floater.rotation.y = time * (gift.kind === "clover" ? 1.4 : 0.8);
+          const far = camX !== undefined && camZ !== undefined && (gift.x - camX) * (gift.x - camX) + (gift.z - camZ) * (gift.z - camZ) > 80 * 80;
+          if (!far) {
+            gift.floater.position.y = (0.5 + 0.5 * Math.sin(time * 3 + gift.x)) * 0.08;
+            gift.floater.rotation.y = time * (gift.kind === "clover" ? 1.4 : 0.8);
+          }
         }
         if (gift.pop > 0) {
           gift.pop = Math.max(0, gift.pop - dt);
@@ -739,17 +742,25 @@ function seatGiftMesh(
 ): void {
   const lift = mesh.userData.seatLift ?? mesh.position.y;
   mesh.userData.seatLift = lift;
-  const up = new THREE.Vector3(upX, upY, upZ).normalize();
-  mesh.position.set(x + up.x * lift, y + up.y * lift, z + up.z * lift);
+  _seatUp.set(upX, upY, upZ).normalize();
+  mesh.position.set(x + _seatUp.x * lift, y + _seatUp.y * lift, z + _seatUp.z * lift);
   if (tx !== undefined && ty !== undefined && tz !== undefined) {
-    const forward = new THREE.Vector3(tx, ty, tz).normalize();
-    const right = new THREE.Vector3().crossVectors(up, forward).normalize();
-    const aligned = new THREE.Vector3().crossVectors(right, up).normalize();
-    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, aligned));
+    _seatForward.set(tx, ty, tz).normalize();
+    _seatRight.crossVectors(_seatUp, _seatForward).normalize();
+    _seatAligned.crossVectors(_seatRight, _seatUp).normalize();
+    _seatBasis.makeBasis(_seatRight, _seatUp, _seatAligned);
+    mesh.quaternion.setFromRotationMatrix(_seatBasis);
     return;
   }
-  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+  mesh.quaternion.setFromUnitVectors(_seatUnitY, _seatUp);
 }
+
+const _seatUp = new THREE.Vector3();
+const _seatForward = new THREE.Vector3();
+const _seatRight = new THREE.Vector3();
+const _seatAligned = new THREE.Vector3();
+const _seatBasis = new THREE.Matrix4();
+const _seatUnitY = new THREE.Vector3(0, 1, 0);
 
 const leafMat = new THREE.MeshStandardMaterial({ color: 0x2ecc71, emissive: 0x1fa86a, emissiveIntensity: 0.42, roughness: 0.28, metalness: 0.22, envMapIntensity: 0.9 });
 leafMat.userData.shared = true;

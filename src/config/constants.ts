@@ -120,8 +120,15 @@ export const MOBILE_SIM_HZ = 60;
 export const MOBILE_DPR_CAP = 1;
 export const MOBILE_DPR_FLOOR = 0.85;
 export const PC_DPR_CAP = 2;
+/** 내장 그래픽 PC. AGENTS PC 상한 2.0 안에서 고해상도 렌더를 막는다. */
+export const PC_IGPU_DPR_CAP = 1.5;
+export const PC_IGPU_DPR_FLOOR = 1;
+export const PC_FPS_CAP = 60;
 export const MOBILE_CAMERA_FAR = 560;
+export const PC_IGPU_CAMERA_FAR = 1400;
 export const PC_CAMERA_FAR = 2800;
+export const PC_SHADOW_MAP = 2048;
+export const PC_IGPU_SHADOW_MAP = 1024;
 export const HUD_TEXT_HZ = 12;
 export const MINIMAP_HZ = 12;
 export const SKID_SEGMENT_MAX = 240;
