@@ -24,8 +24,9 @@ export interface RaceAudio {
   wallHit(): void;
   kartHit(): void;
   ui(): void;
-  countdown(step?: CountdownStep): void;
+  countdown(step?: CountdownStep, elapsedSec?: number): void;
   go(): void;
+  setStartRev(held: boolean): void;
   startBoost(): void;
   rouletteTick(): void;
   rouletteLock(): void;
@@ -147,17 +148,35 @@ export function createAudio(): RaceAudio {
     ui() {
       safe?.ui();
     },
-    countdown(step) {
+    countdown(step, elapsedSec = 0) {
       music?.setDuck(true, LIGHT_DUCK_RATIO);
       const next = asCountdownStep(step);
+      try {
+        if (next === 3 && bank?.playCountdown321(elapsedSec)) return;
+        if (next !== 3 && bank?.countdownClipActive()) return;
+      } catch {
+        /* 카운트다운 파일 재생 실패 시 기존 tick/프로시저럴로 이어간다 */
+      }
       if (bank?.playTick(next)) return;
       safe?.countdown();
     },
     go() {
       music?.setDuck(true, LIGHT_DUCK_RATIO);
       bank?.stopTick(0.03);
+      try {
+        bank?.setStartRev(false);
+      } catch {
+        /* GO 직전 스타트 홀드음 정지가 출발을 막지 않게 한다 */
+      }
       if (bank?.playGo()) return;
       safe?.go();
+    },
+    setStartRev(held) {
+      try {
+        bank?.setStartRev(held);
+      } catch {
+        /* 스타트 대기 효과음 실패가 레이스를 멈추지 않게 한다 */
+      }
     },
     startBoost() {
       safe?.startBoost();

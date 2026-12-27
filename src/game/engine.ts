@@ -2542,12 +2542,13 @@ class Game {
       const beep = Math.ceil(this.countdown - 1e-4);
       if ((beep === 1 || beep === 2 || beep === 3) && beep !== this.lastCountBeep) {
         this.lastCountBeep = beep;
-        this.audio.countdown(beep);
+        this.audio.countdown(beep, Math.max(0, RACE.countdown - this.countdown));
       }
     } else if (this.state === "RACING" && this.goTimer < RACE.goBanner && !this.goSounded && (!this.isSoloTutorial() || this.tutorialLesson?.lessonId() === 1)) {
       this.goSounded = true;
       this.audio.go();
     }
+    this.audio.setStartRev(this.state === "RACING" && this.countdown > 0 && this.controls.accelHeld());
     if (this.time < this.rouletteUntil && this.time >= this.nextRouletteTick) {
       this.audio.rouletteTick();
       this.nextRouletteTick = this.time + 0.07;
