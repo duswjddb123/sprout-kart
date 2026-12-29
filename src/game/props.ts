@@ -7,6 +7,7 @@ import { decorOutsideWalls, nudgeDecorOutside } from "./solidWalls";
 import { gridFor } from "./sampleGrid";
 import { frameAt, pitAt, projectNear, tInRange, type Frame, type TrackRuntime } from "./tracks/trackData";
 import { desertResolveDecor } from "./tracks/desertDecor";
+import { buildIceTerrain, createIceMaterial, iceSeatY, iceSpireGeometry, reseatIceDecor, tagIceSeat, type IcePad } from "./tracks/iceTerrain";
 
 export type VisualTheme = "desert" | "forest" | "sea" | "space" | "village";
 
@@ -602,7 +603,31 @@ function awning(): THREE.CanvasTexture {
   return texture;
 }
 
+function buildIceWorld(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, reach: number, lite: boolean): WorldView {
+  const width = reach * 2.5;
+  let minRoadY = 0;
+  for (const sample of track.samples) {
+    if (sample.y < minRoadY) minRoadY = sample.y;
+  }
+  const waterY = Math.min(-1.2, minRoadY - TERRAIN_CARVE_DEPTH - 0.85);
+  const pads: IcePad[] = [];
+  const pad = (seat: THREE.Vector3, radius: number): void => {
+    pads.push({ x: seat.x, y: seat.y, z: seat.z, radius });
+  };
+  for (const t of [0.08, 0.52]) pad(seatOutside(track, frameAt(track, t * track.length), -1, 0, 0), 12);
+  pad(seatOutside(track, frameAt(track, track.length * 0.22), 1, 11, 0), 4);
+  const beam = frameAt(track, 0.48 * track.length);
+  pad(seatOutside(track, beam, 1, 2, 0), 3);
+  pad(seatOutside(track, beam, -1, 2, 0), 3);
+  const terrain = buildIceTerrain(store, root, track, width, waterY, lite, pads);
+  const water = addWater(store, root, width, waterY);
+  addSeaSet(store, root, track, reach);
+  reseatIceDecor(root, track);
+  return { groundHeightAt: terrain.groundHeightAt, update: water };
+}
+
 export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, theme: VisualTheme, reach: number, lite = false): WorldView {
+  if (track.def.id === "ice") return buildIceWorld(store, root, track, reach, lite);
   const industrialCity = track.def.id === "village";
   const groundTex = industrialCity
     ? cityConcreteCanvas()
@@ -1161,20 +1186,22 @@ function addSeaSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, 
     if (i % 3 === 0) pinkCrystals.push(place(seat.x, seat.y + 2.2, seat.z, i * 0.6, 1.3, 3.6 + (i % 3), 1.3));
     else cyanSpires.push(place(seat.x, seat.y + 3.0, seat.z, i * 0.5, 1.8, 5.4 + (i % 4) * 1.4, 1.8));
   }
-  bake(
-    store,
-    root,
-    new THREE.ConeGeometry(1.1, 1.6, 6),
-    new THREE.MeshStandardMaterial({ color: 0x8beeff, emissive: 0x2cd8ff, emissiveIntensity: 0.65, roughness: 0.18, metalness: 0.25 }),
-    cyanSpires,
-  );
-  bake(
+  for (let v = 0; v < 2; v += 1) {
+    tagIceSeat(bake(
+      store,
+      root,
+      iceSpireGeometry(1.1, 1.6, { variant: 10 + v, scale: [1.8, 7, 1.8] }),
+      createIceMaterial(),
+      cyanSpires.filter((_, i) => i % 2 === v),
+    ), 3.0);
+  }
+  tagIceSeat(bake(
     store,
     root,
     new THREE.OctahedronGeometry(1.0, 0),
     new THREE.MeshStandardMaterial({ color: 0xff8ad8, emissive: 0xff3b9a, emissiveIntensity: 0.85, roughness: 0.2, metalness: 0.2 }),
     pinkCrystals,
-  );
+  ), 2.2);
   const frame = frameAt(track, track.length * 0.22);
   const foot = seatOutside(track, frame, 1, 11, 0);
   const tower = new THREE.Group();
@@ -1202,17 +1229,16 @@ function addSeaSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, 
     emissiveIntensity: 0.75,
   })), 12.5);
   // Distant monumental aurora glacier peaks on horizon (Image 2 mountain silhouette)
-  const peakMat = keepMat(store, new THREE.MeshStandardMaterial({
-    color: 0x1c2d5a,
-    emissive: 0x3b266e,
-    emissiveIntensity: 0.35,
-    roughness: 0.6,
-  }));
+  const peakMat = keepMat(store, createIceMaterial());
   for (let p = 0; p < 8; p += 1) {
     const ang = (p / 8) * Math.PI * 2 + 0.2;
     const far = seatDistant(track, Math.cos(ang) * reach * 0.85, 0, Math.sin(ang) * reach * 0.85);
-    const peak = new THREE.Mesh(keepGeo(store, new THREE.ConeGeometry(28 + (p % 3) * 8, 68 + (p % 4) * 16, 5)), peakMat);
-    peak.position.set(far.x, far.y + 22, far.z);
+    const peakH = 68 + (p % 4) * 16;
+    const peak = new THREE.Mesh(keepGeo(store, iceSpireGeometry(28 + (p % 3) * 8, peakH, { variant: 20 + p, strength: 1.15 }, 1.4)), peakMat);
+    const groundY = iceSeatY(track, far.x, far.z, far.y);
+    const baseY = Math.min(far.y + 22 - peakH * 0.5, groundY - 10);
+    peak.position.set(far.x, baseY + peakH * 0.5, far.z);
+    peak.userData.visualOnly = true;
     peak.rotation.y = ang;
     root.add(peak);
   }

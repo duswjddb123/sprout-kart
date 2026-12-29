@@ -3,6 +3,7 @@ import { ROAD_SURFACE_LIFT } from "../../config/constants";
 import type { MeshStore } from "../props";
 import { decorOutsideWalls, nudgeDecorOutside } from "../solidWalls";
 import { inIceLoopRail } from "./iceLoop";
+import { createIceMaterial, iceSeatY, iceShardGeometry } from "./iceTerrain";
 import { frameAt, tInRange, type TrackRuntime } from "./trackData";
 
 export const ICE_DECOR_CLEAR_M = 4.5;
@@ -59,7 +60,7 @@ function seatOutside(
   if (!decorOutsideWalls(track, placed.x, placed.z, frame.y)) return null;
   if (Math.hypot(placed.x - frame.x, placed.z - frame.z) < track.def.roadHalfWidth + ICE_DECOR_CLEAR_M) return null;
   if (iceBlocked(track, placed.x, placed.z)) return null;
-  return { x: placed.x, y: frame.y + ROAD_SURFACE_LIFT, z: placed.z, yaw: Math.atan2(frame.tx, frame.tz) };
+  return { x: placed.x, y: iceSeatY(track, placed.x, placed.z, frame.y + ROAD_SURFACE_LIFT), z: placed.z, yaw: Math.atan2(frame.tx, frame.tz) };
 }
 
 function stamp(
@@ -216,7 +217,8 @@ export function buildIceTheme(store: MeshStore, root: THREE.Group, track: TrackR
         const h = 2.2 + ((s / step) | 0) % 3 * 0.45;
         crystals.push(stamp(dummy, crystal.x, crystal.y + h * 0.5, crystal.z, crystal.yaw + 0.3, 0.7, h, 0.7));
         if (shards.length < crystalCap) {
-          shards.push(stamp(dummy, crystal.x + 0.7, crystal.y + 0.7, crystal.z - 0.4, crystal.yaw + 0.8, 0.38, 1.3, 0.38));
+          const shardY = iceSeatY(track, crystal.x + 0.7, crystal.z - 0.4, crystal.y);
+          shards.push(stamp(dummy, crystal.x + 0.7, shardY + 0.7, crystal.z - 0.4, crystal.yaw + 0.8, 0.38, 1.3, 0.38));
         }
       }
       if (((s / step) | 0) % 2 === 0) {
@@ -233,16 +235,16 @@ export function buildIceTheme(store: MeshStore, root: THREE.Group, track: TrackR
   bakeFixed(
     store,
     group,
-    new THREE.OctahedronGeometry(1, 0),
-    new THREE.MeshStandardMaterial({ color: 0x9af6ff, emissive: 0x38d9ff, emissiveIntensity: 0.85, roughness: 0.18, metalness: 0.22 }),
+    iceShardGeometry({ variant: 40, scale: [0.7, 2.6, 0.7] }, lite ? 2 : 3),
+    createIceMaterial(),
     crystals,
     crystalCap,
   );
   bakeFixed(
     store,
     group,
-    new THREE.OctahedronGeometry(1, 0),
-    new THREE.MeshStandardMaterial({ color: 0xd8fbff, emissive: 0x7ae7ff, emissiveIntensity: 0.55, roughness: 0.2, metalness: 0.16 }),
+    iceShardGeometry({ variant: 41, scale: [0.38, 1.3, 0.38], strength: 0.8 }, 2),
+    createIceMaterial(),
     shards,
     crystalCap,
   );

@@ -4,6 +4,7 @@ import { decorOutsideWalls, nudgeDecorOutside } from "../game/solidWalls";
 import { frameAt, tInRange, type TrackRuntime } from "../game/tracks/trackData";
 import { desertHitsOtherRoad, desertHitsRoad, desertObbClearsRoads, desertResolveDecor } from "../game/tracks/desertDecor";
 import { inIceLoopRail } from "../game/tracks/iceLoop";
+import { createIceMaterial, iceSpireGeometry, tagIceSeat } from "../game/tracks/iceTerrain";
 import type { MeshStore, ScenicMotion } from "../game/props";
 import { themeFromTrack, type GuideTheme } from "./trackTextures";
 
@@ -36,6 +37,12 @@ function bake(store: MeshStore, root: THREE.Object3D, geometry: THREE.BufferGeom
   mesh.receiveShadow = false;
   root.add(mesh);
   return matrices.length;
+}
+
+function bakeIce(store: MeshStore, root: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, matrices: THREE.Matrix4[], footOffset: number): number {
+  const count = bake(store, root, geometry, material, matrices);
+  if (count > 0) tagIceSeat(root.children[root.children.length - 1] as THREE.InstancedMesh, footOffset);
+  return count;
 }
 
 function nearPit(track: TrackRuntime, t: number): boolean {
@@ -182,23 +189,28 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
         }
       }
     }
-    counts.glaciers = bake(
-      store,
-      root,
-      new THREE.ConeGeometry(1, 1, 6),
-      new THREE.MeshStandardMaterial({ color: 0x7ef2ff, emissive: 0x00c8ff, emissiveIntensity: 0.55, roughness: 0.22, metalness: 0.12 }),
-      glaciers,
-    );
-    counts.auroraPrisms = bake(
+    counts.glaciers = 0;
+    for (let v = 0; v < 2; v += 1) {
+      counts.glaciers += bakeIce(
+        store,
+        root,
+        iceSpireGeometry(1, 1, { variant: 30 + v, scale: [1.8, 4.8, 1.8] }),
+        createIceMaterial(),
+        glaciers.filter((_, i) => i % 2 === v),
+        2.4,
+      );
+    }
+    counts.auroraPrisms = bakeIce(
       store,
       root,
       new THREE.OctahedronGeometry(1, 0),
       new THREE.MeshStandardMaterial({ color: 0xff85d8, emissive: 0xff3b9a, emissiveIntensity: 1.05, roughness: 0.18, metalness: 0.2 }),
       pinkPrisms,
+      1.5,
     );
     counts.snowTotems =
-      bake(store, root, new THREE.SphereGeometry(1, 10, 8), new THREE.MeshStandardMaterial({ color: 0xf4fbff, roughness: 0.4 }), snowBases) +
-      bake(store, root, new THREE.SphereGeometry(1, 10, 8), new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x8beeff, emissiveIntensity: 0.2, roughness: 0.35 }), snowHeads);
+      bakeIce(store, root, new THREE.SphereGeometry(1, 10, 8), new THREE.MeshStandardMaterial({ color: 0xf4fbff, roughness: 0.4 }), snowBases, 0.75) +
+      bakeIce(store, root, new THREE.SphereGeometry(1, 10, 8), new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x8beeff, emissiveIntensity: 0.2, roughness: 0.35 }), snowHeads, 1.75);
 
     // Crystal Aurora Arches spanning over the Ice Coast track
     const iceArchMat = keepMat(store, new THREE.MeshStandardMaterial({
