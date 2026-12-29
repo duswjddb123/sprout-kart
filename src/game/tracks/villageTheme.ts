@@ -6,6 +6,7 @@ import { pitSurfaceY } from "../pitHub";
 import type { MeshStore } from "../props";
 import { gridFor } from "../sampleGrid";
 import { decorOutsideWalls } from "../solidWalls";
+import { getIndustrialTerrainHeight, hasIndustrialTerrain } from "./industrialTerrain";
 import { frameAt, tInRange, type TrackRuntime } from "./trackData";
 import { buildCityPieces, CITY_BUILDING_KEYS, type CityPiece, type CityPieceKey } from "./villageCityscape";
 
@@ -313,9 +314,10 @@ export function buildVillageTheme(
   _store: MeshStore,
   root: THREE.Group,
   track: TrackRuntime,
-  groundHeightAt: (x: number, z: number) => number,
+  fallbackHeightAt: (x: number, z: number) => number,
   lite = false,
 ): VillageThemeView {
+  const groundHeightAt = hasIndustrialTerrain() ? getIndustrialTerrainHeight : fallbackHeightAt;
   const group = new THREE.Group();
   group.name = "village-industrial-theme";
   root.add(group);
