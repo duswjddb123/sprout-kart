@@ -1643,6 +1643,7 @@ function projectOffWall(body: KartBody, seg: SolidWallSegment, probeX: number, p
 }
 
 export function resolveSolidWalls(body: KartBody, prevX: number, prevZ: number, track: TrackRuntime, dt: number): WallContact | null {
+  if (body.flying) return null;
   let contact: WallContact | null = null;
   for (let iter = 0; iter < 8; iter += 1) {
     const hits = collectWallHits(body, prevX, prevZ, track);

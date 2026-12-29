@@ -168,6 +168,9 @@ const GATE_METERS = PIT_GATE_OPEN_WIDTH * 0.5;
 const EXIT_GAP_METERS = 20;
 const DESERT_EXIT_GAP_METERS = 24;
 const SAMPLE_STEP = 2.2;
+const PIT_PORTAL_DEPTH = 14;
+/** Vertical band in which another track section would see a pit lane or portal hanging over it. */
+const PIT_CORRIDOR_CLEAR_Y = 14;
 const BRANCH_WINDOWS: { id: PitId; t0: number; t1: number; exitLimit: number }[] = [
   { id: 1, t0: 0.125, t1: 0.245, exitLimit: 0.265 },
   { id: 2, t0: 0.305, t1: 0.475, exitLimit: 0.495 },
@@ -460,6 +463,16 @@ function scoreCorridor(track: TrackRuntime, t: number, entrySide: "left" | "righ
   let prevX = 0;
   let prevZ = 0;
   let prevF: Frame | null = null;
+  const entryS = t * track.length;
+  const intrudes = (px: number, py: number, pz: number): boolean => {
+    for (const other of grid.nearby(px, pz, half + 2)) {
+      const rel = loopDelta(other.s, entryS, track.length);
+      if (rel > -total - 30 && rel < 50) continue;
+      if (Math.abs(other.y - py) >= PIT_CORRIDOR_CLEAR_Y) continue;
+      if (Math.hypot(other.x - px, other.z - pz) < half + 1.5) return true;
+    }
+    return false;
+  };
   for (let along = 0; along <= total + 14; along += 4) {
     const f = frameAt(track, mouthS + along);
     const outer = half + shift + pitOuterWiden(Math.min(along, total), track);
@@ -473,18 +486,21 @@ function scoreCorridor(track: TrackRuntime, t: number, entrySide: "left" | "righ
     prevZ = z;
     prevF = f;
     rise = Math.max(rise, Math.abs(f.y - mouth.y));
-    for (let lat = half + 2; lat <= outer + 2; lat += 5) {
-      const px = f.x + f.nx * side * lat;
-      const pz = f.z + f.nz * side * lat;
-      for (const other of grid.nearby(px, pz, half + 2)) {
-        if (Math.abs(loopDelta(other.s, f.s, track.length)) < 50) continue;
-        if (other.y < f.y - 4 || other.y > f.y + 10) continue;
-        if (Math.hypot(other.x - px, other.z - pz) < half + 1.5) {
-          overlap += 1;
-          break;
-        }
-      }
+    if (along > total) continue;
+    for (let lat = half + 2; lat < outer + 1; lat += 5) {
+      if (intrudes(f.x + f.nx * side * lat, f.y, f.z + f.nz * side * lat)) overlap += 1;
     }
+    if (intrudes(f.x + f.nx * side * (outer + 1), f.y, f.z + f.nz * side * (outer + 1))) overlap += 1;
+  }
+  // The portal box runs straight ahead of the lane end.
+  const end = frameAt(track, entryS);
+  const fwd = horizTangent(end.tx, end.tz);
+  const outerEnd = half + shift + pitOuterWiden(total, track);
+  for (let ahead = 2; ahead <= PIT_PORTAL_DEPTH + 1; ahead += 3) {
+    for (let lat = half + 2; lat < outerEnd + 1; lat += 5) {
+      if (intrudes(end.x + end.nx * side * lat + fwd.tx * ahead, end.y, end.z + end.nz * side * lat + fwd.tz * ahead)) overlap += 1;
+    }
+    if (intrudes(end.x + end.nx * side * (outerEnd + 1) + fwd.tx * ahead, end.y, end.z + end.nz * side * (outerEnd + 1) + fwd.tz * ahead)) overlap += 1;
   }
   return { overlap, pinch, turn, rise };
 }
@@ -1037,22 +1053,33 @@ export function insideDriveBounds(track: TrackRuntime, x: number, z: number, y: 
   return pit !== null;
 }
 
-export function pitTunnelTrigger(track: TrackRuntime, x: number, z: number, hintS?: number): PitLaneRoad | null {
+function pitBranchOffset(track: TrackRuntime, lane: PitLaneRoad, lateral: number): boolean {
+  const side = lane.entrySide === "left" ? 1 : -1;
+  const divider = track.def.roadHalfWidth + pitForkShift(track) + PIT_APPROACH_GAP * 0.5;
+  const outer = divider + PIT_APPROACH_GAP * 0.5 + pitApproachWidthOf(track) + PIT_TRIGGER_WIDTH_PAD;
+  const offset = lateral * side;
+  return offset >= divider && offset <= outer;
+}
+
+export function pitTunnelTrigger(track: TrackRuntime, x: number, z: number, hintS?: number, kartY?: number): PitLaneRoad | null {
   for (const lane of track.pitLanes) {
     if (hintS !== undefined && !approachSWindow(track, lane, hintS)) continue;
     const end = lane.approachSamples[lane.approachSamples.length - 1];
     if (!end) continue;
-    const dx = x - end.x;
-    const dz = z - end.z;
-    const along = dx * end.tx + dz * end.tz;
-    const lat = dx * end.nx + dz * end.nz;
-    const triggerHalf = pitApproachWidthOf(track) * 0.5 + PIT_TRIGGER_WIDTH_PAD;
-    // Keep the inner edge beside the divider so the doubled box never reaches onto the main track.
-    const outward = lane.entrySide === "left" ? 1 : -1;
-    const boxCenter = outward * triggerHalf * 0.5;
-    if (along >= -PIT_TRIGGER_DEPTH && along <= PIT_TRIGGER_INSIDE && Math.abs(lat - boxCenter) <= triggerHalf) return lane;
+    if (kartY !== undefined && Math.abs(end.y - kartY) > 2.6) continue;
+    const entryS = lane.entryTrackT * track.length;
+    const proj = projectNear(track, x, z, hintS ?? entryS, end.y);
+    const along = loopDelta(proj.s, entryS, track.length);
+    if (along < -PIT_TRIGGER_DEPTH || along > PIT_TRIGGER_INSIDE) continue;
+    if (pitBranchOffset(track, lane, proj.lateral)) return lane;
   }
   return null;
+}
+
+/** True only when (x, z) lies on the pit-branch side of the lane divider. */
+export function insidePitBranch(track: TrackRuntime, lane: PitLaneRoad, x: number, z: number, hintS: number, kartY: number): boolean {
+  const proj = projectNear(track, x, z, hintS, kartY);
+  return pitBranchOffset(track, lane, proj.lateral) && Math.abs(proj.frame.y - kartY) <= 2.6;
 }
 
 export function pitApproachHit(track: TrackRuntime, x: number, z: number, hintS?: number, kartY?: number): { lane: PitLaneRoad; sample: PitRoadSample; lateral: number } | null {
@@ -1111,14 +1138,14 @@ export function nearPitLaneT(track: TrackRuntime, t: number, padT: number): bool
   });
 }
 
-/** Side of the pit fork nearest to s. */
+/** Side of the pit fork at s, or of the next fork ahead once the previous one is passed. */
 export function pitSideAt(track: TrackRuntime, s: number): 1 | -1 {
   let best = Infinity;
   let side: 1 | -1 = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
   for (const lane of track.pitLanes) {
     const mouthS = lane.entryTrackT * track.length - lane.approachLength;
-    const ahead = loopDelta(s, mouthS, track.length);
-    const dist = ahead < 0 ? -ahead : Math.max(0, ahead - lane.approachLength);
+    const ahead = positiveMod(s - mouthS, track.length);
+    const dist = ahead <= lane.approachLength + 12 ? 0 : track.length - ahead;
     if (dist < best) {
       best = dist;
       side = lane.entrySide === "left" ? 1 : -1;
@@ -1292,10 +1319,24 @@ export function buildPitNetwork(track: TrackRuntime): PitNetwork {
   if (track.def.id === "forest") {
     branchTs.push(chooseDesertBranchT(track, hub.center.x, hub.center.z));
     for (const [t0, t1] of [[0.35, 0.405], [0.6, 0.65], [0.955, 0.975]] as const) {
-      branchTs.push(chooseWindowBranchT(track, t0, t1, branchTs, 160));
+      const rightT = chooseWindowBranchT(track, t0, t1, branchTs, 160);
+      const rightOverlap = scoreCorridor(track, rightT).overlap;
+      if (rightOverlap > 0) {
+        const leftT = chooseWindowBranchT(track, t0, t1, branchTs, 160, "left");
+        if (scoreCorridor(track, leftT, "left").overlap < rightOverlap) {
+          branchTs.push(leftT);
+          leftBranches.add(leftT);
+          continue;
+        }
+      }
+      branchTs.push(rightT);
     }
   } else if (track.def.id === "ice") {
-    for (const [t0, t1] of [[0.49, 0.53], [0.685, 0.715], [0.83, 0.845]] as const) {
+    // The 0.5 stretch sits on a deck above the lower ice road, so the first fork opens after the loop exit.
+    const firstT = chooseWindowBranchT(track, 0.258, 0.26, branchTs, 160, "left");
+    branchTs.push(firstT);
+    leftBranches.add(firstT);
+    for (const [t0, t1] of [[0.685, 0.715], [0.83, 0.845]] as const) {
       branchTs.push(chooseWindowBranchT(track, t0, t1, branchTs, 160));
     }
     // The remaining usable ice stretch bends right, so this fork opens on the outer (left) side.
@@ -1832,9 +1873,7 @@ export function createPitChangeSignMaterial(side: "left" | "right"): THREE.MeshB
   return new THREE.MeshBasicMaterial({ map, side: THREE.FrontSide, toneMapped: false, fog: false });
 }
 
-const PIT_GUIDE_LEAD_M = 36;
-
-/** Chevron arrows and bright side lines from 36m before the mouth into the pit portal. */
+/** Chevron arrows and bright side lines confined to the pit branch lane, from the fork mouth into the portal. */
 function addPitEntryGuides(root: THREE.Group, track: TrackRuntime, lane: PitLaneRoad, lift: number): void {
   const side = lane.entrySide === "left" ? 1 : -1;
   const half = track.def.roadHalfWidth;
@@ -1843,17 +1882,10 @@ function addPitEntryGuides(root: THREE.Group, track: TrackRuntime, lane: PitLane
   const mouthS = lane.entryTrackT * track.length - lane.approachLength;
   const laneInner = half + shift + PIT_APPROACH_GAP;
   const laneOuter = laneInner + width;
-  const leadInner = Math.max(1.2, half * 0.42);
-  const leadOuter = half - 0.7;
-  const blendEnd = PIT_DIVIDER_START_AHEAD;
-
   const edgesAt = (along: number): { inner: number; outer: number } => {
-    const u = Math.max(0, Math.min(1, (along + 8) / (blendEnd + 8)));
-    const ease = u * u * (3 - 2 * u);
-    const wall = along <= 0 ? half : half + shift + pitOuterWiden(along, track);
-    const outer = Math.min(wall - 0.7, leadOuter + (laneOuter - 0.8 - leadOuter) * ease);
-    const inner = Math.min(outer - 2.4, leadInner + (laneInner + 0.8 - leadInner) * ease);
-    return { inner, outer };
+    const wall = half + shift + pitOuterWiden(along, track);
+    const inner = laneInner + 0.8;
+    return { inner, outer: Math.min(wall - 0.7, laneOuter - 0.8) };
   };
   const point = (along: number, lat: number, raise: number): [number, number, number] => {
     const f = frameAt(track, mouthS + along);
@@ -1889,13 +1921,8 @@ function addPitEntryGuides(root: THREE.Group, track: TrackRuntime, lane: PitLane
     out.push(...a, ...b, ...c, ...a, ...c, ...d);
   };
 
-  let lead = PIT_GUIDE_LEAD_M;
-  for (const other of track.pitLanes) {
-    if (other === lane) continue;
-    const gap = loopDelta(mouthS, other.entryTrackT * track.length, track.length);
-    if (gap > 0) lead = Math.min(lead, Math.max(12, gap - 16));
-  }
-  const start = -lead;
+  let start = 0;
+  while (start < PIT_DIVIDER_START_AHEAD && edgesAt(start).outer - edgesAt(start).inner < 2.4) start += 0.5;
   const end = lane.approachLength - 0.5;
   const tint: number[] = [];
   const lines: number[] = [];
@@ -1915,6 +1942,7 @@ function addPitEntryGuides(root: THREE.Group, track: TrackRuntime, lane: PitLane
   for (let along = start + 1.5; along < end - 4; along += 5.5) {
     const e = edgesAt(along + 1.5);
     const span = e.outer - e.inner;
+    if (span < 3) continue;
     const count = span > 14 ? 2 : 1;
     const slot = span / count;
     for (let k = 0; k < count; k += 1) {
@@ -1953,7 +1981,8 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
   const archSquash = 0.5;
   const changeSignMats = { left: createPitChangeSignMaterial("left"), right: createPitChangeSignMaterial("right") };
   for (const lane of network.lanes) {
-    const end = lane.approachSamples[lane.approachSamples.length - 1] ?? frameAt(track, lane.entryTrackT * track.length);
+    const end = lane.approachSamples[lane.approachSamples.length - 1];
+    if (!end) continue;
     const yaw = Math.atan2(end.tx, end.tz);
     const gate = new THREE.Group();
     gate.position.set(end.x, end.y, end.z);
@@ -2073,6 +2102,7 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
       for (let back = 150; back >= 6; back -= 8) {
         const frame = frameAt(track, mouthS - back);
         if (nearIceLoopRail(track, frame.s, 8)) continue;
+        if (driveCorridor(track, frame.s).lane) continue;
         const guide = new THREE.Mesh(
           new THREE.ConeGeometry(0.38, 0.95, 3),
           new THREE.MeshBasicMaterial({ color: back % 16 < 8 ? 0xc084fc : 0x5eead4, transparent: true, opacity: 0.9 }),
@@ -2134,7 +2164,7 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
     const goldTop = new THREE.Mesh(new THREE.BoxGeometry(innerW + frameT * 1.6, 0.035, 0.05), gold);
     goldTop.position.set(0, innerH + frameT * 0.15, frameT * 0.7);
     gate.add(goldTop);
-    const outerArch = new THREE.Mesh(new THREE.TorusGeometry(innerW * 0.58, 0.16, 8, 22, Math.PI), gold);
+    const outerArch = new THREE.Mesh(new THREE.TorusGeometry(innerW * 0.5 + frameT, 0.16, 8, 22, Math.PI), gold);
     outerArch.rotation.z = Math.PI;
     outerArch.scale.y = archSquash;
     outerArch.position.y = innerH * 0.42;
@@ -2155,10 +2185,10 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
         }
       }, 256, 64),
     });
-    const checkerTop = new THREE.Mesh(new THREE.BoxGeometry(innerW + 1.2, 0.28, 0.18), checkerMat);
+    const checkerTop = new THREE.Mesh(new THREE.BoxGeometry(innerW + frameT * 2, 0.28, 0.18), checkerMat);
     checkerTop.position.set(0, innerH + 0.55, 0.2);
     gate.add(checkerTop);
-    const checkerBot = new THREE.Mesh(new THREE.BoxGeometry(innerW + 1.2, 0.22, 0.18), checkerMat);
+    const checkerBot = new THREE.Mesh(new THREE.BoxGeometry(innerW + frameT * 2, 0.22, 0.18), checkerMat);
     checkerBot.position.set(0, 0.16, 0.2);
     gate.add(checkerBot);
     const leds = new THREE.InstancedMesh(bulbGeo, bulbMat, 32);
@@ -2167,14 +2197,14 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
     for (let ring = 0; ring < 2; ring += 1) {
       for (let i = 0; i < 16; i += 1) {
         const angle = Math.PI + (i / 15) * Math.PI;
-        const radius = innerW * (ring === 0 ? 0.5 : 0.62);
+        const radius = ring === 0 ? innerW * 0.5 : innerW * 0.5 + frameT;
         leds.setMatrixAt(ring * 16 + i, bulbMatrix.makeTranslation(Math.cos(angle) * radius, innerH * 0.42 + Math.sin(angle) * radius * archSquash, 0.22));
       }
     }
     leds.computeBoundingSphere();
     gate.add(leds);
     bulbs.push(leds);
-    const bannerW = Math.min(innerW * 0.72, 18);
+    const bannerW = Math.min(innerW * 0.55, 13.5);
     const bannerH = bannerW / PIT_CHANGE_SIGN_ASPECT;
     const banner = new THREE.Mesh(new THREE.PlaneGeometry(bannerW, bannerH), changeSignMats[lane.entrySide]);
     banner.position.set(0, innerH + 0.8 + bannerH * 0.5, -0.3);
@@ -2183,8 +2213,8 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
     const bannerBack = new THREE.Mesh(new THREE.BoxGeometry(bannerW + 0.4, bannerH + 0.4, 0.3), steel);
     bannerBack.position.set(0, banner.position.y, -0.1);
     gate.add(bannerBack);
-    const tunnel = new THREE.Mesh(new THREE.BoxGeometry(innerW, innerH, 14), tunnelMat);
-    tunnel.position.set(0, innerH * 0.5, 7);
+    const tunnel = new THREE.Mesh(new THREE.BoxGeometry(innerW, innerH, PIT_PORTAL_DEPTH), tunnelMat);
+    tunnel.position.set(0, innerH * 0.5, PIT_PORTAL_DEPTH * 0.5);
     tunnel.userData.portalTunnel = true;
     gate.add(tunnel);
     for (let rib = 0; rib < 4; rib += 1) {

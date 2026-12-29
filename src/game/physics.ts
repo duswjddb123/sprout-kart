@@ -118,6 +118,8 @@ import {
   HAMSTER_METEOR_GIANT_SPIN_SEC,
   HAMSTER_METEOR_MIN_KMH,
   HAMSTER_METEOR_REVERSE_SEC,
+  HAMSTER_FINAL_AIRBORNE_SEC,
+  HAMSTER_FINAL_AIRBORNE_HEIGHT,
   HAMSTER_METEOR_SMALL_IMMUNE_SEC,
   HAMSTER_METEOR_SMALL_SPIN_SEC,
   HAMSTER_METEOR_SLOW,
@@ -230,6 +232,7 @@ export interface KartBody {
   flightTime: number;
   flightStartS: number;
   flightDist: number;
+  flightDuration: number;
   rampHold: boolean;
   tireFrom: number;
   tireBlend: number;
@@ -313,6 +316,7 @@ export interface KartBody {
   airborneTimer: number;
   airborneAge: number;
   airborneHeight: number;
+  meteorAirborne: boolean;
   tornadoHitCd: number;
   stormStunTimer: number;
   airborneLanded: boolean;
@@ -475,6 +479,7 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     flightTime: 0,
     flightStartS: 0,
     flightDist: 0,
+    flightDuration: 0,
     rampHold: false,
     tireFrom: 1,
     tireBlend: 1,
@@ -558,6 +563,7 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     airborneTimer: 0,
     airborneAge: 0,
     airborneHeight: 0,
+    meteorAirborne: false,
     tornadoHitCd: 0,
     stormStunTimer: 0,
     airborneLanded: false,
@@ -738,6 +744,7 @@ export function resetRaceState(body: KartBody): void {
   body.flightTime = 0;
   body.flightStartS = body.s;
   body.flightDist = 0;
+  body.flightDuration = 0;
   body.rampHold = false;
   body.kartCollisionCooldowns.clear();
   body.cloverCount = 0;
@@ -1584,7 +1591,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.slipTimer > 0) body.slipTimer = Math.max(0, body.slipTimer - dt);
   const steerAxis = steerAxisOf(input);
   let steer = Math.abs(steerAxis) < SWIPE_STEER_BOOL_MIN ? 0 : steerAxis;
-  if (body.reverseControlTimer > 0) {
+  if (body.reverseControlTimer > 0 && !body.meteorAirborne) {
     steer = body.isPlayer ? -steer : -steer * 0.62;
     if (!body.isPlayer) {
       const reverseProj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
@@ -1752,7 +1759,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (!buffed && !ultSafe && body.slowTimer > 0 && body.roseShield <= 0) target *= body.slowFactor;
   if (!buffed && !ultSafe && body.skillSlowTimer > 0 && body.roseShield <= 0) target *= body.skillSlowFactor;
   if (!buffed && !ultSafe && body.meteorSlowTimer > 0 && body.roseShield <= 0) target *= body.meteorSlowFactor;
-  if (body.airborneTimer > 0) target *= 0.32;
+  if (body.airborneTimer > 0) target *= body.meteorAirborne ? 0.6 : 0.32;
   if (body.stormStunTimer > 0) target *= 0.08;
   if (!buffed && !ultSafe && body.wallBounceSlowTimer > 0) target *= WALL_BOUNCE_SLOW_MUL;
   if (body.bumpTimer > 0) {
@@ -1858,8 +1865,8 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.isPlayer) {
     yawRate *= body.mode === "DRIFTING" ? PLAYER_DRIFT_STEER_SCALE : PLAYER_NORMAL_STEER_SCALE;
   }
-  if (body.spinTimer > 0) {
-    body.yaw = wrapAngle(body.yaw + dt * 5.5);
+  if (body.spinTimer > 0 || body.flying) {
+    body.yaw = wrapAngle(body.yaw);
   } else if (body.slipTimer > 0) {
     body.yaw = wrapAngle(body.yaw + Math.sin(body.slipTimer * 18) * dt * 1.4);
   } else if (body.wallKnockTimer > 0) {
@@ -1965,13 +1972,14 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   body.impactWobble = Math.max(0, body.impactWobble - dt * 1.8);
   const steps = substepCount(body.speed + Math.hypot(body.wallReboundVx, body.wallReboundVz), dt, body.radius);
   const sub = dt / steps;
-  for (let step = 0; step < steps; step += 1) {
+  for (let step = 0; step < steps && !body.flying; step += 1) {
     const prevX = body.x;
     const prevZ = body.z;
     body.x += (vx * body.speed * driveScale + body.wallReboundVx) * sub;
     body.z += (vz * body.speed * driveScale + body.wallReboundVz) * sub;
     const solidHit = resolveSolidWalls(body, prevX, prevZ, track, sub);
     const trackHit = collideTrack(body, track, sub);
+    if (body.flying) break;
     const again = resolveSolidWalls(body, prevX, prevZ, track, sub);
     const corridorHit = clampDriveCorridor(body, track, body.s);
     const wall = solidHit ?? again ?? trackHit ?? corridorHit;
@@ -2139,7 +2147,7 @@ function dividerNoseNormal(body: KartBody, track: TrackRuntime): { nx: number; n
 }
 
 function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackRuntime): void {
-  if (USE_BLACKHOLE_PIT_TUNNEL && pitTunnelTrigger(track, body.x, body.z, body.s) && !body.pitUsedThisLap) return;
+  if (USE_BLACKHOLE_PIT_TUNNEL && pitTunnelTrigger(track, body.x, body.z, body.s, body.y) && !body.pitUsedThisLap) return;
   body.wallHit = true;
   body.scrape = Math.max(body.scrape, 0.22);
   const noseDeflect = dividerNoseNormal(body, track);
@@ -2380,6 +2388,13 @@ export function clearMeteorDebuffs(body: KartBody): void {
   body.meteorSpinTimer = 0;
   body.meteorSpinSec = 0;
   body.smallMeteorImmuneTimer = 0;
+  if (body.meteorAirborne) {
+    body.meteorAirborne = false;
+    body.airborneTimer = 0;
+    body.airborneAge = 0;
+    body.airborneHeight = 0;
+    body.airborneLanded = false;
+  }
 }
 
 export function airborneLiftOf(age: number, remain: number): number {
@@ -2391,6 +2406,7 @@ export function airborneLiftOf(age: number, remain: number): number {
 }
 
 export function clearStormDebuffs(body: KartBody): void {
+  body.meteorAirborne = false;
   body.airborneTimer = 0;
   body.airborneAge = 0;
   body.airborneHeight = 0;
@@ -2409,13 +2425,18 @@ export function tickStormDebuffs(body: KartBody, dt: number): void {
       body.airborneAge = 0;
       body.airborneHeight = 0;
       body.airborneLanded = true;
-      body.impactHop = Math.max(body.impactHop, 0.62);
+      if (!body.meteorAirborne) body.impactHop = Math.max(body.impactHop, 0.62);
+      body.meteorAirborne = false;
     } else {
-      body.airborneHeight = airborneLiftOf(body.airborneAge, body.airborneTimer);
+      if (body.meteorAirborne) {
+        const progress = Math.max(0, Math.min(1, body.airborneAge / HAMSTER_FINAL_AIRBORNE_SEC));
+        body.airborneHeight = Math.sin(progress * Math.PI) * HAMSTER_FINAL_AIRBORNE_HEIGHT;
+      } else body.airborneHeight = airborneLiftOf(body.airborneAge, body.airborneTimer);
     }
   } else {
     body.airborneAge = 0;
     body.airborneHeight = 0;
+    body.meteorAirborne = false;
   }
   if (body.stormStunTimer > 0) {
     body.stormStunTimer = Math.max(0, body.stormStunTimer - dt);
@@ -2425,6 +2446,7 @@ export function tickStormDebuffs(body: KartBody, dt: number): void {
 
 export function applyTornadoAirborne(body: KartBody): boolean {
   if (ultimateImmune(body) || body.tornadoHitCd > 0 || body.stormStunTimer > 0) return false;
+  body.meteorAirborne = false;
   body.airborneTimer = TANUKI_AIRBORNE_SEC;
   body.airborneAge = 0;
   body.airborneHeight = 0;
@@ -2439,6 +2461,7 @@ export function applyTornadoAirborne(body: KartBody): boolean {
 
 export function applyStormStun(body: KartBody): boolean {
   if (ultimateImmune(body)) return false;
+  body.meteorAirborne = false;
   body.airborneTimer = 0;
   body.airborneAge = 0;
   body.airborneHeight = 0;
@@ -2462,7 +2485,7 @@ export function tickMeteorDebuffs(body: KartBody, dt: number): void {
   } else {
     body.meteorSlowFactor = 1;
   }
-  if (body.reverseControlTimer > 0) {
+  if (body.reverseControlTimer > 0 && !body.meteorAirborne) {
     body.reverseControlTimer = Math.max(0, body.reverseControlTimer - dt);
     if (body.reverseControlTimer <= 0) body.reverseControlTimer = 0;
   }
@@ -2485,8 +2508,10 @@ export function applyUltMeteorHit(body: KartBody, kind: "small" | "giant" = "sma
   const spinSec = kind === "giant" ? HAMSTER_METEOR_GIANT_SPIN_SEC : HAMSTER_METEOR_SMALL_SPIN_SEC;
   const slowFactor = kind === "giant" ? HAMSTER_METEOR_GIANT_SLOW : HAMSTER_METEOR_SLOW;
   const slowSec = kind === "giant" ? HAMSTER_METEOR_GIANT_SLOW_SEC : HAMSTER_METEOR_SLOW_SEC;
-  body.meteorSpinSec = spinSec;
-  body.meteorSpinTimer = spinSec;
+  if (body.meteorSpinTimer <= 0) {
+    body.meteorSpinSec = spinSec;
+    body.meteorSpinTimer = spinSec;
+  }
   body.meteorSlowFactor = slowFactor;
   body.meteorSlowTimer = slowSec;
   if (kind === "giant") {
@@ -2496,6 +2521,23 @@ export function applyUltMeteorHit(body: KartBody, kind: "small" | "giant" = "sma
     body.smallMeteorImmuneTimer = HAMSTER_METEOR_SMALL_IMMUNE_SEC;
   }
   body.speedNotes.push({ kind: "slow", percent: Math.round((1 - slowFactor) * 100) });
+  return true;
+}
+
+export function applyMeteorAirborne(body: KartBody): boolean {
+  if (ultimateImmune(body) || body.stormStunTimer > 0 || body.pitExpressing) return false;
+  body.meteorAirborne = true;
+  body.airborneTimer = HAMSTER_FINAL_AIRBORNE_SEC;
+  body.airborneAge = 0;
+  body.airborneHeight = 0;
+  body.airborneLanded = false;
+  body.meteorSpinTimer = 0;
+  body.meteorSpinSec = 0;
+  body.mode = "NORMAL";
+  body.driftTimer = 0;
+  body.driftChargeTime = 0;
+  body.driftChargeTier = 0;
+  body.boostTimer = 0;
   return true;
 }
 
@@ -2578,7 +2620,39 @@ function catchUpCheckpoints(body: KartBody, track: TrackRuntime, projS: number, 
   }
 }
 
+const AIR_PROGRESS_WINDOW_M = 12;
+
+/** Altitude-free track lookup that only searches ahead of `fromS`. */
+function projectForwardS(track: TrackRuntime, x: number, z: number, fromS: number, windowM = AIR_PROGRESS_WINDOW_M): number {
+  const samples = track.samples;
+  const count = samples.length;
+  if (count < 2) return positiveMod(fromS, track.length);
+  const spacing = track.length / count;
+  const start = Math.floor((positiveMod(fromS, track.length) / track.length) * count);
+  const steps = Math.max(2, Math.ceil(windowM / spacing) + 1);
+  let bestAhead = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < steps; i += 1) {
+    const a = samples[(start + i) % count];
+    const b = samples[(start + i + 1) % count];
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const ab2 = abx * abx + abz * abz || 1;
+    const t = clamp(((x - a.x) * abx + (z - a.z) * abz) / ab2, 0, 1);
+    const dist = (a.x + abx * t - x) ** 2 + (a.z + abz * t - z) ** 2;
+    if (dist >= bestDist) continue;
+    bestDist = dist;
+    const span = loopDelta(b.s, a.s, track.length);
+    bestAhead = loopDelta(a.s + span * t, fromS, track.length);
+  }
+  return positiveMod(fromS + clamp(bestAhead, 0, windowM), track.length);
+}
+
 function advanceProgress(body: KartBody, track: TrackRuntime, prevS: number, projS: number, frameTx: number, frameTz: number, dt: number): void {
+  if (body.flying || (body.airTime > 0 && Math.sin(body.yaw) * frameTx + Math.cos(body.yaw) * frameTz > 0)) {
+    const ahead = loopDelta(projS, prevS, track.length);
+    projS = positiveMod(prevS + clamp(ahead, 0, AIR_PROGRESS_WINDOW_M), track.length);
+  }
   let ds = projS - prevS;
   if (ds > track.length * 0.5) ds -= track.length;
   if (ds < -track.length * 0.5) ds += track.length;
@@ -2676,7 +2750,7 @@ function clampDriveCorridor(body: KartBody, track: TrackRuntime, s: number): { n
 }
 
 function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: number; nz: number } | null {
-  if (inIceLoopRail(track, body.s) || body.loopLocked) return null;
+  if (body.flying || inIceLoopRail(track, body.s) || body.loopLocked) return null;
   const prevS = body.s;
   let wallContact: { nx: number; nz: number } | null = null;
   let cut = body.committedPit === 0 ? onShortcut(track, body.x, body.z, body.y) : null;
@@ -2843,11 +2917,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   if (Math.hypot(body.x - proj.frame.x, body.z - proj.frame.z) > half + pitApproachWidthOf(track) + 6) {
     proj = projectNear(track, body.x, body.z, body.lastValidS, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
   }
-  if (body.flying) {
-    advanceProgress(body, track, prevS, proj.s, proj.frame.tx, proj.frame.tz, dt);
-    return wallContact;
-  }
-  const side = rampSidePush(track, body.x, body.z, body.radius);
+  const side = body.airTime > 0 ? null : rampSidePush(track, body.x, body.z, body.radius);
   if (side) {
     body.x = side.x;
     body.z = side.z;
@@ -2897,6 +2967,16 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   if (Math.abs(proj.lateral) < track.def.roadHalfWidth - 0.8 && forward > 0.25 && Math.abs(body.y - roadY) < 1.4) {
     body.lastValidS = proj.s;
   }
+  if (body.flying) {
+    advanceProgress(body, track, prevS, body.flightStartS, proj.frame.tx, proj.frame.tz, dt);
+    return null;
+  }
+  if (body.airTime > 0 && forward > 0) {
+    const airS = projectForwardS(track, body.x, body.z, prevS);
+    const airFrame = frameAt(track, airS);
+    advanceProgress(body, track, prevS, airS, airFrame.tx, airFrame.tz, dt);
+    return wallContact;
+  }
   advanceProgress(body, track, prevS, proj.s, proj.frame.tx, proj.frame.tz, dt);
   return wallContact;
 }
@@ -2909,13 +2989,20 @@ function beginFlight(body: KartBody, track: TrackRuntime): void {
     body.rampLatch = true;
     return;
   }
-  const runway = straightRunway(track, body.s, DRIVE_SPEED * BLUE_RAMP_FLIGHT_SEC);
-  const want = Math.max(body.speed, DRIVE_SPEED) * BLUE_RAMP_BOOST_MULT * BLUE_RAMP_FLIGHT_SEC;
+  const startS = projectForwardS(track, body.x, body.z, body.s);
+  const cruise = Math.max(body.speed, kartBaseSpeedMps(body, track) * cruiseTireMultiplier(body));
+  const flightSpeed = Math.max(DRIVE_SPEED, cruise * BLUE_RAMP_BOOST_MULT);
+  const want = flightSpeed * BLUE_RAMP_FLIGHT_SEC;
+  const runway = straightRunway(track, startS, want);
   body.flying = true;
   body.jumped = true;
   body.flightTime = 0;
-  body.flightStartS = body.s;
-  body.flightDist = Math.max(16, Math.min(want, Math.max(16, runway - 6)));
+  body.flightStartS = startS;
+  body.flightDist = Math.max(16, Math.min(want, runway - 6));
+  body.flightDuration = clamp(body.flightDist / flightSpeed, 0.8, BLUE_RAMP_FLIGHT_SEC);
+  body.wallReboundVx = 0;
+  body.wallReboundVz = 0;
+  body.wallKnockTimer = 0;
   body.stairBoostTimer = BLUE_RAMP_FLIGHT_SEC;
   body.stairBoostCooldown = STAIR_BOOST_COOLDOWN_SEC + BLUE_RAMP_FLIGHT_SEC;
   body.speedNotes.push({ kind: "fast", percent: 35, note: "+35%↑" });
@@ -2923,30 +3010,39 @@ function beginFlight(body: KartBody, track: TrackRuntime): void {
 }
 
 function tickFlight(body: KartBody, track: TrackRuntime, dt: number): void {
-  body.flightTime += dt;
-  const u = Math.max(0, Math.min(1, body.flightTime / BLUE_RAMP_FLIGHT_SEC));
-  const ease = u * u * (3 - 2 * u);
-  const s = body.flightStartS + body.flightDist * ease;
-  const frame = frameAt(track, s);
-  const centerBlend = 1 - Math.exp(-6 * dt);
-  const targetX = frame.x;
-  const targetZ = frame.z;
-  body.x += (targetX - body.x) * Math.max(centerBlend, 0.35);
-  body.z += (targetZ - body.z) * Math.max(centerBlend, 0.35);
-  body.y = frame.y + Math.sin(Math.PI * u) * BLUE_RAMP_PEAK_HEIGHT;
+  const duration = body.flightDuration > 0 ? body.flightDuration : BLUE_RAMP_FLIGHT_SEC;
+  const prevS = body.s;
+  const prevFrame = frameAt(track, prevS);
+  const lateral = (body.x - prevFrame.x) * prevFrame.nx + (body.z - prevFrame.z) * prevFrame.nz;
+  const traveled = Math.max(0, loopDelta(prevS, body.flightStartS, track.length));
+  const moved = Math.max(0, (body.x - body.preStepX) * prevFrame.tx + (body.z - body.preStepZ) * prevFrame.tz);
+  const step = Math.max(0, Math.max(0, body.speed) * dt - (body.flightTime === 0 ? moved : 0));
+  // Finish the arc before running past the safe runway, without ever pulling back.
+  const left = Math.max(0, body.flightDist - traveled);
+  const timeLeft = Math.max(0, duration - body.flightTime);
+  const rate = body.speed > 0 && left < body.speed * timeLeft ? (body.speed * timeLeft) / Math.max(left, 1e-3) : 1;
+  body.flightTime += dt * Math.min(rate, 3);
+  const u = clamp(body.flightTime / duration, 0, 1);
+  const frame = frameAt(track, prevS + step);
+  const keepLat = lateral * Math.exp(-6 * dt);
+  body.x = frame.x + frame.nx * keepLat;
+  body.z = frame.z + frame.nz * keepLat;
+  const peak = BLUE_RAMP_PEAK_HEIGHT * Math.min(1, duration / BLUE_RAMP_FLIGHT_SEC + 0.25);
+  body.y = frame.y + Math.sin(Math.PI * u) * peak;
   body.yaw = Math.atan2(frame.tx, frame.tz);
   body.pitch = Math.sin(Math.PI * u) * 0.12;
-  body.s = frame.s;
-  body.lastValidS = frame.s;
+  advanceProgress(body, track, prevS, frame.s, frame.tx, frame.tz, dt);
+  body.lastValidS = body.s;
+  body.inPitLane = false;
   body.wrongWay = false;
   body.wrongWayTime = 0;
   if (u >= 1) {
     body.flying = false;
     body.flightTime = 0;
+    body.flightDuration = 0;
+    body.stairBoostTimer = 0;
     body.y = frame.y;
     body.pitch = Math.atan2(frame.ty, 1);
-    body.x = frame.x;
-    body.z = frame.z;
   }
 }
 
@@ -3007,7 +3103,7 @@ function findSafeRespawn(track: TrackRuntime, lastValidS: number, radius: number
 
 export function tickUnstuck(body: KartBody, track: TrackRuntime, dt: number, enabled: boolean): boolean {
   if (body.unstuckImmune > 0) body.unstuckImmune = Math.max(0, body.unstuckImmune - dt);
-  if (!enabled || body.startStunTimer > 0 || squashLocked(body) || body.pitExpressing || body.pitStopping || body.finished || body.isBrakeGuarding || body.brakeHeld) {
+  if (!enabled || body.flying || body.startStunTimer > 0 || squashLocked(body) || body.pitExpressing || body.pitStopping || body.finished || body.isBrakeGuarding || body.brakeHeld) {
     body.unstuckHold = 0;
     body.unstuckOverlap = 0;
     body.unstuckMarkT = body.s / track.length;
@@ -3030,7 +3126,6 @@ export function tickUnstuck(body: KartBody, track: TrackRuntime, dt: number, ena
     body.unstuckMarkZ = body.z;
   }
   if (body.unstuckHold < UNSTUCK_HOLD_SEC && body.unstuckOverlap < UNSTUCK_OVERLAP_SEC) return false;
-  if (body.flying) return false;
   const frame = findSafeRespawn(track, body.lastValidS, body.radius);
   const inset = Math.min(1.4, track.def.roadHalfWidth * 0.18);
   body.x = frame.x + frame.nx * inset * 0.15;

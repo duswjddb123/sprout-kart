@@ -4116,3 +4116,399 @@ body.tutorial-run .tut-run { z-index: 74; }
     animation: none;
   }
 }
+
+/* Race HUD zones: utility bar, status, alerts, dash, swipe, action cluster */
+:root {
+  --hud-safe-t: env(safe-area-inset-top, 0px);
+  --hud-safe-r: env(safe-area-inset-right, 0px);
+  --hud-safe-b: env(safe-area-inset-bottom, 0px);
+  --hud-safe-l: env(safe-area-inset-left, 0px);
+  --hud-edge: 10px;
+  --hud-top: calc(var(--hud-edge) + var(--hud-safe-t));
+  --hud-right-x: calc(var(--hud-edge) + var(--hud-safe-r));
+  --hud-bottom: calc(var(--hud-edge) + var(--hud-safe-b));
+  --hud-left-x: calc(var(--hud-edge) + var(--hud-safe-l));
+  --hud-tool: 34px;
+  --hud-tool-lobby: 64px;
+  --hud-tool-gap: 6px;
+  --hud-tools-w: calc(var(--hud-tool) * 2 + var(--hud-tool-lobby) + var(--hud-tool-gap) * 2);
+  --hud-map: 96px;
+  --hud-status-w: 104px;
+  --hud-side-w: calc(var(--hud-map) + 6px + var(--hud-status-w));
+  --hud-row: 22px;
+  --hud-row-gap: 4px;
+  --hud-side-h: max(var(--hud-map), calc(var(--hud-row) * 4 + var(--hud-row-gap) * 3));
+  --hud-ctrl: 64px;
+  --hud-ctrl-gap: 12px;
+  --hud-cluster: calc(var(--hud-ctrl) * 2 + var(--hud-ctrl-gap));
+  --hud-swipe-w: 190px;
+  --hud-swipe-h: 74px;
+  --hud-center-w: calc(100vw - var(--hud-left-x) - var(--hud-right-x) - var(--hud-side-w) * 2 - 24px);
+  --hud-dash-room: calc(100vw - var(--hud-left-x) - var(--hud-right-x) - max(var(--hud-swipe-w), var(--hud-cluster)) * 2 - 24px);
+  --hud-alert-y: calc(var(--hud-top) + var(--hud-tool) + 8px);
+}
+
+.hud .hud-left {
+  left: var(--hud-left-x);
+  top: var(--hud-top);
+  max-width: var(--hud-side-w);
+  max-height: none;
+  padding: 0;
+  gap: 6px;
+  flex-direction: row;
+  align-items: center;
+}
+.hud .item-roulette { order: 2; flex: 0 0 auto; width: 32px; height: 32px; }
+.hud .damage-badge {
+  position: static;
+  left: auto;
+  top: auto;
+  transform: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud .hud-tools {
+  position: absolute;
+  top: var(--hud-top);
+  right: var(--hud-right-x);
+  left: auto;
+  bottom: auto;
+  z-index: 66;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--hud-tool-gap);
+  width: var(--hud-tools-w);
+  height: var(--hud-tool);
+  pointer-events: none;
+}
+.hud .hud-tools .hud-btn {
+  position: static;
+  flex: 0 0 auto;
+  width: var(--hud-tool);
+  min-width: var(--hud-tool);
+  height: var(--hud-tool);
+  padding: 0;
+  pointer-events: auto;
+}
+.hud .hud-tools .hud-lobby-btn {
+  width: var(--hud-tool-lobby);
+  min-width: var(--hud-tool-lobby);
+  height: var(--hud-tool);
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.hud .hud-right {
+  top: calc(var(--hud-top) + var(--hud-tool) + 8px);
+  right: var(--hud-right-x);
+  width: var(--hud-side-w);
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+.hud .hud-right .minimap {
+  flex: 0 0 var(--hud-map);
+  width: var(--hud-map);
+  height: var(--hud-map);
+  max-width: var(--hud-map);
+}
+.hud-status {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--hud-row-gap);
+  width: var(--hud-status-w);
+  min-width: 0;
+}
+.hud .hud-status > * {
+  width: 100%;
+  min-width: 0;
+  height: var(--hud-row);
+  margin: 0;
+  padding: 0 6px;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud .hud-status .lap-badge strong { font-size: 13px; }
+
+.hud .rear-btn {
+  top: calc(var(--hud-top) + 52px);
+  left: var(--hud-left-x);
+  bottom: auto;
+  width: 54px;
+  height: 54px;
+}
+
+.hud .controls {
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 0 var(--hud-right-x) var(--hud-bottom) var(--hud-left-x);
+}
+.hud .controls .steer-pad {
+  flex: 0 0 var(--hud-swipe-w);
+  width: var(--hud-swipe-w);
+  height: var(--hud-swipe-h);
+  padding: 6px 10px 4px;
+}
+.action-cluster {
+  position: relative;
+  flex: 0 0 var(--hud-cluster);
+  width: var(--hud-cluster);
+  display: grid;
+  grid-template-columns: repeat(2, var(--hud-ctrl));
+  grid-auto-rows: var(--hud-ctrl);
+  gap: var(--hud-ctrl-gap);
+  justify-content: end;
+  align-content: end;
+  pointer-events: none;
+}
+.hud .action-cluster .skill-pad,
+.hud .action-cluster .brake-stack {
+  display: contents;
+  position: static;
+  width: auto;
+  height: auto;
+}
+.hud .action-cluster .skill-btn,
+.hud .action-cluster .ult-btn,
+.hud .action-cluster .ctrl-btn {
+  position: relative;
+  inset: auto;
+  width: var(--hud-ctrl);
+  height: var(--hud-ctrl);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.hud .action-cluster .drift-btn,
+.hud .action-cluster .brake-btn,
+.hud .action-cluster .accel-btn {
+  font-size: calc(var(--hud-ctrl) * 0.26);
+}
+.hud .action-cluster .ctrl-btn small {
+  margin-top: 0;
+  font-size: 10px;
+  line-height: 1.1;
+}
+.hud .action-cluster .skill-btn strong,
+.hud .action-cluster .ult-btn strong {
+  font-size: calc(var(--hud-ctrl) * 0.36);
+}
+.hud .action-cluster .accel-btn { grid-column: 2; grid-row: 2; }
+.hud .action-cluster .pedal-gauge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: auto;
+  bottom: calc(100% + 8px);
+  width: auto;
+  height: 8px;
+}
+
+.hud .race-dash {
+  left: calc(50% + (var(--hud-safe-l) - var(--hud-safe-r)) / 2);
+  bottom: var(--hud-bottom);
+  width: min(300px, var(--hud-dash-room));
+  min-width: 0;
+  max-width: min(300px, var(--hud-dash-room));
+  gap: 6px;
+  padding: 5px 9px 6px;
+}
+.hud .race-dash .tire-bar { min-width: 28px; }
+.hud .race-dash .tire-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hud .race-dash .ult-charge-slot { flex-basis: 32px; width: 32px; }
+.hud .rear-warn { bottom: calc(var(--hud-bottom) + 124px); }
+
+.hud .hud-alert-stack {
+  left: calc(50% + (var(--hud-safe-l) - var(--hud-safe-r)) / 2);
+  top: var(--hud-alert-y);
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: max(180px, min(420px, var(--hud-center-w)));
+}
+.hud .hud-alert-stack > * {
+  position: static;
+  inset: auto;
+  transform: none;
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 4px 12px;
+  font-size: 13px;
+  line-height: 1.25;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud .hud-alert-stack > .is-stack-overflow { display: none !important; }
+.hud .ult-banner,
+.hud .start-lights,
+.hud .wrong-way {
+  left: calc(50% + (var(--hud-safe-l) - var(--hud-safe-r)) / 2);
+  top: var(--hud-top);
+}
+.hud .ult-banner {
+  max-width: max(180px, min(420px, var(--hud-center-w)));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 4px 12px;
+  font-size: 13px;
+  line-height: 1.25;
+}
+.hud .wrong-way { font-size: 20px; padding: 3px 16px; }
+.hud .countdown { top: calc(var(--hud-top) + 36px); }
+.hud.is-countdown .hud-alert-stack { top: calc(var(--hud-top) + 136px); }
+.hud.is-ult-banner .hud-alert-stack { top: var(--hud-alert-y); }
+.hud.is-reward-open .hud-alert-stack,
+.hud.is-countdown.is-reward-open .hud-alert-stack,
+.hud.is-ult-banner.is-reward-open .hud-alert-stack {
+  top: max(var(--hud-alert-y), var(--hud-alert-top, 0px));
+}
+.hud .rear-view-indicator { top: calc(var(--hud-alert-y) + 68px); }
+.hud .lap-switch-banner { top: calc(var(--hud-alert-y) + 72px); }
+
+.item-sheet {
+  left: calc(50% + (var(--hud-safe-l) - var(--hud-safe-r)) / 2);
+  top: var(--hud-top);
+  width: max(240px, min(500px, var(--hud-center-w)));
+  max-width: max(240px, min(500px, var(--hud-center-w)));
+}
+
+body.tutorial-run .tut-run-actions {
+  top: calc(var(--hud-top) + var(--hud-tool) + 8px + var(--hud-side-h) + 8px);
+  right: var(--hud-right-x);
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  :root {
+    --hud-edge: 8px;
+    --hud-tool: 28px;
+    --hud-tool-lobby: 58px;
+    --hud-tool-gap: 5px;
+    --hud-map: 64px;
+    --hud-status-w: 84px;
+    --hud-row: 18px;
+    --hud-row-gap: 3px;
+    --hud-ctrl: 50px;
+    --hud-ctrl-gap: 10px;
+    --hud-swipe-w: 150px;
+    --hud-swipe-h: 60px;
+    --hud-alert-y: calc(var(--hud-top) + var(--hud-tool) + 6px);
+  }
+  .hud .hud-right { top: calc(var(--hud-top) + var(--hud-tool) + 6px); }
+  .hud .hud-status > * { font-size: 11px; padding: 0 4px; }
+  .hud .hud-status .lap-badge strong { font-size: 12px; }
+  .hud .hud-tools .hud-lobby-btn { font-size: 10px; }
+  .hud .rear-btn { top: calc(var(--hud-top) + 42px); width: 50px; height: 50px; }
+  .hud .race-dash { gap: 4px; padding: 4px 8px; }
+  .hud .race-dash .dash-row-speed { min-height: 24px; }
+  .hud .race-dash .dash-row-ult { min-height: 18px; }
+  .hud .race-dash .speed-badge strong { font-size: 22px; }
+  .hud .rear-warn { bottom: calc(var(--hud-bottom) + 104px); }
+  .hud .hud-alert-stack { gap: 5px; }
+  .hud .hud-alert-stack > * { font-size: 12px; padding: 3px 10px; }
+  .hud .countdown { font-size: 64px; }
+  .hud.is-countdown .hud-alert-stack { top: calc(var(--hud-top) + 108px); }
+  .hud .rear-view-indicator { top: calc(var(--hud-alert-y) + 60px); }
+  .hud .lap-switch-banner { top: calc(var(--hud-alert-y) + 64px); }
+  body.tutorial-run .tut-run-actions {
+    top: calc(var(--hud-top) + var(--hud-tool) + 6px);
+    right: calc(var(--hud-right-x) + var(--hud-side-w) + 8px);
+  }
+}
+
+@media (orientation: portrait) {
+  :root {
+    --hud-edge: 10px;
+    --hud-tool: 32px;
+    --hud-tool-lobby: 62px;
+    --hud-tool-gap: 6px;
+    --hud-map: 68px;
+    --hud-status-w: 88px;
+    --hud-row: 18px;
+    --hud-row-gap: 3px;
+    --hud-ctrl: 58px;
+    --hud-ctrl-gap: 12px;
+    --hud-swipe-w: min(200px, calc(100vw - var(--hud-left-x) - var(--hud-right-x) - var(--hud-cluster) - 12px));
+    --hud-swipe-h: 72px;
+    --hud-alert-y: calc(var(--hud-top) + var(--hud-tool) + 8px + var(--hud-side-h) + 10px);
+  }
+  .hud .hud-left { max-width: calc(100vw - var(--hud-left-x) - var(--hud-right-x) - var(--hud-side-w) - 10px); }
+  .hud .hud-status > * { font-size: 11px; padding: 0 4px; }
+  .hud .hud-status .lap-badge strong { font-size: 12px; }
+  .hud .rear-btn { top: calc(var(--hud-top) + 46px); width: 50px; height: 50px; }
+  .hud .race-dash {
+    bottom: calc(var(--hud-bottom) + var(--hud-cluster) + 12px);
+    width: min(340px, calc(100vw - var(--hud-left-x) - var(--hud-right-x)));
+    max-width: min(340px, calc(100vw - var(--hud-left-x) - var(--hud-right-x)));
+  }
+  .hud .rear-warn { bottom: calc(var(--hud-bottom) + var(--hud-cluster) + 136px); }
+  .hud .action-cluster .pedal-gauge { bottom: calc(var(--hud-ctrl) / 2 - 4px); height: 8px; left: 0; right: calc(var(--hud-ctrl) + var(--hud-ctrl-gap)); top: auto; }
+  .hud .hud-alert-stack { max-width: calc(100vw - var(--hud-left-x) - var(--hud-right-x)); }
+  .hud .ult-banner,
+  .hud .start-lights,
+  .hud .wrong-way { top: var(--hud-alert-y); }
+  .hud .ult-banner { max-width: calc(100vw - var(--hud-left-x) - var(--hud-right-x)); }
+  .hud.is-ult-banner .hud-alert-stack { top: calc(var(--hud-alert-y) + 32px); }
+  .hud .countdown { top: calc(var(--hud-alert-y) + 36px); font-size: 64px; }
+  .hud.is-countdown .hud-alert-stack { top: calc(var(--hud-alert-y) + 108px); }
+  .hud.is-reward-open .hud-alert-stack,
+  .hud.is-countdown.is-reward-open .hud-alert-stack,
+  .hud.is-ult-banner.is-reward-open .hud-alert-stack {
+    top: max(var(--hud-alert-y), var(--hud-alert-top, 0px));
+  }
+  .item-sheet {
+    top: var(--hud-alert-y);
+    width: calc(100vw - var(--hud-left-x) - var(--hud-right-x));
+    max-width: 500px;
+  }
+  body.tutorial-run .tut-run-dialog { top: max(calc(228px + var(--hud-safe-t)), var(--hud-alert-y)); }
+}
+
+@media (orientation: portrait) and (max-width: 370px) {
+  :root {
+    --hud-ctrl: 54px;
+    --hud-ctrl-gap: 10px;
+    --hud-map: 60px;
+    --hud-status-w: 82px;
+  }
+}
+@media (orientation: landscape) and (max-width: 640px) {
+  :root {
+    --hud-swipe-w: min(150px, calc(100vw - var(--hud-left-x) - var(--hud-right-x) - var(--hud-cluster) - 12px));
+    --hud-map: 52px;
+    --hud-status-w: 76px;
+  }
+  .hud .race-dash {
+    left: var(--hud-left-x);
+    transform: none;
+    bottom: calc(var(--hud-bottom) + var(--hud-swipe-h) + 10px);
+    width: calc(100vw - var(--hud-left-x) - var(--hud-right-x) - var(--hud-cluster) - 12px);
+    max-width: 300px;
+  }
+}

@@ -20,11 +20,14 @@ import {
   HAMSTER_METEOR_SMALL_START,
   HAMSTER_METEOR_WALL_KM,
   HAMSTER_METEOR_WIDTH_KM,
+  HAMSTER_FINAL_BLAST_LATERAL_KM,
+  HAMSTER_FINAL_BLAST_LONG_KM,
   kartMeters,
 } from "../config/constants";
 import { driveCorridor } from "./pitHub";
 import type { KartBody } from "./physics";
 import { frameAt, loopDelta, projectNear, type TrackRuntime } from "./tracks/trackData";
+import { iceLoopFrameAt } from "./tracks/iceLoop";
 import { clamp } from "./math";
 
 export type HamsterMeteorKind = "small" | "giant";
@@ -50,6 +53,8 @@ export interface HamsterMeteor {
   dropH: number;
   age: number;
   impacted: boolean;
+  blastResolved: boolean;
+  blastVictims: Set<string>;
 }
 
 export interface HamsterBarrage {
@@ -247,6 +252,8 @@ export function spawnMeteor(
     dropH,
     age: 0,
     impacted: false,
+    blastResolved: false,
+    blastVictims: new Set(),
   };
 }
 
@@ -257,6 +264,42 @@ export function kartHitByMeteor(track: TrackRuntime, meteor: HamsterMeteor, body
   const ds = loopDelta(proj.s, meteor.s, track.length);
   const dd = proj.lateral - meteor.d;
   return Math.hypot(ds, dd) <= meteorHitRadius(meteor.kind) + body.radius * 0.15;
+}
+
+export const HAMSTER_FINAL_BLAST_HALF_W = kartMeters(HAMSTER_FINAL_BLAST_LATERAL_KM);
+export const HAMSTER_FINAL_BLAST_HALF_L = kartMeters(HAMSTER_FINAL_BLAST_LONG_KM);
+
+export function isFinalMeteor(meteor: HamsterMeteor): boolean {
+  return meteor.index === HAMSTER_METEOR_GIANT_INDEX;
+}
+
+/** Rectangular blast aligned to the track's forward and right axes at the impact point. */
+export function kartInFinalBlast(track: TrackRuntime, meteor: HamsterMeteor, body: KartBody): boolean {
+  const casterId = meteor.ownerId;
+  if (body.id === casterId || body.asleep || body.finished || body.pitExpressing) return false;
+  const loop = iceLoopFrameAt(track, meteor.s);
+  if (loop) {
+    const lx = body.x - meteor.x;
+    const ly = body.y - meteor.y;
+    const lz = body.z - meteor.z;
+    const lateralDist = lx * loop.bx + ly * loop.by + lz * loop.bz;
+    const longitudinalDist = lx * loop.tx + ly * loop.ty + lz * loop.tz;
+    const lift = lx * loop.nx + ly * loop.ny + lz * loop.nz;
+    return Math.abs(lift) <= 2.4 && Math.abs(lateralDist) <= HAMSTER_FINAL_BLAST_HALF_W && Math.abs(longitudinalDist) <= HAMSTER_FINAL_BLAST_HALF_L;
+  }
+  const frame = frameAt(track, meteor.s);
+  const fLen = Math.hypot(frame.tx, frame.tz) || 1;
+  const forwardX = frame.tx / fLen;
+  const forwardZ = frame.tz / fLen;
+  const rightX = -forwardZ;
+  const rightZ = forwardX;
+  const dx = body.x - meteor.x;
+  const dz = body.z - meteor.z;
+  const lateralDist = dx * rightX + dz * rightZ;
+  const longitudinalDist = dx * forwardX + dz * forwardZ;
+  const surfaceY = meteor.y + (frame.ty / fLen) * longitudinalDist;
+  if (Math.abs(body.y - surfaceY) > 2.4) return false;
+  return Math.abs(lateralDist) <= HAMSTER_FINAL_BLAST_HALF_W && Math.abs(longitudinalDist) <= HAMSTER_FINAL_BLAST_HALF_L;
 }
 
 export function rivalInMeteorRange(track: TrackRuntime, owner: KartBody, rival: KartBody): boolean {

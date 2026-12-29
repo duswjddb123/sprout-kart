@@ -11,6 +11,7 @@ interface HoldState {
 
 export interface ControlsController {
   root: HTMLElement;
+  mountSkillPad: (pad: HTMLElement) => void;
   getInput: () => DriveInput;
   accelHeld: () => boolean;
   rearCamHeld: () => boolean;
@@ -68,7 +69,10 @@ export function createControls(parent: HTMLElement): ControlsController {
   rear.setAttribute("aria-label", "후방 카메라");
   const brakeStack = el("div", "brake-stack");
   brakeStack.append(drift, brake, accel);
-  root.append(steer, brakeStack, gauge, rear);
+  const actionCluster = el("div", "action-cluster");
+  actionCluster.dataset.testid = "action-cluster";
+  actionCluster.append(gauge, brakeStack);
+  root.append(steer, actionCluster, rear);
   parent.append(root);
 
   const key: HoldState = { left: false, right: false, brake: false, drift: false };
@@ -289,6 +293,9 @@ export function createControls(parent: HTMLElement): ControlsController {
         drift: key.drift || ptr.drift,
         steer: steerValue,
       };
+    },
+    mountSkillPad(pad) {
+      actionCluster.prepend(pad);
     },
     accelHeld: () => accelKey || accelPtr,
     rearCamHeld: () => rearKey || rearPointers.size > 0,

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { applyVfxNoise, getSmokeTexture, type VfxNoiseMode } from "../utils/vfxNoise";
 import {
+  HAMSTER_FINAL_BLAST_MARK_SEC,
   HAMSTER_METEOR_AFTERIMAGE_SEC,
   HAMSTER_METEOR_CRATER_SEC,
   HAMSTER_METEOR_GIANT_CRATER_SEC,
@@ -10,7 +11,7 @@ import {
   KART_METER_M,
   ROAD_SURFACE_LIFT,
 } from "../config/constants";
-import { meteorWorld, wrapTrackS, type HamsterMeteor } from "../game/hamsterMeteor";
+import { HAMSTER_FINAL_BLAST_HALF_L, HAMSTER_FINAL_BLAST_HALF_W, isFinalMeteor, meteorWorld, wrapTrackS, type HamsterMeteor } from "../game/hamsterMeteor";
 import type { TrackRuntime } from "../game/tracks/trackData";
 import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "./alphaMaps";
 
@@ -212,6 +213,38 @@ function alignToTrack(obj: THREE.Object3D, track: TrackRuntime, s: number, d: nu
   obj.quaternion.setFromRotationMatrix(alignScratch.mat);
 }
 
+function blastFrameGeometry(): THREE.BufferGeometry {
+  const w = HAMSTER_FINAL_BLAST_HALF_W;
+  const l = HAMSTER_FINAL_BLAST_HALF_L;
+  const t = 0.45;
+  const outer = new THREE.Shape();
+  outer.moveTo(-w, -l);
+  outer.lineTo(w, -l);
+  outer.lineTo(w, l);
+  outer.lineTo(-w, l);
+  outer.closePath();
+  const hole = new THREE.Path();
+  hole.moveTo(-w + t, -l + t);
+  hole.lineTo(-w + t, l - t);
+  hole.lineTo(w - t, l - t);
+  hole.lineTo(w - t, -l + t);
+  hole.closePath();
+  outer.holes.push(hole);
+  return new THREE.ShapeGeometry(outer);
+}
+
+function blastMaterial(color: number): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+}
+
 function meteorScale(kind: HamsterMeteor["kind"]): number {
   return kind === "giant" ? HAMSTER_METEOR_GIANT_SCALE : 1;
 }
@@ -287,6 +320,22 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
     confuseViews.push({ root, ring, stars, live: false, id: "" });
   }
 
+  const blastFrameGeo = blastFrameGeometry();
+  const blastFillGeo = new THREE.PlaneGeometry(HAMSTER_FINAL_BLAST_HALF_W * 2, HAMSTER_FINAL_BLAST_HALF_L * 2);
+  const blastMarks = Array.from({ length: 4 }, () => {
+    const root = new THREE.Group();
+    const fill = new THREE.Mesh(blastFillGeo, blastMaterial(0xff7a1a));
+    const frame = new THREE.Mesh(blastFrameGeo, blastMaterial(0xffe14a));
+    const wave = new THREE.Mesh(blastFrameGeo, blastMaterial(0xfff1b0));
+    frame.position.z = 0.01;
+    wave.position.z = 0.02;
+    root.add(fill, frame, wave);
+    root.visible = false;
+    disableShadows(root);
+    scene.add(root);
+    return { root, fill, frame, wave };
+  });
+
   const hide = (view: MeteorView): void => {
     view.live = false;
     view.id = "";
@@ -312,8 +361,23 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
       let sparkCursor = 0;
       let debrisCursor = 0;
       let afterCursor = 0;
+      let blastCursor = 0;
 
       for (const meteor of meteors) {
+        const blastAge = meteor.impacted ? meteor.age - meteor.fallSec : -1;
+        if (isFinalMeteor(meteor) && blastAge >= 0 && blastAge < HAMSTER_FINAL_BLAST_MARK_SEC && blastCursor < blastMarks.length) {
+          const mark = blastMarks[blastCursor];
+          blastCursor += 1;
+          const u = blastAge / HAMSTER_FINAL_BLAST_MARK_SEC;
+          const fade = u < 0.6 ? 1 : 1 - (u - 0.6) / 0.4;
+          alignToTrack(mark.root, track, meteor.s, meteor.d, Y_MARK + 0.05);
+          mark.root.visible = true;
+          mark.fill.material.opacity = 0.32 * fade;
+          mark.frame.material.opacity = 0.95 * fade;
+          const waveU = Math.min(1, blastAge / 0.3);
+          mark.wave.scale.setScalar(0.15 + waveU * 0.85);
+          mark.wave.material.opacity = 0.9 * (1 - waveU);
+        }
         let view = views.find((item) => item.live && item.id === meteor.id);
         if (!view) {
           view = views.find((item) => !item.live);
@@ -453,6 +517,7 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
         }
       }
 
+      for (let i = blastCursor; i < blastMarks.length; i += 1) blastMarks[i].root.visible = false;
       sparkMesh.instanceMatrix.needsUpdate = true;
       debrisMesh.instanceMatrix.needsUpdate = true;
       afterMesh.instanceMatrix.needsUpdate = true;
@@ -488,6 +553,7 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
     },
     reset() {
       for (const view of views) hide(view);
+      for (const mark of blastMarks) mark.root.visible = false;
       for (const view of confuseViews) {
         view.live = false;
         view.id = "";
@@ -500,6 +566,14 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
       for (const view of confuseViews) {
         view.root.removeFromParent();
       }
+      for (const mark of blastMarks) {
+        mark.root.removeFromParent();
+        mark.fill.material.dispose();
+        mark.frame.material.dispose();
+        mark.wave.material.dispose();
+      }
+      blastFrameGeo.dispose();
+      blastFillGeo.dispose();
       starGeo.dispose();
       ringGeo.dispose();
       arrowGeo.dispose();

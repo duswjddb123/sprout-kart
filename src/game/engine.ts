@@ -21,6 +21,8 @@ import {
   ITEM_HITSTOP_SEC,
   ITEM_HIT_SHAKE_SEC,
   ITEM_HIT_SPIN_SEC,
+  HIT_SPIN_TURNS,
+  HIT_SPIN_EASE_START,
   ITEM_HIT_HOP_M,
   ROSE_VIGNETTE_SEC,
   ROSE_SPLASH_SEC,
@@ -109,13 +111,13 @@ import {
   TANUKI_AIRBORNE_SEC,
   TANUKI_EXPLODE_AT,
   TANUKI_EXPLODE_SHAKE_SEC,
-  TANUKI_STORM_STUN_SEC,
   TANUKI_TORNADO_SPAN_KM,
   TANUKI_TWIN_SPLIT_SEC,
   TANUKI_ULT_SEC,
   HAMSTER_METEOR_GIANT_FLASH_SEC,
   HAMSTER_METEOR_GIANT_SHAKE_SEC,
   HAMSTER_METEOR_SKY_HOLD,
+  HAMSTER_FINAL_AIRBORNE_SEC,
   KART_METER_M,
   SKILL_A_RANGE_M,
   kartMeters,
@@ -209,7 +211,7 @@ import { createSkillVfx, type SkillAcornView, type SkillVfx } from "./skillVfx";
 import { CameraShake } from "./cameraShake";
 import { clampSlabCenterD, kartOnBearSlab, slabIsActive, slabIsLive, slabSpeedTarget, spawnBearSlab, type BearSlab } from "./bearSlab";
 import { createBearSlabVfx, type BearSlabCaster, type BearSlabVfx } from "../vfx/bearSlabVfx";
-import { kartHitByMeteor, meteorHitRadius, pickGiantMeteorTarget, pickSmallMeteorTarget, rivalInMeteorRange, spawnMeteor, startBarrage, type HamsterBarrage, type HamsterMeteor, type MeteorImpactEvent } from "./hamsterMeteor";
+import { isFinalMeteor, kartHitByMeteor, kartInFinalBlast, meteorHitRadius, pickGiantMeteorTarget, pickSmallMeteorTarget, rivalInMeteorRange, spawnMeteor, startBarrage, type HamsterBarrage, type HamsterMeteor, type MeteorImpactEvent } from "./hamsterMeteor";
 import { createHamsterMeteorVfx, type HamsterConfuseView, type HamsterMeteorVfx } from "../vfx/hamsterMeteorVfx";
 import { createBullHornVfx, type BullHornVfx } from "../vfx/bullHornVfx";
 import { kartInExplode, kartInTornado, spawnTanukiTornado, tornadoExplodeEvent, tornadoHitCircles, tornadoLive, tornadoSplitSamples, tornadoWorld, trackTornadoAnchor, type TanukiTornado, type TornadoExplodeEvent, type TornadoHitCircle, type TornadoSplitSample } from "./tanukiTornado";
@@ -234,7 +236,7 @@ import {
   snapToBay,
   stepPitExpress,
 } from "./pitExpress";
-import { createPitCutscene, pitApproachHit, pitSideAt, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, resetUniqueSkillOnBaton, setIcePitGuideActive, setPitPortalSpent, type PitCutsceneController } from "./pitHub";
+import { createPitCutscene, insidePitBranch, pitApproachHit, pitSideAt, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, resetUniqueSkillOnBaton, setIcePitGuideActive, setPitPortalSpent, type PitCutsceneController } from "./pitHub";
 import { createPitBlackholeScene, type PitBlackholeScene } from "./pitBlackholeScene";
 import { aiDifficultyPreset, getAiDifficulty, readStoredAiDifficulty, setAiDifficulty } from "./aiDifficulty";
 import {
@@ -260,6 +262,7 @@ import {
   applySkillSlow,
   skillProjectileHitsWall,
   applyUltMeteorHit,
+  applyMeteorAirborne,
   applyTornadoAirborne,
   applyStormStun,
   clearStormDebuffs,
@@ -566,9 +569,23 @@ interface Racer {
   landDip: number;
   trickSpin: number;
   hitSpin: number;
+  hitSpinSources?: number;
   lastRank: number;
   overtakeUntil: number;
   blob: THREE.Mesh;
+}
+
+const HIT_SPIN_TOTAL_RAD = HIT_SPIN_TURNS * Math.PI * 2;
+const HIT_SPIN_EASE_SPAN = 1 - HIT_SPIN_EASE_START;
+const HIT_SPIN_RATE = HIT_SPIN_TOTAL_RAD / (ITEM_HIT_SPIN_SEC * (HIT_SPIN_EASE_START + HIT_SPIN_EASE_SPAN * 0.5));
+
+function hitSpinAngle(remain: number): number {
+  if (remain <= 0) return 0;
+  const u = Math.max(0, Math.min(1, 1 - remain / ITEM_HIT_SPIN_SEC));
+  if (u <= HIT_SPIN_EASE_START) return HIT_SPIN_RATE * u * ITEM_HIT_SPIN_SEC;
+  const e = (u - HIT_SPIN_EASE_START) / HIT_SPIN_EASE_SPAN;
+  const eased = HIT_SPIN_EASE_START + HIT_SPIN_EASE_SPAN * (e - 0.5 * e * e);
+  return HIT_SPIN_RATE * eased * ITEM_HIT_SPIN_SEC;
 }
 
 type GridSlot = { row: number; lane: number };
@@ -935,6 +952,7 @@ class Game {
   private splashUntil = 0;
   private awakenUntil = 0;
   private itemHitStop = 0;
+  private hitSpinDt = 0;
   private itemShake = 0;
   private heldItem = "";
   private heldItemUntil = 0;
@@ -1106,7 +1124,8 @@ class Game {
       },
     });
     window.addEventListener("keydown", this.onSkillKey);
-    this.controls = createControls(this.stage);
+    this.controls = createControls(this.hud.root);
+    this.controls.mountSkillPad(this.hud.skillPad);
     this.overhead = createOverheadLayer(this.stage);
     this.pitUi = createPitUi({
       onTire: () => this.beginTireService(),
@@ -1209,7 +1228,9 @@ class Game {
     const simDue = paceDue(this.simPace, now, simIntervalMs(idleSim));
     const renderDue = paceDue(this.renderPace, now, renderIntervalMs(idleRender, this.heatSave));
     if (!simDue && !renderDue) return;
-    const rawDt = Math.min(this.clock.getDelta(), TIMESTEP.maxDt);
+    const frameDt = this.clock.getDelta();
+    const rawDt = Math.min(frameDt, TIMESTEP.maxDt);
+    this.hitSpinDt = Math.min(ITEM_HIT_SPIN_SEC, this.hitSpinDt + Math.max(0, frameDt));
     let dt = rawDt;
     if (this.itemHitStop > 0) {
       this.itemHitStop = Math.max(0, this.itemHitStop - rawDt);
@@ -1230,6 +1251,7 @@ class Game {
     }
     if (!renderDue) return;
     this.syncVisuals(dt);
+    this.hitSpinDt = 0;
     this.skillVfx.update(dt, this.camera, (id) => this.skillPoseOf(id));
     this.skillVfx.syncAcorns(EMPTY_SHOTS);
     this.fillProjectileViews();
@@ -1747,10 +1769,10 @@ class Game {
 
   private tryAiPitStop(body: KartBody): void {
     if (this.state !== "RACING" || this.countdown > 0 || body.finished) return;
-    if (!body.wantPit || body.pitUsedThisLap) return;
-    const trigger = pitTunnelTrigger(this.runtime, body.x, body.z, body.s);
+    if (!body.wantPit || body.pitUsedThisLap || body.flying) return;
+    const trigger = pitTunnelTrigger(this.runtime, body.x, body.z, body.s, body.y);
     const approach = pitApproachHit(this.runtime, body.x, body.z, body.s, body.y);
-    const nearMouth = Boolean(approach && approach.sample.s >= approach.lane.approachLength - 2.4);
+    const nearMouth = Boolean(approach && approach.sample.s >= approach.lane.approachLength - 2.4 && insidePitBranch(this.runtime, approach.lane, body.x, body.z, body.s, body.y));
     if (!trigger && !nearMouth) return;
     replaceTires(body);
     resetPitSpeedDecay(body);
@@ -1771,13 +1793,14 @@ class Game {
     const player = this.player().body;
     if (this.countdown > 0 || player.finished) return;
     player.pitGateBlockTimer = Math.max(0, player.pitGateBlockTimer - TIMESTEP.fixed);
+    if (player.flying) return;
     const input = this.playerDriveInput();
     const lane = detectPitGate(player, this.runtime, input);
     const crossed = kartCrossedGate(player, this.runtime);
     const proj = projectNear(this.runtime, player.x, player.z, player.s, player.y, Math.sin(player.yaw), Math.cos(player.yaw));
     const onPit = pitSurfaceY(this.runtime, player.x, player.z, player.s, player.y) !== null && Math.abs(proj.lateral) > this.runtime.def.roadHalfWidth + 0.15;
     if (pitUsedThisLap(player)) {
-      if (pitTunnelTrigger(this.runtime, player.x, player.z, player.s)) {
+      if (pitTunnelTrigger(this.runtime, player.x, player.z, player.s, player.y)) {
         this.pushToast("이번 랩 피트 완료!");
         returnKartToMain(player, this.runtime);
         if (this.runtime.def.id === "ice") this.resetChaseAfterPit();
@@ -1789,7 +1812,7 @@ class Game {
       }
       return;
     }
-    const trigger = pitTunnelTrigger(this.runtime, player.x, player.z, player.s);
+    const trigger = pitTunnelTrigger(this.runtime, player.x, player.z, player.s, player.y);
     if (trigger) {
       this.startEnterVideo(trigger.id);
       return;
@@ -2083,11 +2106,20 @@ class Game {
       const raised = racer.body.isPlayer ? lift : 0;
       const hop = racer.body.airTime > 0 ? Math.sin((1 - racer.body.airTime / JUMP.airTime) * Math.PI) * 1.35 : 0;
       const cheer = this.state === "FINISH" && racer.body.isPlayer && this.ceremonyLeft > 0 ? Math.abs(Math.sin(this.time * 9)) * 0.28 : 0;
+      const spinSources =
+        (racer.body.meteorSpinTimer > 0 ? 1 : 0) |
+        (racer.body.airborneTimer > 0 ? 2 : 0) |
+        (racer.body.stormStunTimer > 0 ? 4 : 0) |
+        (racer.body.spinTimer > 0 ? 8 : 0);
+      if ((spinSources & ~(racer.hitSpinSources ?? 0)) !== 0) this.startHitSpin(racer);
+      racer.hitSpinSources = spinSources;
+      if (racer.body.pitExpressing || racer.body.asleep) racer.hitSpin = 0;
+      else if (racer.hitSpin > 0) racer.hitSpin = Math.max(0, racer.hitSpin - this.hitSpinDt);
       const hitU = racer.hitSpin > 0 ? 1 - racer.hitSpin / ITEM_HIT_SPIN_SEC : 0;
-      const hitHop = racer.hitSpin > 0 ? Math.sin(hitU * Math.PI) * ITEM_HIT_HOP_M : 0;
+      const hitHop = racer.hitSpin > 0 && racer.body.airborneTimer <= 0 ? Math.sin(hitU * Math.PI) * ITEM_HIT_HOP_M : 0;
+      const hitYaw = hitSpinAngle(racer.hitSpin);
       const stormLift = racer.body.airborneHeight;
       const stormUp = this.stormLiftAxis(racer.body);
-      if (racer.hitSpin > 0) racer.hitSpin = Math.max(0, racer.hitSpin - dt);
       if (racer.body.airborneLanded) {
         racer.body.airborneLanded = false;
         this.drivingVfx.landDust(racer.body.x, racer.body.y, racer.body.z);
@@ -2144,25 +2176,22 @@ class Game {
       if (!parked) {
         if (onLoop) this.applyLoopKartPose(racer, racer.visRoll);
         else {
-          const meteorSpinU = racer.body.meteorSpinSec > 0 && racer.body.meteorSpinTimer > 0
-            ? 1 - racer.body.meteorSpinTimer / racer.body.meteorSpinSec
-            : 0;
-          const stormStunU = racer.body.stormStunTimer > 0 ? 1 - racer.body.stormStunTimer / TANUKI_STORM_STUN_SEC : 0;
-          const airAge = racer.body.airborneTimer > 0 ? racer.body.airborneAge : 0;
-          const tumbleYaw = airAge > 0 ? airAge * 5.4 : 0;
-          racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + hitU * Math.PI * 2 + meteorSpinU * Math.PI * 2 + stormStunU * Math.PI * 8 + tumbleYaw;
-          const tumblePitch = airAge > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0;
-          const tumbleRoll = airAge > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0;
+          const meteorAir = racer.body.meteorAirborne && racer.body.airborneTimer > 0;
+          const airAge = racer.body.airborneTimer > 0 && !meteorAir ? racer.body.airborneAge : 0;
+          const meteorU = meteorAir ? Math.min(1, racer.body.airborneAge / HAMSTER_FINAL_AIRBORNE_SEC) : 0;
+          const meteorArc = Math.sin(meteorU * Math.PI);
+          racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + hitYaw;
+          const tumblePitch = meteorAir ? Math.sin(meteorU * Math.PI * 2) * 0.28 * meteorArc : airAge > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0;
+          const tumbleRoll = meteorAir ? 0.3 * meteorArc : airAge > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0;
           const pitchLimit = groundedVisual ? 0.95 : 0.72;
           racer.visual.root.rotation.x = Math.max(-pitchLimit, Math.min(pitchLimit, racer.visPitch + tumblePitch));
           racer.visual.root.rotation.z = Math.max(-0.72, Math.min(0.72, racer.visRoll + tumbleRoll));
         }
         if (racer.body.loopLocked && (racer.body.airborneTimer > 0 || racer.body.stormStunTimer > 0)) {
           const airAge = racer.body.airborneAge;
-          const stormStunU = racer.body.stormStunTimer > 0 ? 1 - racer.body.stormStunTimer / TANUKI_STORM_STUN_SEC : 0;
           this.loopTumbleE.set(
             racer.body.airborneTimer > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0,
-            (racer.body.airborneTimer > 0 ? airAge * 5.4 : 0) + stormStunU * Math.PI * 8,
+            hitYaw,
             racer.body.airborneTimer > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0,
           );
           this.loopTumbleQ.setFromEuler(this.loopTumbleE);
@@ -2350,6 +2379,7 @@ class Game {
   }
 
   private cameraGroundY(x: number, z: number, body: KartBody): number {
+    if (body.flying) return projectNear(this.runtime, x, z, body.s, frameAt(this.runtime, body.s).y).frame.y;
     const pitY = pitSurfaceY(this.runtime, x, z, body.s, body.y);
     if (pitY !== null) return pitY;
     return projectNear(this.runtime, x, z, body.s, body.y).frame.y;
@@ -2737,8 +2767,8 @@ class Game {
         ultAura: this.state === "RACING" ? this.ultAura : 0,
         bearIceFlash: this.state === "RACING" ? this.bearIceFlash : 0,
         hamsterMeteorFlash: this.state === "RACING" ? this.hamsterMeteorFlash : 0,
-        reverseText: this.state === "RACING" && body.reverseControlTimer > 0 ? `좌우 조작 반전! (${body.reverseControlTimer.toFixed(1)}s)` : "",
-        reverseVignette: this.state === "RACING" && body.reverseControlTimer > 0,
+        reverseText: this.state === "RACING" && body.reverseControlTimer > 0 && !body.meteorAirborne ? `좌우 조작 반전! (${body.reverseControlTimer.toFixed(1)}s)` : "",
+        reverseVignette: this.state === "RACING" && body.reverseControlTimer > 0 && !body.meteorAirborne,
         stormStunText: this.state === "RACING" && body.stormStunTimer > 0 ? "폭풍 기절! (1.0s)" : "",
         rearView: this.rearViewActive(),
         rearCamEnabled: this.rearViewAllowed(),
@@ -3652,7 +3682,12 @@ class Game {
 
   private reactSkillHit(target: KartBody): void {
     const racer = this.racers.find((item) => item.body.id === target.id);
-    if (racer) racer.hitSpin = ITEM_HIT_SPIN_SEC;
+    if (racer) this.startHitSpin(racer);
+  }
+
+  private startHitSpin(racer: Racer): void {
+    if (racer.hitSpin > 0) return;
+    racer.hitSpin = ITEM_HIT_SPIN_SEC;
   }
 
   private skillFireFromCast(cast: { yaw: number; dx?: number; dz?: number }): { dx: number; dz: number } {
@@ -4832,6 +4867,23 @@ class Game {
             }
           }
         }
+        if (isFinalMeteor(meteor) && !meteor.blastResolved) {
+          meteor.blastResolved = true;
+          for (const racer of this.racers) {
+            const body = racer.body;
+            if (body.id === meteor.ownerId || meteor.blastVictims.has(body.id)) continue;
+            if (this.isNetDriven(body) || !kartInFinalBlast(this.runtime, meteor, body)) continue;
+            meteor.blastVictims.add(body.id);
+            if (this.ultimateBlocked(body)) {
+              this.skillVfx.playHit({ kind: "block", targetId: body.id, x: body.x, y: body.y, z: body.z });
+              continue;
+            }
+            if (applyMeteorAirborne(body)) {
+              this.skillVfx.playHit({ kind: "hamster", targetId: body.id, x: body.x, y: body.y, z: body.z });
+              if (body.isPlayer) this.pushToast("유성 폭발! 에어본 1.5초");
+            }
+          }
+        }
       }
     }
     this.hamsterMeteors = this.hamsterMeteors.filter((meteor) => meteor.age < meteor.fallSec + (meteor.kind === "giant" ? 2.5 : 0.95));
@@ -5404,7 +5456,7 @@ class Game {
   }
 
   private triggerHit(racer: Racer, attack: boolean): void {
-    racer.hitSpin = ITEM_HIT_SPIN_SEC;
+    this.startHitSpin(racer);
     this.itemVfx.hitImpact(racer.body.x, racer.body.y, racer.body.z);
     if (racer.body.isPlayer) {
       this.itemHitStop = ITEM_HITSTOP_SEC;
@@ -5939,6 +5991,7 @@ class Game {
     const slotById = new Map(roster.map((slot) => [slot.id, slot]));
     for (const racer of this.racers) {
       racer.hitSpin = 0;
+      racer.hitSpinSources = 0;
       resetRaceState(racer.body);
       if (this.isRemoteBody(racer.body)) {
         racer.body.isPlayer = false;
@@ -6111,6 +6164,7 @@ class Game {
       reverseControl: body.reverseControlTimer > 0 ? q2(body.reverseControlTimer) : undefined,
       airborne: body.airborneTimer > 0 ? q2(body.airborneTimer) : undefined,
       airborneH: body.airborneHeight > 0 ? q2(body.airborneHeight) : undefined,
+      meteorAir: body.meteorAirborne ? true : undefined,
       stormStun: body.stormStunTimer > 0 ? q2(body.stormStunTimer) : undefined,
       ceremony: body.ceremonyTimer > 0 ? q2(body.ceremonyTimer) : undefined,
       squashStun: body.squashStunTimer > 0 ? q2(body.squashStunTimer) : undefined,
@@ -6310,6 +6364,7 @@ class Game {
     const nextStun = typeof pose.stormStun === "number" ? Math.max(0, pose.stormStun) : 0;
     const stunStarted = nextStun > 0 && body.stormStunTimer <= 0;
     body.airborneTimer = nextAir;
+    body.meteorAirborne = nextAir > 0 && pose.meteorAir === true;
     body.airborneAge = nextAir > 0 ? Math.max(0, TANUKI_AIRBORNE_SEC - nextAir) : 0;
     body.airborneHeight = nextAir > 0 && typeof pose.airborneH === "number" ? Math.max(0, pose.airborneH) : 0;
     body.stormStunTimer = nextStun;
@@ -6762,11 +6817,12 @@ class Game {
         return;
       }
     }
-    if (body.pitExpressing || body.inPitLane || pitSurfaceY(this.runtime, body.x, body.z, body.s, body.y) !== null) {
+    if (body.pitExpressing || body.inPitLane || (!body.flying && pitSurfaceY(this.runtime, body.x, body.z, body.s, body.y) !== null)) {
       this.desired.y = Math.max(this.desired.y, body.y + 2.2);
       return;
     }
-    const proj = projectNear(this.runtime, this.desired.x, this.desired.z, body.s, body.y);
+    const groundY = body.flying ? frameAt(this.runtime, body.s).y : body.y;
+    const proj = projectNear(this.runtime, this.desired.x, this.desired.z, body.s, groundY);
     const bound = boundaryAt(this.runtime, proj.s);
     const half = Math.abs(bound.leftOffset);
     let lat = proj.lateral;

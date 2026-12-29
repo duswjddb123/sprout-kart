@@ -40,7 +40,7 @@ import {
   USE_BLACKHOLE_PIT_TUNNEL,
 } from "../../config/constants";
 import { rampHeightAt, type BoostRamp } from "../ramps";
-import { buildPitHubView, createPitChangeSignMaterial, PIT_CHANGE_SIGN_ASPECT, pitApproachVisible, pitForkShift, pitGateOpen, pitOuterWiden, pitSideAt } from "../pitHub";
+import { buildPitHubView, createPitChangeSignMaterial, PIT_CHANGE_SIGN_ASPECT, pitApproachVisible, pitApproachWidthOf, pitForkShift, pitGateOpen, pitOuterWiden, pitSideAt } from "../pitHub";
 import { frameAt, loopDelta, projectNear, safeFenceLateral, tInRange, type CrossingMark, type Frame, type PitLane, type TrackRuntime } from "./trackData";
 import { buildIceLoopView, frameFromIceLoop, iceLoopFrameAt, nearIceLoopRail } from "./iceLoop";
 import { buildDesertHighway } from "./desertHighway";
@@ -1304,7 +1304,7 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     parent.add(back);
     return bottom + h;
   };
-  const addGantry = (frame: Frame, sideName: "left" | "right", leftX: number, rightX: number, boardW: number, boardX: number, bottom: number): void => {
+  const addGantry = (frame: { x: number; y: number; z: number; tx: number; tz: number }, sideName: "left" | "right", leftX: number, rightX: number, boardW: number, boardX: number, bottom: number): void => {
     const gantry = new THREE.Group();
     gantry.userData.pitForkKeep = true;
     gantry.position.set(frame.x, frame.y, frame.z);
@@ -1327,7 +1327,6 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
   for (const lane of track.pitLanes) {
     const side = lane.entrySide === "left" ? 1 : -1;
     const mouthS = lane.entryTrackT * track.length - lane.approachLength;
-    const forkS = mouthS + PIT_FORK_PREVIEW_M;
     const endS = mouthS + lane.approachLength;
     const outerFrames: Frame[] = [];
     for (let s = mouthS; s <= endS + 0.01; s += 2.4) {
@@ -1388,16 +1387,6 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     noseCap.position.set(nose.x + nose.nx * noseLat, nose.y + ROAD_SURFACE_LIFT + PIT_SEPARATOR_HEIGHT + 0.12, nose.z + nose.nz * noseLat);
     noseCap.userData.pitDivider = true;
     root.add(noseCap);
-    const noseSign = new THREE.Group();
-    noseSign.userData.pitForkKeep = true;
-    noseSign.position.set(nose.x + nose.nx * noseLat, nose.y + ROAD_SURFACE_LIFT, nose.z + nose.nz * noseLat);
-    noseSign.rotation.y = Math.atan2(nose.tx, nose.tz);
-    const noseBottom = 9.2;
-    const noseTop = addBoard(noseSign, lane.entrySide, 10.5, 0, noseBottom);
-    const nosePole = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.4, noseTop, 0.4)), post);
-    nosePole.position.set(0, noseTop * 0.5, 0.35);
-    noseSign.add(nosePole);
-    root.add(noseSign);
     // Rounded V-shaped buffer wings tapering smoothly from nose into divider rail
     const noseYaw = Math.atan2(nose.tx, nose.tz);
     for (const wingSign of [-1, 1]) {
@@ -1412,17 +1401,15 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       wing.userData.pitDivider = true;
       root.add(wing);
     }
-    const gantryAhead = Math.max(0, PIT_DIVIDER_START_AHEAD - PIT_SIGN_GANTRY_AHEAD);
-    const gantryWiden = pitOuterWiden(gantryAhead, track);
-    const gantryFrame = frameAt(track, forkS - PIT_SIGN_GANTRY_AHEAD);
-    const forkShift = pitForkShift(track);
     const iceInner = track.def.id === "ice" ? ICE_DECOR_CLEAR_M : 1.15;
-    const leftPillarX = side > 0 ? half + forkShift + gantryWiden + 0.95 : half + iceInner;
-    const rightPillarX = side < 0 ? -(half + forkShift + gantryWiden + 0.95) : -(half + iceInner);
-    const span = leftPillarX - rightPillarX;
-    const boardW = Math.max(16.5, Math.min(span - 1, 21));
-    const boardX = side * Math.max(0, (boardW - span) * 0.5) + (leftPillarX + rightPillarX) * 0.5;
-    addGantry(gantryFrame, lane.entrySide, leftPillarX, rightPillarX, boardW, boardX, 9.4);
+    const laneWidth = pitApproachWidthOf(track);
+    const gantryAlong = PIT_DIVIDER_START_AHEAD + PIT_SIGN_GANTRY_AHEAD * 0.25;
+    const gantryFrame = lane.approachSamples.find((sample) => sample.s >= gantryAlong);
+    if (gantryFrame) {
+      const innerX = -side * (laneWidth * 0.5 + PIT_APPROACH_GAP * 0.5);
+      const outerX = side * (laneWidth * 0.5 + 0.4);
+      addGantry(gantryFrame, lane.entrySide, Math.max(innerX, outerX), Math.min(innerX, outerX), Math.min(laneWidth * 0.62, 15), 0, 5.6);
+    }
 
     let previewS = mouthS - PIT_SIGN_PREVIEW_AHEAD;
     for (const other of track.pitLanes) {
@@ -1432,8 +1419,17 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     }
     while (track.def.id === "ice" && nearIceLoopRail(track, frameAt(track, previewS).s, 6) && previewS < mouthS - 12) previewS += 4;
     const previewFrame = frameAt(track, previewS);
-    const previewX = half + iceInner;
-    addGantry(previewFrame, lane.entrySide, previewX, -previewX, Math.min(previewX * 2 - 0.8, 15), 0, 9.4);
+    const previewW = 9;
+    const previewX = side * (half + iceInner + previewW * 0.5);
+    const previewClear = [-0.5, 0, 0.5].every((k) => {
+      const lat = previewX + k * previewW;
+      const px = previewFrame.x + previewFrame.nx * lat;
+      const pz = previewFrame.z + previewFrame.nz * lat;
+      return !track.samples.some((sample) => Math.abs(loopDelta(sample.s, previewFrame.s, track.length)) > 40
+        && Math.abs(sample.y - previewFrame.y) < 10
+        && Math.hypot(sample.x - px, sample.z - pz) < half + 1.5);
+    });
+    if (previewClear) addGantry(previewFrame, lane.entrySide, previewX + previewW * 0.5, previewX - previewW * 0.5, previewW, previewX, 3.4);
 
     const arrowMat = sharedArrow ??= mat(store, new THREE.MeshBasicMaterial({
       map: roadArrowTexture("up", "#ffe14a"),

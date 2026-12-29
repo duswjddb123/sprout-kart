@@ -73,6 +73,7 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
   let dashRect: DOMRect | null = null;
   let techRect: DOMRect | null = null;
   let cloverRect: DOMRect | null = null;
+  let alertRect: DOMRect | null = null;
   const nodes = new Map<string, OverheadNode>();
   const lastClovers = new Map<string, number>();
   const projected = new THREE.Vector3();
@@ -139,6 +140,9 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
     dashRect = dash && !dash.classList.contains("hidden") ? dash.getBoundingClientRect() : null;
     techRect = tech ? tech.getBoundingClientRect() : null;
     cloverRect = cloverHud ? cloverHud.getBoundingClientRect() : null;
+    const alerts = parent.querySelector<HTMLElement>(".hud-alert-stack");
+    const alertBox = alerts ? alerts.getBoundingClientRect() : null;
+    alertRect = alertBox && alertBox.height > 0 ? alertBox : null;
   };
 
   const showNote = (node: OverheadNode, shown: boolean): void => {
@@ -208,7 +212,7 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
         const scale = kart.player ? 1 : 0.82;
         const boxW = 96 * scale;
         const boxH = 52 * scale;
-        const culled = behind || off || far || overlaps(sx, sy, boxW, boxH, techRect, 8) || overlaps(sx, sy, boxW, boxH, cloverRect, 8);
+        const culled = behind || off || far || overlaps(sx, sy, boxW, boxH, techRect, 8) || overlaps(sx, sy, boxW, boxH, cloverRect, 8) || overlaps(sx, sy, boxW, boxH, alertRect, 6);
         setCulled(node, culled);
         if (culled) continue;
         if (node.lastSx !== sx || node.lastSy !== sy || node.lastScale !== scale) {

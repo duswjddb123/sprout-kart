@@ -128,6 +128,7 @@ export interface HudController {
   rearCamHeld: () => boolean;
   releaseRear: () => void;
   ultAura: HTMLElement;
+  skillPad: HTMLElement;
 }
 
 export function createHud(handlers: { onLobby: () => void; onRestart: () => void; onSkill: () => void; onUltimate: () => void; onBgmToggle: () => void }): HudController {
@@ -145,7 +146,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   let lastRankPlace = 0;
   const damage = el("div", "damage-badge hidden");
   damage.dataset.testid = "hud-damage";
-  left.append(roulette, rankBadge, damage);
+  left.append(roulette, rankBadge);
 
   const existingUlt = document.getElementById("ult-gauge-wrap");
   const ultWrap = existingUlt ?? el("div", "ult-gauge-wrap");
@@ -324,7 +325,10 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     handlers.onBgmToggle();
   });
   tools.append(bgmBtn, lobbyBtn, restart);
-  right.append(map, lapBadge, time, cloverBadge, tech, delta, tools);
+  tools.dataset.testid = "hud-tools";
+  const status = el("div", "hud-status");
+  status.append(lapBadge, time, cloverBadge, delta);
+  right.append(map, status);
 
   const lights = el("div", "start-lights hidden");
   lights.dataset.testid = "start-lights";
@@ -446,24 +450,21 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   let pitBuffHideTimer = 0;
   const textGap = 1000 / HUD_TEXT_HZ;
 
+  alertStack.replaceChildren(skillHit, reverseBadge, stormStunBadge, damage, speedDelta, toast, tech, pitBuff, cast, pitBanner);
   root.append(
     left,
     dash,
     alertStack,
-    pitBanner,
-    pitBuff,
+    tools,
     right,
     lights,
     countdown,
     wrongWay,
     lobbyConfirm,
-    cast,
     veil,
     rearWarn,
     roseVignette,
     reverseVignette,
-    reverseBadge,
-    stormStunBadge,
     splash,
     awakenGlow,
     finalLap,
@@ -486,13 +487,15 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     written.set(key, value);
     return true;
   };
-  const alerts = [skillHit, speedDelta, toast];
+  const alerts = [skillHit, reverseBadge, stormStunBadge, damage, speedDelta, toast, tech, pitBuff, cast, pitBanner];
+  const HUD_ALERT_MAX = 2;
 
   return {
     root,
     rearCamHeld: () => rearPointers.size > 0,
     releaseRear: releaseRearHold,
     ultAura,
+    skillPad,
     update(model) {
       const flash = model.visible ? Math.max(0, Math.min(0.35, model.bearIceFlash)) : 0;
       bearIceFlash.classList.toggle("hidden", flash <= 0.001);
@@ -619,15 +622,16 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         lastToastText = model.toast;
         toast.textContent = model.toast;
       }
-      toast.classList.toggle("hidden", model.toast.length === 0);
       root.classList.toggle("is-countdown", model.countdown.length > 0);
       const rewardSheet = root.parentElement?.querySelector<HTMLElement>(".item-sheet");
       const rewardOpen = Boolean(rewardSheet && !rewardSheet.classList.contains("hidden"));
+      const rewardToast = rewardOpen && model.toast.includes("보상 2장 중 1장을 고르세요");
+      toast.classList.toggle("hidden", model.toast.length === 0 || rewardToast);
       root.classList.toggle("is-reward-open", rewardOpen);
       if (rewardOpen && rewardSheet) {
         const rootTop = root.getBoundingClientRect().top;
         const sheetBottom = rewardSheet.getBoundingClientRect().bottom;
-        const alertTop = Math.max(0, Math.round(sheetBottom - rootTop + 8));
+        const alertTop = Math.max(0, Math.round(sheetBottom - rootTop + 12));
         if (changed("alertTop", alertTop)) root.style.setProperty("--hud-alert-top", `${alertTop}px`);
       } else if (changed("alertTop", -1)) {
         root.style.removeProperty("--hud-alert-top");
@@ -655,12 +659,6 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         skillHit.classList.add("hidden");
         skillHit.classList.remove("is-pop", "is-guard");
         skillHit.textContent = "";
-      }
-      let alertShown = 0;
-      for (const alert of alerts) {
-        const overflow = !alert.classList.contains("hidden") && alertShown >= 2;
-        alert.classList.toggle("is-stack-overflow", overflow);
-        if (!alert.classList.contains("hidden") && !overflow) alertShown += 1;
       }
       pitBanner.classList.toggle("hidden", !model.pitBanner);
       const buffOn = model.pitBuffText.length > 0;
@@ -731,6 +729,13 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         stormStunBadge.textContent = model.stormStunText;
       }
       stormStunBadge.classList.toggle("hidden", !stormStunOn);
+      let alertShown = 0;
+      for (const alert of alerts) {
+        const shown = !alert.classList.contains("hidden");
+        const overflow = shown && alertShown >= HUD_ALERT_MAX;
+        alert.classList.toggle("is-stack-overflow", overflow);
+        if (shown && !overflow) alertShown += 1;
+      }
       splash.classList.toggle("hidden", !model.splash);
       awakenGlow.classList.toggle("hidden", !model.awakenGlow);
       const me = model.ranks.find((row) => row.me);

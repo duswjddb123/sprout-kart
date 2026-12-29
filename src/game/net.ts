@@ -39,6 +39,7 @@ export interface NetPose {
   reverseControl?: number;
   airborne?: number;
   airborneH?: number;
+  meteorAir?: boolean;
   stormStun?: number;
 }
 
