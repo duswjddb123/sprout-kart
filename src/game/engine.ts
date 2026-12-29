@@ -570,6 +570,8 @@ interface Racer {
   trickSpin: number;
   hitSpin: number;
   hitSpinSources?: number;
+  hitImpact?: number;
+  hitImpactSide?: number;
   lastRank: number;
   overtakeUntil: number;
   blob: THREE.Mesh;
@@ -578,6 +580,9 @@ interface Racer {
 const HIT_SPIN_TOTAL_RAD = HIT_SPIN_TURNS * Math.PI * 2;
 const HIT_SPIN_EASE_SPAN = 1 - HIT_SPIN_EASE_START;
 const HIT_SPIN_RATE = HIT_SPIN_TOTAL_RAD / (ITEM_HIT_SPIN_SEC * (HIT_SPIN_EASE_START + HIT_SPIN_EASE_SPAN * 0.5));
+
+const HIT_IMPACT_SEC = 0.28;
+const HIT_MICRO_SHAKE_SEC = 0.16;
 
 function hitSpinAngle(remain: number): number {
   if (remain <= 0) return 0;
@@ -955,6 +960,7 @@ class Game {
   private itemHitStop = 0;
   private hitSpinDt = 0;
   private itemShake = 0;
+  private hitMicroShake = 0;
   private heldItem = "";
   private heldItemUntil = 0;
   private techText = "";
@@ -2112,13 +2118,27 @@ class Game {
         (racer.body.airborneTimer > 0 ? 2 : 0) |
         (racer.body.stormStunTimer > 0 ? 4 : 0) |
         (racer.body.spinTimer > 0 ? 8 : 0);
-      if ((spinSources & ~(racer.hitSpinSources ?? 0)) !== 0) this.startHitSpin(racer);
+      const newSpin = spinSources & ~(racer.hitSpinSources ?? 0);
+      if (newSpin !== 0) {
+        this.startHitSpin(racer);
+        if (newSpin !== 8 && this.isNetDriven(racer.body)) {
+          const hamsterHit = (newSpin & 1) !== 0 || ((newSpin & 2) !== 0 && racer.body.meteorAirborne);
+          this.playSkillImpact(racer, hamsterHit ? "hamster" : "tanuki");
+        }
+      }
       racer.hitSpinSources = spinSources;
       if (racer.body.pitExpressing || racer.body.asleep) racer.hitSpin = 0;
       else if (racer.hitSpin > 0) racer.hitSpin = Math.max(0, racer.hitSpin - this.hitSpinDt);
       const hitU = racer.hitSpin > 0 ? 1 - racer.hitSpin / ITEM_HIT_SPIN_SEC : 0;
       const hitHop = racer.hitSpin > 0 && racer.body.airborneTimer <= 0 ? Math.sin(hitU * Math.PI) * ITEM_HIT_HOP_M : 0;
       const hitYaw = hitSpinAngle(racer.hitSpin);
+      let impactKick = 0;
+      if (racer.hitImpact) {
+        racer.hitImpact = racer.body.pitExpressing || racer.body.asleep ? 0 : Math.max(0, racer.hitImpact - this.hitSpinDt);
+        const impactU = 1 - racer.hitImpact / HIT_IMPACT_SEC;
+        if (racer.hitImpact > 0) impactKick = Math.cos(impactU * Math.PI * 1.5) * (1 - impactU) * (1 - impactU);
+      }
+      const impactSide = racer.hitImpactSide ?? 1;
       const stormLift = racer.body.airborneHeight;
       const stormUp = this.stormLiftAxis(racer.body);
       if (racer.body.airborneLanded) {
@@ -2172,7 +2192,8 @@ class Game {
           pose.z + stormUp.z * stormLift,
         );
       }
-      racer.visual.root.scale.set(1, squashY, 1);
+      const impactSquash = squashY < 0.99 ? 0 : impactKick;
+      racer.visual.root.scale.set(1 + impactSquash * 0.16, squashY * (1 - impactSquash * 0.22), 1 + impactSquash * 0.08);
       this.syncBlob(racer);
       if (!parked) {
         if (onLoop) this.applyLoopKartPose(racer, racer.visRoll);
@@ -2185,8 +2206,8 @@ class Game {
           const tumblePitch = meteorAir ? Math.sin(meteorU * Math.PI * 2) * 0.28 * meteorArc : airAge > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0;
           const tumbleRoll = meteorAir ? 0.3 * meteorArc : airAge > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0;
           const pitchLimit = groundedVisual ? 0.95 : 0.72;
-          racer.visual.root.rotation.x = Math.max(-pitchLimit, Math.min(pitchLimit, racer.visPitch + tumblePitch));
-          racer.visual.root.rotation.z = Math.max(-0.72, Math.min(0.72, racer.visRoll + tumbleRoll));
+          racer.visual.root.rotation.x = Math.max(-pitchLimit, Math.min(pitchLimit, racer.visPitch + tumblePitch - impactSquash * 0.16));
+          racer.visual.root.rotation.z = Math.max(-0.72, Math.min(0.72, racer.visRoll + tumbleRoll + impactSquash * 0.24 * impactSide));
         }
         if (racer.body.loopLocked && (racer.body.airborneTimer > 0 || racer.body.stormStunTimer > 0)) {
           const airAge = racer.body.airborneAge;
@@ -2525,6 +2546,15 @@ class Game {
       this.camera.position.z += shake.z;
     } else {
       this.camShake.update(dt);
+    }
+    if (this.hitMicroShake > 0) {
+      this.hitMicroShake = Math.max(0, this.hitMicroShake - dt);
+      if (this.state === "RACING" && !pitting) {
+        const k = this.hitMicroShake / HIT_MICRO_SHAKE_SEC;
+        const amp = 0.09 * k * k;
+        this.camera.position.x += Math.sin(this.time * 95) * amp;
+        this.camera.position.y += Math.cos(this.time * 83) * amp * 0.6;
+      }
     }
     if (!pitting && !rear) this.clampChaseCameraY(body);
     this.camera.up.set(0, 1, 0);
@@ -3023,6 +3053,7 @@ class Game {
     this.heldItem = "";
     this.itemHitStop = 0;
     this.itemShake = 0;
+    this.hitMicroShake = 0;
     this.techText = "";
     this.prevBoostFx = false;
     this.snapCam = true;
@@ -3662,7 +3693,7 @@ class Game {
     if (this.tryGoldShieldBlock(target)) return;
     if (!applySkillSlow(target, factor, time)) return;
     this.skillVfx.playHit({ kind, targetId: target.id, x: target.x, y: target.y, z: target.z });
-    this.reactSkillHit(target);
+    this.reactSkillHit(target, kind);
     if (kind === "bear") this.skillDebuffs.push({ id: target.id, kind: "ice", until: this.time + time });
     if (kind === "tanuki") this.skillDebuffs.push({ id: target.id, kind: "leaf", until: this.time + time });
     if (localPlayer || ownerId === this.player().body.id) this.showSkillHitBadge([target], 0, Math.round((1 - factor) * 100));
@@ -3679,10 +3710,21 @@ class Game {
     this.skillHitSeq += 1;
   }
 
-  private reactSkillHit(target: KartBody): void {
+  private reactSkillHit(target: KartBody, attacker: CharacterId): void {
     const racer = this.racers.find((item) => item.body.id === target.id);
-    if (racer) this.startHitSpin(racer);
+    if (racer) {
+      this.startHitSpin(racer);
+      this.playSkillImpact(racer, attacker);
+    }
     this.flashHitVignette(target);
+  }
+
+  private playSkillImpact(racer: Racer, attacker: CharacterId): void {
+    if (this.state !== "RACING" || racer.body.asleep || !racer.visual.root.visible) return;
+    racer.hitImpact = HIT_IMPACT_SEC;
+    racer.hitImpactSide = racer.hitImpactSide === 1 ? -1 : 1;
+    this.skillVfx.playImpact(attacker, racer.visual.root);
+    if (racer.body.isPlayer) this.hitMicroShake = HIT_MICRO_SHAKE_SEC;
   }
 
   private flashHitVignette(target: KartBody): void {
@@ -4119,7 +4161,7 @@ class Game {
         continue;
       }
       if (skillProjectileHitsWall(this.runtime, bolt.x, bolt.y, bolt.z) || bolt.traveled >= bolt.maxDist) {
-        this.skillVfx.playHit({ kind: "spark", targetId: "", x: bolt.x, y: bolt.y, z: bolt.z });
+        this.skillVfx.playHit({ kind: "spark", tint: bolt.kind, targetId: "", x: bolt.x, y: bolt.y, z: bolt.z });
         bolt.maxDist = 0;
         continue;
       }
@@ -4210,7 +4252,7 @@ class Game {
       }
       if (remoteGhost) {
         this.skillVfx.playHit({ kind: bolt.kind, targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
-        this.reactSkillHit(racer.body);
+        this.reactSkillHit(racer.body, bolt.kind);
         if (bolt.kind !== "bull") this.expireSkillVolley(castId);
         continue;
       }
@@ -4218,7 +4260,7 @@ class Game {
         if (applyHamsterAcornHit(racer.body, bolt.dx, bolt.dz)) {
           if (racer.body.tutorialDummy) this.tutorialDummyHit = true;
           this.skillVfx.playHit({ kind: "hamster", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
-          this.reactSkillHit(racer.body);
+          this.reactSkillHit(racer.body, "hamster");
           if (ownerLocal) this.showSkillHitBadge([racer.body], 0, racer.body.skillAcornHits >= 2 ? 18 : 12);
           const owner = this.racers.find((item) => item.body.id === bolt.ownerId)?.body;
           if (owner) this.chargeSkillHit(owner);
@@ -4606,6 +4648,7 @@ class Game {
       if (!applyStormStun(body)) continue;
       this.triggerHit(racer, false);
       this.audio.tanukiStunSpin();
+      this.playSkillImpact(racer, "tanuki");
       if (body.isPlayer) {
         this.flashHitVignette(body);
         this.skillHitText = "폭풍 기절! (1.0s)";
@@ -4632,6 +4675,7 @@ class Game {
           continue;
         }
         if (!applyTornadoAirborne(body)) continue;
+        this.playSkillImpact(racer, "tanuki");
         if (body.isPlayer) {
           this.flashHitVignette(body);
           this.skillHitText = "🌪️ 공중 부양! (1.5s)";
@@ -4748,6 +4792,7 @@ class Game {
           rival.body.squashStunTimer = BULL_SQUASH_STUN_SEC;
           rival.body.squashAge = 0;
         }
+        this.playSkillImpact(rival, "bull");
         if (bull.body.isPlayer) {
           this.skillHitText = "💥 압착! CRUSH!";
           this.skillHitUntil = this.time + 1.1;
@@ -4872,6 +4917,7 @@ class Game {
             this.skillVfx.playHit({ kind: "hamster", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
             this.audio.hamsterConfuseHit();
             this.flashHitVignette(racer.body);
+            this.playSkillImpact(racer, "hamster");
             if (racer.body.isPlayer && meteor.kind === "small") this.pushToast("유성 피격! -50%");
             if (meteor.kind === "giant" && racer.body.isPlayer) {
               this.camShake.trigger(1.85, 0.9);
@@ -4892,6 +4938,7 @@ class Game {
             if (applyMeteorAirborne(body)) {
               this.skillVfx.playHit({ kind: "hamster", targetId: body.id, x: body.x, y: body.y, z: body.z });
               this.flashHitVignette(body);
+              this.playSkillImpact(racer, "hamster");
               if (body.isPlayer) this.pushToast("유성 폭발! 에어본 1.5초");
             }
           }
@@ -4957,7 +5004,10 @@ class Game {
       body.slabSpeedTarget = slabSpeedTarget(this.runtime, this.bearSlabs, body, immune);
       const wasSlowed = body.slabSlowing;
       body.slabSlowing = body.slabSpeedTarget < 0.99;
-      if (body.slabSlowing && !wasSlowed) this.flashHitVignette(body);
+      if (body.slabSlowing && !wasSlowed) {
+        this.flashHitVignette(body);
+        this.playSkillImpact(racer, "bear");
+      }
       if (body.characterId !== "bear" || !ultimateActive(body)) body.bearSlabLane = null;
     }
   }
@@ -6006,6 +6056,7 @@ class Game {
     for (const racer of this.racers) {
       racer.hitSpin = 0;
       racer.hitSpinSources = 0;
+      racer.hitImpact = 0;
       resetRaceState(racer.body);
       if (this.isRemoteBody(racer.body)) {
         racer.body.isPlayer = false;

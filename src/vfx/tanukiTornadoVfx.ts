@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { applyVfxNoise, getSmokeTexture, type VfxNoiseMode } from "../utils/vfxNoise";
+import { getSmokeTexture, type VfxNoiseMode } from "../utils/vfxNoise";
+import { applyCharacterEmissive, applyCharacterNoise, CHARACTER_VFX } from "./characterVfx";
 import {
   ROAD_SURFACE_LIFT,
   TANUKI_EXPLODE_AT,
@@ -35,9 +36,8 @@ const beamUp = new THREE.Vector3(0, 1, 0);
 const beamDir = new THREE.Vector3();
 const dummy = new THREE.Object3D();
 const hiddenScale = new THREE.Vector3(0, 0, 0);
-const LIGHTNING_CYAN = 0x38bdf8;
-const CORE_ORANGE = 0xfb923c;
-const CORE_GOLD = 0xfef08a;
+const EMERALD = CHARACTER_VFX.tanuki.base;
+const LIME = CHARACTER_VFX.tanuki.core;
 
 export interface TanukiStealFx {
   ownerId: string;
@@ -115,7 +115,7 @@ function disableShadows(root: THREE.Object3D): void {
 }
 
 function additive(color: number, opacity: number, flame = false, mode: VfxNoiseMode = "swirl"): THREE.MeshBasicMaterial {
-  return applyVfxNoise(new THREE.MeshBasicMaterial({
+  return applyCharacterNoise(new THREE.MeshBasicMaterial({
     color,
     map: flame ? FLAME_ALPHA_MAP : CIRCLE_ALPHA_MAP,
     transparent: true,
@@ -123,18 +123,19 @@ function additive(color: number, opacity: number, flame = false, mode: VfxNoiseM
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-  }), mode);
+  }), "tanuki", { shape: mode === "radial" ? "ring" : "shell", core: color === LIME, boost: 1.3 });
 }
 
-function cloudMat(color: number, opacity: number, mode: VfxNoiseMode = "swirl"): THREE.MeshBasicMaterial {
-  return applyVfxNoise(new THREE.MeshBasicMaterial({
+function cloudMat(color: number, opacity: number, mode: VfxNoiseMode = "swirl", shade = 1): THREE.MeshBasicMaterial {
+  const material = applyCharacterNoise(new THREE.MeshBasicMaterial({
     color,
     map: mode === "vortex" ? CIRCLE_ALPHA_MAP : getSmokeTexture(),
     transparent: true,
     opacity,
     depthWrite: false,
     side: THREE.DoubleSide,
-  }), mode, { strength: 0.8 });
+  }), "tanuki", { core: color === LIME, boost: shade, strength: 0.9, rim: 0.45 });
+  return material;
 }
 
 function hideInstance(mesh: THREE.InstancedMesh, index: number): void {
@@ -147,8 +148,8 @@ function hideInstance(mesh: THREE.InstancedMesh, index: number): void {
 
 function makeClover(gold: boolean): THREE.Group {
   const group = new THREE.Group();
-  const color = gold ? 0xffd24a : 0x2ecc71;
-  const emit = gold ? 0xffb300 : 0x7dffb0;
+  const color = gold ? LIME : EMERALD;
+  const emit = gold ? LIME : EMERALD;
   const mat = new THREE.MeshStandardMaterial({
     color,
     emissive: emit,
@@ -156,6 +157,7 @@ function makeClover(gold: boolean): THREE.Group {
     roughness: 0.32,
     metalness: 0.08,
   });
+  applyCharacterEmissive(mat, "tanuki", 0.3);
   for (let i = 0; i < 4; i += 1) {
     const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), mat);
     const ang = (i / 4) * Math.PI * 2;
@@ -173,24 +175,24 @@ function makeClover(gold: boolean): THREE.Group {
   return group;
 }
 
-function makeFunnelMesh(radiusTop: number, radiusBot: number, height: number, color: number, opacity: number): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radiusTop, radiusBot, height, 16, 1, true), cloudMat(color, opacity, "vortex"));
+function makeFunnelMesh(radiusTop: number, radiusBot: number, height: number, color: number, opacity: number, shade: number): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radiusTop, radiusBot, height, 16, 1, true), cloudMat(color, opacity, "vortex", shade));
   mesh.frustumCulled = false;
   return mesh;
 }
 
 function makeFunnel(): FunnelView {
   const root = new THREE.Group();
-  const funnelA = makeFunnelMesh(2.4, 0.55, 7.2, 0x3f4754, 0.42);
+  const funnelA = makeFunnelMesh(2.4, 0.55, 7.2, EMERALD, 0.42, 0.55);
   funnelA.position.y = 3.6;
-  const funnelB = makeFunnelMesh(1.9, 0.42, 6.4, 0x5b6572, 0.34);
+  const funnelB = makeFunnelMesh(1.9, 0.42, 6.4, EMERALD, 0.34, 0.85);
   funnelB.position.y = 3.3;
-  const funnelC = makeFunnelMesh(1.35, 0.28, 5.4, 0x2c333d, 0.28);
+  const funnelC = makeFunnelMesh(1.35, 0.28, 5.4, LIME, 0.28, 0.7);
   funnelC.position.y = 2.9;
-  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.55, 5.6, 10, 1, true), additive(CORE_ORANGE, 0, false, "vortex"));
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.55, 5.6, 10, 1, true), additive(LIME, 0, false, "vortex"));
   core.position.y = 2.9;
   const dust = Array.from({ length: 5 }, (_, i) => {
-    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.55 + i * 0.08, 8, 6), cloudMat(0x6b7280, 0.28));
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.55 + i * 0.08, 8, 6), cloudMat(EMERALD, 0.28, "swirl", 0.5));
     puff.position.set(Math.cos(i * 1.3) * 0.7, 0.28, Math.sin(i * 1.3) * 0.7);
     root.add(puff);
     return puff;
@@ -207,11 +209,11 @@ function makeStorm(): StormView {
   const giant = makeFunnel();
   const warn = new THREE.Mesh(
     new THREE.RingGeometry(0.72, 1, 36),
-    additive(0x34d399, 0.0, false, "radial"),
+    additive(EMERALD, 0.0, false, "radial"),
   );
   warn.rotation.x = -Math.PI / 2;
   warn.position.y = Y_MARK;
-  const flash = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), additive(0xbbf7d0, 0));
+  const flash = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), additive(EMERALD, 0));
   flash.position.y = 2.4;
   root.add(left.root, right.root, giant.root, warn, flash);
   disableShadows(root);
@@ -226,7 +228,7 @@ function makeSteal(): StealView {
   gold.visible = false;
   const beam = new THREE.Mesh(
     new THREE.CylinderGeometry(0.055, 0.03, 1, 6, 1, true),
-    additive(0x7dffb0, 0.82, false, "flow"),
+    additive(EMERALD, 0.82, false, "flow"),
   );
   beam.frustumCulled = false;
   root.add(clover, gold, beam);
@@ -241,7 +243,7 @@ function makePull(): PullView {
   geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   const line = new THREE.Line(
     geo,
-    new THREE.LineBasicMaterial({ color: 0x7dffb0, transparent: true, opacity: 0.78, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.LineBasicMaterial({ color: LIME, transparent: true, opacity: 0.78, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   line.frustumCulled = false;
   line.castShadow = false;
@@ -261,8 +263,7 @@ function spinFunnel(funnel: FunnelView, age: number, spinMul: number, scale: num
   (funnel.funnelB.material as THREE.MeshBasicMaterial).opacity = 0.5;
   (funnel.funnelC.material as THREE.MeshBasicMaterial).opacity = 0.45;
   (funnel.core.material as THREE.MeshBasicMaterial).opacity = coreOn ? 0.34 + pulse * 0.48 : 0.12;
-  const coreHex = pulse > 0.72 ? 0xfff7d6 : pulse > 0.35 ? CORE_GOLD : CORE_ORANGE;
-  (funnel.core.material as THREE.MeshBasicMaterial).color.setHex(coreHex);
+  (funnel.core.material as THREE.MeshBasicMaterial).color.setHex(LIME).multiplyScalar(1.1 + pulse * 0.9);
   for (let i = 0; i < funnel.dust.length; i += 1) {
     const puff = funnel.dust[i];
     const t = age * 2.4 + i;
@@ -290,12 +291,12 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
 
   const boltCount = STORM_POOL * (OUTER_BOLTS * 2 + SKY_BOLTS) * BOLT_SEGS;
   const innerBoltCount = STORM_POOL * INNER_BOLTS * BOLT_SEGS;
-  const boltMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 1, 0.08), additive(LIGHTNING_CYAN, 0.92), boltCount);
-  const innerBoltMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 1, 0.1), additive(CORE_GOLD, 0.95), innerBoltCount);
-  const cloverMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.14, 8, 6), additive(0x4ade80, 0.88), STORM_POOL * CLOVER_PER * 3);
-  const dustMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.22, 6, 5), cloudMat(0x9ca3af, 0.34), STORM_POOL * DUST_PER * 3);
-  const streakMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 0.08, 0.72), additive(0x6ee7b7, 0.9), STORM_POOL * STREAK_POOL);
-  const smokeMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.7, 7, 6), cloudMat(0x374151, 0.4), STORM_POOL * SMOKE_POOL);
+  const boltMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 1, 0.08), additive(EMERALD, 0.92), boltCount);
+  const innerBoltMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 1, 0.1), additive(LIME, 0.95), innerBoltCount);
+  const cloverMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.14, 8, 6), additive(LIME, 0.88), STORM_POOL * CLOVER_PER * 3);
+  const dustMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.22, 6, 5), cloudMat(EMERALD, 0.34, "swirl", 0.6), STORM_POOL * DUST_PER * 3);
+  const streakMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 0.08, 0.72), additive(LIME, 0.9), STORM_POOL * STREAK_POOL);
+  const smokeMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.7, 7, 6), cloudMat(EMERALD, 0.4, "swirl", 0.4), STORM_POOL * SMOKE_POOL);
   boltMesh.frustumCulled = false;
   innerBoltMesh.frustumCulled = false;
   cloverMesh.frustumCulled = false;
@@ -478,7 +479,7 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
             view.warn.position.set(world.x, world.y + Y_MARK, world.z);
             view.warn.scale.setScalar(radius * (0.7 + warnU * 0.9));
             (view.warn.material as THREE.MeshBasicMaterial).opacity = 0.28 + 0.5 * Math.abs(Math.sin(storm.age * 14));
-            (view.warn.material as THREE.MeshBasicMaterial).color.setHex(Math.sin(storm.age * 10) > 0 ? 0x34d399 : 0xf87171);
+            (view.warn.material as THREE.MeshBasicMaterial).color.setHex(Math.sin(storm.age * 10) > 0 ? EMERALD : LIME);
           }
           for (let i = 0; i < CLOVER_PER + 4 && cloverCursor < STORM_POOL * CLOVER_PER * 3; i += 1) {
             const t = storm.age * (2.4 + scale) + i * 0.5;
@@ -510,7 +511,7 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
           view.flash.position.set(world.x, world.y + 2.2, world.z);
           view.flash.scale.setScalar(1.4 + u * 9.5);
           (view.flash.material as THREE.MeshBasicMaterial).opacity = 0.88 * fade * fade;
-          (view.flash.material as THREE.MeshBasicMaterial).color.setHex(u < 0.28 ? 0xfffce8 : 0x34d399);
+          (view.flash.material as THREE.MeshBasicMaterial).color.setHex(u < 0.28 ? LIME : EMERALD);
           for (let b = 0; fade > 0.08 && b < SKY_BOLTS; b += 1) {
             const ang = (b / SKY_BOLTS) * Math.PI * 2 + storm.age;
             let px = world.x;
@@ -586,7 +587,7 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
         shown.rotation.y += dt * 9;
         shown.scale.setScalar(1.15 + Math.sin(u * Math.PI) * 0.25);
         view.beam.position.set((item.fromX + x) * 0.5, (item.fromY + y) * 0.5, (item.fromZ + z) * 0.5);
-        (view.beam.material as THREE.MeshBasicMaterial).color.setHex(item.bonus ? 0xffe08a : 0x7dffb0);
+        (view.beam.material as THREE.MeshBasicMaterial).color.setHex(item.bonus ? LIME : EMERALD);
         const dx = x - item.fromX;
         const dy = y - item.fromY;
         const dz = z - item.fromZ;

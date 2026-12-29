@@ -3,6 +3,8 @@ import * as THREE from "three";
 import { BRAKE_GUARD_SPARK_SEC, KART_BODY_WIDTH, SKILL_MUZZLE_SEC, SKILL_SIDE_FORWARD, SKILL_SIDE_OUTSET, SKILL_SIDE_Y, SKILL_VFX, ULTIMATE_VFX, getUltimate, getUniqueSkill, type CharacterId } from "../config/constants";
 import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "../vfx/alphaMaps";
 import { applyEmissiveNoise, applyVfxNoise, getSparkTexture, type VfxNoiseMode } from "../utils/vfxNoise";
+import { applyCharacterNoise, characterNoiseOf, styleCharacterVfx } from "../vfx/characterVfx";
+import { createSkillImpactVfx } from "../vfx/skillImpactVfx";
 
 export interface SkillCastPose {
   id: string;
@@ -53,6 +55,7 @@ export interface SkillAttackCast {
 
 export interface SkillHitFx {
   kind: CharacterId | "block" | "spark" | "guard";
+  tint?: CharacterId;
   targetId: string;
   x: number;
   y: number;
@@ -694,6 +697,7 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     if (mesh.isMesh) mesh.frustumCulled = false;
   });
   disableShadows(root);
+  styleCharacterVfx(root, kind);
   return {
     root,
     kind,
@@ -711,13 +715,6 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     dx: 0,
     dz: 1,
   };
-}
-
-function skillThemePair(kind: CharacterId): [string, string] {
-  if (kind === "bear") return ["#38d9ff", "#7cffd4"];
-  if (kind === "hamster") return ["#ffd84d", "#ff8c1a"];
-  if (kind === "bull") return ["#ff4d2e", "#ffb347"];
-  return ["#22e58b", "#b6ff3a"];
 }
 
 const particleGeos = new Map<number, THREE.SphereGeometry>();
@@ -743,11 +740,14 @@ function makeSideMuzzle(): {
 } {
   const root = new THREE.Group();
   root.visible = false;
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.07, 8, 20), additiveMat(hdrColor("#ffffff", 3.1), 0.95));
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.07, 8, 20), applyCharacterNoise(additiveMat(hdrColor("#ffffff", 3.1), 0.95), "bear"));
   ring.rotation.x = Math.PI / 2;
   root.add(ring);
   const sparks: THREE.Mesh[] = [];
-  const sparkMats = [additiveMat(hdrColor("#ffffff", 3.2), 0.96), additiveMat(hdrColor("#ffffff", 3.2), 0.96)];
+  const sparkMats = [
+    applyCharacterNoise(additiveMat(hdrColor("#ffffff", 3.2), 0.96), "bear", { core: true }),
+    applyCharacterNoise(additiveMat(hdrColor("#ffffff", 3.2), 0.96), "bear"),
+  ];
   for (let i = 0; i < particleCount(6); i += 1) {
     const spark = new THREE.Mesh(particleGeo(0.12), sparkMats[i % 2]);
     sparks.push(spark);
@@ -811,6 +811,8 @@ function makeHitBurst(kind: CharacterId | "block" | "spark" | "guard"): HitBurst
     if (mesh.isMesh) mesh.frustumCulled = false;
   });
   disableShadows(root);
+  if (kind === "spark") applyCharacterNoise((root.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial, "bear", { shape: "spark" });
+  else if (kind !== "block" && kind !== "guard") styleCharacterVfx(root, kind);
   return { root, kind, age: 0, life: kind === "tanuki" ? 1.3 : kind === "bear" ? 0.75 : 0.52, active: false, targetId: "" };
 }
 
@@ -839,6 +841,7 @@ function makeDebuff(kind: "ice" | "leaf"): DebuffFx {
     if (mesh.isMesh) mesh.frustumCulled = false;
   });
   disableShadows(root);
+  styleCharacterVfx(root, kind === "ice" ? "bear" : "tanuki");
   return { root, kind, id: "", active: false };
 }
 
@@ -876,6 +879,7 @@ function makeMeteorFx(): AcornFx {
   );
   root.add(core, cap, flame, ring, ribbon, whiteHot, cage);
   disableShadows(root);
+  styleCharacterVfx(root, "hamster");
   return { root, core, ribbon };
 }
 
@@ -886,6 +890,7 @@ export interface SkillVfx {
   playUltimate: (pose: SkillCastPose, isLocalCaster: boolean, duration: number) => void;
   playAttack: (cast: SkillAttackCast) => void;
   playHit: (hit: SkillHitFx) => void;
+  playImpact: (attacker: CharacterId, target: THREE.Object3D) => void;
   syncAcorns: (shots: SkillAcornView[]) => void;
   syncProjectiles: (shots: SkillProjectileView[]) => void;
   syncDebuffs: (items: SkillDebuffView[]) => void;
@@ -930,6 +935,34 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
   const telegraphPool: TelegraphFx[] = [];
   const hitCapPerKind = SKILL_LITE ? 2 : 4;
   const muzzleCap = SKILL_LITE ? 4 : 8;
+  const impact = createSkillImpactVfx(scene, SKILL_LITE ? 4 : 6, SKILL_LITE ? 8 : 14);
+  const boltWarm: Record<CharacterId, number> = SKILL_LITE
+    ? { bear: 1, hamster: 3, bull: 1, tanuki: 1 }
+    : { bear: 2, hamster: 3, bull: 2, tanuki: 2 };
+  const hitWarm = SKILL_LITE ? 1 : 2;
+  const muzzleWarm = SKILL_LITE ? 2 : 4;
+  for (const kind of ["bear", "hamster", "bull", "tanuki"] as const) {
+    for (let i = 0; i < boltWarm[kind]; i += 1) {
+      const shot = makeAttackShot(kind);
+      scene.add(shot.root);
+      boltPool.push(shot);
+    }
+    for (let i = 0; i < hitWarm; i += 1) {
+      const burst = makeHitBurst(kind);
+      scene.add(burst.root);
+      hits.push(burst);
+    }
+  }
+  for (let i = 0; i < hitWarm; i += 1) {
+    const burst = makeHitBurst("spark");
+    scene.add(burst.root);
+    hits.push(burst);
+  }
+  for (let i = 0; i < muzzleWarm; i += 1) {
+    const muzzle = makeSideMuzzle();
+    scene.add(muzzle.root);
+    muzzles.push(muzzle);
+  }
   let unlocked = false;
   let decoding: VideoSlot | null = null;
   let lastVideoUpload = 0;
@@ -1099,6 +1132,12 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           scene.add(burst.root);
           hits.push(burst);
         }
+        if (kind === "spark") {
+          const sparkMat = (burst.root.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
+          const tint = hit.tint ?? hit.kind;
+          if (tint === "spark") sparkMat.color.setRGB(3, 3, 3);
+          else if (tint !== "block" && tint !== "guard") characterNoiseOf(sparkMat)?.setCharacter(tint);
+        }
         burst.active = true;
         burst.age = 0;
         burst.life = life;
@@ -1116,6 +1155,9 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       }
       spawn("spark", 0.35);
       if (hit.kind !== "spark") spawn(hit.kind, hit.kind === "bear" ? 0.6 : hit.kind === "tanuki" ? 1.3 : 0.45);
+    },
+    playImpact(attacker, target) {
+      impact.burst(attacker, target);
     },
     playUltimate(pose, isLocalCaster, duration) {
       if (!isLocalCaster) return;
@@ -1137,7 +1179,6 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       tryPlayGuardian(pose.characterId);
     },
     playSideMuzzle(pose) {
-      const [core, accent] = skillThemePair(pose.characterId);
       const half = KART_BODY_WIDTH * 0.5;
       const mag = Math.hypot(pose.dx ?? 0, pose.dz ?? 0);
       const fx = mag > 0.05 ? (pose.dx ?? 0) / mag : Math.sin(pose.yaw);
@@ -1163,9 +1204,9 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           pose.z + rz * side * (half + SKILL_SIDE_OUTSET) + fz * SKILL_SIDE_FORWARD,
         );
         muzzle.root.rotation.y = Math.atan2(fx, fz);
-        (muzzle.ring.material as THREE.MeshBasicMaterial).color.set(core).multiplyScalar(3.0);
+        characterNoiseOf(muzzle.ring.material as THREE.Material)?.setCharacter(pose.characterId);
         for (let index = 0; index < Math.min(2, muzzle.sparks.length); index += 1) {
-          (muzzle.sparks[index].material as THREE.MeshBasicMaterial).color.set(index % 2 === 0 ? accent : core).multiplyScalar(3.1);
+          characterNoiseOf(muzzle.sparks[index].material as THREE.Material)?.setCharacter(pose.characterId);
         }
       }
     },
@@ -1449,6 +1490,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           }
           casterRoot.add(outerRing, innerRing, chargeCore, chargeShell, beam);
           disableShadows(casterRoot);
+          styleCharacterVfx(casterRoot, item.characterId);
           scene.add(casterRoot);
 
           const targetRoot = new THREE.Group();
@@ -1471,6 +1513,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           }
           targetRoot.add(targetRing, targetCross);
           disableShadows(targetRoot);
+          styleCharacterVfx(targetRoot, item.characterId);
           scene.add(targetRoot);
 
           fx = {
@@ -1643,6 +1686,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
             if (mesh.isMesh) mesh.frustumCulled = false;
           });
           disableShadows(group);
+          styleCharacterVfx(group, item.characterId);
           scene.add(group);
           ultFx.set(item.id, group);
         }
@@ -1675,6 +1719,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       }
     },
     update(dt, camera, poseOf) {
+      impact.update(dt);
       for (const shot of shots) {
         if (!shot.active) continue;
         shot.age += dt;
@@ -1916,6 +1961,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
     },
     reset() {
       stopCinematic();
+      impact.reset();
       for (const flash of flashes) {
         flash.active = false;
         flash.mesh.visible = false;
@@ -1945,6 +1991,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
     },
     dispose() {
       this.reset();
+      impact.dispose();
       cinematic.root.removeFromParent();
       cinematic.material.dispose();
       for (const flash of flashes) {

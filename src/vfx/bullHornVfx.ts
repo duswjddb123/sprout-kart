@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { applyEmissiveNoise, applyVfxNoise, getSparkTexture } from "../utils/vfxNoise";
+import { getSparkTexture } from "../utils/vfxNoise";
+import { applyCharacterEmissive, applyCharacterNoise, applyCharacterPoints, CHARACTER_VFX, characterNoiseOf } from "./characterVfx";
 import {
   BULL_MANTLE_RISE_SEC,
   BULL_MANTLE_WARN_SEC,
@@ -7,6 +8,8 @@ import {
 } from "../config/constants";
 import { CIRCLE_ALPHA_MAP } from "./alphaMaps";
 
+const CRIMSON = CHARACTER_VFX.bull.base;
+const LAVA = CHARACTER_VFX.bull.core;
 const MANTLE_POOL = 4;
 const BURST_POOL = 6;
 const STAR_POOL = 4;
@@ -117,8 +120,8 @@ function makeMantle(): MantleFx {
   const root = new THREE.Group();
   const horns = new THREE.Group();
   const bodyMat = new THREE.MeshStandardMaterial({
-    color: 0xc4122a,
-    emissive: 0xff3a18,
+    color: CRIMSON,
+    emissive: CRIMSON,
     emissiveIntensity: 0.85,
     roughness: 0.28,
     metalness: 0.22,
@@ -127,24 +130,25 @@ function makeMantle(): MantleFx {
     polygonOffsetUnits: -1,
   });
   const rimMat = new THREE.MeshStandardMaterial({
-    color: 0xffb347,
-    emissive: 0xff7a1a,
+    color: LAVA,
+    emissive: LAVA,
     emissiveIntensity: 1.65,
     roughness: 0.22,
     metalness: 0.35,
   });
   const visorMat = new THREE.MeshStandardMaterial({
     color: 0x8a1020,
-    emissive: 0xff4a22,
+    emissive: CRIMSON,
     emissiveIntensity: 0.72,
     roughness: 0.3,
     metalness: 0.28,
     transparent: true,
     opacity: 0.92,
+    depthWrite: false,
   });
-  applyEmissiveNoise(bodyMat, 0xff6a1a, 0.35, 1.6, 5);
-  applyEmissiveNoise(rimMat, 0xffc060, 0.4, 2.0, 5);
-  applyEmissiveNoise(visorMat, 0xff5a20, 0.3, 1.6, 5);
+  applyCharacterEmissive(bodyMat, "bull", 0.45);
+  applyCharacterEmissive(rimMat, "bull", 0.4);
+  applyCharacterEmissive(visorMat, "bull", 0.35);
   horns.add(makeHorn(-1, bodyMat, 0.13));
   horns.add(makeHorn(1, bodyMat, 0.13));
   const rimL = makeHorn(-1, rimMat, 0.045);
@@ -158,19 +162,19 @@ function makeMantle(): MantleFx {
   visor.rotation.x = 0.72;
   const ring = new THREE.Mesh(
     new THREE.TorusGeometry(1.22, 0.055, 8, 28),
-    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xff3b1f, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }), "vortex"),
+    applyCharacterNoise(new THREE.MeshBasicMaterial({ color: CRIMSON, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", { boost: 1.3 }),
   );
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.1;
   const ringInner = new THREE.Mesh(
     new THREE.TorusGeometry(0.86, 0.035, 8, 24),
-    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xffd27a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.82, depthWrite: false, blending: THREE.AdditiveBlending }), "vortex"),
+    applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.82, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", { core: true, boost: 1.3 }),
   );
   ringInner.rotation.x = Math.PI / 2;
   ringInner.position.y = 0.12;
   const wave = new THREE.Mesh(
     new THREE.TorusGeometry(1.05, 0.028, 6, 26),
-    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xffe08a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }), "vortex"),
+    applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", { core: true, boost: 1.3 }),
   );
   wave.rotation.x = Math.PI / 2;
   wave.position.y = 0.55;
@@ -179,7 +183,7 @@ function makeMantle(): MantleFx {
   trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos, 3));
   const trail = new THREE.Points(
     trailGeo,
-    new THREE.PointsMaterial({ color: 0xff4a22, map: getSparkTexture(), size: 0.16, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }),
+    applyCharacterPoints(new THREE.PointsMaterial({ color: CRIMSON, map: getSparkTexture(), size: 0.16, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }), "bull"),
   );
   trail.frustumCulled = false;
   const sparkPos = new Float32Array(SPARK_COUNT * 3);
@@ -187,7 +191,7 @@ function makeMantle(): MantleFx {
   sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
   const sparks = new THREE.Points(
     sparkGeo,
-    new THREE.PointsMaterial({ color: 0xffd27a, map: getSparkTexture(), size: 0.12, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }),
+    applyCharacterPoints(new THREE.PointsMaterial({ color: LAVA, map: getSparkTexture(), size: 0.12, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", true),
   );
   sparks.frustumCulled = false;
   root.add(horns, visor, ring, ringInner, wave, trail, sparks);
@@ -202,17 +206,17 @@ function makeBurst(): BurstFx {
   const root = new THREE.Group();
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.22, 0.48, 22),
-    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xff3a1a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "radial"),
+    applyCharacterNoise(new THREE.MeshBasicMaterial({ color: CRIMSON, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "bull", { shape: "ring", boost: 1.3 }),
   );
   ring.rotation.x = -Math.PI / 2;
   const ringGold = new THREE.Mesh(
     new THREE.RingGeometry(0.12, 0.28, 18),
-    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xffe08a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "radial"),
+    applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "bull", { shape: "ring", core: true, boost: 1.3 }),
   );
   ringGold.rotation.x = -Math.PI / 2;
   const shards = new THREE.InstancedMesh(
     new THREE.SphereGeometry(0.11, 8, 6),
-    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xff6a22, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }), "swirl"),
+    applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", { shape: "spark", core: true, boost: 1.3 }),
     10,
   );
   shards.frustumCulled = false;
@@ -255,7 +259,7 @@ function makeStars(): StarFx {
   for (const star of stars) root.add(star);
   const ring = new THREE.Mesh(
     new THREE.TorusGeometry(0.42, 0.03, 6, 18),
-    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xfff1b0, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }), "vortex"),
+    applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", { core: true }),
   );
   ring.rotation.x = Math.PI / 2;
   root.add(ring);
@@ -287,8 +291,8 @@ export function createBullHornVfx(scene: THREE.Scene): BullHornVfx {
     slot.maxLife = slot.life;
     slot.root.visible = true;
     slot.root.position.set(x, y + 0.18, z);
-    (slot.ring.material as THREE.MeshBasicMaterial).color.setHex(gold ? 0xffd27a : 0xff3a1a);
-    (slot.ringGold.material as THREE.MeshBasicMaterial).color.setHex(gold ? 0xfff4c8 : 0xffe08a);
+    (slot.ring.material as THREE.MeshBasicMaterial).color.setHex(gold ? 0xffd27a : CRIMSON).multiplyScalar(1.3);
+    (slot.ringGold.material as THREE.MeshBasicMaterial).color.setHex(gold ? 0xfff4c8 : LAVA).multiplyScalar(1.3);
   };
 
   return {
@@ -410,6 +414,7 @@ export function createBullHornVfx(scene: THREE.Scene): BullHornVfx {
         }
         burst.shards.instanceMatrix.needsUpdate = true;
         (burst.shards.material as THREE.MeshBasicMaterial).opacity = 0.92 * (1 - u);
+        characterNoiseOf(burst.shards.material as THREE.Material)?.setDissolve(u * 0.8);
       }
     },
     crushBurst(x, y, z) {

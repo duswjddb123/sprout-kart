@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { applyFlameNoise, applySmokePoints, applyVfxNoise, getSparkTexture, VFX_NOISE_GLSL, vfxNoiseUniform, vfxTime } from "../utils/vfxNoise";
+import { applySmokePoints, getSparkTexture, vfxTime } from "../utils/vfxNoise";
+import { applyCharacterNoise, applyCharacterPoints, CHARACTER_VFX, characterNoiseTexture } from "./characterVfx";
 import {
   BEAR_SLAB_ACTIVE_SEC,
   BEAR_SLAB_DEPLOY_SEC,
@@ -21,6 +22,8 @@ import type { TrackRuntime } from "../game/tracks/trackData";
 import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "./alphaMaps";
 
 const POOL = 4;
+const ICE = CHARACTER_VFX.bear.base;
+const ICE_CORE = CHARACTER_VFX.bear.core;
 const FROST_COUNT = 36;
 const SPIKE_COUNT = 40;
 const SPIKE_PER_SIDE = 20;
@@ -97,9 +100,9 @@ function makeIceTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext("2d");
   if (ctx) {
     const wash = ctx.createLinearGradient(0, 0, 0, 512);
-    wash.addColorStop(0, "#6fd8ff");
-    wash.addColorStop(0.45, "#e8fbff");
-    wash.addColorStop(1, "#3eb4ea");
+    wash.addColorStop(0, "#38BDF8");
+    wash.addColorStop(0.45, "#E0F2FE");
+    wash.addColorStop(1, "#38BDF8");
     ctx.fillStyle = wash;
     ctx.fillRect(0, 0, 256, 512);
     for (let i = 0; i < 90; i += 1) {
@@ -158,7 +161,9 @@ function makeIceMaterial(map: THREE.CanvasTexture): THREE.ShaderMaterial {
       uWarn: { value: 0 },
       uFlow: { value: 0 },
       uVfxTime: vfxTime,
-      uVfxNoise: vfxNoiseUniform(),
+      uFrost: { value: characterNoiseTexture() },
+      uIce: { value: new THREE.Color(ICE) },
+      uIceCore: { value: new THREE.Color(ICE_CORE) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -179,27 +184,30 @@ function makeIceMaterial(map: THREE.CanvasTexture): THREE.ShaderMaterial {
       uniform float uVfxTime;
       varying vec2 vUv;
       varying vec3 vWorld;
-      ${VFX_NOISE_GLSL}
+      uniform sampler2D uFrost;
+      uniform vec3 uIce;
+      uniform vec3 uIceCore;
       void main() {
         vec2 uv = vUv;
-        vec2 frostP = vec2(uv.x * 3.0 + sin(uv.y * 6.0 + uVfxTime * 0.8) * 0.35, uv.y * 12.0 - uVfxTime * 1.1);
-        float frostN = vfxFbm2(frostP);
-        float frostK = smoothstep(0.35, 0.75, frostN);
+        vec2 frostP = vec2(uv.x * 1.0 + uVfxTime * 0.02, uv.y * 6.0 - uVfxTime * 0.12);
+        float frostN = texture2D(uFrost, frostP).r;
+        float frostM = texture2D(uFrost, frostP * 2.0 + vec2(0.31, -uVfxTime * 0.08)).r;
+        float frostK = smoothstep(0.35, 0.8, frostN * 0.7 + frostM * 0.4);
         vec3 tex = texture2D(uMap, vec2(uv.x, fract(uv.y * 1.6 + uFlow * 0.02))).rgb;
         float flow = fract(uv.y * 3.4 - uTime * 0.55 - uFlow + frostN * 0.35);
         float vein = smoothstep(0.78, 0.98, sin((uv.x * 18.0 + flow * 6.0) * 3.1415) * 0.5 + 0.5);
         float crack = smoothstep(0.86, 0.99, abs(sin((uv.x * 7.0 - uv.y * 11.0 + uTime * 0.2) * 3.1415)));
         float rim = smoothstep(0.0, 0.08, uv.x) * smoothstep(0.0, 0.08, 1.0 - uv.x);
         rim *= smoothstep(0.0, 0.05, uv.y) * smoothstep(0.0, 0.05, 1.0 - uv.y);
-        vec3 ice = mix(vec3(0.42, 0.86, 0.98), vec3(0.78, 0.96, 1.0), flow);
-        ice = mix(ice, tex, 0.82);
-        ice += vec3(0.18, 0.72, 0.95) * vein * 0.35;
-        ice += vec3(0.72, 0.96, 1.0) * crack * 0.22;
-        ice = ice * (0.86 + frostK * 0.28) + vec3(0.3, 0.85, 1.0) * frostK * 0.12;
+        vec3 ice = mix(uIce, uIceCore, flow * 0.6);
+        ice = mix(ice, tex, 0.6);
+        ice += uIce * vein * 0.35;
+        ice += uIceCore * crack * 0.22;
+        ice = mix(ice * (0.82 + frostK * 0.3), uIceCore, frostK * 0.45);
         float edge = 1.0 - rim;
-        ice += vec3(0.35, 0.95, 1.0) * edge * 0.55;
+        ice += mix(uIce, uIceCore, frostK) * edge * 0.6;
         float blink = 0.55 + 0.45 * sin(uTime * 18.0);
-        ice = mix(ice, vec3(0.85, 0.98, 1.0), uWarn * blink * 0.55);
+        ice = mix(ice, uIceCore, uWarn * blink * 0.55);
         float alpha = uOpacity * (0.6 + frostK * 0.14 + edge * 0.22 + vein * 0.08 + crack * 0.06);
         gl_FragColor = vec4(ice, alpha);
       }
@@ -239,7 +247,7 @@ function makeHalf(map: THREE.CanvasTexture): HalfMesh {
   rimGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array((BEAR_SLAB_SEGMENTS * 2 + 4) * 3), 3));
   const rim = new THREE.LineSegments(
     rimGeo,
-    new THREE.LineBasicMaterial({ color: 0xc8fbff, transparent: true, opacity: 0.0, depthWrite: false }),
+    new THREE.LineBasicMaterial({ color: ICE_CORE, transparent: true, opacity: 0.0, depthWrite: false }),
   );
   rim.frustumCulled = false;
   return { mesh, rim, positions, uvs };
@@ -420,7 +428,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
     depthWrite: false,
   });
   spikeMat.toneMapped = false;
-  applyVfxNoise(spikeMat, "flow", { strength: 0.4, speed: 1.2 });
+  applyCharacterNoise(spikeMat, "bear", { strength: 0.7, rim: 0.8 });
   const shardGeo = new THREE.SphereGeometry(0.18, 8, 6);
   const shardMat = new THREE.MeshBasicMaterial({
     color: 0xd7fbff,
@@ -430,7 +438,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
     depthWrite: false,
   });
   shardMat.toneMapped = false;
-  applyVfxNoise(shardMat, "swirl", { strength: 0.35 });
+  applyCharacterNoise(shardMat, "bear", { shape: "spark", core: true, strength: 0.6 });
 
   const views: SlabView[] = [];
   for (let i = 0; i < POOL; i += 1) {
@@ -442,7 +450,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
     for (let s = 0; s < 2; s += 1) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array((BEAR_SLAB_SEGMENTS + 1) * 3), 3));
-      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: s === 0 ? 0x7af0ff : 0xd8fbff, transparent: true, opacity: 0, depthWrite: false }));
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: s === 0 ? ICE : ICE_CORE, transparent: true, opacity: 0, depthWrite: false }));
       line.frustumCulled = false;
       cracks.push(line);
       root.add(line);
@@ -452,7 +460,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
     frostGeo.setAttribute("position", new THREE.BufferAttribute(frostPos, 3));
     const frost = new THREE.Points(
       frostGeo,
-      new THREE.PointsMaterial({ color: 0xd7fbff, map: getSparkTexture(), size: 0.16, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
+      applyCharacterPoints(new THREE.PointsMaterial({ color: ICE_CORE, map: getSparkTexture(), size: 0.16, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }), "bear", true),
     );
     frost.frustumCulled = false;
     root.add(frost);
@@ -482,7 +490,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
     const line = new THREE.Line(
       geo,
       new THREE.LineBasicMaterial({
-        color: i === 1 ? 0xffffff : 0x9af6ff,
+        color: i === 1 ? ICE_CORE : ICE,
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -501,14 +509,14 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
   for (let i = 0; i < 3; i += 1) {
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(1.35 + i * 0.42, 0.07 + i * 0.015, 8, 28),
-      applyVfxNoise(new THREE.MeshBasicMaterial({
-        color: i === 2 ? 0xffffff : 0x5ad8ff,
+      applyCharacterNoise(new THREE.MeshBasicMaterial({
+        color: ICE,
         map: CIRCLE_ALPHA_MAP,
         transparent: true,
         opacity: 0,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-      }), "vortex"),
+      }), "bear", { core: i === 2, boost: 1.3 }),
     );
     ring.rotation.x = Math.PI / 2 + (i - 1) * 0.42;
     ring.castShadow = false;
@@ -521,15 +529,15 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
 
   const shock = new THREE.Mesh(
     new THREE.RingGeometry(1.15, 2.15, 40),
-    applyVfxNoise(new THREE.MeshBasicMaterial({
-      color: 0x7ee8ff,
+    applyCharacterNoise(new THREE.MeshBasicMaterial({
+      color: ICE,
       map: CIRCLE_ALPHA_MAP,
       transparent: true,
       opacity: 0,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
-    }), "radial"),
+    }), "bear", { shape: "ring", boost: 1.3 }),
   );
   shock.rotation.x = -Math.PI / 2;
   shock.visible = false;
@@ -544,7 +552,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
   const smoke = new THREE.Points(
     smokeGeo,
     new THREE.PointsMaterial({
-      color: 0xd8f7ff,
+      color: ICE_CORE,
       size: 0.85,
       transparent: true,
       opacity: 0,
@@ -578,9 +586,10 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
 
   const exhaustL = new THREE.Mesh(
     new THREE.ConeGeometry(0.2, 1.35, 12),
-    applyFlameNoise(
-      new THREE.MeshBasicMaterial({ color: 0x49d7ff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
-      { axis: "y", tailSign: -1, halfLength: 0.675 },
+    applyCharacterNoise(
+      new THREE.MeshBasicMaterial({ color: ICE, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
+      "bear",
+      { shape: "flame", boost: 1.4 },
     ),
   );
   const exhaustR = exhaustL.clone();
