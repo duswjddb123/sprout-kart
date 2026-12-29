@@ -66,6 +66,7 @@ export function createSkillImpactVfx(scene: THREE.Scene, poolSize: number, spark
     const flashMat = impactMaterial("flash", 1.6, 1.4);
     const flash = new THREE.Mesh(flashGeo, flashMat);
     flash.visible = false;
+    flash.userData.kartAttachment = true;
     flash.position.y = 0.72;
     flash.scale.set(1.25, 1.0, 1.45);
     for (const mesh of [ring, sparks, flash]) {

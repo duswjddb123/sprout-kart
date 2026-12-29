@@ -59,6 +59,34 @@ export interface KartVisual {
   sway: THREE.Object3D[];
   steerWheel: THREE.Object3D | null;
   torso: THREE.Group | null;
+  guard: KartGuard;
+}
+
+interface KartGuardPart {
+  obj: THREE.Object3D;
+  sx: number;
+  sy: number;
+  sz: number;
+}
+
+interface KartGuardMaterial {
+  mesh: THREE.Mesh;
+  material: THREE.Material | THREE.Material[];
+}
+
+interface KartGuardSurface {
+  material: THREE.Material;
+  opacity: number;
+  transparent: boolean;
+  depthWrite: boolean;
+}
+
+interface KartGuard {
+  parts: KartGuardPart[];
+  meshes: KartGuardMaterial[];
+  surfaces: KartGuardSurface[];
+  external: THREE.Object3D | null;
+  sweep: number;
 }
 
 const imageCache = new Map<CharacterId, Promise<HTMLImageElement | null>>();
@@ -603,35 +631,55 @@ function raiseArm(store: Bag, parent: THREE.Group, side: number, fur: number, pa
 const kartBoundBox = new THREE.Box3();
 const kartBoundSize = new THREE.Vector3();
 
-export function measureKartBounds(visual: KartVisual): void {
-  const prevScale = visual.root.scale.clone();
-  const prevRot = visual.root.rotation.clone();
-  const prevPos = visual.root.position.clone();
-  visual.root.scale.set(1, 1, 1);
-  visual.root.rotation.set(0, 0, 0);
-  visual.root.position.set(0, 0, 0);
-  visual.root.updateMatrixWorld(true);
-  kartBoundBox.makeEmpty();
-  visual.root.traverse((obj) => {
-    if (obj.userData.ignoreBounds) return;
+function measureNeutralKart(visual: KartVisual, box: THREE.Box3): void {
+  const { root, tilt } = visual;
+  const prevScale = root.scale.clone();
+  const prevRot = root.quaternion.clone();
+  const prevPos = root.position.clone();
+  const tiltScale = tilt.scale.clone();
+  const tiltRot = tilt.quaternion.clone();
+  const tiltPos = tilt.position.clone();
+  const parent = root.parent;
+  root.parent = null;
+  root.scale.set(1, 1, 1);
+  root.rotation.set(0, 0, 0);
+  root.position.set(0, 0, 0);
+  tilt.scale.set(1, 1, 1);
+  tilt.rotation.set(0, 0, 0);
+  tilt.position.set(0, 0, 0);
+  root.updateMatrixWorld(true);
+  box.makeEmpty();
+  const skip = new Set<THREE.Object3D>([visual.shock, visual.halo, visual.gliderL, visual.gliderR, visual.flames]);
+  const visit = (obj: THREE.Object3D): void => {
+    if (!obj.visible || obj.userData.ignoreBounds || obj.userData.kartAttachment || skip.has(obj)) return;
     const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.visible || !mesh.geometry) return;
-    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-    if (!mesh.geometry.boundingBox) return;
-    kartBoundBox.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld));
-  });
-  visual.root.scale.copy(prevScale);
-  visual.root.rotation.copy(prevRot);
-  visual.root.position.copy(prevPos);
-  visual.root.updateMatrixWorld(true);
+    if (mesh.isMesh && mesh.geometry) {
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      if (mesh.geometry.boundingBox) box.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld));
+    }
+    for (const child of obj.children) visit(child);
+  };
+  for (const child of root.children) visit(child);
+  root.scale.copy(prevScale);
+  root.quaternion.copy(prevRot);
+  root.position.copy(prevPos);
+  tilt.scale.copy(tiltScale);
+  tilt.quaternion.copy(tiltRot);
+  tilt.position.copy(tiltPos);
+  root.parent = parent;
+  root.updateMatrixWorld(true);
+}
+
+export function measureKartBounds(visual: KartVisual): void {
+  measureNeutralKart(visual, kartBoundBox);
   if (kartBoundBox.isEmpty()) {
     visual.unscaledMinY = 0;
     visual.unscaledHeightM = 1.53;
     return;
   }
   kartBoundBox.getSize(kartBoundSize);
-  visual.unscaledMinY = kartBoundBox.min.y;
-  visual.unscaledHeightM = Math.max(0.4, kartBoundSize.y);
+  visual.unscaledMinY = Number.isFinite(kartBoundBox.min.y) ? kartBoundBox.min.y : 0;
+  visual.unscaledHeightM = Number.isFinite(kartBoundSize.y) ? Math.max(0.4, kartBoundSize.y) : 1.53;
 }
 
 export function squashScaleY(visual: KartVisual, targetHeightM: number): number {
@@ -766,10 +814,81 @@ function finishRig(
     sway,
     steerWheel,
     torso,
+    guard: { parts: [], meshes: [], surfaces: [], external: null, sweep: 0 },
   };
   applyPortrait(visual, null);
   measureKartBounds(visual);
+  captureKartGuard(visual);
   return visual;
+}
+
+function captureKartGuard(visual: KartVisual): void {
+  const guard = visual.guard;
+  guard.parts.length = 0;
+  guard.meshes.length = 0;
+  guard.surfaces.length = 0;
+  const fx = new Set<THREE.Object3D>([
+    visual.sparks, visual.smoke, visual.boostLight, visual.headLight,
+    visual.shock, visual.halo, visual.gliderL, visual.gliderR, visual.flames,
+  ]);
+  const seen = new Set<THREE.Material>();
+  visual.root.frustumCulled = false;
+  visual.root.traverse((obj) => {
+    obj.frustumCulled = false;
+  });
+  const visit = (obj: THREE.Object3D): void => {
+    if (!obj.visible || fx.has(obj) || obj.userData.kartAttachment) return;
+    if (obj === visual.tilt) guard.parts.push({ obj, sx: 1, sy: 1, sz: 1 });
+    else guard.parts.push({ obj, sx: obj.scale.x, sy: obj.scale.y, sz: obj.scale.z });
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh && mesh.material) {
+      guard.meshes.push({ mesh, material: mesh.material });
+      const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const material of list) {
+        if (seen.has(material)) continue;
+        seen.add(material);
+        guard.surfaces.push({ material, opacity: material.opacity, transparent: material.transparent, depthWrite: material.depthWrite });
+      }
+    }
+    for (const child of obj.children) visit(child);
+  };
+  for (const child of visual.root.children) visit(child);
+}
+
+function finiteVec(v: { x: number; y: number; z: number }): boolean {
+  return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+}
+
+/** Restores the kart body parts, materials, and scales captured when the rig was built. */
+export function restoreKartVisual(visual: KartVisual, hideWheels = false): void {
+  const guard = visual.guard;
+  visual.tilt.visible = true;
+  if (guard.external) guard.external.visible = true;
+  for (let i = 0; i < guard.parts.length; i += 1) {
+    const part = guard.parts[i];
+    const obj = part.obj;
+    obj.visible = !(hideWheels && visual.spins.includes(obj));
+    const s = obj.scale;
+    if (!finiteVec(s) || s.x <= 0 || s.y <= 0 || s.z <= 0) s.set(part.sx, part.sy, part.sz);
+    if (!finiteVec(obj.position)) obj.position.set(0, 0, 0);
+    if (!finiteVec(obj.rotation)) obj.rotation.set(0, 0, 0);
+  }
+  for (let i = 0; i < guard.meshes.length; i += 1) {
+    const entry = guard.meshes[i];
+    if (entry.mesh.material !== entry.material) entry.mesh.material = entry.material;
+    entry.mesh.frustumCulled = false;
+  }
+  for (let i = 0; i < guard.surfaces.length; i += 1) {
+    const surface = guard.surfaces[i];
+    const material = surface.material;
+    if (material.opacity !== surface.opacity) material.opacity = surface.opacity;
+    if (material.transparent !== surface.transparent) {
+      material.transparent = surface.transparent;
+      material.needsUpdate = true;
+    }
+    if (material.depthWrite !== surface.depthWrite) material.depthWrite = surface.depthWrite;
+    if (!material.visible) material.visible = true;
+  }
 }
 
 export function driverShoulderOffsets(id: CharacterId, headY: number): { left: THREE.Vector3; right: THREE.Vector3 } {
@@ -999,28 +1118,10 @@ function prepareBearGltf(): Promise<THREE.Object3D | null> {
 }
 
 function measureKartFootprint(visual: KartVisual): { length: number; width: number; minY: number } {
-  const prevScale = visual.root.scale.clone();
-  const prevRot = visual.root.rotation.clone();
-  const prevPos = visual.root.position.clone();
-  visual.root.scale.set(1, 1, 1);
-  visual.root.rotation.set(0, 0, 0);
-  visual.root.position.set(0, 0, 0);
-  visual.root.updateMatrixWorld(true);
-  kartFitBox.makeEmpty();
-  visual.root.traverse((obj) => {
-    if (obj.userData.ignoreBounds) return;
-    const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.visible || !mesh.geometry) return;
-    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-    if (!mesh.geometry.boundingBox) return;
-    kartFitBox.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld));
-  });
-  visual.root.scale.copy(prevScale);
-  visual.root.rotation.copy(prevRot);
-  visual.root.position.copy(prevPos);
-  visual.root.updateMatrixWorld(true);
+  measureNeutralKart(visual, kartFitBox);
   if (kartFitBox.isEmpty()) return { length: 2.24, width: 1.84, minY: 0 };
   kartFitBox.getSize(kartFitSize);
+  if (!finiteVec(kartFitSize) || !Number.isFinite(kartFitBox.min.y)) return { length: 2.24, width: 1.84, minY: 0 };
   return {
     length: Math.max(0.8, kartFitSize.z),
     width: Math.max(0.8, kartFitSize.x),
@@ -1075,6 +1176,7 @@ function fitBearModel(model: THREE.Object3D, target: { length: number; width: nu
     target.length / Math.max(kartFitSize.z, 0.001),
     target.width / Math.max(kartFitSize.x, 0.001),
   );
+  if (!Number.isFinite(scale) || scale <= 0) return false;
   model.scale.setScalar(scale);
   model.updateMatrixWorld(true);
   kartFitBox.setFromObject(model);
@@ -1082,6 +1184,7 @@ function fitBearModel(model: THREE.Object3D, target: { length: number; width: nu
   model.position.x -= kartFitCenter.x;
   model.position.z -= kartFitCenter.z;
   model.position.y -= kartFitBox.min.y - target.minY;
+  if (!finiteVec(model.position)) return false;
   model.userData.externalKart = true;
   model.traverse((obj) => {
     obj.userData.externalKart = true;
@@ -1106,7 +1209,7 @@ function hideProceduralBearBody(visual: KartVisual): void {
     if (obj === visual.tilt || obj.userData.externalKart) return;
     let cursor: THREE.Object3D | null = obj;
     while (cursor && cursor !== visual.tilt) {
-      if (keep.has(cursor) || cursor.userData.externalKart) return;
+      if (keep.has(cursor) || cursor.userData.externalKart || cursor.userData.kartAttachment) return;
       cursor = cursor.parent;
     }
     obj.visible = false;
@@ -1118,13 +1221,17 @@ function hideProceduralBearBody(visual: KartVisual): void {
 function mountExternalModel(visual: KartVisual): void {
   if (visual.id !== "bear") return;
   void prepareBearGltf().then((template) => {
-    if (!template || !visual.root.parent) return;
+    if (!template || !visual.root.parent || visual.guard.external) return;
+    restoreKartVisual(visual);
     const target = measureKartFootprint(visual);
     const model = template.clone(true);
     if (!fitBearModel(model, target)) return;
     hideProceduralBearBody(visual);
+    model.visible = true;
     visual.tilt.add(model);
+    visual.guard.external = model;
     measureKartBounds(visual);
+    captureKartGuard(visual);
   });
 }
 
@@ -1217,6 +1324,11 @@ export interface KartFeel {
   jumped?: boolean;
   ceremony?: number;
   skipFx?: boolean;
+  hideWheels?: boolean;
+}
+
+function finiteOr(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
 export function updateKartVisual(
@@ -1231,18 +1343,30 @@ export function updateKartVisual(
   cheer = 0,
   feel?: KartFeel,
 ): void {
+  dt = finiteOr(dt, 0);
+  steer = finiteOr(steer, 0);
+  speed = finiteOr(speed, 0);
+  scrape = finiteOr(scrape, 0);
+  time = finiteOr(time, 0);
+  cheer = finiteOr(cheer, 0);
   const drifting = mode === "DRIFTING";
   const express = feel?.express === true;
   const boosting = mode === "DRIFT_BOOST" || feel?.boosting === true || express;
-  const squash = Math.min(0.22, scrape * 0.45);
-  const hop = feel?.impactHop ?? 0;
-  const roll = feel?.impactRoll ?? 0;
-  const wobble = feel?.impactWobble ?? 0;
+  const squash = Math.max(0, Math.min(0.22, scrape * 0.45));
+  const hop = finiteOr(feel?.impactHop, 0);
+  const roll = THREE.MathUtils.degToRad(finiteOr(feel?.impactRoll, 0));
+  const wobble = finiteOr(feel?.impactWobble, 0);
   const flying = feel?.flying === true;
   const overtake = feel?.overtake === true;
   const jumped = feel?.jumped === true || flying;
-  const ceremony = Math.max(0, Math.min(1, feel?.ceremony ?? 0));
+  const ceremony = Math.max(0, Math.min(1, finiteOr(feel?.ceremony, 0)));
   const poseCheer = Math.max(cheer, overtake ? 0.85 : 0, jumped ? 0.55 : 0, ceremony);
+  visual.tilt.visible = true;
+  visual.tilt.position.x = 0;
+  visual.tilt.position.z = 0;
+  visual.lean = finiteOr(visual.lean, 0);
+  visual.wheelSpin = finiteOr(visual.wheelSpin, 0);
+  visual.shockLife = finiteOr(visual.shockLife, 0);
   visual.gliderL.visible = flying;
   visual.gliderR.visible = flying;
   visual.tilt.position.y = (boosting ? -0.045 : 0) + hop;
@@ -1323,4 +1447,9 @@ export function updateKartVisual(
   haloMat.opacity = visual.halo.visible ? 0.85 : 0;
   visual.boostLight.color.setHex(express ? 0x33ddff : 0xffd27a);
   visual.boostLight.intensity = boosting ? (express ? 3.1 : 2.4) : drifting ? 0.65 : 0;
+  visual.guard.sweep -= dt;
+  if (visual.guard.sweep <= 0) {
+    visual.guard.sweep = 0.5;
+    restoreKartVisual(visual, feel?.hideWheels === true);
+  }
 }

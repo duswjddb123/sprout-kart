@@ -173,6 +173,7 @@ import {
   createCharacterKart,
   disposeKartVisual,
   loadCharacterImage,
+  restoreKartVisual,
   updateKartVisual,
   bullCeremonyRaise,
   squashGroundLift,
@@ -521,6 +522,7 @@ function createPitBuffFx(): PitBuffFx {
   const left = makeDove();
   const right = makeDove();
   root.add(shield, ringA, ringB, sparks, trail, left.root, right.root);
+  root.userData.kartAttachment = true;
   root.visible = false;
   return {
     root,
@@ -578,11 +580,33 @@ interface Racer {
   lastRank: number;
   overtakeUntil: number;
   blob: THREE.Mesh;
+  safePose?: { x: number; y: number; z: number; yaw: number; pitch: number; s: number };
+  visualFxActive?: boolean;
+}
+
+function finite3(x: number, y: number, z: number): boolean {
+  return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z);
+}
+
+function finitePose(pose: { x: number; y: number; z: number; yaw: number }): boolean {
+  return finite3(pose.x, pose.y, pose.z) && Number.isFinite(pose.yaw);
+}
+
+function finiteOrZero(value: number): number {
+  return Number.isFinite(value) ? value : 0;
 }
 
 const HIT_SPIN_TOTAL_RAD = HIT_SPIN_TURNS * Math.PI * 2;
 const HIT_SPIN_EASE_SPAN = 1 - HIT_SPIN_EASE_START;
 const HIT_SPIN_RATE = HIT_SPIN_TOTAL_RAD / (ITEM_HIT_SPIN_SEC * (HIT_SPIN_EASE_START + HIT_SPIN_EASE_SPAN * 0.5));
+
+const PORTRAIT_KART_CLEARANCE = 0.04;
+const PORTRAIT_KART_MAX_SCREEN_Y = 0.66;
+const PORTRAIT_KART_MIN_SCREEN_Y = 0.42;
+const PORTRAIT_KART_REAR_M = 1.1;
+const PORTRAIT_MAX_PITCH_RAD = THREE.MathUtils.degToRad(24);
+const PORTRAIT_DASH_FALLBACK = 0.3;
+const _portraitPoint = new THREE.Vector3();
 
 const HIT_IMPACT_SEC = 0.28;
 const HIT_MICRO_SHAKE_SEC = 0.16;
@@ -780,6 +804,8 @@ class Game {
   private startJudged = false;
   private overhead: OverheadLayer | null = null;
   private snapCam = true;
+  private portraitDashTop = 1 - PORTRAIT_DASH_FALLBACK;
+  private portraitDashAt = -1;
   private pitChaseHold = 0;
   private wasRearView = false;
   private pitCutscene: PitCutsceneController = createPitCutscene();
@@ -1361,10 +1387,11 @@ class Game {
 
   private chasePose(): { x: number; y: number; z: number; yaw: number; pitch: number } {
     const body = this.player().body;
-    if (!this.playerPoseReady || this.snapCam) {
+    const prev = this.prevPlayer;
+    if (!this.playerPoseReady || this.snapCam || !finitePose(prev) || !Number.isFinite(prev.pitch) || Math.hypot(body.x - prev.x, body.y - prev.y, body.z - prev.z) > 8) {
       return { x: body.x, y: body.y, z: body.z, yaw: body.yaw, pitch: body.pitch };
     }
-    const alpha = Math.max(0, Math.min(1, this.acc / TIMESTEP.fixed));
+    const alpha = Math.max(0, Math.min(1, finiteOrZero(this.acc / TIMESTEP.fixed)));
     let yawDelta = body.yaw - this.prevPlayer.yaw;
     while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
     while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
@@ -1438,7 +1465,18 @@ class Game {
       const canUnstuck = this.state === "RACING" && this.countdown <= 0 && !pitting && !expressing && racer.body.startStunTimer <= 0 && !racer.body.isBrakeGuarding;
       if (tickUnstuck(racer.body, this.runtime, dt, canUnstuck)) {
         this.autopilot.noteUnstuck(racer.body, this.runtime);
-        if (racer.body.isPlayer) this.pushToast("코스 자동 복귀!");
+        racer.visReady = false;
+        racer.hitSpin = 0;
+        racer.hitImpact = 0;
+        racer.trickSpin = 0;
+        racer.landDip = 0;
+        racer.willy = 0;
+        this.restoreRacerVisual(racer);
+        if (racer.body.isPlayer) {
+          this.rememberPlayerPose();
+          this.snapCam = true;
+          this.pushToast("코스 자동 복귀!");
+        }
       }
       if (this.periodicTireWearEnabled() && !racer.body.pitStopping && !racer.body.pitExpressing && !racer.body.inPitLane) {
         if (tickPeriodicTireWear(racer.body, dt) && racer.body.isPlayer) {
@@ -1926,6 +1964,8 @@ class Game {
     this.state = "RACING";
     grantPitExitBuff(player);
     player.speed = Math.max(player.speed, DRIVE_SPEED * getCharacter(player.characterId).speed * this.runtime.def.speedMul * 1.3);
+    this.restoreRacerVisual(this.player());
+    this.rememberPlayerPose();
     this.resetChaseAfterPit();
   }
 
@@ -1983,9 +2023,10 @@ class Game {
   }
 
   private releaseBlackhole(): void {
-    const visual = this.player().visual.root;
-    if (this.blackholeHome && visual.parent === this.blackhole?.kartAnchor) this.blackholeHome.add(visual);
-    visual.scale.set(1, 1, 1);
+    const racer = this.player();
+    const visual = racer.visual.root;
+    if (visual.parent === this.blackhole?.kartAnchor || !visual.parent) (this.blackholeHome ?? this.scene).add(visual);
+    this.restoreRacerVisual(racer);
     this.blackhole?.reset();
     this.blackholeHome = null;
   }
@@ -2047,6 +2088,77 @@ class Game {
     this.audio.ui();
   }
 
+  private isLocalKart(body: KartBody): boolean {
+    return body.isPlayer || body.id === LOCAL_KART_ID || (this.netSelfId !== "" && body.id === this.netSelfId);
+  }
+
+  private isLocalNetId(id: string): boolean {
+    return id === LOCAL_KART_ID || (this.netSelfId !== "" && id === this.netSelfId);
+  }
+
+  private restoreRacerVisual(racer: Racer): void {
+    const visual = racer.visual;
+    visual.root.scale.set(1, 1, 1);
+    visual.tilt.scale.set(1, 1, 1);
+    if (this.isLocalKart(racer.body) || !racer.body.asleep) visual.root.visible = true;
+    restoreKartVisual(visual);
+  }
+
+  private safeKartPose(racer: Racer): { x: number; y: number; z: number; yaw: number; pitch: number } {
+    const body = racer.body;
+    if (finitePose(body) && Number.isFinite(body.pitch)) return { x: body.x, y: body.y, z: body.z, yaw: body.yaw, pitch: body.pitch };
+    const saved = racer.safePose;
+    if (saved) return { x: saved.x, y: saved.y, z: saved.z, yaw: saved.yaw, pitch: saved.pitch };
+    const s = Number.isFinite(body.s) ? body.s : finiteOrZero(body.lastValidS);
+    const frame = frameAt(this.runtime, s);
+    return { x: finiteOrZero(frame.x), y: finiteOrZero(frame.y), z: finiteOrZero(frame.z), yaw: finiteOrZero(Math.atan2(frame.tx, frame.tz)), pitch: 0 };
+  }
+
+  private guardKartBody(racer: Racer): void {
+    const body = racer.body;
+    if (!Number.isFinite(body.s)) body.s = racer.safePose?.s ?? finiteOrZero(body.lastValidS);
+    if (!finitePose(body) || !Number.isFinite(body.pitch)) {
+      const safe = this.safeKartPose(racer);
+      body.x = safe.x;
+      body.y = safe.y;
+      body.z = safe.z;
+      body.yaw = safe.yaw;
+      body.pitch = safe.pitch;
+    } else if (!body.asleep) {
+      const saved = racer.safePose ?? (racer.safePose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, s: 0 });
+      saved.x = body.x;
+      saved.y = body.y;
+      saved.z = body.z;
+      saved.yaw = body.yaw;
+      saved.pitch = body.pitch;
+      saved.s = body.s;
+    }
+    if (!Number.isFinite(body.speed)) body.speed = 0;
+    if (!Number.isFinite(body.steerVisual)) body.steerVisual = 0;
+    if (!Number.isFinite(body.impactHop)) body.impactHop = 0;
+    if (!Number.isFinite(body.impactRoll)) body.impactRoll = 0;
+    if (!Number.isFinite(body.iceSlideYaw)) body.iceSlideYaw = 0;
+    if (!Number.isFinite(body.airTime)) body.airTime = 0;
+    if (!Number.isFinite(body.scrape)) body.scrape = 0;
+    if (!Number.isFinite(body.spinTimer)) body.spinTimer = 0;
+    if (!Number.isFinite(body.meteorSpinTimer)) body.meteorSpinTimer = 0;
+    if (!Number.isFinite(body.airborneTimer) || !Number.isFinite(body.airborneAge) || !Number.isFinite(body.airborneHeight) || !Number.isFinite(body.stormStunTimer)) clearStormDebuffs(body);
+    if (!Number.isFinite(body.squashStunTimer) || !Number.isFinite(body.squashAge) || !Number.isFinite(body.squashRecover)) clearSquashState(body);
+    if (!finite3(body.loopUpX, body.loopUpY, body.loopUpZ) || !finite3(body.loopTx, body.loopTy, body.loopTz)) {
+      body.loopUpX = 0;
+      body.loopUpY = 1;
+      body.loopUpZ = 0;
+      body.loopTx = Math.sin(body.yaw);
+      body.loopTy = 0;
+      body.loopTz = Math.cos(body.yaw);
+    }
+    racer.willy = finiteOrZero(racer.willy);
+    racer.landDip = finiteOrZero(racer.landDip);
+    racer.trickSpin = finiteOrZero(racer.trickSpin);
+    racer.hitSpin = finiteOrZero(racer.hitSpin);
+    if (racer.hitImpact !== undefined) racer.hitImpact = finiteOrZero(racer.hitImpact);
+  }
+
   private syncVisuals(dt: number): void {
     this.time += dt;
     const lift = this.service?.kind === "tire" && !this.service.done ? tireLift(this.service.time) : 0;
@@ -2062,7 +2174,13 @@ class Game {
       item.lastRank = rank;
     }
     for (const racer of this.racers) {
-      const netPose = this.netTargets.get(racer.body.id);
+      const local = this.isLocalKart(racer.body);
+      if (local) {
+        if (this.netTargets.has(racer.body.id)) this.netTargets.delete(racer.body.id);
+        racer.body.isPlayer = true;
+        racer.body.asleep = false;
+      }
+      const netPose = local ? undefined : this.netTargets.get(racer.body.id);
       if (netPose) {
         this.blendRemotePose(racer.body, netPose, dt);
         if (this.runtime.iceLoop) syncKartToIceLoop(racer.body, this.runtime);
@@ -2082,11 +2200,13 @@ class Game {
             racer.body.ultimateSpeedMul = 1;
           }
         }
-        racer.body.ceremonyTimer = typeof netPose.ceremony === "number" ? netPose.ceremony : 0;
-        racer.body.squashStunTimer = typeof netPose.squashStun === "number" ? netPose.squashStun : 0;
+        const motion = this.netMotion.get(netPose.id);
+        const stale = motion ? Math.max(0, (performance.now() - motion.receivedAt) / 1000 - 0.25) : 0;
+        racer.body.ceremonyTimer = typeof netPose.ceremony === "number" ? Math.max(0, netPose.ceremony - stale) : 0;
+        racer.body.squashStunTimer = typeof netPose.squashStun === "number" ? Math.max(0, netPose.squashStun - stale) : 0;
         racer.body.squashAge = typeof netPose.squashAge === "number" ? netPose.squashAge : 0;
-        racer.body.squashRecover = typeof netPose.squashRecover === "number" ? netPose.squashRecover : 0;
-        if ((netPose.squashStun ?? 0) > 0) {
+        racer.body.squashRecover = typeof netPose.squashRecover === "number" ? Math.max(0, netPose.squashRecover - stale) : 0;
+        if (racer.body.squashStunTimer > 0) {
           racer.body.squashLockX = netPose.x;
           racer.body.squashLockZ = netPose.z;
           racer.body.speed = 0;
@@ -2120,6 +2240,13 @@ class Game {
           this.overhead?.emit(netPose.id, netPose.badge, netPose.badgeKind, netPose.badgeKind === "fast" ? `+${netPose.badge}%↑` : undefined);
         }
       }
+      if (this.isNetDriven(racer.body) || this.state === "FINISH" || (racer.body.isPlayer && isPitLocked(this.state))) {
+        racer.body.impactHop = Math.max(0, finiteOrZero(racer.body.impactHop) - dt * 1.75);
+        racer.body.impactRoll = finiteOrZero(racer.body.impactRoll) * Math.exp(-6.2 * dt);
+        if (Math.abs(racer.body.impactRoll) < 0.05) racer.body.impactRoll = 0;
+      }
+      this.guardKartBody(racer);
+      if (racer.visual.id !== racer.body.characterId) this.rebuildVisual(racer);
       const raised = racer.body.isPlayer ? lift : 0;
       const hop = racer.body.airTime > 0 ? Math.sin((1 - racer.body.airTime / JUMP.airTime) * Math.PI) * 1.35 : 0;
       const cheer = this.state === "FINISH" && racer.body.isPlayer && this.ceremonyLeft > 0 ? Math.abs(Math.sin(this.time * 9)) * 0.28 : 0;
@@ -2150,7 +2277,7 @@ class Game {
       }
       const impactSide = racer.hitImpactSide ?? 1;
       const meteorAir = racer.body.meteorAirborne && racer.body.airborneTimer > 0;
-      const stormLift = meteorAir ? meteorAirborneLift(racer.body) : racer.body.airborneHeight;
+      const stormLift = finiteOrZero(meteorAir ? meteorAirborneLift(racer.body) : racer.body.airborneTimer > 0 ? racer.body.airborneHeight : 0);
       const stormUp = this.stormLiftAxis(racer.body);
       if (racer.body.airborneLanded) {
         racer.body.airborneLanded = false;
@@ -2159,7 +2286,8 @@ class Game {
       const parked = USE_BLACKHOLE_PIT_TUNNEL && racer.body.isPlayer && isPitExpress(this.state);
       const onLoop = racer.body.loopLocked || inIceLoopRail(this.runtime, racer.body.s);
       const surfaceLift = racer.body.flying || racer.body.airTime > 0 || onLoop ? 0 : ROAD_SURFACE_LIFT;
-      const pose = racer.body.isPlayer ? this.chasePose() : { x: racer.body.x, y: racer.body.y, z: racer.body.z, yaw: racer.body.yaw, pitch: racer.body.pitch };
+      let pose = racer.body.isPlayer ? this.chasePose() : { x: racer.body.x, y: racer.body.y, z: racer.body.z, yaw: racer.body.yaw, pitch: racer.body.pitch };
+      if (!finitePose(pose) || !Number.isFinite(pose.pitch)) pose = this.safeKartPose(racer);
       const targetY = pose.y + raised + hop + surfaceLift - racer.landDip;
       const rollDeg = racer.body.mode === "DRIFTING" ? VISUAL_ROLL_DRIFT_DEG : VISUAL_ROLL_STEER_DEG;
       const targetPitch = pose.pitch - racer.willy;
@@ -2172,6 +2300,7 @@ class Game {
       if (racer.body.flying || racer.body.airTime > 0) racer.trickSpin += dt * Math.PI * 2 * 0.85;
       else racer.trickSpin += (0 - racer.trickSpin) * (1 - Math.exp(-10 * dt));
       const groundedVisual = !racer.body.flying && racer.body.airTime <= 0 && !onLoop;
+      if (!finite3(racer.visY, racer.visPitch, racer.visRoll)) racer.visReady = false;
       if (!racer.visReady || groundedVisual) {
         racer.visY = targetY;
         racer.visPitch = targetPitch;
@@ -2183,8 +2312,9 @@ class Game {
         racer.visPitch += (targetPitch - racer.visPitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
         racer.visRoll += (targetRoll - racer.visRoll) * (1 - Math.exp(-SUSPENSION_ROLL_LAMBDA * dt));
       }
-      const squashY = this.kartSquashScale(racer);
-      const squashLift = squashGroundLift(racer.visual, squashY);
+      const rawSquash = this.kartSquashScale(racer);
+      const squashY = Number.isFinite(rawSquash) && rawSquash > 0 ? Math.max(0.12, rawSquash) : 1;
+      const squashLift = finiteOrZero(squashGroundLift(racer.visual, squashY));
       if (!parked && onLoop) {
         const loopFrame = iceLoopFrameAt(this.runtime, racer.body.s);
         const upX = loopFrame?.nx ?? racer.body.loopUpX;
@@ -2203,8 +2333,16 @@ class Game {
           pose.z + stormUp.z * stormLift,
         );
       }
-      const impactSquash = squashY < 0.99 ? 0 : impactKick;
-      racer.visual.root.scale.set(1 + impactSquash * 0.16, squashY * (1 - impactSquash * 0.22), 1 + impactSquash * 0.08);
+      const impactSquash = squashY < 0.99 ? 0 : finiteOrZero(impactKick);
+      const root = racer.visual.root;
+      if (squashY === 1 && impactSquash === 0) root.scale.set(1, 1, 1);
+      else root.scale.set(1 + impactSquash * 0.16, squashY * (1 - impactSquash * 0.22), 1 + impactSquash * 0.08);
+      if (!finite3(root.scale.x, root.scale.y, root.scale.z) || root.scale.x <= 0 || root.scale.y <= 0 || root.scale.z <= 0) root.scale.set(1, 1, 1);
+      if (!finite3(root.position.x, root.position.y, root.position.z)) {
+        const safe = this.safeKartPose(racer);
+        root.position.set(safe.x, safe.y + ROAD_SURFACE_LIFT, safe.z);
+        racer.visReady = false;
+      }
       this.syncBlob(racer);
       if (!parked) {
         if (onLoop) this.applyLoopKartPose(racer, racer.visRoll);
@@ -2237,6 +2375,21 @@ class Game {
           racer.visual.root.quaternion.multiply(this.loopTumbleQ);
         }
       }
+      const q = root.quaternion;
+      if (!finite3(q.x, q.y, q.z) || !Number.isFinite(q.w) || q.lengthSq() < 1e-6) {
+        root.rotation.set(0, finiteOrZero(pose.yaw), 0, "YXZ");
+        racer.visReady = false;
+      }
+      if (!parked && root.parent !== this.scene) this.scene.add(root);
+      else if (parked && this.blackhole && root.parent !== this.blackhole.kartAnchor) {
+        this.blackholeHome = this.scene;
+        this.blackhole.kartAnchor.add(root);
+        root.position.set(0, 0, 0);
+        root.rotation.set(0, 0, 0);
+      }
+      const fxActive = spinSources !== 0 || racer.hitSpin > 0 || (racer.hitImpact ?? 0) > 0 || squashY !== 1 || racer.body.flying || racer.body.airTime > 0;
+      if (racer.visualFxActive && !fxActive) this.restoreRacerVisual(racer);
+      racer.visualFxActive = fxActive;
       const farFx = !racer.body.isPlayer && this.camera.position.distanceToSquared(racer.visual.root.position) > 55 * 55;
       if ((racer.body.driftTierFlash === 1 || racer.body.driftTierFlash === 2 || racer.body.driftTierFlash === 3) && !racer.body.isPlayer && !farFx) {
         this.drivingVfx.flashTier(racer.body.x, racer.body.y, racer.body.z, racer.body.driftTierFlash);
@@ -2300,11 +2453,9 @@ class Game {
         jumped: racer.body.airTime > 0 || racer.body.flying,
         ceremony: racer.body.ceremonyTimer > 0 ? bullCeremonyRaise(BULL_CEREMONY_SEC - racer.body.ceremonyTimer, BULL_CEREMONY_SEC) : 0,
         skipFx: farFx,
+        hideWheels: racer.body.isPlayer && this.service?.kind === "tire" && this.service.time >= 0.85 && this.service.time < 1.45,
       };
-      const tireService = this.service?.kind === "tire" ? this.service.time : -1;
-      if (racer.body.isPlayer) {
-        for (const spin of racer.visual.spins) spin.visible = !(tireService >= 0.85 && tireService < 1.45);
-      }
+      for (const spin of racer.visual.spins) spin.visible = !feel.hideWheels;
       updateKartVisual(
         racer.visual,
         dt,
@@ -2449,6 +2600,7 @@ class Game {
       this.updateLoopCamera(body, pose, dt);
       return;
     }
+    if (!finite3(this.loopCamUp.x, this.loopCamUp.y, this.loopCamUp.z)) this.loopCamUp.set(0, 1, 0);
     this.loopCamUp.lerp(this.worldUp, 1 - Math.exp(-8 * dt)).normalize();
     this.camera.up.copy(this.loopCamUp);
     if (this.state === "RACING" && this.introLeft > 0) {
@@ -2574,6 +2726,19 @@ class Game {
       }
     }
     if (!pitting && !rear) this.clampChaseCameraY(body);
+    const cam = this.camera.position;
+    const aim = this.lookTarget;
+    if (!finite3(cam.x, cam.y, cam.z) || !finite3(aim.x, aim.y, aim.z) || !finite3(this.forward.x, this.forward.y, this.forward.z)) {
+      const safe = this.safeKartPose(this.player());
+      this.logicalHeadingYaw = safe.yaw;
+      this.cameraYaw = safe.yaw;
+      this.forward.set(Math.sin(safe.yaw), 0, Math.cos(safe.yaw));
+      cam.set(safe.x - this.forward.x * CHASE_CAM_DIST, safe.y + CHASE_CAM_HEIGHT, safe.z - this.forward.z * CHASE_CAM_DIST);
+      aim.set(safe.x + this.forward.x * CAM_LOOK_FORWARD, safe.y + CAM_LOOK_LIFT, safe.z + this.forward.z * CAM_LOOK_FORWARD);
+      this.cameraY = cam.y;
+      this.lookY = aim.y;
+      this.loopCamUp.set(0, 1, 0);
+    }
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(this.lookTarget);
     this.fadeOccluders();
@@ -2615,8 +2780,37 @@ class Game {
       this.player().willy = (WILLY_PITCH_DEG * Math.PI) / 180;
     }
     this.prevBoostFx = boosting;
+    if (!Number.isFinite(this.fov)) this.fov = CAMERA.fov;
     this.camera.fov = horizontalFov(this.fov, this.camera.aspect);
     this.camera.updateProjectionMatrix();
+    if (!pitting && !rear && this.state === "RACING" && this.camera.aspect < 1) {
+      this.framePortraitKart(pose.x, pose.y + meteorAirborneLift(body) * 0.55, pose.z, -this.forward.x, -this.forward.z);
+    }
+  }
+
+  private measurePortraitDash(): number {
+    const now = performance.now();
+    if (this.portraitDashAt >= 0 && now - this.portraitDashAt < 500) return this.portraitDashTop;
+    const dash = this.hud?.dash;
+    const height = this.stage.clientHeight;
+    if (!dash || height < 2 || dash.offsetHeight <= 0) return this.portraitDashTop;
+    this.portraitDashAt = now;
+    this.portraitDashTop = Math.max(0, Math.min(1, dash.offsetTop / height));
+    return this.portraitDashTop;
+  }
+
+  /** Tilts the portrait chase camera down so the kart's lower edge stays above the dashboard. */
+  private framePortraitKart(x: number, y: number, z: number, backX: number, backZ: number): void {
+    const camera = this.camera;
+    const limit = Math.max(PORTRAIT_KART_MIN_SCREEN_Y, Math.min(PORTRAIT_KART_MAX_SCREEN_Y, this.measurePortraitDash() - PORTRAIT_KART_CLEARANCE));
+    camera.updateMatrixWorld();
+    _portraitPoint.set(x + backX * PORTRAIT_KART_REAR_M, y, z + backZ * PORTRAIT_KART_REAR_M).applyMatrix4(camera.matrixWorldInverse);
+    if (!finite3(_portraitPoint.x, _portraitPoint.y, _portraitPoint.z) || _portraitPoint.z > -0.1) return;
+    const current = Math.atan2(_portraitPoint.y, -_portraitPoint.z);
+    const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    const wanted = Math.atan((1 - 2 * limit) * halfTan);
+    const tilt = Math.min(PORTRAIT_MAX_PITCH_RAD, wanted - current);
+    if (tilt > 0) camera.rotateX(-tilt);
   }
 
   private updateHud(): void {
@@ -3433,6 +3627,7 @@ class Game {
       true,
     );
     this.rebuildVisual(player);
+    this.restoreRacerVisual(player);
     this.playerId = player.body.characterId;
     const keptGauge = player.body.ultimateGauge;
     this.endUltimate(player.body);
@@ -4080,6 +4275,8 @@ class Game {
   private restoreUltimateVisuals(): void {
     for (const racer of this.racers) {
       racer.visual.root.scale.set(1, 1, 1);
+      racer.visual.tilt.scale.set(1, 1, 1);
+      restoreKartVisual(racer.visual);
       clearSquashState(racer.body);
       racer.body.ceremonyTimer = 0;
       racer.body.bullHitVictims.clear();
@@ -5466,11 +5663,13 @@ class Game {
     const hide = isPitLocked(this.state);
     for (const obj of this.view.cinemaHide) obj.visible = !hide;
     for (const racer of this.racers) {
-      if (racer.body.isPlayer) {
+      if (this.isLocalKart(racer.body)) {
         racer.visual.root.visible = true;
+        racer.visual.tilt.visible = true;
         continue;
       }
       racer.visual.root.visible = !hide && !racer.body.asleep;
+      if (racer.visual.root.visible) racer.visual.tilt.visible = true;
     }
   }
 
@@ -6001,6 +6200,7 @@ class Game {
   }
 
   private handlePeerLeave(id: string): void {
+    if (this.isLocalNetId(id)) return;
     this.remoteHumans.delete(id);
     this.lobbyPeers.delete(id);
     if (this.state !== "MENU" && this.state !== "FINISH") {
@@ -6261,9 +6461,12 @@ class Game {
       placeKart(racer.body, this.runtime, slot.travel, slot.lat);
     }
     if (this.roomCode) this.clearOnlineAi();
+    for (const id of [...this.netTargets.keys()]) {
+      if (this.isLocalNetId(id)) this.netTargets.delete(id);
+    }
     const localIds = new Set([this.netSelfId, LOCAL_KART_ID].filter(Boolean));
     for (const slot of roster) {
-      if (!slot.ai && localIds.has(slot.id)) continue;
+      if (localIds.has(slot.id) || slot.id === LOCAL_KART_ID) continue;
       const racer = this.ensureAiRacer(slot.id, slot.character);
       racer.body.slotIndex = slot.slotIndex;
       racer.body.asleep = false;
@@ -6430,6 +6633,7 @@ class Game {
       vz = (pose.z - prev.pose.z) / span;
       vyaw = wrapAngle(pose.yaw - prev.pose.yaw) / span;
     }
+    if (!finite3(vx, vy, vz) || !Number.isFinite(vyaw)) vx = vy = vz = vyaw = 0;
     this.netMotion.set(pose.id, { pose, vx, vy, vz, vyaw, receivedAt: now });
   }
 
@@ -6448,25 +6652,32 @@ class Game {
   }
 
   private blendRemotePose(body: KartBody, pose: NetPose, dt: number): void {
+    if (this.isLocalKart(body) || !finitePose(pose)) return;
     const motion = this.netMotion.get(pose.id);
     const age = motion ? Math.min(0.12, Math.max(0, (performance.now() - motion.receivedAt) / 1000)) : 0;
-    const tx = pose.x + (motion?.vx ?? 0) * age;
-    const ty = pose.y + (motion?.vy ?? 0) * age;
-    const tz = pose.z + (motion?.vz ?? 0) * age;
-    const tyaw = pose.yaw + (motion?.vyaw ?? 0) * age;
+    const tx = pose.x + finiteOrZero(motion?.vx ?? 0) * age;
+    const ty = pose.y + finiteOrZero(motion?.vy ?? 0) * age;
+    const tz = pose.z + finiteOrZero(motion?.vz ?? 0) * age;
+    const tyaw = pose.yaw + finiteOrZero(motion?.vyaw ?? 0) * age;
     const dist = Math.hypot(tx - body.x, ty - body.y, tz - body.z);
-    if (dist > 18) {
+    if (!Number.isFinite(dist) || !Number.isFinite(body.yaw) || dist > 18) {
       body.x = pose.x;
       body.y = pose.y;
       body.z = pose.z;
       body.yaw = pose.yaw;
       return;
     }
-    const alpha = 1 - Math.exp(-14 * Math.max(0.001, dt));
+    const alpha = 1 - Math.exp(-14 * Math.max(0.001, finiteOrZero(dt)));
     body.x += (tx - body.x) * alpha;
     body.y += (ty - body.y) * alpha;
     body.z += (tz - body.z) * alpha;
     body.yaw = lerpAngle(body.yaw, tyaw, alpha);
+    if (!finitePose(body)) {
+      body.x = pose.x;
+      body.y = pose.y;
+      body.z = pose.z;
+      body.yaw = pose.yaw;
+    }
   }
 
   private noteAdaptiveDpr(rawDt: number): void {
@@ -6540,15 +6751,21 @@ class Game {
   }
 
   private applyPose(pose: NetPose): void {
-    if (pose.id === this.netSelfId) return;
+    if (!pose.id || this.isLocalNetId(pose.id)) return;
+    if (!finitePose(pose) || !Number.isFinite(pose.speed) || !Number.isFinite(pose.lap) || !Number.isFinite(pose.finishTime)) return;
+    if (pose.character !== "bear" && pose.character !== "hamster" && pose.character !== "bull" && pose.character !== "tanuki") return;
+    const owner = this.racers.find((item) => item.body.id === pose.id);
+    if (owner && this.isLocalKart(owner.body)) return;
     if (this.roomHost && (pose.id.startsWith("ai-") || this.departedIds.has(pose.id))) return;
     if (!pose.id.startsWith("ai-") && !this.departedIds.has(pose.id)) this.remoteHumans.set(pose.id, pose.character);
     this.rememberNetMotion(pose);
     this.netTargets.set(pose.id, pose);
-    let racer = this.racers.find((item) => item.body.id === pose.id);
+    let racer = owner;
     if (!racer) {
       const body = createKartBody(pose.id, pose.character, false);
       const visual = createCharacterKart(pose.character);
+      visual.root.position.set(pose.x, pose.y, pose.z);
+      visual.root.rotation.y = pose.yaw;
       this.scene.add(visual.root);
       this.paint(visual);
       body.x = pose.x;
@@ -6640,8 +6857,9 @@ class Game {
   private removeRemote(id: string): void {
     this.netTargets.delete(id);
     this.netMotion.delete(id);
+    if (this.isLocalNetId(id)) return;
     const index = this.racers.findIndex((racer) => racer.body.id === id);
-    if (index < 0) return;
+    if (index < 0 || this.isLocalKart(this.racers[index].body)) return;
     const [racer] = this.racers.splice(index, 1);
     racer.blob.removeFromParent();
     disposeKartVisual(racer.visual);
@@ -6650,13 +6868,22 @@ class Game {
   private rebuildVisual(racer: Racer): void {
     const previous = racer.visual;
     const created = createCharacterKart(racer.body.characterId);
-    this.scene.add(created.root);
+    const home = previous.root.parent ?? this.scene;
+    if (finite3(previous.root.position.x, previous.root.position.y, previous.root.position.z)) created.root.position.copy(previous.root.position);
+    else created.root.position.set(finiteOrZero(racer.body.x), finiteOrZero(racer.body.y), finiteOrZero(racer.body.z));
+    const q = previous.root.quaternion;
+    if (finite3(q.x, q.y, q.z) && Number.isFinite(q.w)) created.root.quaternion.copy(q);
+    created.root.scale.set(1, 1, 1);
+    created.root.visible = this.isLocalKart(racer.body) || !racer.body.asleep;
+    home.add(created.root);
     racer.visual = created;
     racer.visReady = false;
-    disposeKartVisual(previous);
-    this.paint(created);
+    racer.visualFxActive = false;
     const fx = this.pitBuffFx.get(racer.body.id);
     if (fx) created.tilt.add(fx.root);
+    disposeKartVisual(previous);
+    this.paint(created);
+    restoreKartVisual(created);
   }
 
   private paint(visual: KartVisual): void {
@@ -6916,6 +7143,7 @@ class Game {
     const height = this.stage.clientHeight;
     if (width < 2 || height < 2) return;
     this.camera.aspect = width / height;
+    this.portraitDashAt = -1;
     this.camera.updateProjectionMatrix();
     const pixelCap = mobilePixelCap(this.heatSave, this.adaptiveDpr > 0);
     const ratio = Math.min(window.devicePixelRatio || 1, DPR_HARD_CAP, pixelCap);
@@ -6941,7 +7169,7 @@ class Game {
   }
 
   private stormLiftAxis(body: KartBody): { x: number; y: number; z: number } {
-    if (body.loopLocked) return { x: body.loopUpX, y: body.loopUpY, z: body.loopUpZ };
+    if (body.loopLocked) return finite3(body.loopUpX, body.loopUpY, body.loopUpZ) ? { x: body.loopUpX, y: body.loopUpY, z: body.loopUpZ } : { x: 0, y: 1, z: 0 };
     const frame = frameAt(this.runtime, body.s);
     const fx = frame.tx;
     const fy = frame.ty;
@@ -6962,6 +7190,7 @@ class Game {
       uy = -uy;
       uz = -uz;
     }
+    if (!finite3(ux, uy, uz)) return { x: 0, y: 1, z: 0 };
     return { x: ux, y: uy, z: uz };
   }
 
@@ -6981,7 +7210,9 @@ class Game {
     this.loopKartQuat.setFromRotationMatrix(this.loopBasis);
     this.loopRollQ.setFromAxisAngle(this.loopForward, roll);
     this.loopKartQuat.multiply(this.loopRollQ);
-    racer.visual.root.quaternion.slerp(this.loopKartQuat, 0.42);
+    const target = this.loopKartQuat;
+    if (!finite3(target.x, target.y, target.z) || !Number.isFinite(target.w)) return;
+    racer.visual.root.quaternion.slerp(target, 0.42);
   }
 
   private updateLoopCamera(body: KartBody, pose: { x: number; y: number; z: number; yaw: number; pitch: number }, dt: number): void {
@@ -7016,6 +7247,7 @@ class Game {
     this.fov = ultFov;
     this.camera.fov = horizontalFov(this.fov, this.camera.aspect);
     this.camera.updateProjectionMatrix();
+    if (this.state === "RACING" && this.camera.aspect < 1) this.framePortraitKart(pose.x, pose.y, pose.z, -this.loopForward.x, -this.loopForward.z);
   }
 
   private syncBlob(racer: Racer): void {

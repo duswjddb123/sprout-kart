@@ -129,6 +129,7 @@ export interface HudController {
   hitVignette: HTMLElement;
   pulseHitVignette: () => void;
   skillPad: HTMLElement;
+  dash: HTMLElement;
 }
 
 export function createHud(handlers: { onLobby: () => void; onRestart: () => void; onSkill: () => void; onUltimate: () => void; onBgmToggle: () => void }): HudController {
@@ -505,6 +506,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     hitVignette,
     pulseHitVignette,
     skillPad,
+    dash,
     update(model) {
       const flash = model.visible ? Math.max(0, Math.min(0.35, model.bearIceFlash)) : 0;
       bearIceFlash.classList.toggle("hidden", flash <= 0.001);

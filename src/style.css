@@ -4475,10 +4475,44 @@ body.tutorial-run .tut-run-actions {
   .hud .hud-status .lap-badge strong { font-size: 12px; }
   .hud .rear-btn { top: calc(var(--hud-top) + 46px); width: 50px; height: 50px; }
   .hud .race-dash {
-    bottom: calc(var(--hud-bottom) + var(--hud-cluster) + 12px);
-    width: min(340px, calc(100vw - var(--hud-left-x) - var(--hud-right-x)));
-    max-width: min(340px, calc(100vw - var(--hud-left-x) - var(--hud-right-x)));
+    bottom: calc(var(--hud-bottom) + var(--hud-cluster) + 4px);
+    width: min(360px, calc(100vw - var(--hud-left-x) - var(--hud-right-x)));
+    max-width: min(360px, calc(100vw - var(--hud-left-x) - var(--hud-right-x)));
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 3px 8px;
+    padding: 3px 8px 4px;
+    border-radius: 12px;
   }
+  .hud .race-dash .dash-row-speed {
+    grid-column: 1;
+    grid-row: 1;
+    min-height: 20px;
+    max-width: 46vw;
+    justify-content: flex-start;
+    gap: 4px;
+  }
+  .hud .race-dash .speed-badge strong { font-size: 19px; }
+  .hud .race-dash .speed-badge small { font-size: 10px; }
+  .hud .race-dash .speed-tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 10px; padding: 1px 4px; }
+  .hud .race-dash .dash-row-ult { grid-column: 2; grid-row: 1; min-height: 16px; }
+  .hud .race-dash .ult-gauge-wrap { min-height: 14px; gap: 4px; }
+  .hud .race-dash .ult-gauge-label,
+  .hud .race-dash .ult-gauge-pct,
+  .hud .race-dash .ult-charge-pop { font-size: 10px; }
+  .hud .race-dash .ult-gauge-pct { min-width: 28px; }
+  .hud .race-dash .ult-gauge-bar { height: 7px; }
+  .hud .race-dash .ult-charge-slot { flex-basis: 24px; width: 24px; height: 12px; }
+  .hud .race-dash .dash-row-status { grid-column: 1 / -1; grid-row: 2; gap: 2px; }
+  .hud .race-dash .dash-gauge { height: 4px; }
+  .hud .race-dash .dash-status-line { gap: 6px; min-height: 12px; }
+  .hud .race-dash .clover-dots { gap: 3px; }
+  .hud .race-dash .clover-dots i { width: 6px; height: 6px; }
+  .hud .race-dash .tire-badge { gap: 4px; }
+  .hud .race-dash .tire-label { font-size: 10px; line-height: 1.1; }
+  .hud .race-dash .tire-hint { font-size: 9px; line-height: 1.1; }
+  .hud .race-dash .tire-bar { height: 5px; }
   .hud .action-cluster .pedal-gauge { bottom: calc(var(--hud-ctrl) / 2 - 4px); height: 8px; left: 0; right: calc(var(--hud-ctrl) + var(--hud-ctrl-gap)); top: auto; }
   .hud .hud-alert-stack { max-width: calc(100vw - var(--hud-left-x) - var(--hud-right-x)); }
   .hud .ult-banner,
