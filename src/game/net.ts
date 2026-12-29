@@ -134,13 +134,15 @@ export interface NetPeerInfo {
   host: boolean;
   ready?: boolean;
   slotIndex?: number;
+  phase?: "lobby" | "racing" | "finished";
+  rematch?: boolean;
 }
 
 interface Handlers {
   onStatus: (text: string) => void;
   onRoom: (code: string, host: boolean, self: string) => void;
   onTrack: (id: TrackId) => void;
-  onStart: (id: TrackId, roster: NetRosterSlot[], aiDifficulty?: string) => void;
+  onStart: (id: TrackId, roster: NetRosterSlot[], aiDifficulty?: string, startedAt?: number) => void;
   onRoomState?: (state: NetRoomState) => void;
   onPose: (pose: NetPose) => void;
   onSnap: (karts: NetPose[]) => void;
@@ -160,6 +162,8 @@ export interface RaceNet {
   sendTrack: (id: TrackId) => void;
   sendStart: (id: TrackId, roster: NetRosterSlot[], aiDifficulty?: string) => void;
   requestRaceSync: () => void;
+  sendRaceFinished: () => void;
+  returnToRoom: () => void;
   sendChar: (character: CharacterId) => void;
   sendReady: (ready: boolean) => void;
   sendPose: (pose: Omit<NetPose, "id"> & { id?: string }) => void;
@@ -326,7 +330,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
       });
       if (msg.status === "racing" && start) {
         const parsed = readStartPayload({ track: start.trackId, trackId: start.trackId, roster: start.roster });
-        if (parsed) handlers.onStart(parsed.track, parsed.roster, start.aiDifficulty);
+        if (parsed) handlers.onStart(parsed.track, parsed.roster, start.aiDifficulty, typeof start.startedAt === "number" ? start.startedAt : undefined);
       }
       return;
     }
@@ -355,6 +359,8 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
           host: Boolean(peer.host),
           ready: Boolean(peer.ready),
           slotIndex: Number.isInteger(peer.slotIndex) ? peer.slotIndex : 0,
+          phase: peer.phase === "racing" || peer.phase === "finished" ? peer.phase : "lobby",
+          rematch: Boolean(peer.rematch),
         }];
       }));
       return;
@@ -366,7 +372,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     if (msg.t === "track" && msg.track) handlers.onTrack(msg.track);
     if ((msg.t === "start" || msg.t === "race_started") && (msg.track || msg.trackId)) {
       const parsed = readStartPayload(msg);
-      if (parsed) handlers.onStart(parsed.track, parsed.roster, parsed.aiDifficulty);
+      if (parsed) handlers.onStart(parsed.track, parsed.roster, parsed.aiDifficulty, typeof msg.startedAt === "number" ? msg.startedAt : undefined);
     }
     if (msg.t === "pose" && msg.id) handlers.onPose(msg as unknown as NetPose);
     if (msg.t === "snap" && Array.isArray(msg.karts)) handlers.onSnap(msg.karts.filter((kart) => kart && typeof kart.id === "string"));
@@ -459,6 +465,8 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
       send({ t: "start", track: id, roster, aiDifficulty: difficulty });
     },
     requestRaceSync: () => send({ t: "request_race_sync" }),
+    sendRaceFinished: () => send({ t: "race_finished" }),
+    returnToRoom: () => send({ t: "return_room" }),
     sendChar: (character) => send({ t: "char", character }),
     sendReady: (ready) => send({ t: "ready", ready }),
     sendPose: (pose) => send({ t: "pose", ...pose }),

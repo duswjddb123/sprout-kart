@@ -686,6 +686,9 @@ class Game {
   private pendingRoster: NetRosterSlot[] = [];
   private poseAcc = 0;
   private raceSyncAskedAt = 0;
+  private netRaceStartedAt = 0;
+  private rematchWaiting = false;
+  private roomTrack: TrackId | null = null;
   private poseBadgeSeq = 0;
   private poseBadge: { percent: number; kind: "fast" | "slow"; seq: number } | null = null;
   private readonly remoteBadgeSeq = new Map<string, number>();
@@ -1145,7 +1148,10 @@ class Game {
       onCharacter: (id) => this.beginCharacterService(id),
     });
     this.results = createResults({
-      onAgain: () => this.startRace(),
+      onAgain: () => {
+        if (this.roomCode) this.returnToOnlineRoom();
+        else this.startRace();
+      },
       onLobby: () => this.exitToLobby(),
     });
     this.itemPick = createItemPick((id) => this.chooseItem(id));
@@ -2719,13 +2725,14 @@ class Game {
     if (this.time > this.decayBannerUntil) this.decayBanner = "";
     if (this.time > this.techUntil) this.techText = "";
     const hudNow = performance.now();
-    const hudKey = `${this.state}|${countdown}|${this.toast}`;
+    const resultsOpen = this.state === "FINISH" && this.resultsShown;
+    const hudKey = `${this.state}|${countdown}|${this.toast}|${resultsOpen}`;
     const hudDue = hudKey !== this.lastHudKey || hudNow - this.lastHudAt >= hudIntervalMs();
     if (hudDue) {
       this.lastHudAt = hudNow;
       this.lastHudKey = hudKey;
       this.hud.update({
-        visible: this.state !== "MENU",
+        visible: this.state !== "MENU" && !resultsOpen,
         hideDriveHud: this.state !== "RACING" && (isPitLocked(this.state) || isPitCutscene(this.state) || isPitExpress(this.state)),
         speedText: `${kmh}`,
         boosting,
@@ -2953,6 +2960,10 @@ class Game {
       return;
     }
     if (!fromNet && this.roomCode && this.roomHost) {
+      if (this.friendsStillInRace() > 0) {
+        this.lobby.setOnline("친구가 방으로 돌아오면 출발할 수 있어요");
+        return;
+      }
       this.localReady = true;
       this.net?.sendReady(true);
       this.pendingRoster = this.buildRoster();
@@ -2973,18 +2984,25 @@ class Game {
       this.lobby.show(true);
       this.state = "MENU";
       this.lobby.setOnline("레이스 시작에 실패했어요. 다시 시도해 주세요");
+      this.netRaceStartedAt = 0;
       if (this.roomCode) this.net?.requestRaceSync();
     } finally {
       this.isStartingRace = false;
     }
   }
 
-  private enterRaceFromNet(track: TrackId, roster: NetRosterSlot[], aiDifficulty?: string): void {
-    if (this.state !== "MENU" && this.state !== "FINISH") return;
+  private enterRaceFromNet(track: TrackId, roster: NetRosterSlot[], aiDifficulty?: string, startedAt?: number): void {
+    if (this.state !== "MENU") return;
+    if (startedAt !== undefined && startedAt === this.netRaceStartedAt) return;
+    if (this.rematchWaiting && startedAt === undefined) return;
     if (roster.length !== this.raceFieldSize()) {
       this.net?.requestRaceSync();
       return;
     }
+    this.netRaceStartedAt = startedAt ?? 0;
+    this.rematchWaiting = false;
+    this.roomTrack = track;
+    this.localReady = false;
     this.pendingRoster = roster;
     setAiDifficulty(parseAiDifficulty(aiDifficulty), false);
     this.lobby.setAiDifficulty(getAiDifficulty(), Boolean(this.roomCode && !this.roomHost));
@@ -2993,7 +3011,7 @@ class Game {
   }
 
   private maybeRecoverRaceFromTraffic(): void {
-    if (!this.roomCode || this.state !== "MENU") return;
+    if (!this.roomCode || this.state !== "MENU" || this.rematchWaiting) return;
     const now = performance.now();
     if (now - this.raceSyncAskedAt < 800) return;
     this.raceSyncAskedAt = now;
@@ -3093,7 +3111,7 @@ class Game {
     this.rearWarnSounded = false;
   }
 
-  exitToLobby(): void {
+  exitToLobby(keepRoom = false): void {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     this.stopTutorialLesson();
     this.tutorialCharSelect?.hide();
@@ -3149,7 +3167,7 @@ class Game {
     this.itemVfx.reset();
     this.clearCloverRewards();
     this.clearCloverGraceAll();
-    this.leaveOnlineRoom();
+    if (!keepRoom) this.leaveOnlineRoom();
     this.pendingRoster = [];
     if (this.trackId === "tutorial") {
       this.trackId = this.raceTrackId;
@@ -3171,31 +3189,136 @@ class Game {
         this.netSelfId = self;
         this.joinRoom(code, host);
       },
-      onTrack: (id) => this.setTrack(id, false),
-      onStart: (id, roster, aiDifficulty) => this.enterRaceFromNet(id, roster, aiDifficulty),
+      onTrack: (id) => {
+        this.roomTrack = id;
+        this.setTrack(id, false);
+      },
+      onStart: (id, roster, aiDifficulty, startedAt) => this.enterRaceFromNet(id, roster, aiDifficulty, startedAt),
       onRoomState: (state) => {
+        if (state.track) this.roomTrack = state.track;
         if (state.peers.length > 0) this.syncPeers(state.peers);
         if (state.status === "racing" && state.startPayload) {
-          this.enterRaceFromNet(state.startPayload.trackId, state.startPayload.roster, state.startPayload.aiDifficulty);
+          this.enterRaceFromNet(state.startPayload.trackId, state.startPayload.roster, state.startPayload.aiDifficulty, state.startPayload.startedAt);
         }
       },
       onPose: (pose) => {
+        if (this.rematchWaiting) return;
         this.maybeRecoverRaceFromTraffic();
         this.applyPose(pose);
       },
       onSnap: (karts) => {
+        if (this.rematchWaiting) return;
         this.maybeRecoverRaceFromTraffic();
         for (const pose of karts) this.applyPose(pose);
       },
-      onSkillCast: (cast) => this.applyRemoteSkill(cast),
-      onUltimateCast: (cast) => this.applyRemoteUltimate(cast),
-      onUltMeteor: (shot) => this.applyRemoteUltMeteor(shot),
-      onUltTanuki: (cast) => this.applyRemoteUltTanuki(cast),
-      onRewardDrop: (drop) => this.applyRemoteRewardDrop(drop),
+      onSkillCast: (cast) => {
+        if (!this.rematchWaiting) this.applyRemoteSkill(cast);
+      },
+      onUltimateCast: (cast) => {
+        if (!this.rematchWaiting) this.applyRemoteUltimate(cast);
+      },
+      onUltMeteor: (shot) => {
+        if (!this.rematchWaiting) this.applyRemoteUltMeteor(shot);
+      },
+      onUltTanuki: (cast) => {
+        if (!this.rematchWaiting) this.applyRemoteUltTanuki(cast);
+      },
+      onRewardDrop: (drop) => {
+        if (!this.rematchWaiting) this.applyRemoteRewardDrop(drop);
+      },
       onBye: (id) => this.handlePeerLeave(id),
       onPeer: (peer) => this.notePeer(peer),
       onPeers: (list) => this.syncPeers(list),
     });
+  }
+
+  private friendsStillInRace(): number {
+    let count = 0;
+    for (const peer of this.lobbyPeers.values()) {
+      if (peer.id !== this.netSelfId && (peer.phase === "racing" || peer.phase === "finished")) count += 1;
+    }
+    return count;
+  }
+
+  private refreshRematchStatus(): void {
+    if (!this.roomCode || this.state !== "FINISH" || !this.resultsShown) return;
+    const friends = [...this.lobbyPeers.values()].filter((peer) => peer.id !== this.netSelfId);
+    const waiting = friends.filter((peer) => peer.rematch);
+    if (waiting.length === 0) {
+      this.results.setRematchStatus("");
+      return;
+    }
+    const who = waiting.length === 1 ? (waiting[0].host ? "방장이" : `친구 ${waiting[0].id.slice(-4)}님이`) : `친구 ${waiting.length}명이`;
+    this.results.setRematchStatus(`${who} 방으로 복귀해 재경기를 기다리는 중이에요`);
+  }
+
+  private returnToOnlineRoom(): void {
+    if (!this.roomCode || this.state !== "FINISH") return;
+    this.rematchWaiting = true;
+    for (const id of [...this.departedIds]) this.removeRemote(id);
+    for (const racer of [...this.racers]) {
+      const id = racer.body.id;
+      if (id.startsWith("p") && id !== this.netSelfId && !this.lobbyPeers.has(id)) this.removeRemote(id);
+    }
+    this.departedIds.clear();
+    this.netTargets.clear();
+    this.netMotion.clear();
+    this.remoteBadgeSeq.clear();
+    this.aiAuxAt.clear();
+    this.poseBadge = null;
+    this.poseAcc = 0;
+    for (const peer of this.lobbyPeers.values()) {
+      if (peer.id !== this.netSelfId) this.remoteHumans.set(peer.id, peer.character);
+    }
+    this.clovers = 0;
+    this.cloverGot = 0;
+    this.pendingOffers = 0;
+    this.pickups?.reset();
+    this.raceTime = 0;
+    this.goTimer = 0;
+    this.introLeft = 0;
+    this.ceremonyLeft = 0;
+    this.resultsShown = false;
+    this.finishText = "";
+    this.recordFlash = false;
+    this.lapTimes = [];
+    this.lastLapMark = 0;
+    this.lastLaps = 0;
+    this.lastAnnouncedLap = 1;
+    this.lapBannerText = "";
+    this.lapBannerKind = "";
+    this.lapBannerUntil = 0;
+    this.lapBadgePulseUntil = 0;
+    this.finalLapUntil = 0;
+    this.pitStops = 0;
+    this.tireSwapUsed = { bear: false, hamster: false, bull: false, tanuki: false };
+    this.service = null;
+    this.crewService = null;
+    this.activePit = 1;
+    this.pitHint = false;
+    this.launchDelay = 0;
+    this.lastTireHealth = 100;
+    this.driftCount = 0;
+    this.boostCount = 0;
+    this.wallHitCount = 0;
+    this.kartHitCount = 0;
+    this.wallHitBannerUntil = 0;
+    this.heldItem = "";
+    this.heldItemUntil = 0;
+    this.rouletteUntil = 0;
+    this.toast = "";
+    this.toastUntil = 0;
+    this.overhead?.clear();
+    this.exitToLobby(true);
+    this.resetUniqueSkills();
+    if (!this.roomHost && this.roomTrack && this.roomTrack !== this.trackId) this.setTrack(this.roomTrack, false);
+    this.localReady = true;
+    const self = this.lobbyPeers.get(this.netSelfId);
+    if (self) this.lobbyPeers.set(this.netSelfId, { ...self, character: this.playerId, ready: true, phase: "lobby", rematch: true });
+    this.net?.sendChar(this.playerId);
+    this.net?.returnToRoom();
+    this.lobby.setOnline(`방 ${this.roomCode} · 재경기를 준비해요`);
+    this.refreshLobbyRoom();
   }
 
   private leaveOnlineRoom(): void {
@@ -3214,6 +3337,9 @@ class Game {
     this.departedIds.clear();
     this.localReady = false;
     this.pendingRoster = [];
+    this.netRaceStartedAt = 0;
+    this.rematchWaiting = false;
+    this.roomTrack = null;
     this.netSelfId = "";
     this.clearOnlineAi();
     const url = new URL(location.href);
@@ -5162,6 +5288,7 @@ class Game {
 
   private enterFinish(): void {
     this.state = "FINISH";
+    if (this.roomCode) this.net?.sendRaceFinished();
     this.restoreUltimateVisuals();
     this.clearUltimateStage();
     this.clearAnimalCast();
@@ -5248,8 +5375,11 @@ class Game {
       cloverText: `클로버 ${this.cloverGot}개`,
       newRecord: this.recordFlash,
       rows,
+      multiplayer: Boolean(this.roomCode),
     };
     this.results.show(report);
+    this.refreshRematchStatus();
+    this.updateHud();
   }
 
   private gatherGifts(): void {
@@ -5935,6 +6065,7 @@ class Game {
       peers,
     });
     this.lobby.setAiDifficulty(getAiDifficulty(), !this.roomHost);
+    this.refreshRematchStatus();
   }
 
   private notePeer(peer: NetPeerInfo): void {

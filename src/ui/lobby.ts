@@ -133,7 +133,9 @@ export function createLobby(handlers: {
   const slotGrid = el("div", "room-slot-grid");
   slotGrid.dataset.testid = "room-slots";
   const charTally = el("p", "room-tally");
-  roomPanel.append(roomHead, slotGrid, charTally);
+  const rematchNote = el("p", "room-tally hidden");
+  rematchNote.dataset.testid = "room-rematch";
+  roomPanel.append(roomHead, rematchNote, slotGrid, charTally);
 
   const diffWrap = el("div", "ai-diff");
   diffWrap.dataset.testid = "ai-difficulty";
@@ -314,8 +316,20 @@ export function createLobby(handlers: {
       if (!room) {
         slotGrid.replaceChildren();
         charTally.textContent = "";
+        rematchNote.textContent = "";
+        rematchNote.classList.add("hidden");
         return;
       }
+      const friends = room.peers.filter((peer) => peer.id !== room.selfId);
+      const away = friends.filter((peer) => peer.phase === "racing" || peer.phase === "finished").length;
+      const waiting = friends.filter((peer) => peer.rematch).length;
+      const note = away > 0
+        ? `친구 ${away}명이 아직 레이스·결과 화면에 있어요. 모두 돌아오면 출발할 수 있어요`
+        : waiting > 0
+          ? `친구 ${waiting}명이 방으로 복귀해 재경기를 기다리는 중이에요`
+          : "";
+      rematchNote.textContent = note;
+      rematchNote.classList.toggle("hidden", note.length === 0);
       roomTitle.textContent = `${room.peers.length} / ${RACE_TOTAL_RACERS} · 대기실 ${room.code}`;
       const me = room.peers.find((peer) => peer.id === room.selfId);
       readyBtn.textContent = me?.ready ? "준비 완료" : "준비";
@@ -339,7 +353,14 @@ export function createLobby(handlers: {
         const icon = el("div", "portrait room-slot-icon");
         fillPortrait(icon, peer.character);
         const name = el("strong", undefined, peer.id === room.selfId ? "나" : `친구 ${peer.id.slice(-4)}`);
-        const meta = el("span", undefined, `${stats.name}${peer.host ? " · 👑 방장" : ""}${peer.ready ? " · READY" : " · 대기"}`);
+        const status = peer.phase === "racing"
+          ? " · 레이스 중"
+          : peer.phase === "finished"
+            ? " · 결과 확인 중"
+            : peer.rematch && peer.ready
+              ? " · 재경기 대기"
+              : peer.ready ? " · READY" : " · 대기";
+        const meta = el("span", undefined, `${stats.name}${peer.host ? " · 👑 방장" : ""}${status}`);
         card.append(icon, name, meta);
         slotGrid.append(card);
       }

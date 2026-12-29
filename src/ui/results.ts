@@ -22,11 +22,13 @@ export interface RaceReport {
   cloverText: string;
   newRecord: boolean;
   rows: ResultRow[];
+  multiplayer?: boolean;
 }
 
 export interface ResultsController {
   root: HTMLElement;
   show: (report: RaceReport) => void;
+  setRematchStatus: (text: string) => void;
   hide: () => void;
 }
 
@@ -54,7 +56,10 @@ export function createResults(handlers: { onAgain: () => void; onLobby: () => vo
   lobby.dataset.testid = "to-lobby";
   again.addEventListener("click", () => handlers.onAgain());
   lobby.addEventListener("click", () => handlers.onLobby());
-  card.append(title, summary, list, again, lobby);
+  const rematchStatus = el("p", "result-rematch hidden");
+  rematchStatus.dataset.testid = "rematch-status";
+  rematchStatus.setAttribute("aria-live", "polite");
+  card.append(title, summary, list, rematchStatus, again, lobby);
   root.append(card);
 
   return {
@@ -78,9 +83,21 @@ export function createResults(handlers: { onAgain: () => void; onLobby: () => vo
         item.append(badge, el("span", "result-name", row.name), el("span", "result-time", row.time));
         list.append(item);
       }
+      again.textContent = report.multiplayer ? "친구와 한번 더 하기" : "같은 트랙 다시하기";
+      lobby.textContent = report.multiplayer ? "로비로 나가기" : "트랙·캐릭터 바꾸기";
+      if (!report.multiplayer) {
+        rematchStatus.textContent = "";
+        rematchStatus.classList.add("hidden");
+      }
       root.classList.remove("hidden");
     },
+    setRematchStatus(text) {
+      rematchStatus.textContent = text;
+      rematchStatus.classList.toggle("hidden", text.length === 0);
+    },
     hide() {
+      rematchStatus.textContent = "";
+      rematchStatus.classList.add("hidden");
       root.classList.add("hidden");
     },
   };

@@ -93,6 +93,29 @@ function broadcastAll(room, text, droppable = false) {
   for (const member of room.members) sendText(member, text, droppable);
 }
 
+function inRace(peer) {
+  return peer?.phase === "racing" || peer?.phase === "finished";
+}
+
+function broadcastRace(room, text, except, droppable = false) {
+  for (const member of room.members) {
+    if (member !== except && inRace(peers.get(member))) sendText(member, text, droppable);
+  }
+}
+
+function settleRoom(room) {
+  if (!room.racing) return;
+  for (const member of room.members) {
+    if (inRace(peers.get(member))) return;
+  }
+  room.racing = false;
+  room.status = "lobby";
+  room.startPayload = null;
+  room.ghosts.clear();
+}
+
+const RACE_TRAFFIC = new Set(["pose", "snap", "skillCast", "ultimateCast", "ultMeteor", "ultTanuki", "rewardDrop"]);
+
 function roomStatePayload(room, code) {
   return {
     t: "room_state",
@@ -184,7 +207,9 @@ function drop(socket) {
     rooms.delete(peer.code);
     return;
   }
-  if (room.racing) room.ghosts.set(peer.id, peer.character ?? "bear");
+  if (room.racing && inRace(peer)) room.ghosts.set(peer.id, peer.character ?? "bear");
+  const wasRacing = room.racing;
+  settleRoom(room);
   if (room.hostId === peer.id) {
     let nextPeer = null;
     let nextSocket = null;
@@ -202,6 +227,7 @@ function drop(socket) {
     }
   }
   broadcast(room, JSON.stringify({ t: "peers", peers: peerList(room) }));
+  if (wasRacing && !room.racing) broadcastAll(room, JSON.stringify(roomStatePayload(room, peer.code)));
 }
 
 function finiteIn(value, min, max) {
@@ -309,6 +335,8 @@ function peerList(room) {
       host: room.hostId === peer.id,
       ready: Boolean(peer.ready),
       slotIndex: Number.isInteger(peer.slotIndex) ? peer.slotIndex : 0,
+      phase: peer.phase ?? "lobby",
+      rematch: Boolean(peer.rematch),
     });
   }
   list.sort((a, b) => a.slotIndex - b.slotIndex);
@@ -499,8 +527,25 @@ function onMessage(socket, raw) {
       sendJson(socket, { t: "pong", at: Date.now() });
       return;
     }
+    if (msg.t === "race_finished") {
+      if (!room.racing || peer.phase !== "racing") return;
+      peer.phase = "finished";
+      broadcastAll(room, JSON.stringify({ t: "peers", peers: peerList(room) }));
+      return;
+    }
+    if (msg.t === "return_room") {
+      if (inRace(peer)) {
+        peer.phase = "lobby";
+        peer.rematch = true;
+        peer.ready = true;
+        settleRoom(room);
+      }
+      broadcastAll(room, JSON.stringify({ t: "peers", peers: peerList(room) }));
+      broadcastAll(room, JSON.stringify(roomStatePayload(room, peer.code)));
+      return;
+    }
     if (msg.t === "request_race_sync") {
-      if (room.racing && room.startPayload) {
+      if (room.racing && room.startPayload && inRace(peer)) {
         sendJson(socket, { t: "race_started", ...room.startPayload, track: room.startPayload.trackId });
         sendJson(socket, roomStatePayload(room, peer.code));
       } else {
@@ -520,7 +565,8 @@ function onMessage(socket, raw) {
       }
       if (msg.t === "start" || msg.t === "start_race") {
         if (room.racing && room.startPayload) {
-          sendJson(socket, { t: "race_started", ...room.startPayload, track: room.startPayload.trackId });
+          if (inRace(peer)) sendJson(socket, { t: "race_started", ...room.startPayload, track: room.startPayload.trackId });
+          else sendJson(socket, { t: "error", message: "친구가 방으로 돌아오면 출발할 수 있어요" });
           return;
         }
         peer.ready = true;
@@ -548,8 +594,15 @@ function onMessage(socket, raw) {
         room.track = track;
         room.startPayload = startPayload;
         room.ghosts.clear();
+        for (const member of room.members) {
+          const racer = peers.get(member);
+          if (!racer) continue;
+          racer.phase = "racing";
+          racer.rematch = false;
+          racer.ready = false;
+        }
         broadcastAll(room, JSON.stringify({ t: "race_started", ...startPayload, track, id: peer.id }));
-        broadcastAll(room, JSON.stringify({ t: "start", track, id: peer.id, roster }));
+        broadcastAll(room, JSON.stringify({ t: "start", track, id: peer.id, roster, startedAt: startPayload.startedAt }));
         broadcastAll(room, JSON.stringify(roomStatePayload(room, peer.code)));
         return;
       }
@@ -558,10 +611,11 @@ function onMessage(socket, raw) {
       broadcastAll(room, JSON.stringify(roomStatePayload(room, peer.code)));
       return;
     }
+    if (RACE_TRAFFIC.has(msg.t) && !inRace(peer)) return;
     if (msg.t === "pose") {
       const pose = readPose(msg, poseOwnerId(peer, room, msg));
       if (!pose) return;
-      broadcast(room, JSON.stringify(pose), socket, true);
+      broadcastRace(room, JSON.stringify(pose), socket, true);
       return;
     }
     if (msg.t === "snap") {
@@ -577,7 +631,7 @@ function onMessage(socket, raw) {
         karts.push(kart);
       }
       if (karts.length === 0) return;
-      broadcast(room, JSON.stringify({ t: "snap", karts }), socket, true);
+      broadcastRace(room, JSON.stringify({ t: "snap", karts }), socket, true);
       return;
     }
     if (msg.t === "skillCast") {
@@ -590,7 +644,7 @@ function onMessage(socket, raw) {
       const targetId = typeof msg.targetId === "string" ? msg.targetId.slice(0, 24) : "";
       const dx = clampFinite(msg.dx, -1.5, 1.5);
       const dz = clampFinite(msg.dz, -1.5, 1.5);
-      broadcast(room, JSON.stringify({
+      broadcastRace(room, JSON.stringify({
         t: "skillCast",
         id: poseOwnerId(peer, room, msg),
         character: msg.character,
@@ -612,7 +666,7 @@ function onMessage(socket, raw) {
       if (x === null || y === null || z === null || yaw === null) return;
       const s = clampFinite(msg.s, -80, 4000);
       const d = clampFinite(msg.d, -40, 40);
-      broadcast(room, JSON.stringify({
+      broadcastRace(room, JSON.stringify({
         t: "ultimateCast",
         id: poseOwnerId(peer, room, msg),
         character: msg.character,
@@ -632,7 +686,7 @@ function onMessage(socket, raw) {
       const spawnAge = clampFinite(msg.spawnAge, 0, 8);
       const fallSec = clampFinite(msg.fallSec, 0.4, 1.2);
       if (index === null || s === null || d === null || spawnAge === null || fallSec === null) return;
-      broadcast(room, JSON.stringify({
+      broadcastRace(room, JSON.stringify({
         t: "ultMeteor",
         id: poseOwnerId(peer, room, msg),
         index,
@@ -653,7 +707,7 @@ function onMessage(socket, raw) {
       const casterClover = clampFinite(msg.casterClover, 0, 28);
       if (castS === null || startS === null || endS === null || startTime === null || duration === null || casterClover === null) return;
       const stolen = typeof msg.stolen === "string" ? msg.stolen.slice(0, 80) : "";
-      broadcast(room, JSON.stringify({
+      broadcastRace(room, JSON.stringify({
         t: "ultTanuki",
         id: poseOwnerId(peer, room, msg),
         castS,
@@ -675,7 +729,7 @@ function onMessage(socket, raw) {
       const d2 = clampFinite(msg.d2, -20, 20);
       if (s0 === null || d0 === null || s1 === null || d1 === null || s2 === null || d2 === null) return;
       const id = poseOwnerId(peer, room, msg);
-      broadcast(room, JSON.stringify({
+      broadcastRace(room, JSON.stringify({
         t: "rewardDrop",
         id,
         ownerId: id,
