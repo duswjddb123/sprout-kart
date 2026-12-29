@@ -11,8 +11,9 @@ import {
   KART_METER_M,
   ROAD_SURFACE_LIFT,
 } from "../config/constants";
-import { HAMSTER_FINAL_BLAST_HALF_L, HAMSTER_FINAL_BLAST_HALF_W, isFinalMeteor, meteorWorld, wrapTrackS, type HamsterMeteor } from "../game/hamsterMeteor";
+import { finalBlastAxes, HAMSTER_FINAL_BLAST_HALF_L, HAMSTER_FINAL_BLAST_HALF_W, isFinalMeteor, meteorWorld, wrapTrackS, type HamsterMeteor } from "../game/hamsterMeteor";
 import type { TrackRuntime } from "../game/tracks/trackData";
+import { iceLoopWorldPoint } from "../game/tracks/iceLoop";
 import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "./alphaMaps";
 import { applyCharacterNoise, CHARACTER_VFX, type CharacterVfxShape } from "./characterVfx";
 
@@ -228,10 +229,35 @@ function alignToTrack(obj: THREE.Object3D, track: TrackRuntime, s: number, d: nu
   obj.quaternion.setFromRotationMatrix(alignScratch.mat);
 }
 
+/** 판정과 같은 평면 축에 맞추고, 경사에서도 수평 투영 크기가 판정 영역과 같게 늘린다. */
+function alignBlastMark(obj: THREE.Object3D, track: TrackRuntime, meteor: HamsterMeteor, lift: number): void {
+  const loop = iceLoopWorldPoint(track, meteor.s, meteor.d, lift);
+  if (loop) {
+    const f = loop.frame;
+    alignScratch.normal.set(f.bx, f.by, f.bz).normalize();
+    alignScratch.tangent.set(f.tx, f.ty, f.tz).normalize();
+    alignScratch.binormal.crossVectors(alignScratch.normal, alignScratch.tangent).normalize();
+    alignScratch.mat.makeBasis(alignScratch.normal, alignScratch.tangent, alignScratch.binormal);
+    obj.position.set(loop.x, loop.y, loop.z);
+    obj.quaternion.setFromRotationMatrix(alignScratch.mat);
+    obj.scale.set(1, 1, 1);
+    return;
+  }
+  const axes = finalBlastAxes(track, meteor);
+  const stretch = Math.hypot(1, axes.slope);
+  alignScratch.normal.set(axes.rightX, 0, axes.rightZ);
+  alignScratch.tangent.set(axes.forwardX, axes.slope, axes.forwardZ).normalize();
+  alignScratch.binormal.crossVectors(alignScratch.normal, alignScratch.tangent).normalize();
+  alignScratch.mat.makeBasis(alignScratch.normal, alignScratch.tangent, alignScratch.binormal);
+  obj.position.set(meteor.x, meteor.y + lift, meteor.z);
+  obj.quaternion.setFromRotationMatrix(alignScratch.mat);
+  obj.scale.set(1, stretch, 1);
+}
+
 function blastFrameGeometry(): THREE.BufferGeometry {
   const w = HAMSTER_FINAL_BLAST_HALF_W;
   const l = HAMSTER_FINAL_BLAST_HALF_L;
-  const t = 0.45;
+  const t = 0.6;
   const outer = new THREE.Shape();
   outer.moveTo(-w, -l);
   outer.lineTo(w, -l);
@@ -257,6 +283,9 @@ function blastMaterial(color: number): THREE.MeshBasicMaterial {
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
     toneMapped: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
   });
 }
 
@@ -339,11 +368,14 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
   const blastFillGeo = new THREE.PlaneGeometry(HAMSTER_FINAL_BLAST_HALF_W * 2, HAMSTER_FINAL_BLAST_HALF_L * 2);
   const blastMarks = Array.from({ length: 4 }, () => {
     const root = new THREE.Group();
-    const fill = new THREE.Mesh(blastFillGeo, applyCharacterNoise(blastMaterial(CHARACTER_VFX.hamster.core), "hamster", { core: true, strength: 0.6, rim: 0 }));
-    const frame = new THREE.Mesh(blastFrameGeo, blastMaterial(CHARACTER_VFX.hamster.base));
-    const wave = new THREE.Mesh(blastFrameGeo, blastMaterial(CHARACTER_VFX.hamster.core));
+    const fill = new THREE.Mesh(blastFillGeo, applyCharacterNoise(blastMaterial(CHARACTER_VFX.hamster.base), "hamster", { strength: 0.55, rim: 0, boost: 1.3 }));
+    const frame = new THREE.Mesh(blastFrameGeo, applyCharacterNoise(blastMaterial(CHARACTER_VFX.hamster.core), "hamster", { core: true, strength: 0.25, rim: 0, boost: 1.4 }));
+    const wave = new THREE.Mesh(blastFrameGeo, applyCharacterNoise(blastMaterial(CHARACTER_VFX.hamster.core), "hamster", { core: true, strength: 0.4, rim: 0, boost: 1.4 }));
     frame.position.z = 0.01;
     wave.position.z = 0.02;
+    fill.renderOrder = 5;
+    frame.renderOrder = 6;
+    wave.renderOrder = 6;
     root.add(fill, frame, wave);
     root.visible = false;
     disableShadows(root);
@@ -385,9 +417,9 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
           blastCursor += 1;
           const u = blastAge / HAMSTER_FINAL_BLAST_MARK_SEC;
           const fade = u < 0.6 ? 1 : 1 - (u - 0.6) / 0.4;
-          alignToTrack(mark.root, track, meteor.s, meteor.d, Y_MARK + 0.05);
+          alignBlastMark(mark.root, track, meteor, Y_MARK + 0.12);
           mark.root.visible = true;
-          mark.fill.material.opacity = 0.32 * fade;
+          mark.fill.material.opacity = (0.38 + 0.3 * Math.max(0, 1 - blastAge / 0.2)) * fade;
           mark.frame.material.opacity = 0.95 * fade;
           const waveU = Math.min(1, blastAge / 0.3);
           mark.wave.scale.setScalar(0.15 + waveU * 0.85);

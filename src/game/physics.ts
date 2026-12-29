@@ -2674,10 +2674,8 @@ export function tickStormDebuffs(body: KartBody, dt: number): void {
       if (!body.meteorAirborne) body.impactHop = Math.max(body.impactHop, 0.62);
       body.meteorAirborne = false;
     } else {
-      if (body.meteorAirborne) {
-        const progress = Math.max(0, Math.min(1, body.airborneAge / HAMSTER_FINAL_AIRBORNE_SEC));
-        body.airborneHeight = Math.sin(progress * Math.PI) * HAMSTER_FINAL_AIRBORNE_HEIGHT;
-      } else body.airborneHeight = airborneLiftOf(body.airborneAge, body.airborneTimer);
+      if (body.meteorAirborne) body.airborneHeight = meteorAirborneLift(body);
+      else body.airborneHeight = airborneLiftOf(body.airborneAge, body.airborneTimer);
     }
   } else {
     body.airborneAge = 0;
@@ -2768,6 +2766,17 @@ export function applyUltMeteorHit(body: KartBody, kind: "small" | "giant" = "sma
   }
   body.speedNotes.push({ kind: "slow", percent: Math.round((1 - slowFactor) * 100) });
   return true;
+}
+
+export function meteorAirborneProgress(body: KartBody): number {
+  if (!body.meteorAirborne || body.airborneTimer <= 0) return 0;
+  return clamp(1 - body.airborneTimer / HAMSTER_FINAL_AIRBORNE_SEC, 0, 1);
+}
+
+/** 도로에 붙은 `body.y`와 분리해 두는 마지막 유성 에어본 높이. */
+export function meteorAirborneLift(body: KartBody): number {
+  if (!body.meteorAirborne || body.airborneTimer <= 0) return 0;
+  return Math.max(0, Math.sin(meteorAirborneProgress(body) * Math.PI) * HAMSTER_FINAL_AIRBORNE_HEIGHT);
 }
 
 export function applyMeteorAirborne(body: KartBody): boolean {

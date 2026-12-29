@@ -117,7 +117,6 @@ import {
   HAMSTER_METEOR_GIANT_FLASH_SEC,
   HAMSTER_METEOR_GIANT_SHAKE_SEC,
   HAMSTER_METEOR_SKY_HOLD,
-  HAMSTER_FINAL_AIRBORNE_SEC,
   KART_METER_M,
   SKILL_A_RANGE_M,
   kartMeters,
@@ -211,7 +210,7 @@ import { createSkillVfx, type SkillAcornView, type SkillVfx } from "./skillVfx";
 import { CameraShake } from "./cameraShake";
 import { clampSlabCenterD, kartOnBearSlab, slabIsActive, slabIsLive, slabSpeedTarget, spawnBearSlab, type BearSlab } from "./bearSlab";
 import { createBearSlabVfx, type BearSlabCaster, type BearSlabVfx } from "../vfx/bearSlabVfx";
-import { isFinalMeteor, kartHitByMeteor, kartInFinalBlast, meteorHitRadius, pickGiantMeteorTarget, pickSmallMeteorTarget, rivalInMeteorRange, spawnMeteor, startBarrage, type HamsterBarrage, type HamsterMeteor, type MeteorImpactEvent } from "./hamsterMeteor";
+import { inferFinalTarget, isFinalMeteor, kartHitByMeteor, trackFinalMeteor, kartInFinalBlast, meteorHitRadius, pickGiantMeteorTarget, pickSmallMeteorTarget, rivalInMeteorRange, spawnMeteor, startBarrage, type HamsterBarrage, type HamsterMeteor, type MeteorImpactEvent } from "./hamsterMeteor";
 import { createHamsterMeteorVfx, type HamsterConfuseView, type HamsterMeteorVfx } from "../vfx/hamsterMeteorVfx";
 import { createBullHornVfx, type BullHornVfx } from "../vfx/bullHornVfx";
 import { applyTanukiPull, kartInExplode, kartInTornado, spawnTanukiTornado, tornadoExplodeEvent, tornadoHitCircles, tornadoLive, tornadoSplitSamples, tornadoWorld, trackTornadoAnchor, type TanukiTornado, type TornadoExplodeEvent, type TornadoHitCircle, type TornadoSplitSample } from "./tanukiTornado";
@@ -263,6 +262,8 @@ import {
   skillProjectileHitsWall,
   applyUltMeteorHit,
   applyMeteorAirborne,
+  meteorAirborneLift,
+  meteorAirborneProgress,
   applyTornadoAirborne,
   applyTornadoKnockback,
   releaseTornadoPull,
@@ -2142,7 +2143,8 @@ class Game {
         if (racer.hitImpact > 0) impactKick = Math.cos(impactU * Math.PI * 1.5) * (1 - impactU) * (1 - impactU);
       }
       const impactSide = racer.hitImpactSide ?? 1;
-      const stormLift = racer.body.airborneHeight;
+      const meteorAir = racer.body.meteorAirborne && racer.body.airborneTimer > 0;
+      const stormLift = meteorAir ? meteorAirborneLift(racer.body) : racer.body.airborneHeight;
       const stormUp = this.stormLiftAxis(racer.body);
       if (racer.body.airborneLanded) {
         racer.body.airborneLanded = false;
@@ -2201,24 +2203,30 @@ class Game {
       if (!parked) {
         if (onLoop) this.applyLoopKartPose(racer, racer.visRoll);
         else {
-          const meteorAir = racer.body.meteorAirborne && racer.body.airborneTimer > 0;
           const airAge = racer.body.airborneTimer > 0 && !meteorAir ? racer.body.airborneAge : 0;
-          const meteorU = meteorAir ? Math.min(1, racer.body.airborneAge / HAMSTER_FINAL_AIRBORNE_SEC) : 0;
+          const meteorU = meteorAirborneProgress(racer.body);
           const meteorArc = Math.sin(meteorU * Math.PI);
-          racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + hitYaw;
-          const tumblePitch = meteorAir ? Math.sin(meteorU * Math.PI * 2) * 0.28 * meteorArc : airAge > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0;
-          const tumbleRoll = meteorAir ? 0.3 * meteorArc : airAge > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0;
+          const meteorSpin = meteorAir ? Math.PI * 2 * (meteorU * meteorU * (3 - 2 * meteorU)) * impactSide : hitYaw;
+          racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + meteorSpin;
+          const tumblePitch = meteorAir ? -(0.5 + Math.sin(meteorU * Math.PI * 3) * 0.12) * meteorArc : airAge > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0;
+          const tumbleRoll = meteorAir ? Math.sin(meteorU * Math.PI * 2) * 0.45 * meteorArc : airAge > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0;
           const pitchLimit = groundedVisual ? 0.95 : 0.72;
           racer.visual.root.rotation.x = Math.max(-pitchLimit, Math.min(pitchLimit, racer.visPitch + tumblePitch - impactSquash * 0.16));
           racer.visual.root.rotation.z = Math.max(-0.72, Math.min(0.72, racer.visRoll + tumbleRoll + impactSquash * 0.24 * impactSide));
         }
         if (racer.body.loopLocked && (racer.body.airborneTimer > 0 || racer.body.stormStunTimer > 0)) {
           const airAge = racer.body.airborneAge;
-          this.loopTumbleE.set(
-            racer.body.airborneTimer > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0,
-            hitYaw,
-            racer.body.airborneTimer > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0,
-          );
+          if (meteorAir) {
+            const u = meteorAirborneProgress(racer.body);
+            const arc = Math.sin(u * Math.PI);
+            this.loopTumbleE.set(-0.5 * arc, Math.PI * 2 * (u * u * (3 - 2 * u)) * impactSide, Math.sin(u * Math.PI * 2) * 0.45 * arc);
+          } else {
+            this.loopTumbleE.set(
+              racer.body.airborneTimer > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0,
+              hitYaw,
+              racer.body.airborneTimer > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0,
+            );
+          }
           this.loopTumbleQ.setFromEuler(this.loopTumbleE);
           racer.visual.root.quaternion.multiply(this.loopTumbleQ);
         }
@@ -2253,7 +2261,7 @@ class Game {
       this.itemVfx.syncKart({
         id: racer.body.id,
         x: racer.body.x,
-        y: racer.visY + hitHop,
+        y: racer.visY + hitHop + (meteorAir ? stormLift : 0),
         z: racer.body.z,
         yaw: racer.body.yaw,
         clovers: racer.body.isPlayer ? this.clovers : racer.body.cloverCount,
@@ -2524,7 +2532,7 @@ class Game {
     if (this.pitChaseHold > 0) this.pitChaseHold = Math.max(0, this.pitChaseHold - dt);
     this.guardLookTarget(pose);
     if (!pitting && !rear) {
-      this.lookY = pose.y + CAM_LOOK_LIFT;
+      this.lookY = pose.y + CAM_LOOK_LIFT + meteorAirborneLift(body) * 0.3;
       this.lookTarget.set(pose.x, this.lookY, pose.z);
       this.lookTarget.addScaledVector(this.forward, CAM_LOOK_FORWARD);
     }
@@ -4437,6 +4445,7 @@ class Game {
     const barrage = this.hamsterBarrages.find((item) => item.ownerId === shot.id);
     if (barrage) meteor.age = Math.max(0, barrage.age - shot.spawnAge);
     if (meteor.age >= meteor.fallSec) meteor.impacted = meteor.age > meteor.fallSec + 0.08;
+    if (isFinalMeteor(meteor)) meteor.targetId = inferFinalTarget(this.runtime, meteor, this.racers.map((racer) => racer.body));
     this.hamsterMeteors.push(meteor);
     this.playMeteorFallSfx(meteor.kind);
   }
@@ -4893,10 +4902,10 @@ class Game {
         const slot = barrage.schedule[barrage.nextIndex];
         const prev = barrage.hasLast ? { s: barrage.lastS, d: barrage.lastD } : null;
         const rivals = this.racers.map((racer) => racer.body);
-        const target = slot.kind === "giant"
-          ? pickGiantMeteorTarget(this.runtime, owner, rivals)
-          : pickSmallMeteorTarget(this.runtime, owner, rivals, prev, barrage.bands[barrage.nextIndex] ?? 0);
+        const finalTarget = slot.kind === "giant" ? pickGiantMeteorTarget(this.runtime, owner, rivals, slot.fall) : null;
+        const target = finalTarget ?? pickSmallMeteorTarget(this.runtime, owner, rivals, prev, barrage.bands[barrage.nextIndex] ?? 0);
         const meteor = spawnMeteor(this.runtime, barrage.ownerId, barrage.nextIndex, target.s, target.d, slot.spawn, slot.fall, slot.kind);
+        if (finalTarget) meteor.targetId = finalTarget.targetId;
         this.hamsterMeteors.push(meteor);
         barrage.lastS = target.s;
         barrage.lastD = target.d;
@@ -4919,6 +4928,9 @@ class Game {
     this.hamsterBarrages = this.hamsterBarrages.filter((item) => item.age < 5.4 || item.nextIndex < item.schedule.length);
     for (const meteor of this.hamsterMeteors) {
       meteor.age += dt;
+      if (!meteor.impacted && meteor.targetId) {
+        trackFinalMeteor(this.runtime, meteor, this.racers.find((racer) => racer.body.id === meteor.targetId)?.body, dt);
+      }
       if (!meteor.impacted && meteor.age >= meteor.fallSec) {
         meteor.impacted = true;
         this.onMeteorImpact({
@@ -4928,6 +4940,10 @@ class Game {
           casterId: meteor.ownerId,
         });
         // SFX_HOOK: ult_hamster_meteor_impact
+        if (isFinalMeteor(meteor)) {
+          this.resolveFinalMeteorBlast(meteor);
+          continue;
+        }
         for (const racer of this.racers) {
           if (this.isNetDriven(racer.body) || !kartHitByMeteor(this.runtime, meteor, racer.body)) continue;
           if (this.ultimateBlocked(racer.body)) {
@@ -4940,33 +4956,40 @@ class Game {
             this.flashHitVignette(racer.body);
             this.playSkillImpact(racer, "hamster");
             if (racer.body.isPlayer && meteor.kind === "small") this.pushToast("유성 피격! -50%");
-            if (meteor.kind === "giant" && racer.body.isPlayer) {
-              this.camShake.trigger(1.85, 0.9);
-            }
-          }
-        }
-        if (isFinalMeteor(meteor) && !meteor.blastResolved) {
-          meteor.blastResolved = true;
-          for (const racer of this.racers) {
-            const body = racer.body;
-            if (body.id === meteor.ownerId || meteor.blastVictims.has(body.id)) continue;
-            if (this.isNetDriven(body) || !kartInFinalBlast(this.runtime, meteor, body)) continue;
-            meteor.blastVictims.add(body.id);
-            if (this.ultimateBlocked(body)) {
-              this.skillVfx.playHit({ kind: "block", targetId: body.id, x: body.x, y: body.y, z: body.z });
-              continue;
-            }
-            if (applyMeteorAirborne(body)) {
-              this.skillVfx.playHit({ kind: "hamster", targetId: body.id, x: body.x, y: body.y, z: body.z });
-              this.flashHitVignette(body);
-              this.playSkillImpact(racer, "hamster");
-              if (body.isPlayer) this.pushToast("유성 폭발! 에어본 1.5초");
-            }
           }
         }
       }
+      if (meteor.impacted && isFinalMeteor(meteor) && !meteor.blastResolved) this.resolveFinalMeteorBlast(meteor);
     }
     this.hamsterMeteors = this.hamsterMeteors.filter((meteor) => meteor.age < meteor.fallSec + (meteor.kind === "giant" ? 2.5 : 0.95));
+  }
+
+  private resolveFinalMeteorBlast(meteor: HamsterMeteor): void {
+    meteor.blastResolved = true;
+    if (meteor.age > meteor.fallSec + 0.5) return;
+    const casterId = meteor.ownerId;
+    for (const racer of this.racers) {
+      const body = racer.body;
+      if (body.id === casterId || meteor.blastVictims.has(body.id)) continue;
+      if (this.isNetDriven(body) || body.inPitLane || body.pitPhase !== "none") continue;
+      if (!kartInFinalBlast(this.runtime, meteor, body)) continue;
+      meteor.blastVictims.add(body.id);
+      if (this.ultimateBlocked(body)) {
+        this.skillVfx.playHit({ kind: "block", targetId: body.id, x: body.x, y: body.y, z: body.z });
+        continue;
+      }
+      const hit = applyUltMeteorHit(body, "giant");
+      const lifted = applyMeteorAirborne(body);
+      if (!hit && !lifted) continue;
+      this.skillVfx.playHit({ kind: "hamster", targetId: body.id, x: body.x, y: body.y, z: body.z });
+      this.audio.hamsterConfuseHit();
+      this.flashHitVignette(body);
+      this.playSkillImpact(racer, "hamster");
+      if (body.isPlayer) {
+        this.camShake.trigger(1.85, 0.9);
+        if (lifted) this.pushToast("유성 폭발! 에어본 1.5초");
+      }
+    }
   }
 
   private spawnBearUltimateSlab(cast: { id: string; x: number; y: number; z: number; yaw: number; s?: number; d?: number }): void {
@@ -6866,7 +6889,7 @@ class Game {
 
   private syncBlob(racer: Racer): void {
     const ground = frameAt(this.runtime, racer.body.s);
-    const height = Math.max(0, racer.body.y - ground.y);
+    const height = Math.max(0, racer.body.y - ground.y) + meteorAirborneLift(racer.body);
     const fade = Math.max(0.18, 1 - height / 4.2);
     racer.blob.visible = !racer.body.asleep && racer.body.x < 4000 && !racer.body.loopLocked;
     racer.blob.position.set(racer.body.x, ground.y + 0.05, racer.body.z);
@@ -6878,7 +6901,7 @@ class Game {
   private enforceChaseRig(pose: { x: number; y: number; z: number; pitch: number }, body: KartBody): void {
     this.camera.position.x = pose.x - this.forward.x * CHASE_CAM_DIST;
     this.camera.position.z = pose.z - this.forward.z * CHASE_CAM_DIST;
-    this.camera.position.y = this.chaseCamHeight(pose.y, pose.pitch);
+    this.camera.position.y = this.chaseCamHeight(pose.y, pose.pitch) + meteorAirborneLift(body) * 0.55;
     this.clampChaseCameraY(body);
   }
 
