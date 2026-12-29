@@ -9,6 +9,7 @@ import {
   desertResolveDecor,
 } from "./desertDecor";
 import { carveOasisRock, createOasisRockMaterial, getOasisTerrainHeight } from "./oasisTerrain";
+import { cutPitFenceRun, insidePitFenceOpening, pitFenceOpeningAt } from "./pitFenceOpenings";
 import { frameAt, tInRange, type Frame, type TrackRuntime } from "./trackData";
 
 function keepGeo(store: MeshStore, geometry: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -105,35 +106,39 @@ function addBarriers(store: MeshStore, root: THREE.Group, track: TrackRuntime, f
   const outer = inner + 0.46;
   const height = SIDE_FENCE_HEIGHT * 0.78;
   for (const side of [-1, 1] as const) {
-    const positions: number[] = [];
-    const indices: number[] = [];
-    for (let i = 0; i < frames.length; i += 1) {
-      const frame = frames[i];
-      const y0 = frame.y + ROAD_SURFACE_LIFT;
-      const y1 = y0 + height;
-      const ix = frame.x + frame.nx * side * inner;
-      const iz = frame.z + frame.nz * side * inner;
-      const ox = frame.x + frame.nx * side * outer;
-      const oz = frame.z + frame.nz * side * outer;
-      positions.push(ix, y0, iz, ix, y1, iz, ox, y0, oz, ox, y1, oz);
-      if (i === 0) continue;
-      const a = (i - 1) * 4;
-      const b = i * 4;
-      indices.push(a, a + 1, b, a + 1, b + 1, b);
-      indices.push(a + 2, b + 2, a + 3, a + 3, b + 2, b + 3);
-      indices.push(a + 1, a + 3, b + 1, a + 3, b + 3, b + 1);
-      indices.push(a, b, a + 2, a + 2, b, b + 2);
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-    const mesh = new THREE.Mesh(keepGeo(store, geometry), material);
-    mesh.userData.sideFence = true;
-    mesh.castShadow = false;
-    mesh.receiveShadow = true;
-    root.add(mesh);
+    for (const run of cutPitFenceRun(track, frames, side, (inner + outer) * 0.5)) addBarrierRun(store, root, run, side, inner, outer, height, material);
   }
+}
+
+function addBarrierRun(store: MeshStore, root: THREE.Group, frames: Frame[], side: number, inner: number, outer: number, height: number, material: THREE.Material): void {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i < frames.length; i += 1) {
+    const frame = frames[i];
+    const y0 = frame.y + ROAD_SURFACE_LIFT;
+    const y1 = y0 + height;
+    const ix = frame.x + frame.nx * side * inner;
+    const iz = frame.z + frame.nz * side * inner;
+    const ox = frame.x + frame.nx * side * outer;
+    const oz = frame.z + frame.nz * side * outer;
+    positions.push(ix, y0, iz, ix, y1, iz, ox, y0, oz, ox, y1, oz);
+    if (i === 0) continue;
+    const a = (i - 1) * 4;
+    const b = i * 4;
+    indices.push(a, a + 1, b, a + 1, b + 1, b);
+    indices.push(a + 2, b + 2, a + 3, a + 3, b + 2, b + 3);
+    indices.push(a + 1, a + 3, b + 1, a + 3, b + 3, b + 1);
+    indices.push(a, b, a + 2, a + 2, b, b + 2);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(keepGeo(store, geometry), material);
+  mesh.userData.sideFence = true;
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  root.add(mesh);
 }
 
 function trapezoidPillarGeometry(): THREE.BufferGeometry {
@@ -245,10 +250,11 @@ function addHighwayLamps(store: MeshStore, root: THREE.Group, track: TrackRuntim
     if (traveled < 18) continue;
     traveled = 0;
     const side = 1;
+    if (pitFenceOpeningAt(track, frame.s, side)) continue;
     const rawX = frame.x + frame.nx * side * (track.def.roadHalfWidth + 1.15);
     const rawZ = frame.z + frame.nz * side * (track.def.roadHalfWidth + 1.15);
     const seated = desertResolveDecor(track, rawX, rawZ, 0.3);
-    if (!seated) continue;
+    if (!seated || insidePitFenceOpening(track, seated.x, frame.y, seated.z)) continue;
     const x = seated.x;
     const z = seated.z;
     const post = new THREE.Mesh(poleGeo, pole);

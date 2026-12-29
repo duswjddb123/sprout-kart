@@ -44,6 +44,7 @@ import { buildPitHubView, createPitChangeSignMaterial, PIT_CHANGE_SIGN_ASPECT, p
 import { frameAt, loopDelta, projectNear, safeFenceLateral, tInRange, type CrossingMark, type Frame, type PitLane, type TrackRuntime } from "./trackData";
 import { buildIceLoopView, frameFromIceLoop, iceLoopFrameAt, nearIceLoopRail } from "./iceLoop";
 import { buildDesertHighway } from "./desertHighway";
+import { insidePitFenceOpening, pitFenceBlocked, pitFenceCrosses, pitFenceOpeningAt, pitFenceOpenings, pitOuterFenceStart } from "./pitFenceOpenings";
 import { alignDesertBox, alignDesertDecal, desertRoadBasis, desertResolveDecor } from "./desertDecor";
 
 export interface Atmosphere {
@@ -208,7 +209,8 @@ function openRuns(track: TrackRuntime, side: number): Frame[][] {
     const frame = track.samples[i];
     const bound = track.boundaries[i];
     const t = frame.s / track.length;
-    const open = nearIceLoopRail(track, frame.s) || (side > 0 ? !bound.hasLeftWall : !bound.hasRightWall) || pitApproachVisible(track, t, side > 0 ? 1 : -1);
+    const open = nearIceLoopRail(track, frame.s) || (side > 0 ? !bound.hasLeftWall : !bound.hasRightWall) || pitApproachVisible(track, t, side > 0 ? 1 : -1)
+      || pitFenceBlocked(track, frame, side, track.def.roadHalfWidth + 0.4);
     if (open) {
       if (current.length > 1) runs.push(current);
       current = [];
@@ -222,7 +224,66 @@ function openRuns(track: TrackRuntime, side: number): Frame[][] {
     const tail = runs.pop();
     if (head && tail) runs.unshift(tail.concat(head));
   }
+  const reach = track.length / Math.max(1, track.samples.length) + 0.5;
+  for (const run of runs) {
+    for (const opening of pitFenceOpenings(track)) {
+      if (opening.side !== side) continue;
+      const after = loopDelta(run[0].s, opening.pitOpenEnd, track.length);
+      if (after > 0.05 && after <= reach) run.unshift(frameAt(track, opening.pitOpenEnd));
+      const before = loopDelta(opening.pitOpenStart, run[run.length - 1].s, track.length);
+      if (before > 0.05 && before <= reach) run.push(frameAt(track, opening.pitOpenStart));
+    }
+  }
   return runs;
+}
+
+interface PitEndPost {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+function pitEndPostAt(frame: Frame, lat: number): PitEndPost {
+  return { x: frame.x + frame.nx * lat, y: frame.y + ROAD_SURFACE_LIFT, z: frame.z + frame.nz * lat, yaw: Math.atan2(frame.tx, frame.tz) };
+}
+
+function collectPitCutEnds(track: TrackRuntime, run: Frame[], side: number, half: number, out: PitEndPost[]): void {
+  for (const opening of pitFenceOpenings(track)) {
+    if (opening.side !== side) continue;
+    const ends: [Frame, number][] = [[run[run.length - 1], opening.pitOpenStart], [run[0], opening.pitOpenEnd]];
+    for (const [frame, edge] of ends) {
+      if (Math.abs(loopDelta(frame.s, edge, track.length)) > 0.1) continue;
+      out.push(pitEndPostAt(frame, side * safeFenceLateral(track, frame, side > 0 ? 1 : -1, half + 0.4)));
+    }
+  }
+}
+
+function addPitEndPosts(store: Store, root: THREE.Group, post: THREE.Material, spots: PitEndPost[]): void {
+  if (spots.length === 0) return;
+  const height = SIDE_FENCE_HEIGHT + 0.2;
+  const body = new THREE.InstancedMesh(geo(store, new THREE.BoxGeometry(0.52, height, 0.52)), post, spots.length);
+  const cap = new THREE.InstancedMesh(geo(store, new THREE.BoxGeometry(0.64, 0.16, 0.64)), post, spots.length);
+  const dummy = new THREE.Object3D();
+  spots.forEach((spot, index) => {
+    dummy.rotation.set(0, spot.yaw, 0);
+    dummy.position.set(spot.x, spot.y + height * 0.5, spot.z);
+    dummy.updateMatrix();
+    body.setMatrixAt(index, dummy.matrix);
+    dummy.position.y = spot.y + height + 0.08;
+    dummy.updateMatrix();
+    cap.setMatrixAt(index, dummy.matrix);
+  });
+  for (const mesh of [body, cap]) {
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.userData.sideFence = true;
+    mesh.userData.pitEndPost = true;
+    mesh.userData.pitForkKeep = true;
+    root.add(mesh);
+  }
 }
 
 function rangeFrames(track: TrackRuntime, t0: number, t1: number): Frame[] {
@@ -325,7 +386,8 @@ function skirtGeometry(frames: Frame[], side: number, half: number, closed: bool
 
 const fencePillarDummy = new THREE.Object3D();
 
-function addInstancedFencePillars(store: Store, root: THREE.Group, post: THREE.Material, spots: { x: number; y: number; z: number }[]): void {
+function addInstancedFencePillars(store: Store, root: THREE.Group, track: TrackRuntime, post: THREE.Material, all: { x: number; y: number; z: number }[]): void {
+  const spots = all.filter((spot) => !insidePitFenceOpening(track, spot.x, spot.y - ROAD_SURFACE_LIFT - SIDE_FENCE_HEIGHT * 0.5, spot.z));
   if (spots.length === 0) return;
   const mesh = new THREE.InstancedMesh(geo(store, new THREE.BoxGeometry(0.28, SIDE_FENCE_HEIGHT + 0.12, 0.28)), post, spots.length);
   spots.forEach((spot, index) => {
@@ -388,7 +450,7 @@ function addSafetyBarrier(store: Store, root: THREE.Group, track: TrackRuntime, 
       z: frame.z + frame.nz * side * lat,
     });
   }
-  addInstancedFencePillars(store, root, post, spots);
+  addInstancedFencePillars(store, root, track, post, spots);
 }
 
 function skirtlessBarrier(track: TrackRuntime, frames: Frame[], side: number, half: number): THREE.BufferGeometry {
@@ -420,7 +482,7 @@ function skirtlessBarrier(track: TrackRuntime, frames: Frame[], side: number, ha
   return geometry;
 }
 
-function addCourse(store: Store, root: THREE.Group, track: TrackRuntime, ground: THREE.Material, deck: THREE.Material, tunnel: THREE.Material, stone: THREE.Material, dirt: THREE.Material, wood: THREE.Material, shoulder: THREE.Material, curb: THREE.Material, skirt: THREE.Material, panel: THREE.Material, post: THREE.Material, occluders: THREE.Mesh[]): void {
+function addCourse(store: Store, root: THREE.Group, track: TrackRuntime, ground: THREE.Material, deck: THREE.Material, tunnel: THREE.Material, stone: THREE.Material, dirt: THREE.Material, wood: THREE.Material, shoulder: THREE.Material, curb: THREE.Material, skirt: THREE.Material, panel: THREE.Material, post: THREE.Material, occluders: THREE.Mesh[], endPosts: PitEndPost[]): void {
   const half = track.def.roadHalfWidth;
   for (const run of zoneRuns(track)) {
     const material = run.zone === "tunnel" ? tunnel : run.zone === "deck" ? deck : run.zone === "stone" ? stone : run.zone === "dirt" ? dirt : run.zone === "wood" ? wood : ground;
@@ -462,6 +524,7 @@ function addCourse(store: Store, root: THREE.Group, track: TrackRuntime, ground:
       curbMesh.userData.fenceSegments = frames.length;
       root.add(curbMesh);
       addSafetyBarrier(store, root, track, frames, side, half, panel, post, occluders);
+      collectPitCutEnds(track, frames, side, half, endPosts);
       const inner = side * (half + 0.82);
       const outer = side * (half + 3.1);
       addSurface(store, root, frames, inner, outer, ROAD_SURFACE_LIFT - 0.01, closed, shoulder);
@@ -501,21 +564,23 @@ function addLaneSealFences(store: Store, root: THREE.Group, track: TrackRuntime,
         const point = points[i];
         spots.push({ x: point.x, y: point.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5, z: point.z });
       }
-      addInstancedFencePillars(store, root, post, spots);
+      addInstancedFencePillars(store, root, track, post, spots);
       points.length = 0;
     };
     for (let i = 0; i < track.samples.length; i += 1) {
       const bound = track.boundaries[i];
       const sealed = side > 0 ? bound.hasLeftSeal : bound.hasRightSeal;
-      if (!sealed) {
+      const sample = track.samples[i];
+      const sealX = side > 0 ? bound.leftSealX : bound.rightSealX;
+      const sealZ = side > 0 ? bound.leftSealZ : bound.rightSealZ;
+      if (!sealed || pitFenceOpeningAt(track, sample.s, side) || insidePitFenceOpening(track, sealX, sample.y, sealZ)) {
         flush();
         continue;
       }
-      const sample = track.samples[i];
       if (points.length === 0) {
         const prev = track.samples[(i - 1 + track.samples.length) % track.samples.length];
         const prevBound = track.boundaries[(i - 1 + track.boundaries.length) % track.boundaries.length];
-        const prevClosed = side > 0 ? prevBound.hasLeftWall : prevBound.hasRightWall;
+        const prevClosed = (side > 0 ? prevBound.hasLeftWall : prevBound.hasRightWall) && !pitFenceOpeningAt(track, prev.s, side);
         if (prevClosed) {
           points.push({
             x: prev.x + prev.nx * side * (track.def.roadHalfWidth + 0.4),
@@ -567,7 +632,7 @@ function addOpenBoundaryFences(store: Store, root: THREE.Group, track: TrackRunt
         const point = points[i];
         spots.push({ x: point.x, y: point.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5, z: point.z });
       }
-      addInstancedFencePillars(store, root, post, spots);
+      addInstancedFencePillars(store, root, track, post, spots);
       points.length = 0;
     };
     for (let i = 0; i < track.samples.length; i += 1) {
@@ -579,7 +644,8 @@ function addOpenBoundaryFences(store: Store, root: THREE.Group, track: TrackRunt
         if (opening.side !== "both" && opening.side !== (side > 0 ? "left" : "right")) return false;
         return tInRange(t, opening.t0, opening.t1);
       });
-      const pitOpen = pitApproachVisible(track, t, side > 0 ? 1 : -1) || pitGateOpen(track, t, side > 0 ? 1 : -1);
+      const pitOpen = pitApproachVisible(track, t, side > 0 ? 1 : -1) || pitGateOpen(track, t, side > 0 ? 1 : -1)
+        || (!closed && !sealed && pitFenceBlocked(track, track.samples[i], side, half + 0.42));
       if (closed || sealed || intended || pitOpen) {
         flush();
         continue;
@@ -593,6 +659,41 @@ function addOpenBoundaryFences(store: Store, root: THREE.Group, track: TrackRunt
     }
     flush();
   }
+}
+
+/** Adds a straight side rail, keeping only the parts outside pit openings. */
+function addPitSafeRail(store: Store, root: THREE.Group, track: TrackRuntime, frame: Frame, side: number, lateral: number, width: number, height: number, length: number, centerY: number, material: THREE.Material, tag: boolean): void {
+  const yaw = Math.atan2(frame.tx, frame.tz);
+  const place = (from: number, to: number): void => {
+    const span = to - from;
+    if (span < 0.5) return;
+    const mid = (from + to) * 0.5;
+    const rail = new THREE.Mesh(geo(store, new THREE.BoxGeometry(width, height, span)), material);
+    rail.position.set(frame.x + frame.nx * side * lateral + frame.tx * mid, centerY, frame.z + frame.nz * side * lateral + frame.tz * mid);
+    rail.rotation.y = yaw;
+    if (tag) rail.userData.sideFence = true;
+    root.add(rail);
+  };
+  const halfLen = length * 0.5;
+  const blocked = (offset: number): boolean => {
+    if (pitFenceOpeningAt(track, frame.s + offset, side)) return true;
+    return insidePitFenceOpening(track, frame.x + frame.nx * side * lateral + frame.tx * offset, frame.y, frame.z + frame.nz * side * lateral + frame.tz * offset);
+  };
+  if (!pitFenceCrosses(track, frame.s - halfLen, frame.s + halfLen, side) && !blocked(-halfLen) && !blocked(0) && !blocked(halfLen)) {
+    place(-halfLen, halfLen);
+    return;
+  }
+  let start: number | null = null;
+  const step = 0.5;
+  for (let offset = -halfLen; offset <= halfLen + 1e-6; offset += step) {
+    const open = blocked(offset);
+    if (!open && start === null) start = offset;
+    if (open && start !== null) {
+      place(start, offset - step);
+      start = null;
+    }
+  }
+  if (start !== null) place(start, halfLen);
 }
 
 function addCrossings(store: Store, root: THREE.Group, track: TrackRuntime, road: THREE.Material): void {
@@ -620,10 +721,7 @@ function addCrossings(store: Store, root: THREE.Group, track: TrackRuntime, road
       const over = track.crossings.find((item) => item.kind === "over" && Math.hypot(item.x - mark.x, item.z - mark.z) < 28) ?? mark;
       const deck = frameAt(track, over.s);
       for (const side of [-1, 1] as const) {
-        const bar = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.28, 0.7, 10)), rail);
-        bar.position.set(deck.x + deck.nx * side * (track.def.roadHalfWidth + 0.35), deck.y + 0.7, deck.z + deck.nz * side * (track.def.roadHalfWidth + 0.35));
-        bar.rotation.y = Math.atan2(deck.tx, deck.tz);
-        root.add(bar);
+        addPitSafeRail(store, root, track, deck, side, track.def.roadHalfWidth + 0.35, 0.28, 0.7, 10, deck.y + 0.7, rail, false);
       }
     }
     if (mark.kind === "flat") {
@@ -733,11 +831,8 @@ function addTunnelAndDeck(store: Store, root: THREE.Group, track: TrackRuntime):
     root.add(slab);
     occluders.push(slab);
     for (const side of [-1, 1] as const) {
-      const rail = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.42, SIDE_FENCE_HEIGHT, 18)), mat(store, new THREE.MeshStandardMaterial({ color: 0xe8f6ff, transparent: false, opacity: 1, depthWrite: true, roughness: 0.2 })));
-      rail.position.set(frame.x + frame.nx * side * (track.def.roadHalfWidth + 0.3), frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5, frame.z + frame.nz * side * (track.def.roadHalfWidth + 0.3));
-      rail.userData.sideFence = true;
-      rail.rotation.y = slab.rotation.y;
-      root.add(rail);
+      const railMat = mat(store, new THREE.MeshStandardMaterial({ color: 0xe8f6ff, transparent: false, opacity: 1, depthWrite: true, roughness: 0.2 }));
+      addPitSafeRail(store, root, track, frame, side, track.def.roadHalfWidth + 0.3, 0.42, SIDE_FENCE_HEIGHT, 18, frame.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT * 0.5, railMat, true);
     }
   }
   const under = track.crossings.find((mark) => mark.kind === "under");
@@ -1141,11 +1236,12 @@ function addChevronRails(store: Store, root: THREE.Group, track: TrackRuntime, l
     const outside = leftTurn ? -1 : 1;
     const bound = track.boundaries[i];
     const wallOpen = outside > 0 ? !bound?.hasLeftWall : !bound?.hasRightWall;
-    if (wallOpen) {
+    if (wallOpen || pitFenceBlocked(track, frame, outside, track.def.roadHalfWidth + DECOR_WALL_CLEAR_M + 0.65)) {
       flush();
       continue;
     }
     if (runSide !== 0 && (runSide !== outside || runLeft !== leftTurn)) flush();
+    if (run.length > 0 && pitFenceCrosses(track, run[run.length - 1].s, frame.s, outside)) flush();
     runSide = outside;
     runLeft = leftTurn;
     run.push(frame);
@@ -1284,7 +1380,7 @@ function signTexture(paint: (ctx: CanvasRenderingContext2D, width: number, heigh
   return texture;
 }
 
-function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, panel: THREE.Material, post: THREE.Material): void {
+function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, panel: THREE.Material, post: THREE.Material, endPosts: PitEndPost[]): void {
   if (!USE_BLACKHOLE_PIT_TUNNEL) return;
   const half = track.def.roadHalfWidth;
   const signMats = {
@@ -1329,8 +1425,13 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     const mouthS = lane.entryTrackT * track.length - lane.approachLength;
     const endS = mouthS + lane.approachLength;
     const outerFrames: Frame[] = [];
-    for (let s = mouthS; s <= endS + 0.01; s += 2.4) {
+    const outerStart = pitOuterFenceStart(track);
+    for (let s = mouthS + outerStart; s <= endS + 0.01; s += 2.4) {
       outerFrames.push(frameAt(track, s));
+    }
+    if (outerStart > 0 && outerFrames.length >= 2) {
+      const first = outerFrames[0];
+      endPosts.push(pitEndPostAt(first, side * (half + pitOuterWiden(outerStart, track) + pitForkShift(track) + 0.18)));
     }
     if (outerFrames.length >= 2) {
       const positions: number[] = [];
@@ -1645,7 +1746,8 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
     for (let i = from; i < root.children.length; i += 1) staticNodes.push(root.children[i]);
     return result;
   };
-  addStatic(() => addCourse(store, root, track, main, alt, tunnel, stone, dirt, wood, shoulder, curb, skirt, panel, post, fenceOccluders));
+  const pitEndPosts: PitEndPost[] = [];
+  addStatic(() => addCourse(store, root, track, main, alt, tunnel, stone, dirt, wood, shoulder, curb, skirt, panel, post, fenceOccluders, pitEndPosts));
   const iceLoopView = buildIceLoopView(track);
   if (iceLoopView) {
     root.add(iceLoopView);
@@ -1689,7 +1791,8 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   addStartLine(store, root, track);
   const pitHub = buildPitHubView(track);
   root.add(pitHub.object);
-  addStatic(() => addPitForkGuides(store, root, track, panel, post));
+  addStatic(() => addPitForkGuides(store, root, track, panel, post, pitEndPosts));
+  addPitEndPosts(store, root, post, pitEndPosts);
   clearForkMainLaneVisuals(track, root);
   occluders.push(...pitHub.occluders);
   pitHub.object.traverse((obj) => {

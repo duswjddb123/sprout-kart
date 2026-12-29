@@ -12,6 +12,7 @@ import {
   mineWallPush,
 } from "./mineTerrain";
 import { zoneAt } from "./trackLayouts";
+import { cutPitFenceRun, insidePitFenceOpening, pitFenceOpeningAt } from "./pitFenceOpenings";
 import { frameAt, tInRange, type Frame, type TrackRuntime } from "./trackData";
 
 const ARCH_CLEAR_M = 11.4;
@@ -167,11 +168,13 @@ function addCanyonWalls(store: MeshStore, root: THREE.Group, track: TrackRuntime
   const cap = createMineRockMaterial();
   for (const frames of collectRuns(track, (t) => inCanyon(track, t), lite ? 5 : 3)) {
     for (const side of [1, -1] as const) {
-      const mesh = new THREE.Mesh(keepGeo(store, wallRibbon(frames, side, track.def.roadHalfWidth, lite ? 3 : 5)), rock);
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
-      mesh.userData.visualOnly = true;
-      root.add(mesh);
+      for (const run of cutPitFenceRun(track, frames, side, track.def.roadHalfWidth + 8.2)) {
+        const mesh = new THREE.Mesh(keepGeo(store, wallRibbon(run, side, track.def.roadHalfWidth, lite ? 3 : 5)), rock);
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        mesh.userData.visualOnly = true;
+        root.add(mesh);
+      }
     }
   }
   const rocks: THREE.Matrix4[] = [];
@@ -200,7 +203,9 @@ function addMineRailsAndCarts(store: MeshStore, root: THREE.Group, track: TrackR
   const ores: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
   const step = lite ? 8 : 5;
-  for (const frames of collectRuns(track, (t) => inCanyon(track, t), step)) {
+  const canyonRuns = collectRuns(track, (t) => inCanyon(track, t), step)
+    .flatMap((frames) => cutPitFenceRun(track, frames, 1, track.def.roadHalfWidth + 4.6));
+  for (const frames of canyonRuns) {
     const side = 1;
     for (let i = 0; i < frames.length - 1; i += 1) {
       const a = frames[i];
@@ -311,6 +316,7 @@ function addWoodBridge(store: MeshStore, root: THREE.Group, track: TrackRuntime)
       const y = frame.y + ROAD_SURFACE_LIFT;
       for (const side of [-1, 1] as const) {
         const lat = half + 0.72;
+        if (pitFenceOpeningAt(track, frame.s, side) || insidePitFenceOpening(track, frame.x + frame.nx * side * lat, frame.y, frame.z + frame.nz * side * lat)) continue;
         posts.push(stamp(dummy, frame.x + frame.nx * side * lat, y + 0.72, frame.z + frame.nz * side * lat, yaw, 0.16, 1.35, 0.16));
       }
       if (i % 4 === 0) {
@@ -329,6 +335,7 @@ function addWoodBridge(store: MeshStore, root: THREE.Group, track: TrackRuntime)
         const lat = half + 0.72;
         const mx = (a.x + b.x) * 0.5 + a.nx * side * lat;
         const mz = (a.z + b.z) * 0.5 + a.nz * side * lat;
+        if (pitFenceOpeningAt(track, a.s, side) || pitFenceOpeningAt(track, b.s, side) || insidePitFenceOpening(track, mx, (a.y + b.y) * 0.5, mz)) continue;
         rails.push(stamp(dummy, mx, my + 0.52, mz, yaw, 0.1, 0.12, len));
         rails.push(stamp(dummy, mx, my + 1.12, mz, yaw, 0.1, 0.12, len));
       }

@@ -11,6 +11,7 @@ import type { MeshStore } from "../props";
 import { decorOutsideWalls, nudgeDecorOutside } from "../solidWalls";
 import { desertGroundY, desertHitsOtherRoad, desertObbClearsRoads, desertResolveDecor, seatDesertObject } from "./desertDecor";
 import { carveOasisRock, createOasisRockMaterial, curveColosseumSeat, finishColosseumSeat, getOasisTerrainHeight, hasOasisTerrain } from "./oasisTerrain";
+import { insidePitFenceOpening, pitFenceBlocked } from "./pitFenceOpenings";
 import { frameAt, tInRange, type Frame, type TrackRuntime } from "./trackData";
 
 const ITALY = { green: 0x1e9e52, white: 0xf5f5f5, red: 0xd9382e };
@@ -161,7 +162,7 @@ function collectFenceRuns(track: TrackRuntime): { frames: Frame[]; side: number 
     const frames: Frame[] = [];
     for (let s = s0; s <= s1; s += 4) {
       const frame = frameAt(track, s);
-      if (nearPit(track, frame.s / track.length)) {
+      if (nearPit(track, frame.s / track.length) || pitFenceBlocked(track, frame, side, track.def.roadHalfWidth + 3.35)) {
         if (frames.length >= 3) runs.push({ frames: frames.slice(), side });
         frames.length = 0;
         continue;
@@ -222,7 +223,7 @@ function addCatchFences(store: MeshStore, root: THREE.Group, track: TrackRuntime
       const postX = frame.x + frame.nx * run.side * (track.def.roadHalfWidth + 3.35);
       const postZ = frame.z + frame.nz * run.side * (track.def.roadHalfWidth + 3.35);
       const postSeat = desertResolveDecor(track, postX, postZ, 0.2);
-      if (!postSeat) continue;
+      if (!postSeat || insidePitFenceOpening(track, postSeat.x, frame.y, postSeat.z)) continue;
       const top = frame.y + ROAD_SURFACE_LIFT + FENCE_HEIGHT;
       const foot = Math.min(frame.y + ROAD_SURFACE_LIFT, desertGroundY(groundHeightAt, postSeat.x, postSeat.z, frame.y + ROAD_SURFACE_LIFT));
       dummy.position.set(postSeat.x, (top + foot) * 0.5, postSeat.z);
