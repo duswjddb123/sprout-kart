@@ -9,6 +9,7 @@ import {
 import type { MeshStore } from "../props";
 import { decorOutsideWalls, nudgeDecorOutside } from "../solidWalls";
 import { desertGroundY, desertHitsOtherRoad, desertObbClearsRoads, desertResolveDecor, seatDesertObject } from "./desertDecor";
+import { carveOasisRock, createOasisRockMaterial, curveColosseumSeat, finishColosseumSeat, getOasisTerrainHeight, hasOasisTerrain } from "./oasisTerrain";
 import { frameAt, tInRange, type Frame, type TrackRuntime } from "./trackData";
 
 const ITALY = { green: 0x1e9e52, white: 0xf5f5f5, red: 0xd9382e };
@@ -195,7 +196,7 @@ function collectFenceRuns(track: TrackRuntime): { frames: Frame[]; side: number 
   return runs;
 }
 
-function addCatchFences(store: MeshStore, root: THREE.Group, track: TrackRuntime): void {
+function addCatchFences(store: MeshStore, root: THREE.Group, track: TrackRuntime, groundHeightAt: (x: number, z: number) => number): void {
   const texture = catchFenceTexture();
   store.textures.push(texture);
   const material = keepMat(store, new THREE.MeshBasicMaterial({
@@ -221,13 +222,11 @@ function addCatchFences(store: MeshStore, root: THREE.Group, track: TrackRuntime
       const postZ = frame.z + frame.nz * run.side * (track.def.roadHalfWidth + 3.35);
       const postSeat = desertResolveDecor(track, postX, postZ, 0.2);
       if (!postSeat) continue;
-      dummy.position.set(
-        postSeat.x,
-        frame.y + ROAD_SURFACE_LIFT + FENCE_HEIGHT * 0.5,
-        postSeat.z,
-      );
+      const top = frame.y + ROAD_SURFACE_LIFT + FENCE_HEIGHT;
+      const foot = Math.min(frame.y + ROAD_SURFACE_LIFT, desertGroundY(groundHeightAt, postSeat.x, postSeat.z, frame.y + ROAD_SURFACE_LIFT));
+      dummy.position.set(postSeat.x, (top + foot) * 0.5, postSeat.z);
       dummy.rotation.set(0, Math.atan2(frame.tx, frame.tz), 0);
-      dummy.scale.set(0.12, FENCE_HEIGHT, 0.12);
+      dummy.scale.set(0.12, top - foot, 0.12);
       dummy.updateMatrix();
       posts.push(dummy.matrix.clone());
     }
@@ -406,7 +405,7 @@ function addRuins(
     root.add(mesh);
   };
   bake(new THREE.ConeGeometry(1, 1, 7), new THREE.MeshStandardMaterial({ color: 0x2f6b3a, roughness: 0.78 }), cypress);
-  bake(new THREE.CylinderGeometry(1, 1.08, 1, 8), new THREE.MeshStandardMaterial({ color: 0xd8c4a4, roughness: 0.8 }), columns);
+  bake(carveOasisRock(new THREE.CylinderGeometry(1, 1.08, 1, 10, 6), 7, [0.42, 2.3, 0.42]), createOasisRockMaterial(), columns);
 }
 
 function addColosseumArc(
@@ -454,13 +453,7 @@ async function dressSprites(
   store.textures.push(colosseum, classic, bear);
 
   const finish = frameAt(track, track.length - 36);
-  const finishRadius = 54 * 0.72;
-  const finishSeat = desertResolveDecor(
-    track,
-    finish.x + finish.nx * -1 * (track.def.roadHalfWidth + 46 + finishRadius),
-    finish.z + finish.nz * -1 * (track.def.roadHalfWidth + 46 + finishRadius),
-    finishRadius,
-  );
+  const finishSeat = finishColosseumSeat(track);
   if (finishSeat) {
     addColosseumArc(
       store,
@@ -476,13 +469,7 @@ async function dressSprites(
   const curve = frameAt(track, 420);
   const next = frameAt(track, 468);
   const outside = turnSide(curve, next) < 0 ? 1 : -1;
-  const curveRadius = 50 * 0.72;
-  const curveSeat = desertResolveDecor(
-    track,
-    curve.x + curve.nx * outside * (track.def.roadHalfWidth + 48 + curveRadius),
-    curve.z + curve.nz * outside * (track.def.roadHalfWidth + 48 + curveRadius),
-    curveRadius,
-  );
+  const curveSeat = curveColosseumSeat(track);
   if (curveSeat) {
     addColosseumArc(
       store,
@@ -534,13 +521,14 @@ export function buildDesertTheme(
   store: MeshStore,
   root: THREE.Group,
   track: TrackRuntime,
-  groundHeightAt: (x: number, z: number) => number,
+  fallbackHeightAt: (x: number, z: number) => number,
   lite = false,
 ): DesertThemeView {
+  const groundHeightAt = hasOasisTerrain() ? getOasisTerrainHeight : fallbackHeightAt;
   const group = new THREE.Group();
   group.name = "desert-italy-theme";
   root.add(group);
-  addCatchFences(store, group, track);
+  addCatchFences(store, group, track, groundHeightAt);
   addGrandstands(store, group, track, lite, groundHeightAt);
   addRuins(store, group, track, lite, groundHeightAt);
   const alive = { current: true };

@@ -5,6 +5,7 @@ import { frameAt, tInRange, type TrackRuntime } from "../game/tracks/trackData";
 import { desertHitsOtherRoad, desertHitsRoad, desertObbClearsRoads, desertResolveDecor } from "../game/tracks/desertDecor";
 import { inIceLoopRail } from "../game/tracks/iceLoop";
 import { createIceMaterial, iceSpireGeometry, tagIceSeat } from "../game/tracks/iceTerrain";
+import { carveOasisRock, createOasisRockMaterial, tagOasisSeat } from "../game/tracks/oasisTerrain";
 import type { MeshStore, ScenicMotion } from "../game/props";
 import { themeFromTrack, type GuideTheme } from "./trackTextures";
 
@@ -42,6 +43,12 @@ function bake(store: MeshStore, root: THREE.Object3D, geometry: THREE.BufferGeom
 function bakeIce(store: MeshStore, root: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, matrices: THREE.Matrix4[], footOffset: number): number {
   const count = bake(store, root, geometry, material, matrices);
   if (count > 0) tagIceSeat(root.children[root.children.length - 1] as THREE.InstancedMesh, footOffset);
+  return count;
+}
+
+function bakeOasis(store: MeshStore, root: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, matrices: THREE.Matrix4[], footOffset: number): number {
+  const count = bake(store, root, geometry, material, matrices);
+  if (count > 0) tagOasisSeat(root.children[root.children.length - 1], footOffset);
   return count;
 }
 
@@ -129,6 +136,7 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
               keepMat(store, new THREE.MeshStandardMaterial({ color: 0xffe08a, emissive: 0xffa834, emissiveIntensity: 0.45, transparent: true, opacity: 0.62, roughness: 0.5 })),
             );
             swirl.position.set(swirlSeat.x, swirlSeat.y + 1.6, swirlSeat.z);
+            tagOasisSeat(swirl, 1.6);
             swirl.rotation.x = Math.PI / 2.4;
             root.add(swirl);
             swirls.push(swirl);
@@ -161,10 +169,10 @@ export function buildLandmarks(store: MeshStore, root: THREE.Object3D, track: Tr
       canyonArches += 1;
     }
     counts.canyonArches = canyonArches;
-    counts.mesas = bake(store, root, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xd26f38, roughness: 0.84 }), mesas);
-    counts.mesaCaps = bake(store, root, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x8f4120, roughness: 0.88 }), caps);
-    counts.cactus = bake(store, root, new THREE.CylinderGeometry(0.5, 0.62, 1, 7), new THREE.MeshStandardMaterial({ color: 0x3f8f46, roughness: 0.8 }), cactus);
-    counts.flags = bake(store, root, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xffe29e, emissive: 0xff9f1c, emissiveIntensity: 0.25, roughness: 0.55 }), flags);
+    counts.mesas = bakeOasis(store, root, carveOasisRock(new THREE.BoxGeometry(1, 1, 1, 4, 4, 4), 3, [9, 4.8, 6.5]), createOasisRockMaterial(), mesas, 2.2);
+    counts.mesaCaps = bakeOasis(store, root, carveOasisRock(new THREE.BoxGeometry(1, 1, 1, 3, 2, 3), 4, [7.6, 1.2, 5.4]), createOasisRockMaterial(), caps, 4.8);
+    counts.cactus = bakeOasis(store, root, new THREE.CylinderGeometry(0.5, 0.62, 1, 7), new THREE.MeshStandardMaterial({ color: 0x3f8f46, roughness: 0.8 }), cactus, 1.4);
+    counts.flags = bakeOasis(store, root, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xffe29e, emissive: 0xff9f1c, emissiveIntensity: 0.25, roughness: 0.55 }), flags, 3.2);
     counts.sandSwirls = swirls.length;
   }
 

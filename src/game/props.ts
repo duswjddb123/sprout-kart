@@ -9,6 +9,17 @@ import { frameAt, pitAt, projectNear, tInRange, type Frame, type TrackRuntime } 
 import { desertResolveDecor } from "./tracks/desertDecor";
 import { buildIndustrialTerrain } from "./tracks/industrialTerrain";
 import { buildMineTerrain } from "./tracks/mineTerrain";
+import {
+  buildOasisTerrain,
+  carveOasisRock,
+  createOasisRockMaterial,
+  desertBackdropSites,
+  getOasisTerrainHeight,
+  oasisPond,
+  reseatOasisDecor,
+  type OasisPond,
+  type OasisSite,
+} from "./tracks/oasisTerrain";
 import { buildIceTerrain, createIceMaterial, iceSeatY, iceSpireGeometry, reseatIceDecor, tagIceSeat, type IcePad } from "./tracks/iceTerrain";
 
 export type VisualTheme = "desert" | "forest" | "sea" | "space" | "village";
@@ -628,11 +639,42 @@ function buildIceWorld(store: MeshStore, root: THREE.Object3D, track: TrackRunti
   return { groundHeightAt: terrain.groundHeightAt, update: water };
 }
 
+function desertPyramidSeats(track: TrackRuntime, reach: number): { x: number; z: number }[] {
+  const seats: { x: number; z: number }[] = [];
+  for (const angle of [0.4, 2.4]) {
+    const far = seatDistant(track, Math.cos(angle) * reach * 0.78, 0, Math.sin(angle) * reach * 0.78);
+    const resolved = desertResolveDecor(track, far.x, far.z, 12);
+    if (resolved) seats.push(resolved);
+  }
+  return seats;
+}
+
+function desertMarketSeat(track: TrackRuntime, reach: number): { x: number; z: number } | null {
+  const market = seatDistant(track, -reach * 0.35, 0, reach * 0.48);
+  return desertResolveDecor(track, market.x, market.z, 9);
+}
+
+function buildOasisWorld(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, reach: number, lite: boolean): WorldView {
+  const width = reach * 2.5;
+  const oasis = seatDistant(track, reach * 0.42, 0, reach * 0.2);
+  const oasisSeat = desertResolveDecor(track, oasis.x, oasis.z, 11);
+  const pond = oasisSeat ? oasisPond(oasisSeat.x, oasisSeat.z, 10, width, lite) : null;
+  const sites: OasisSite[] = desertBackdropSites(track);
+  for (const seat of desertPyramidSeats(track, reach)) sites.push({ x: seat.x, z: seat.z, radius: 12 });
+  const market = desertMarketSeat(track, reach);
+  if (market) sites.push({ x: market.x + 4, z: market.z + 2, radius: 9 });
+  const groundHeightAt = buildOasisTerrain(store, root, track, width, lite, pond, sites);
+  addDesertSet(store, root, track, reach, pond);
+  reseatOasisDecor(root);
+  return { groundHeightAt, update: () => undefined };
+}
+
 export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, theme: VisualTheme, reach: number, lite = false): WorldView {
   if (track.def.id === "ice") return buildIceWorld(store, root, track, reach, lite);
   if (track.def.id === "village") {
     return { groundHeightAt: buildIndustrialTerrain(store, root, track, reach * 2.5, lite), update: () => undefined };
   }
+  if (track.def.id === "forest") return buildOasisWorld(store, root, track, reach, lite);
   if (track.def.id === "mine") {
     return { groundHeightAt: buildMineTerrain(store, root, track, reach * 2.5, lite), update: () => undefined };
   }
@@ -1006,14 +1048,15 @@ function bushGeometry(): THREE.BufferGeometry {
   return merged([a, b]);
 }
 
-function rockGeometry(): THREE.BufferGeometry {
-  const rock = new THREE.DodecahedronGeometry(0.85, 0);
+function rockGeometry(variant: number): THREE.BufferGeometry {
+  const rock = new THREE.DodecahedronGeometry(0.85, 1);
   rock.scale(1.2, 0.7, 1);
   rock.translate(0, 0.4, 0);
-  return rock;
+  return carveOasisRock(rock, variant);
 }
 
-function addDesertSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, reach: number): void {
+function addDesertSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, reach: number, pondSite: OasisPond | null = null): void {
+  const ground = (x: number, z: number): number => getOasisTerrainHeight(x, z) - 0.1;
   const palms: THREE.Matrix4[] = [];
   const cacti: THREE.Matrix4[] = [];
   const rocks: THREE.Matrix4[] = [];
@@ -1025,15 +1068,17 @@ function addDesertSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntim
     const radius = i % 4 === 0 ? 0.7 : i % 4 === 1 ? 1.1 : i % 4 === 2 ? 0.9 : 1.6;
     const resolved = desertResolveDecor(track, seat.x, seat.z, radius);
     if (!resolved || nearPitWorks(track, resolved.x, resolved.z, 7)) continue;
+    if (pondSite && Math.hypot(resolved.x - pondSite.x, resolved.z - pondSite.z) < pondSite.surfaceRadius) continue;
     const yaw = Math.atan2(frame.tx, frame.tz);
-    if (i % 4 === 0) cacti.push(place(resolved.x, 0, resolved.z, yaw));
-    else if (i % 4 === 1) rocks.push(place(resolved.x, 0, resolved.z, yaw, 0.8 + (i % 3) * 0.2, 0.8, 0.9));
-    else if (i % 4 === 2) bushes.push(place(resolved.x, 0, resolved.z, yaw, 1, 0.9 + (i % 3) * 0.1, 1));
-    else palms.push(place(resolved.x, 0, resolved.z, yaw, 1, 1 + (i % 3) * 0.08, 1));
+    const y = ground(resolved.x, resolved.z);
+    if (i % 4 === 0) cacti.push(place(resolved.x, y, resolved.z, yaw));
+    else if (i % 4 === 1) rocks.push(place(resolved.x, y, resolved.z, yaw, 0.8 + (i % 3) * 0.2, 0.8, 0.9));
+    else if (i % 4 === 2) bushes.push(place(resolved.x, y, resolved.z, yaw, 1, 0.9 + (i % 3) * 0.1, 1));
+    else palms.push(place(resolved.x, y, resolved.z, yaw, 1, 1 + (i % 3) * 0.08, 1));
   }
   bake(store, root, palmGeometry(), new THREE.MeshStandardMaterial({ color: 0x2f9a4a, roughness: 0.6 }), palms);
   bake(store, root, cactusGeometry(), new THREE.MeshStandardMaterial({ color: 0x3f8f45, roughness: 0.55 }), cacti);
-  bake(store, root, rockGeometry(), new THREE.MeshStandardMaterial({ color: 0xc9844a, roughness: 0.78 }), rocks);
+  bake(store, root, rockGeometry(1), createOasisRockMaterial(), rocks);
   bake(store, root, bushGeometry(), new THREE.MeshStandardMaterial({ color: 0x6aaa3a, roughness: 0.7 }), bushes);
   const nearPalms: THREE.Matrix4[] = [];
   const nearRocks: THREE.Matrix4[] = [];
@@ -1047,44 +1092,43 @@ function addDesertSet(store: MeshStore, root: THREE.Object3D, track: TrackRuntim
     const resolved = desertResolveDecor(track, seat.x, seat.z, radius);
     if (!resolved) continue;
     const yaw = Math.atan2(frame.tx, frame.tz);
-    if (i % 3 === 0) nearPalms.push(place(resolved.x, 0, resolved.z, yaw, 0.92, 0.95 + (i % 3) * 0.06, 0.92));
-    else if (i % 3 === 1) nearRocks.push(place(resolved.x, 0, resolved.z, yaw, 0.7 + (i % 2) * 0.25, 0.7, 0.8));
-    else nearBushes.push(place(resolved.x, 0, resolved.z, yaw));
+    const y = ground(resolved.x, resolved.z);
+    if (i % 3 === 0) nearPalms.push(place(resolved.x, y, resolved.z, yaw, 0.92, 0.95 + (i % 3) * 0.06, 0.92));
+    else if (i % 3 === 1) nearRocks.push(place(resolved.x, y, resolved.z, yaw, 0.7 + (i % 2) * 0.25, 0.7, 0.8));
+    else nearBushes.push(place(resolved.x, y, resolved.z, yaw));
   }
   bake(store, root, palmGeometry(), new THREE.MeshStandardMaterial({ color: 0x2f9a4a, roughness: 0.6 }), nearPalms);
-  bake(store, root, rockGeometry(), new THREE.MeshStandardMaterial({ color: 0xc9844a, roughness: 0.78 }), nearRocks);
+  bake(store, root, rockGeometry(2), createOasisRockMaterial(), nearRocks);
   bake(store, root, bushGeometry(), new THREE.MeshStandardMaterial({ color: 0x7cb342, roughness: 0.7 }), nearBushes);
   const stone = new THREE.MeshStandardMaterial({ color: 0xe7c48a, roughness: 0.78 });
   const gold = new THREE.MeshStandardMaterial({ color: 0xffd56a, metalness: 0.65, roughness: 0.28, emissive: 0xffc14a, emissiveIntensity: 0.25 });
-  for (const angle of [0.4, 2.4]) {
-    const far = seatDistant(track, Math.cos(angle) * reach * 0.78, 0, Math.sin(angle) * reach * 0.78);
-    const resolved = desertResolveDecor(track, far.x, far.z, 12);
-    if (!resolved) continue;
+  for (const resolved of desertPyramidSeats(track, reach)) {
     const pyramid = new THREE.Group();
+    const baseY = ground(resolved.x, resolved.z);
     for (let step = 0; step < 5; step += 1) {
       const block = new THREE.Mesh(keepGeo(store, new THREE.BoxGeometry(16 - step * 2.6, 3, 16 - step * 2.6)), keepMat(store, step === 4 ? gold : stone));
-      block.position.set(resolved.x, far.y + 1.5 + step * 3, resolved.z);
+      block.position.set(resolved.x, baseY + 1.5 + step * 3, resolved.z);
       pyramid.add(block);
     }
     root.add(pyramid);
   }
-  const oasis = seatDistant(track, reach * 0.42, 0, reach * 0.2);
-  const oasisSeat = desertResolveDecor(track, oasis.x, oasis.z, 11);
-  if (oasisSeat) {
+  if (pondSite) {
     const pond = new THREE.Mesh(
-      keepGeo(store, new THREE.CircleGeometry(10, 20)),
+      keepGeo(store, new THREE.CircleGeometry(pondSite.surfaceRadius, 32)),
       keepMat(store, new THREE.MeshStandardMaterial({ color: 0x3ec0d8, roughness: 0.18, metalness: 0.2, envMapIntensity: 0.9 })),
     );
     pond.rotation.x = -Math.PI / 2;
-    pond.position.set(oasisSeat.x, oasis.y + 0.2, oasisSeat.z);
+    pond.position.set(pondSite.x, pondSite.waterY, pondSite.z);
+    pond.name = "oasis-pond";
     root.add(pond);
   }
   const tents: THREE.Matrix4[] = [];
-  const market = seatDistant(track, -reach * 0.35, 0, reach * 0.48);
-  const marketSeat = desertResolveDecor(track, market.x, market.z, 9);
+  const marketSeat = desertMarketSeat(track, reach);
   if (marketSeat) {
     for (let i = 0; i < 6; i += 1) {
-      tents.push(place(marketSeat.x + (i % 3) * 4, market.y + 1.2, marketSeat.z + Math.floor(i / 3) * 4, i, 1.6, 1.4, 1.6));
+      const x = marketSeat.x + (i % 3) * 4;
+      const z = marketSeat.z + Math.floor(i / 3) * 4;
+      tents.push(place(x, ground(x, z) + 1.4, z, i, 1.6, 1.4, 1.6));
     }
   }
   bake(store, root, new THREE.ConeGeometry(1.4, 2, 4), new THREE.MeshStandardMaterial({ color: 0xff6b4a, roughness: 0.6 }), tents);

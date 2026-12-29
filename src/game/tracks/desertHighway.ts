@@ -8,6 +8,7 @@ import {
   desertObjectClearsRoads,
   desertResolveDecor,
 } from "./desertDecor";
+import { carveOasisRock, createOasisRockMaterial, getOasisTerrainHeight } from "./oasisTerrain";
 import { frameAt, tInRange, type Frame, type TrackRuntime } from "./trackData";
 
 function keepGeo(store: MeshStore, geometry: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -167,8 +168,9 @@ function addPillars(store: MeshStore, root: THREE.Group, track: TrackRuntime, fr
   const placePillar = (x: number, z: number, height: number, yaw: number, ignoreS: number): void => {
     if (!desertObbClearsRoads(track, x, z, yaw, pillarHalf, pillarHalf, 5.1, ignoreS, 28)) return;
     const pillar = new THREE.Mesh(geo, material);
-    pillar.scale.set(1, height, 1);
-    pillar.position.set(x, 0, z);
+    const foot = Math.min(0, getOasisTerrainHeight(x, z) - 0.3);
+    pillar.scale.set(1, height - foot, 1);
+    pillar.position.set(x, foot, z);
     pillar.rotation.y = yaw;
     pillar.castShadow = false;
     pillar.receiveShadow = true;
@@ -279,7 +281,7 @@ function addCornerArrows(store: MeshStore, root: THREE.Group, track: TrackRuntim
 function addSandstoneTunnel(store: MeshStore, root: THREE.Group, track: TrackRuntime): void {
   if (!track.tunnel) return;
   const rock = keepMat(store, new THREE.MeshStandardMaterial({ color: 0xc46a38, roughness: 0.86, metalness: 0.04, side: THREE.DoubleSide }));
-  const dark = keepMat(store, new THREE.MeshStandardMaterial({ color: 0x8c4120, roughness: 0.9, metalness: 0.03 }));
+  const sandstone = keepMat(store, createOasisRockMaterial());
   const rawFrames: Frame[] = [];
   for (let i = 0; i < track.samples.length; i += 1) {
     const t = track.samples[i].s / track.length;
@@ -306,8 +308,8 @@ function addSandstoneTunnel(store: MeshStore, root: THREE.Group, track: TrackRun
 
   const archGeo = keepGeo(store, new THREE.TorusGeometry(innerHalf + 0.55, 0.45, 8, 18, Math.PI));
   const wallH = 9.6;
-  const wallGeo = keepGeo(store, new THREE.BoxGeometry(1.8, wallH, 4.6));
-  const cliffGeo = keepGeo(store, new THREE.BoxGeometry(8.4, 14.8, 10.8));
+  const wallGeo = keepGeo(store, carveOasisRock(new THREE.BoxGeometry(1.8, wallH, 4.6, 2, 6, 3), 5));
+  const cliffGeo = keepGeo(store, carveOasisRock(new THREE.BoxGeometry(8.4, 14.8, 10.8, 5, 7, 5), 6));
 
   for (const frames of safeRuns) {
     const positions: number[] = [];
@@ -360,8 +362,11 @@ function addSandstoneTunnel(store: MeshStore, root: THREE.Group, track: TrackRun
         const wallSeat = desertResolveDecor(track, rawWx, rawWz, 2.55);
         if (!wallSeat) continue;
         if (!desertObbClearsRoads(track, wallSeat.x, wallSeat.z, yaw, 0.9, 2.3, 5.2)) continue;
-        const wall = new THREE.Mesh(wallGeo, dark);
-        wall.position.set(wallSeat.x, frame.y + wallH * 0.5, wallSeat.z);
+        const wall = new THREE.Mesh(wallGeo, sandstone);
+        const foot = Math.min(frame.y, getOasisTerrainHeight(wallSeat.x, wallSeat.z) - 0.3);
+        const height = frame.y + wallH - foot;
+        wall.scale.y = height / wallH;
+        wall.position.set(wallSeat.x, foot + height * 0.5, wallSeat.z);
         wall.rotation.y = yaw;
         root.add(wall);
       }
@@ -377,8 +382,8 @@ function addSandstoneTunnel(store: MeshStore, root: THREE.Group, track: TrackRun
       const seated = desertResolveDecor(track, rawX, rawZ, 7.0);
       if (!seated) continue;
       if (!desertObbClearsRoads(track, seated.x, seated.z, yaw, 4.2, 5.4, 5.2)) continue;
-      const cliff = new THREE.Mesh(cliffGeo, rock);
-      cliff.position.set(seated.x, 7.2, seated.z);
+      const cliff = new THREE.Mesh(cliffGeo, sandstone);
+      cliff.position.set(seated.x, getOasisTerrainHeight(seated.x, seated.z) + 7.0, seated.z);
       cliff.rotation.y = yaw;
       cliff.castShadow = false;
       cliff.receiveShadow = true;
