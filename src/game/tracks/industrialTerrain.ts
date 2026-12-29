@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { PIT_ROAD_WIDTH, SHORTCUT_HALF_WIDTH } from "../../config/constants";
-import { createProceduralNoise, fbm2D, ridgeNoise2D, smoothstep, type ProceduralNoise } from "../../utils/proceduralNoise";
+import { createProceduralNoise, fbm2D, smoothstep, type ProceduralNoise } from "../../utils/proceduralNoise";
 import { pitApproachWidthOf, pitForkShift, pitOuterWiden, pitSurfaceY } from "../pitHub";
 import type { MeshStore } from "../props";
 import { frameAt, tInRange, type TrackRuntime } from "./trackData";
@@ -12,25 +12,21 @@ export const INDUSTRIAL_TERRAIN = {
   segmentsLite: 80,
   lotFrequency: 0.018,
   lotAmplitude: 0.12,
-  ridgeFrequency: 0.0105,
-  ridgeAmplitude: 40,
-  ridgeOctaves: 4,
-  rubbleFrequency: 0.034,
-  rubbleAmplitude: 4.2,
-  rubbleOctaves: 2,
+  blockFrequency: 0.012,
+  blockOctaves: 3,
+  blockSteps: 6,
+  blockHeight: 42,
+  blockCells: 2,
   lotEnd: 62,
-  quarryFull: 104,
-  terraceStep: 6,
+  skylineFull: 104,
 } as const;
 
 const ROAD_GAP = 0.6;
 const LOT_GAP = 0.4;
 
-const CONCRETE_LIGHT = new THREE.Color(0x7a7d82);
-const CONCRETE_DARK = new THREE.Color(0x63666b);
-const DUST = new THREE.Color(0x5c534a);
-const SLATE_LIGHT = new THREE.Color(0x3b4048);
-const SLATE_DARK = new THREE.Color(0x2a2e35);
+const STEEL_LIGHT = new THREE.Color(0x4a5568);
+const STEEL_DARK = new THREE.Color(0x2d3748);
+const PRECAST = new THREE.Color(0x8a94a0);
 
 const noise: ProceduralNoise = createProceduralNoise(INDUSTRIAL_CITY_SEED);
 
@@ -102,21 +98,83 @@ function collectGuards(track: TrackRuntime, halfW: number): Guard[] {
   return guards;
 }
 
-function paintIndustrial(out: THREE.Color, normalY: number, height01: number, grain: number): THREE.Color {
-  const h = Math.min(1, Math.max(0, height01));
-  out.copy(CONCRETE_DARK).lerp(CONCRETE_LIGHT, Math.min(1, Math.max(0, 0.35 + h * 0.5 + grain * 0.45)));
-  const dust = 1 - smoothstep(0.86, 0.97, normalY);
-  out.lerp(DUST, dust);
-  const rock = 1 - smoothstep(0.62, 0.84, normalY);
-  if (rock > 0) {
-    const tone = Math.min(1, Math.max(0, h * 0.8 + grain * 0.3));
-    out.setRGB(
-      mix(out.r, mix(SLATE_DARK.r, SLATE_LIGHT.r, tone), rock),
-      mix(out.g, mix(SLATE_DARK.g, SLATE_LIGHT.g, tone), rock),
-      mix(out.b, mix(SLATE_DARK.b, SLATE_LIGHT.b, tone), rock),
-    );
-  }
-  return out;
+function blockHash(x: number, z: number, salt: number): number {
+  let h = Math.imul(x + 4096, 73856093) ^ Math.imul(z + 4096, 19349663) ^ Math.imul(salt, 83492791);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+
+function createIndustrialMaterial(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.78,
+    metalness: 0.12,
+    envMapIntensity: 0.3,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  });
+  const yellow = { value: new THREE.Color(0xf6c90e) };
+  const cyan = { value: new THREE.Color(0x38bdf8) };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSafety = yellow;
+    shader.uniforms.uCyan = cyan;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nattribute vec3 aBlock;\nvarying vec3 vBlock;\nvarying vec3 vIndPos;\nvarying vec3 vIndN;",
+      )
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvBlock = aBlock;\nvIndPos = position;\nvIndN = normal;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+uniform vec3 uSafety;
+uniform vec3 uCyan;
+varying vec3 vBlock;
+varying vec3 vIndPos;
+varying vec3 vIndN;
+float indHash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float indSeam(float v, float period, float width) {
+  float f = abs(fract(v / period + 0.5) - 0.5) * period;
+  float aa = max(fwidth(v), 0.001);
+  return (1.0 - smoothstep(width, width + aa * 1.5, f)) * (1.0 - smoothstep(period * 0.08, period * 0.3, aa));
+}`,
+      )
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+        float indWall = 1.0 - step(0.6, abs(vIndN.y));
+        vec2 indUv = indWall > 0.5 ? vec2(abs(vIndN.x) > 0.5 ? vIndPos.z : vIndPos.x, vIndPos.y) : vIndPos.xz;
+        float grainFade = 1.0 - smoothstep(0.08, 0.3, length(fwidth(indUv)));
+        float indGrain = (indHash(floor(indUv * 6.0)) * 0.06 - 0.03) * grainFade;
+        float indPanel = max(indSeam(indUv.x, 6.0, 0.08), indSeam(indUv.y, indWall > 0.5 ? 3.5 : 6.0, 0.08));
+        float indTone = indHash(floor(indUv / vec2(6.0, indWall > 0.5 ? 3.5 : 6.0))) * 0.08 - 0.04;
+        float ribPhase = indUv.x * 5.2;
+        float ribFade = 1.0 - smoothstep(1.2, 3.0, fwidth(ribPhase));
+        float indRib = sin(ribPhase) * 0.09 * ribFade * indWall * step(0.5, vBlock.z);
+        diffuseColor.rgb *= 1.0 + indGrain + indTone + indRib - indPanel * 0.22;
+        vec3 indAccentCol = vBlock.z > 1.5 ? uCyan : uSafety;
+        float below = vBlock.x - vIndPos.y;
+        float aaY = max(fwidth(vIndPos.y), 0.02);
+        float topLine = smoothstep(0.25, 0.25 + aaY, below) * (1.0 - smoothstep(0.7, 0.7 + aaY, below));
+        float gapLine = indSeam(indUv.x, 18.0, 0.12) * step(0.6, indHash(vec2(floor(indUv.x / 18.0 + 0.5), floor(vBlock.x))));
+        float accentOn = step(0.35, indHash(vec2(floor(indUv.x / 14.0), floor(vBlock.x))));
+        float indAccent = max(topLine * accentOn, gapLine * 0.8) * indWall * step(-0.5, vBlock.z) * step(1.5, vBlock.x - vBlock.y);
+        diffuseColor.rgb = mix(diffuseColor.rgb, indAccentCol, indAccent * 0.85);`,
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\ntotalEmissiveRadiance += indAccentCol * indAccent * 0.25;",
+      );
+  };
+  material.customProgramCacheKey = () => "industrial-block-terrain";
+  return material;
 }
 
 export function buildIndustrialTerrain(
@@ -228,8 +286,7 @@ export function buildIndustrialTerrain(
   }
 
   const lotOpts = { octaves: 2, frequency: INDUSTRIAL_TERRAIN.lotFrequency };
-  const ridgeOpts = { octaves: INDUSTRIAL_TERRAIN.ridgeOctaves, frequency: INDUSTRIAL_TERRAIN.ridgeFrequency, sharpness: 1.8 };
-  const rubbleOpts = { octaves: INDUSTRIAL_TERRAIN.rubbleOctaves, frequency: INDUSTRIAL_TERRAIN.rubbleFrequency, gain: 0.55 };
+  const blockOpts = { octaves: INDUSTRIAL_TERRAIN.blockOctaves, frequency: INDUSTRIAL_TERRAIN.blockFrequency };
   const pitSpots = track.pitLanes.flatMap((lane) => lane.approachSamples.filter((_, i) => i % 4 === 0));
   const grains = new Float32Array(count);
 
@@ -244,27 +301,11 @@ export function buildIndustrialTerrain(
       grains[index] = grain;
       const lotY = base[index] - LOT_GAP + grain * INDUSTRIAL_TERRAIN.lotAmplitude * safeMask;
 
-      // Building district stays flat; quarry cliffs rise only beyond it.
-      const quarryMask = smoothstep(INDUSTRIAL_TERRAIN.lotEnd, INDUSTRIAL_TERRAIN.quarryFull, clear) * safeMask;
-      let y = lotY;
-      if (quarryMask > 0) {
-        const ridge = ridgeNoise2D(noise, x + 173, z - 89, ridgeOpts);
-        const rubble = fbm2D(noise, x - 421, z + 257, rubbleOpts);
-        const crest = Math.min(1, Math.max(0, (ridge - 0.06) * 1.55));
-        const raw = crest * INDUSTRIAL_TERRAIN.ridgeAmplitude + 3;
-        const step = INDUSTRIAL_TERRAIN.terraceStep;
-        const level = raw / step;
-        const bench = (Math.floor(level) + smoothstep(0.55, 1, level - Math.floor(level))) * step;
-        const cliff = mix(raw, bench, 0.6);
-        const debris = (rubble * 0.5 + 0.5) * INDUSTRIAL_TERRAIN.rubbleAmplitude;
-        y += (cliff + debris) * quarryMask;
-      }
-
-      if (pitSpots.some((spot) => Math.abs(spot.x - x) < 20 && Math.abs(spot.z - z) < 20)) {
+      if (pitSpots.some((spot) => Math.abs(spot.x - x) < 24 && Math.abs(spot.z - z) < 24)) {
         const pitY = pitSurfaceY(track, x, z);
         if (pitY !== null) caps[index] = Math.min(caps[index], pitY - ROAD_GAP);
       }
-      heights[index] = Math.min(y, caps[index]);
+      heights[index] = Math.min(lotY, caps[index]);
     }
   }
 
@@ -294,38 +335,144 @@ export function buildIndustrialTerrain(
     }
   }
 
-  const geometry = new THREE.PlaneGeometry(width, width, segs, segs);
-  geometry.rotateX(-Math.PI / 2);
-  geometry.deleteAttribute("uv");
-  const pos = geometry.getAttribute("position") as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i += 1) pos.setY(i, heights[i]);
-  pos.needsUpdate = true;
-  geometry.computeVertexNormals();
-
-  const nor = geometry.getAttribute("normal") as THREE.BufferAttribute;
-  const colors = new Float32Array(count * 3);
-  const tint = new THREE.Color();
-  for (let i = 0; i < count; i += 1) {
-    const height01 = (heights[i] - base[i]) / 40;
-    paintIndustrial(tint, nor.getY(i), height01, grains[i]);
-    colors[i * 3] = tint.r;
-    colors[i * 3 + 1] = tint.g;
-    colors[i * 3 + 2] = tint.b;
+  // Stepped industrial blocks beyond the building district.
+  const span = INDUSTRIAL_TERRAIN.blockCells;
+  const blocks = Math.ceil(segs / span);
+  const blockTop = new Float32Array(blocks * blocks).fill(NaN);
+  const blockKind = new Float32Array(blocks * blocks);
+  const steps = INDUSTRIAL_TERRAIN.blockSteps;
+  for (let bz = 0; bz < blocks; bz += 1) {
+    for (let bx = 0; bx < blocks; bx += 1) {
+      const x0 = bx * span;
+      const z0 = bz * span;
+      const x1 = Math.min(segs, x0 + span);
+      const z1 = Math.min(segs, z0 + span);
+      let clear = Infinity;
+      let cap = Infinity;
+      let floorY = -Infinity;
+      let baseSum = 0;
+      let n = 0;
+      for (let iz = z0; iz <= z1; iz += 1) {
+        for (let ix = x0; ix <= x1; ix += 1) {
+          const i = iz * cols + ix;
+          clear = Math.min(clear, clears[i]);
+          cap = Math.min(cap, caps[i]);
+          floorY = Math.max(floorY, heights[i]);
+          baseSum += base[i];
+          n += 1;
+        }
+      }
+      const safeMask = smoothstep(margin, margin + 12, clear);
+      const mask = smoothstep(INDUSTRIAL_TERRAIN.lotEnd, INDUSTRIAL_TERRAIN.skylineFull, clear) * safeMask;
+      if (mask <= 0.05) continue;
+      // Merge neighbouring cells into wider factory footprints.
+      const macroX = Math.floor(bx / 2);
+      const macroZ = Math.floor(bz / 2);
+      const merge = blockHash(macroX, macroZ, 3);
+      const sx = merge < 0.55 ? macroX * 2 : bx;
+      const sz = merge < 0.3 ? macroZ * 2 : bz;
+      const wx = -halfW + (sx + 0.5) * span * cell;
+      const wz = -halfW + (sz + 0.5) * span * cell;
+      const fbm = Math.min(0.999, Math.max(0, fbm2D(noise, wx + 173, wz - 89, blockOpts) * 1.6 + 0.55 + (blockHash(sx, sz, 7) - 0.5) * 0.4));
+      const stepped = Math.floor(fbm * steps) / steps;
+      const tier = Math.floor(mask * 3.999) / 3;
+      const lift = (0.2 + stepped * 0.8) * INDUSTRIAL_TERRAIN.blockHeight * (0.3 + tier * 0.7);
+      const street = blockHash(bx, bz, 11) < 0.05;
+      const unit = INDUSTRIAL_TERRAIN.blockHeight / steps;
+      const raw = baseSum / n + (street ? unit * 0.5 : lift);
+      const top = Math.floor(Math.min(raw, cap) / (unit * 0.5)) * (unit * 0.5);
+      if (top < floorY + 1.5) continue;
+      const k = bz * blocks + bx;
+      blockTop[k] = top;
+      const kind = blockHash(sx, sz, 19);
+      blockKind[k] = kind < 0.4 ? 0 : kind < 0.8 ? 1 : 2;
+    }
   }
-  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const attrs: number[] = [];
+  const tint = new THREE.Color();
+  const quad = (
+    a: number[], b: number[], c: number[], d: number[],
+    color: THREE.Color, top: number, bottom: number, kind: number,
+  ): void => {
+    for (const v of [a, b, c, a, c, d]) {
+      positions.push(v[0], v[1], v[2]);
+      colors.push(color.r, color.g, color.b);
+      attrs.push(top, bottom, kind);
+    }
+  };
+  const gridPoint = (ix: number, iz: number): number[] => [-halfW + ix * cell, heights[iz * cols + ix], -halfW + iz * cell];
+
+  for (let iz = 0; iz < segs; iz += 1) {
+    for (let ix = 0; ix < segs; ix += 1) {
+      const k = Math.floor(iz / span) * blocks + Math.floor(ix / span);
+      if (!Number.isNaN(blockTop[k])) continue;
+      const i = iz * cols + ix;
+      tint.copy(STEEL_DARK).lerp(STEEL_LIGHT, Math.min(1, Math.max(0, 0.55 + grains[i] * 0.6)));
+      // Winding matches PlaneGeometry rotated -PI/2: +Y facing.
+      quad(gridPoint(ix, iz), gridPoint(ix, iz + 1), gridPoint(ix + 1, iz + 1), gridPoint(ix + 1, iz), tint, 0, 0, -1);
+    }
+  }
+
+  const edgeLow = (bx: number, bz: number, dx: number, dz: number): number => {
+    const nx = bx + dx;
+    const nz = bz + dz;
+    if (nx >= 0 && nz >= 0 && nx < blocks && nz < blocks) {
+      const other = blockTop[nz * blocks + nx];
+      if (!Number.isNaN(other)) return other;
+    }
+    let low = Infinity;
+    const x0 = bx * span;
+    const z0 = bz * span;
+    const x1 = Math.min(segs, x0 + span);
+    const z1 = Math.min(segs, z0 + span);
+    for (let s = 0; s <= span; s += 1) {
+      const ix = dx < 0 ? x0 : dx > 0 ? x1 : Math.min(x1, x0 + s);
+      const iz = dz < 0 ? z0 : dz > 0 ? z1 : Math.min(z1, z0 + s);
+      low = Math.min(low, heights[iz * cols + ix]);
+    }
+    return low - 0.2;
+  };
+
+  for (let bz = 0; bz < blocks; bz += 1) {
+    for (let bx = 0; bx < blocks; bx += 1) {
+      const k = bz * blocks + bx;
+      const top = blockTop[k];
+      if (Number.isNaN(top)) continue;
+      const kind = blockKind[k];
+      const ax = -halfW + bx * span * cell;
+      const az = -halfW + bz * span * cell;
+      const cx = -halfW + Math.min(segs, (bx + 1) * span) * cell;
+      const cz = -halfW + Math.min(segs, (bz + 1) * span) * cell;
+      const shade = blockHash(bx, bz, 23);
+      if (kind === 0) tint.copy(PRECAST).lerp(STEEL_LIGHT, shade * 0.25);
+      else tint.copy(STEEL_LIGHT).lerp(PRECAST, 0.25 + shade * 0.3);
+      quad([ax, top, az], [ax, top, cz], [cx, top, cz], [cx, top, az], tint, top, top, kind);
+      if (kind === 0) tint.copy(PRECAST).lerp(STEEL_LIGHT, 0.35 + shade * 0.2);
+      else tint.copy(STEEL_DARK).lerp(STEEL_LIGHT, 0.35 + shade * 0.65);
+      const wall = (dx: number, dz: number, p: number[], q: number[]): void => {
+        const low = edgeLow(bx, bz, dx, dz);
+        if (low >= top - 0.01) return;
+        quad([p[0], top, p[1]], [p[0], low, p[1]], [q[0], low, q[1]], [q[0], top, q[1]], tint, top, low, kind);
+      };
+      wall(-1, 0, [ax, az], [ax, cz]);
+      wall(1, 0, [cx, cz], [cx, az]);
+      wall(0, -1, [cx, az], [ax, az]);
+      wall(0, 1, [ax, cz], [cx, cz]);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute("aBlock", new THREE.Float32BufferAttribute(attrs, 3));
+  geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   geometry.computeBoundingBox();
 
-  const material = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    roughness: 0.88,
-    metalness: 0.02,
-    envMapIntensity: 0.3,
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
-  });
+  const material = createIndustrialMaterial();
   store.geos.push(geometry);
   store.mats.push(material);
   const ground = new THREE.Mesh(geometry, material);
@@ -340,6 +487,8 @@ export function buildIndustrialTerrain(
     const gz = Math.max(0, Math.min(segs - 0.0001, (z + halfW) / cell));
     const ix = Math.floor(gx);
     const iz = Math.floor(gz);
+    const block = blockTop[Math.floor(iz / span) * blocks + Math.floor(ix / span)];
+    if (!Number.isNaN(block)) return block;
     const fx = gx - ix;
     const fz = gz - iz;
     const a = iz * cols + ix;
@@ -347,8 +496,7 @@ export function buildIndustrialTerrain(
     const yB = heights[a + 1];
     const yC = heights[a + cols];
     const yD = heights[a + cols + 1];
-    if (fx + fz <= 1) return yA + fx * (yB - yA) + fz * (yC - yA);
-    return yD + (1 - fx) * (yC - yD) + (1 - fz) * (yB - yD);
+    return mix(mix(yA, yB, fx), mix(yC, yD, fx), fz);
   };
   activeHeight = heightAt;
   return heightAt;

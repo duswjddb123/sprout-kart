@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { pitApproachWidthOf } from "../pitHub";
 import type { Frame, TrackRuntime } from "./trackData";
 
 export const DESERT_DECOR_GAP = 6;
@@ -70,7 +71,17 @@ function forEachDesertRoadPoint(
     const midS = i + 1 < samples.length ? (cur.s + next.s) * 0.5 : (cur.s + track.length) * 0.5;
     visit((cur.x + next.x) * 0.5, (cur.z + next.z) * 0.5, midS, true);
   }
+  const spread = Math.max(0, pitApproachWidthOf(track) * 0.5 - track.def.roadHalfWidth);
   for (const lane of track.pitLanes) {
+    for (let i = 0; i < lane.approachSamples.length; i += 2) {
+      const cur = lane.approachSamples[i];
+      visit(cur.x + cur.nx * spread, cur.z + cur.nz * spread, -1, false);
+      visit(cur.x - cur.nx * spread, cur.z - cur.nz * spread, -1, false);
+    }
+    const end = lane.approachSamples[lane.approachSamples.length - 1];
+    if (end) {
+      for (const lat of [-spread, 0, spread]) visit(end.x + end.tx * 10 + end.nx * lat, end.z + end.tz * 10 + end.nz * lat, -1, false);
+    }
     for (const list of [lane.approachSamples, lane.entrySamples, lane.exitSamples]) {
       for (let i = 0; i < list.length; i += 1) {
         const cur = list[i];

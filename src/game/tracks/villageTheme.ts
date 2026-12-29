@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { KART_METER_M, ROAD_SURFACE_LIFT, START_LINE_S } from "../../config/constants";
 import { loadGltf, loadTexture, type LoadedModel } from "../assetLoader";
-import { pitSurfaceY } from "../pitHub";
+import { insidePitApproach, nearPitLaneT, pitSurfaceY } from "../pitHub";
 import type { MeshStore } from "../props";
 import { gridFor } from "../sampleGrid";
 import { decorOutsideWalls } from "../solidWalls";
@@ -167,6 +167,7 @@ function nearPitZone(track: TrackRuntime, x: number, z: number, pad: number): bo
   const hub = track.pitHub ?? track.pitNetwork?.hub;
   if (hub && Math.hypot(x - hub.center.x, z - hub.center.z) < hub.radius + pad + 8) return true;
   if (pitSurfaceY(track, x, z) !== null) return true;
+  if (insidePitApproach(track, x, z, pad + 3.5)) return true;
   for (const lane of track.pitLanes) {
     for (const list of [lane.approachSamples, lane.entrySamples, lane.exitSamples]) {
       for (const sample of list) {
@@ -178,7 +179,7 @@ function nearPitZone(track: TrackRuntime, x: number, z: number, pad: number): bo
 }
 
 function nearPitT(track: TrackRuntime, t: number, padT = 0.055): boolean {
-  return track.pits.some((pit) => tInRange(t, pit.t0 - padT, pit.t1 + padT));
+  return track.pits.some((pit) => tInRange(t, pit.t0 - padT, pit.t1 + padT)) || nearPitLaneT(track, t, padT);
 }
 
 function minRoadEdgeClearance(

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { ROAD_SURFACE_LIFT } from "../../config/constants";
 import type { MeshStore } from "../props";
 import { decorOutsideWalls, nudgeDecorOutside } from "../solidWalls";
+import { insidePitApproach } from "../pitHub";
 import { inIceLoopRail } from "./iceLoop";
 import { createIceMaterial, iceSeatY, iceShardGeometry } from "./iceTerrain";
 import { frameAt, tInRange, type TrackRuntime } from "./trackData";
@@ -38,12 +39,7 @@ function iceBlocked(track: TrackRuntime, x: number, z: number): boolean {
     if (inIceLoopRail(track, sample.s)) continue;
     if (Math.hypot(sample.x - x, sample.z - z) < clear) return true;
   }
-  for (const lane of track.pitLanes) {
-    for (const sample of lane.approachSamples) {
-      if (Math.hypot(sample.x - x, sample.z - z) < clear) return true;
-    }
-  }
-  return false;
+  return insidePitApproach(track, x, z, ICE_DECOR_CLEAR_M);
 }
 
 function seatOutside(

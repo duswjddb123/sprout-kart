@@ -31,14 +31,13 @@ import {
   FORK_MAIN_CLEAR_WIDTH,
   PIT_SIGN_GANTRY_AHEAD,
   PIT_SIGN_PREVIEW_AHEAD,
-  PIT_TUNNEL_SIDE,
   DECAL_VISUAL_LIFT,
   ROAD_SURFACE_LIFT,
   SIDE_FENCE_HEIGHT,
   USE_BLACKHOLE_PIT_TUNNEL,
 } from "../../config/constants";
 import { rampHeightAt, type BoostRamp } from "../ramps";
-import { buildPitHubView, pitApproachVisible, pitForkShift, pitGateOpen, pitOuterWiden } from "../pitHub";
+import { buildPitHubView, createPitChangeSignMaterial, PIT_CHANGE_SIGN_ASPECT, pitApproachVisible, pitForkShift, pitGateOpen, pitOuterWiden, pitSideAt } from "../pitHub";
 import { frameAt, loopDelta, projectNear, safeFenceLateral, tInRange, type CrossingMark, type Frame, type PitLane, type TrackRuntime } from "./trackData";
 import { buildIceLoopView, frameFromIceLoop, iceLoopFrameAt, nearIceLoopRail } from "./iceLoop";
 import { buildDesertHighway } from "./desertHighway";
@@ -645,6 +644,11 @@ function addTunnelAndDeck(store: Store, root: THREE.Group, track: TrackRuntime):
     const tunnelDummy = new THREE.Object3D();
     for (let i = 0; i < frames.length; i += 6) {
       const frame = frames[i];
+      const overFork = track.pitLanes.some((lane) => {
+        const ahead = loopDelta(frame.s, lane.entryTrackT * track.length - lane.approachLength, track.length);
+        return ahead > -PIT_SIGN_PREVIEW_AHEAD - 6 && ahead < lane.approachLength + 18;
+      });
+      if (overFork) continue;
       const yaw = Math.atan2(frame.tx, frame.tz);
       const arch = new THREE.Mesh(geo(store, new THREE.TorusGeometry(track.def.roadHalfWidth + 1.2, 0.28, 6, 12, Math.PI)), glass);
       arch.castShadow = false;
@@ -1003,20 +1007,6 @@ function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime):
     arrow.userData.visualOnly = true;
     root.add(arrow);
   }
-  if (track.pitNetwork) {
-    for (const lane of track.pitNetwork.lanes) {
-      const marks = [lane.approachSamples[1], lane.approachSamples[Math.max(1, lane.approachSamples.length - 3)]];
-      for (const sample of marks) {
-        if (!sample) continue;
-        const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(2.4, 3.2)), arrowMats.up);
-        layTrackArrow(track, arrow, sample as Frame, sample.x, sample.z, ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT);
-        arrow.userData.driveSurface = true;
-        arrow.userData.visualOnly = true;
-        root.add(arrow);
-        placed += 1;
-      }
-    }
-  }
   if (track.shortcut) {
     for (const s of [track.shortcut.s0, track.shortcut.s1]) {
       const frame = frameAt(track, s - 18);
@@ -1091,7 +1081,11 @@ function addChevronRails(store: Store, root: THREE.Group, track: TrackRuntime, l
     const next = track.samples[(i + 6) % track.samples.length];
     if (!frame || !next) continue;
     const t = frame.s / track.length;
-    if (tInRange(t, 0.0, 0.03) || track.pits.some((pit) => tInRange(t, pit.t0 - 0.03, pit.t1 + 0.03))) {
+    const nearFork = track.pitLanes.some((lane) => {
+      const ahead = loopDelta(frame.s, lane.entryTrackT * track.length - lane.approachLength, track.length);
+      return ahead > -12 && ahead < lane.approachLength + 20;
+    });
+    if (nearFork || tInRange(t, 0.0, 0.03) || track.pits.some((pit) => tInRange(t, pit.t0 - 0.03, pit.t1 + 0.03))) {
       flush();
       continue;
     }
@@ -1250,37 +1244,39 @@ function signTexture(paint: (ctx: CanvasRenderingContext2D, width: number, heigh
 function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, panel: THREE.Material, post: THREE.Material): void {
   if (!USE_BLACKHOLE_PIT_TUNNEL) return;
   const half = track.def.roadHalfWidth;
-  const gantryMap = signTexture((ctx, width, height) => {
-    ctx.fillStyle = "#F4F8FC";
-    ctx.fillRect(0, 0, width * 0.5, height);
-    ctx.fillStyle = "#5B2A86";
-    ctx.fillRect(width * 0.5, 0, width * 0.5, height);
-    ctx.fillStyle = "#1D4E89";
-    ctx.font = "900 92px Malgun Gothic, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("◀ 일반 트랙", width * 0.25, height * 0.38);
-    ctx.font = "800 54px Nunito, sans-serif";
-    ctx.fillText("TRACK", width * 0.25, height * 0.7);
-    ctx.fillStyle = "#FFE566";
-    ctx.font = "900 92px Malgun Gothic, sans-serif";
-    ctx.fillText("피트 터널 ▶", width * 0.75, height * 0.38);
-    ctx.font = "800 54px Nunito, sans-serif";
-    ctx.fillText("PIT TUNNEL", width * 0.75, height * 0.7);
-  }, 1536, 320);
-  const previewMap = signTexture((ctx, width, height) => {
-    ctx.fillStyle = "#FFF4C2";
-    ctx.fillRect(0, 0, width, height);
-    ctx.strokeStyle = "#7C3AED";
-    ctx.lineWidth = 18;
-    ctx.strokeRect(12, 12, width - 24, height - 24);
-    ctx.fillStyle = "#3B1764";
-    ctx.font = "900 68px Malgun Gothic, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("앞에 피트 전용 도로 →", width * 0.5, height * 0.54);
-  }, 1024, 220);
-  store.textures.push(gantryMap, previewMap);
+  const signMats = {
+    left: mat(store, createPitChangeSignMaterial("left")),
+    right: mat(store, createPitChangeSignMaterial("right")),
+  };
+  store.textures.push(signMats.left.map as THREE.Texture, signMats.right.map as THREE.Texture);
+  const backMat = mat(store, new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.6, metalness: 0.3 }));
+  const addBoard = (parent: THREE.Object3D, sideName: "left" | "right", w: number, x: number, bottom: number): number => {
+    const h = w / PIT_CHANGE_SIGN_ASPECT;
+    const board = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(w, h)), signMats[sideName]);
+    board.position.set(x, bottom + h * 0.5, -0.2);
+    board.rotation.y = Math.PI;
+    parent.add(board);
+    const back = new THREE.Mesh(geo(store, new THREE.BoxGeometry(w + 0.4, h + 0.4, 0.3)), backMat);
+    back.position.set(x, bottom + h * 0.5, 0);
+    parent.add(back);
+    return bottom + h;
+  };
+  const addGantry = (frame: Frame, sideName: "left" | "right", leftX: number, rightX: number, boardW: number, boardX: number, bottom: number): void => {
+    const gantry = new THREE.Group();
+    gantry.userData.pitForkKeep = true;
+    gantry.position.set(frame.x, frame.y, frame.z);
+    gantry.rotation.y = Math.atan2(frame.tx, frame.tz);
+    const top = addBoard(gantry, sideName, boardW, boardX, bottom);
+    for (const px of [rightX, leftX]) {
+      const pillar = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.5, top, 0.5)), post);
+      pillar.position.set(px, top * 0.5, 0.3);
+      gantry.add(pillar);
+    }
+    const beam = new THREE.Mesh(geo(store, new THREE.BoxGeometry(leftX - rightX, 0.45, 0.45)), post);
+    beam.position.set((leftX + rightX) * 0.5, bottom - 0.3, 0.3);
+    gantry.add(beam);
+    root.add(gantry);
+  };
 
   for (const lane of track.pitLanes) {
     const side = lane.entrySide === "left" ? 1 : -1;
@@ -1347,64 +1343,16 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     noseCap.position.set(nose.x + nose.nx * noseLat, nose.y + ROAD_SURFACE_LIFT + PIT_SEPARATOR_HEIGHT + 0.12, nose.z + nose.nz * noseLat);
     noseCap.userData.pitDivider = true;
     root.add(noseCap);
-    const pitOnLeft = lane.entrySide === "left";
-    const tireLabel = pitOnLeft ? "← 타이어 교체" : "타이어 교체 →";
-    const tireSignMap = signTexture((ctx, width, height) => {
-      ctx.fillStyle = "#071426";
-      ctx.fillRect(0, 0, width, height);
-      ctx.strokeStyle = "#5EEAD4";
-      ctx.lineWidth = 20;
-      ctx.strokeRect(16, 16, width - 32, height - 32);
-      const tireX = pitOnLeft ? width - 148 : 148;
-      ctx.fillStyle = "#FACC15";
-      ctx.beginPath();
-      ctx.arc(tireX, height * 0.5, 68, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "#071426";
-      ctx.lineWidth = 12;
-      ctx.beginPath();
-      ctx.arc(tireX, height * 0.5, 30, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = "#071426";
-      ctx.lineWidth = 8;
-      for (let i = 0; i < 8; i += 1) {
-        const ang = (i / 8) * Math.PI * 2;
-        ctx.beginPath();
-        ctx.moveTo(tireX + Math.cos(ang) * 42, height * 0.5 + Math.sin(ang) * 42);
-        ctx.lineTo(tireX + Math.cos(ang) * 62, height * 0.5 + Math.sin(ang) * 62);
-        ctx.stroke();
-      }
-      ctx.fillStyle = "#FDE047";
-      ctx.font = "900 92px Malgun Gothic, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(tireLabel, width * 0.5, height * 0.5);
-      const arrowX = pitOnLeft ? 78 : width - 78;
-      const dir = pitOnLeft ? -1 : 1;
-      ctx.fillStyle = "#5EEAD4";
-      ctx.beginPath();
-      ctx.moveTo(arrowX + dir * 36, height * 0.5);
-      ctx.lineTo(arrowX - dir * 18, height * 0.5 - 42);
-      ctx.lineTo(arrowX - dir * 18, height * 0.5 + 42);
-      ctx.closePath();
-      ctx.fill();
-    }, 1536, 384);
-    store.textures.push(tireSignMap);
-    const tirePole = new THREE.Mesh(
-      geo(store, new THREE.BoxGeometry(0.16, 1.15, 0.16)),
-      mat(store, new THREE.MeshBasicMaterial({ color: 0xfacc15 })),
-    );
-    tirePole.position.set(nose.x + nose.nx * noseLat, nose.y + ROAD_SURFACE_LIFT + PIT_SEPARATOR_HEIGHT + 0.7, nose.z + nose.nz * noseLat);
-    tirePole.userData.pitDivider = true;
-    root.add(tirePole);
-    const tireSign = new THREE.Mesh(
-      geo(store, new THREE.PlaneGeometry(3.45, 0.9)),
-      mat(store, new THREE.MeshBasicMaterial({ map: tireSignMap, side: THREE.DoubleSide })),
-    );
-    tireSign.position.set(nose.x + nose.nx * noseLat, nose.y + ROAD_SURFACE_LIFT + PIT_SEPARATOR_HEIGHT + 1.55, nose.z + nose.nz * noseLat);
-    tireSign.rotation.y = Math.atan2(-nose.tx, -nose.tz);
-    tireSign.userData.pitDivider = true;
-    root.add(tireSign);
+    const noseSign = new THREE.Group();
+    noseSign.userData.pitForkKeep = true;
+    noseSign.position.set(nose.x + nose.nx * noseLat, nose.y + ROAD_SURFACE_LIFT, nose.z + nose.nz * noseLat);
+    noseSign.rotation.y = Math.atan2(nose.tx, nose.tz);
+    const noseBottom = 9.2;
+    const noseTop = addBoard(noseSign, lane.entrySide, 10.5, 0, noseBottom);
+    const nosePole = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.4, noseTop, 0.4)), post);
+    nosePole.position.set(0, noseTop * 0.5, 0.35);
+    noseSign.add(nosePole);
+    root.add(noseSign);
     // Rounded V-shaped buffer wings tapering smoothly from nose into divider rail
     const noseYaw = Math.atan2(nose.tx, nose.tz);
     for (const wingSign of [-1, 1]) {
@@ -1419,83 +1367,28 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       wing.userData.pitDivider = true;
       root.add(wing);
     }
-    const trackArrowMap = signTexture((ctx, width, height) => {
-      ctx.fillStyle = "#16324F";
-      ctx.fillRect(0, 0, width, height);
-      ctx.fillStyle = "#F8FAFC";
-      ctx.font = "900 54px Malgun Gothic, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("← 일반 트랙", width * 0.5, height * 0.54);
-    }, 384, 96);
-    const pitArrowMap = signTexture((ctx, width, height) => {
-      ctx.fillStyle = "#3B2A08";
-      ctx.fillRect(0, 0, width, height);
-      ctx.fillStyle = "#FFE566";
-      ctx.font = "900 54px Malgun Gothic, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("피트 →", width * 0.5, height * 0.54);
-    }, 320, 96);
-    store.textures.push(trackArrowMap, pitArrowMap);
-    const trackArrow = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.4, 0.58),
-      new THREE.MeshBasicMaterial({ map: trackArrowMap, side: THREE.DoubleSide }),
-    );
-    trackArrow.position.set(nose.x + nose.nx * (noseLat - side * 1.15), nose.y + 2.24, nose.z + nose.nz * (noseLat - side * 1.15));
-    trackArrow.rotation.y = Math.atan2(-nose.tx, -nose.tz);
-    trackArrow.userData.pitDivider = true;
-    root.add(trackArrow);
-    const pitArrow = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.8, 0.58),
-      new THREE.MeshBasicMaterial({ map: pitArrowMap, side: THREE.DoubleSide }),
-    );
-    pitArrow.position.set(nose.x + nose.nx * (noseLat + side * 1.05), nose.y + 2.24, nose.z + nose.nz * (noseLat + side * 1.05));
-    pitArrow.rotation.y = Math.atan2(-nose.tx, -nose.tz);
-    pitArrow.userData.pitDivider = true;
-    root.add(pitArrow);
-
     const gantryAhead = Math.max(0, PIT_DIVIDER_START_AHEAD - PIT_SIGN_GANTRY_AHEAD);
     const gantryWiden = pitOuterWiden(gantryAhead, track);
     const gantryFrame = frameAt(track, forkS - PIT_SIGN_GANTRY_AHEAD);
-    const gantry = new THREE.Group();
-    gantry.userData.pitForkKeep = true;
-    gantry.position.set(gantryFrame.x, gantryFrame.y, gantryFrame.z);
-    gantry.rotation.y = Math.atan2(gantryFrame.tx, gantryFrame.tz);
-    const postMat = post;
     const forkShift = pitForkShift(track);
     const iceInner = track.def.id === "ice" ? ICE_DECOR_CLEAR_M : 1.15;
     const leftPillarX = side > 0 ? half + forkShift + gantryWiden + 0.95 : half + iceInner;
     const rightPillarX = side < 0 ? -(half + forkShift + gantryWiden + 0.95) : -(half + iceInner);
     const span = leftPillarX - rightPillarX;
-    const centerX = (leftPillarX + rightPillarX) * 0.5;
-    for (const px of [rightPillarX, leftPillarX]) {
-      const pillar = new THREE.Mesh(geo(store, new THREE.BoxGeometry(0.38, 6.6, 0.38)), postMat);
-      pillar.position.set(px, 3.3, 0);
-      gantry.add(pillar);
-    }
-    const board = new THREE.Mesh(
-      new THREE.PlaneGeometry(span, 2.15),
-      new THREE.MeshBasicMaterial({ map: gantryMap, side: THREE.DoubleSide }),
-    );
-    board.position.set(centerX, 5.15, 0);
-    board.rotation.y = Math.PI;
-    gantry.add(board);
-    root.add(gantry);
+    const boardW = Math.max(16.5, Math.min(span - 1, 21));
+    const boardX = side * Math.max(0, (boardW - span) * 0.5) + (leftPillarX + rightPillarX) * 0.5;
+    addGantry(gantryFrame, lane.entrySide, leftPillarX, rightPillarX, boardW, boardX, 9.4);
 
-    const previewFrame = frameAt(track, mouthS - PIT_SIGN_PREVIEW_AHEAD);
-    const preview = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.6, 1.2),
-      new THREE.MeshBasicMaterial({ map: previewMap, side: THREE.DoubleSide }),
-    );
-    const previewLat = -(half + (track.def.id === "ice" ? ICE_DECOR_CLEAR_M + 2.8 : 1.8));
-    preview.position.set(
-      previewFrame.x + previewFrame.nx * previewLat,
-      previewFrame.y + SIDE_FENCE_HEIGHT + 1.15,
-      previewFrame.z + previewFrame.nz * previewLat,
-    );
-    preview.rotation.y = Math.atan2(-previewFrame.tx, -previewFrame.tz);
-    root.add(preview);
+    let previewS = mouthS - PIT_SIGN_PREVIEW_AHEAD;
+    for (const other of track.pitLanes) {
+      if (other === lane) continue;
+      const gap = loopDelta(mouthS, other.entryTrackT * track.length, track.length);
+      if (gap > 0 && gap < PIT_SIGN_PREVIEW_AHEAD + 20) previewS = mouthS - Math.max(16, gap - 20);
+    }
+    while (track.def.id === "ice" && nearIceLoopRail(track, frameAt(track, previewS).s, 6) && previewS < mouthS - 12) previewS += 4;
+    const previewFrame = frameAt(track, previewS);
+    const previewX = half + iceInner;
+    addGantry(previewFrame, lane.entrySide, previewX, -previewX, Math.min(previewX * 2 - 0.8, 15), 0, 9.4);
 
     const arrowMat = mat(store, new THREE.MeshBasicMaterial({
       map: roadArrowTexture("up", "#ffe14a"),
@@ -1605,7 +1498,6 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
 
 function clearForkMainLaneVisuals(track: TrackRuntime, root: THREE.Object3D): void {
   const half = track.def.roadHalfWidth;
-  const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
   root.updateMatrixWorld(true);
   const pos = new THREE.Vector3();
   const hasKeepAncestor = (node: THREE.Object3D | null): boolean => {
@@ -1631,6 +1523,7 @@ function clearForkMainLaneVisuals(track: TrackRuntime, root: THREE.Object3D): vo
         break;
       }
       const outer = half + pitForkShift(track) + pitOuterWiden(Math.max(0, ahead), track) - 0.55;
+      const pitSide = pitSideAt(track, proj.s);
       if (ahead < PIT_FORK_PREVIEW_M - 1.2 && proj.lateral * pitSide >= half - 0.7 && proj.lateral * pitSide <= outer) {
         mesh.visible = false;
         break;

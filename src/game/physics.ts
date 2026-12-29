@@ -131,7 +131,6 @@ import {
   PIT_APPROACH_CLEAR_OFFSET,
   PIT_DIVIDER_START_AHEAD,
   PIT_WALL_MARGIN,
-  PIT_TUNNEL_SIDE,
   SPEED,
   USE_BLACKHOLE_PIT_TUNNEL,
   STEER,
@@ -144,7 +143,7 @@ import {
 } from "../config/constants";
 import { clamp, damp, lerp, positiveMod, wrapAngle } from "./math";
 import { aiDifficultyPreset } from "./aiDifficulty";
-import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachHit, pitApproachOpen, pitApproachWidthOf, pitForkShift, pitSurfaceY, pitTunnelTrigger } from "./pitHub";
+import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachHit, pitApproachOpen, pitApproachWidthOf, pitForkShift, pitSideAt, pitSurfaceY, pitTunnelTrigger } from "./pitHub";
 import { rampAt, rampSidePush, rampSurfaceY, straightRunway } from "./ramps";
 import { resolveSolidWalls, substepCount, wallPenetration } from "./solidWalls";
 import { boundaryAt, checkpointCursor, frameAt, loopDelta, onShortcut, pitApproach, pitAt, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
@@ -1127,7 +1126,7 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
   const margin = Math.max(AI_WALL_CLEAR_M, 1.84 * 0.9);
   const here = driveCorridor(track, body.s);
   const aheadCorridor = driveCorridor(track, body.s + look);
-  const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
+  const pitSide = pitSideAt(track, body.s);
   const needPit = !body.pitUsedThisLap && body.tireHealth <= Math.max(28, Math.min(78, aiPitTirePct(body.characterId) + preset.pitTireBias));
   body.wantPit = needPit ? "tire" : null;
   const pitNow = needPit && (pitApproach(track, body.s) || Boolean(here.preview || here.lane || here.split || aheadCorridor.preview || aheadCorridor.lane));
@@ -2628,7 +2627,7 @@ function clampDriveCorridor(body: KartBody, track: TrackRuntime, s: number): { n
   const corridor = driveCorridor(track, proj.s);
   const margin = body.radius + Math.max(PIT_WALL_MARGIN, WALL_SAFE_INSET);
   const pit = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z, body.s, body.y) : null;
-  const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
+  const pitSide = pitSideAt(track, proj.s);
   const onPitSide = pit !== null || (corridor.lane !== null && proj.lateral * pitSide > track.def.roadHalfWidth + pitForkShift(track) - 0.8);
   if (body.pitUsedThisLap && corridor.lane && onPitSide) {
     const slide = pitSide > 0 ? Math.min(proj.lateral, track.def.roadHalfWidth - margin) : Math.max(proj.lateral, -(track.def.roadHalfWidth - margin));
@@ -2659,8 +2658,8 @@ function clampDriveCorridor(body: KartBody, track: TrackRuntime, s: number): { n
   const bound = boundaryAt(track, proj.s);
   const leftPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, 1);
   const rightPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, -1);
-  const leftClosed = bound.hasLeftWall || leftPitOpen || (corridor.lane !== null && PIT_TUNNEL_SIDE === "left");
-  const rightClosed = bound.hasRightWall || rightPitOpen || (corridor.lane !== null && PIT_TUNNEL_SIDE === "right");
+  const leftClosed = bound.hasLeftWall || leftPitOpen || (corridor.lane !== null && pitSide > 0);
+  const rightClosed = bound.hasRightWall || rightPitOpen || (corridor.lane !== null && pitSide < 0);
   if (leftClosed && proj.lateral > maxLat) {
     const delta = maxLat - proj.lateral;
     body.x += proj.frame.nx * delta;
@@ -2723,7 +2722,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   const rightCommitted = (committed?.side ?? 0) < 0;
   const pitHitNow = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z, body.s, body.y) : null;
   const corridorNow = driveCorridor(track, proj.s);
-  const pitSideNow = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
+  const pitSideNow = pitSideAt(track, proj.s);
   const onApproach = USE_BLACKHOLE_PIT_TUNNEL && (pitHitNow !== null || (corridorNow.lane !== null && proj.lateral * pitSideNow > half + pitForkShift(track) - 0.6));
   const pitOuter = half + pitForkShift(track) + PIT_APPROACH_GAP + pitApproachWidthOf(track) + PIT_APPROACH_CLEAR_OFFSET - body.radius * 0.35;
   const leftPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, 1);
@@ -2783,7 +2782,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
     const dist = Math.hypot(dx, dz);
     const side = proj.lateral >= 0 ? 1 : -1;
     const closed = side > 0 ? bound.hasLeftWall : bound.hasRightWall;
-    const tunnelSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
+    const tunnelSide = pitSideAt(track, proj.s);
     const inTunnelMouth = USE_BLACKHOLE_PIT_TUNNEL && track.pitLanes.some((lane) => {
       const mouthS = lane.entryTrackT * track.length - lane.approachLength;
       const ahead = loopDelta(proj.s, mouthS, track.length);

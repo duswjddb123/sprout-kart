@@ -12,14 +12,13 @@ import {
   PIT_APPROACH_GAP,
   PIT_DIVIDER_START_AHEAD,
   PIT_SEPARATOR_HEIGHT,
-  PIT_TUNNEL_SIDE,
   WALL_BLOCK_Y_MAX,
   WALL_LAYER_Y_TOLERANCE,
   WALL_SLIDE_MAX_ANGLE_DEG,
 } from "../config/constants";
 import { clamp } from "./math";
 import type { KartBody } from "./physics";
-import { driveCorridor, pitApproachWidthOf, pitForkShift, pitRailBlocked } from "./pitHub";
+import { driveCorridor, insidePitApproach, pitApproachWidthOf, pitForkShift, pitRailBlocked, pitSideAt } from "./pitHub";
 import { gridFor } from "./sampleGrid";
 import { frameAt, loopDelta, projectNear, safeFenceLateral, type Frame, type TrackRuntime } from "./tracks/trackData";
 import { nearIceLoopRail } from "./tracks/iceLoop";
@@ -244,9 +243,19 @@ function wallInvadesRoad(track: TrackRuntime, x: number, z: number, y: number): 
     }
   } else {
     for (const lane of track.pitLanes) {
+      const mouthS = lane.entryTrackT * track.length - lane.approachLength;
+      const side = lane.entrySide === "left" ? 1 : -1;
       for (const sample of lane.approachSamples) {
         if (Math.abs(sample.y - y) >= 2.4) continue;
-        if (Math.hypot(sample.x - x, sample.z - z) < pitApproachWidthOf(track) * 0.42) return true;
+        if (Math.hypot(sample.x - x, sample.z - z) >= pitApproachWidthOf(track) * 0.42) continue;
+        if (sample.s >= PIT_DIVIDER_START_AHEAD) return true;
+        const frame = frameAt(track, mouthS + sample.s);
+        const along = (x - frame.x) * frame.tx + (z - frame.z) * frame.tz;
+        if (Math.abs(along) > 2) continue;
+        const lat = ((x - frame.x) * frame.nx + (z - frame.z) * frame.nz) * side;
+        const corridor = driveCorridor(track, mouthS + sample.s);
+        const outer = side < 0 ? corridor.rightWall : corridor.leftWall;
+        if (lat > half - 1.2 && lat < outer - 0.6) return true;
       }
     }
   }
@@ -312,6 +321,22 @@ function wallCrossesDriveLane(track: TrackRuntime, seg: SolidWallSegment): boole
         const a = samples[i];
         const b = samples[i + 1];
         if (Math.abs(a.y - seg.yMin) >= 2.4) continue;
+        if (a.s < PIT_DIVIDER_START_AHEAD) {
+          const mouthS = lane.entryTrackT * track.length - lane.approachLength;
+          const side = lane.entrySide === "left" ? 1 : -1;
+          const fa = frameAt(track, mouthS + a.s);
+          const fb = frameAt(track, mouthS + b.s);
+          const ca = driveCorridor(track, mouthS + a.s);
+          const cb = driveCorridor(track, mouthS + b.s);
+          const oa = side < 0 ? ca.rightWall : ca.leftWall;
+          const ob = side < 0 ? cb.rightWall : cb.leftWall;
+          for (const u of [0, 0.3, 0.6, 0.85]) {
+            const la = side * (half - 0.4 + (oa - half) * u);
+            const lb = side * (half - 0.4 + (ob - half) * u);
+            if (crosses(fa.x + fa.nx * la, fa.z + fa.nz * la, fb.x + fb.nx * lb, fb.z + fb.nz * lb)) return true;
+          }
+          continue;
+        }
         for (const lat of [0, pitHalf * 0.4, -pitHalf * 0.4, pitHalf * 0.75, -pitHalf * 0.75]) {
           if (crosses(a.x + a.nx * lat, a.z + a.nz * lat, b.x + b.nx * lat, b.z + b.nz * lat)) return true;
         }
@@ -467,7 +492,6 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
 
 function dropForkMainLaneIntruders(track: TrackRuntime, segments: SolidWallSegment[]): void {
   const half = track.def.roadHalfWidth;
-  const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
   for (let i = segments.length - 1; i >= 0; i -= 1) {
     const seg = segments[i];
     if (seg.source !== "pit-road" && seg.source !== "mouth" && seg.source !== "main") continue;
@@ -489,10 +513,43 @@ function dropForkMainLaneIntruders(track: TrackRuntime, segments: SolidWallSegme
         drop = true;
         break;
       }
-      if ((seg.source === "main" || seg.source === "mouth") && proj.lateral * pitSide > half - 1.2) {
+      if ((seg.source === "main" || seg.source === "mouth") && proj.lateral * pitSideAt(track, proj.s) > half - 1.2) {
         drop = true;
         break;
       }
+    }
+    if (drop) segments.splice(i, 1);
+  }
+  // Clear any leftover collider inside the widened pit corridor.
+  for (let i = segments.length - 1; i >= 0; i -= 1) {
+    const seg = segments[i];
+    if (seg.source === "pit-road" || seg.source === "divider" || seg.source === "pit-hub") continue;
+    const y = wallRoadY(seg);
+    let drop = false;
+    for (const lane of track.pitLanes) {
+      const side = lane.entrySide === "left" ? 1 : -1;
+      const mouthS = lane.entryTrackT * track.length - lane.approachLength;
+      const mid = frameAt(track, mouthS + lane.approachLength * 0.5);
+      if (Math.hypot(seg.x1 - mid.x, seg.z1 - mid.z) > lane.approachLength + half + pitApproachWidthOf(track)) continue;
+      for (const u of [0, 0.5, 1]) {
+        const px = seg.x1 + (seg.x2 - seg.x1) * u;
+        const pz = seg.z1 + (seg.z2 - seg.z1) * u;
+        for (const sample of lane.approachSamples) {
+          if (Math.abs(sample.y - y) >= 2.4 || sample.s > lane.approachLength - 1) continue;
+          const frame = frameAt(track, mouthS + sample.s);
+          const along = (px - frame.x) * frame.tx + (pz - frame.z) * frame.tz;
+          if (Math.abs(along) > 1.2) continue;
+          const lat = ((px - frame.x) * frame.nx + (pz - frame.z) * frame.nz) * side;
+          const corridor = driveCorridor(track, mouthS + sample.s);
+          const outer = side < 0 ? corridor.rightWall : corridor.leftWall;
+          if (lat > half - 1.2 && lat < outer - 0.3) {
+            drop = true;
+            break;
+          }
+        }
+        if (drop) break;
+      }
+      if (drop) break;
     }
     if (drop) segments.splice(i, 1);
   }
@@ -1429,7 +1486,7 @@ function ignoresPitWallOnMain(track: TrackRuntime, x: number, z: number, y: numb
 function ignoresMainWallOnPit(track: TrackRuntime, x: number, z: number, y: number, source: WallSource, hintS?: number): boolean {
   if (!USE_BLACKHOLE_PIT_TUNNEL || source !== "main") return false;
   const proj = projectNear(track, x, z, hintS, y);
-  const pitSide = PIT_TUNNEL_SIDE === "left" ? 1 : -1;
+  const pitSide = pitSideAt(track, proj.s);
   if (proj.lateral * pitSide < track.def.roadHalfWidth - 1.8) return false;
   return track.pitLanes.some((lane) => {
     const laneSide = lane.entrySide === "left" ? 1 : -1;
@@ -1618,6 +1675,7 @@ export function substepCount(speed: number, dt: number, radius = 0.92): number {
 }
 
 export function decorOutsideWalls(track: TrackRuntime, x: number, z: number, y: number): boolean {
+  if (USE_BLACKHOLE_PIT_TUNNEL && insidePitApproach(track, x, z, 2)) return false;
   const world = track.solidWalls;
   let nearest: SolidWallSegment | null = null;
   let best = Infinity;

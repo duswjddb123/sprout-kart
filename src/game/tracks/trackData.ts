@@ -597,6 +597,16 @@ export function createTrackRuntime(def: TrackDef): TrackRuntime {
   runtime.boundaries = buildBoundaries(runtime);
   const stairs = planStairs(runtime);
   runtime.ramps = stairs.ramps;
+  if (def.id === "forest" && runtime.pitLanes.length > 1) {
+    // Plan the desert boost pads against the original single-pit layout, then drop only pads inside a new fork.
+    const legacy: TrackRuntime = { ...runtime, pits: [runtime.pits[0]], pitLanes: [runtime.pitLanes[0]] };
+    legacy.pitNetwork = { ...runtime.pitNetwork, lanes: legacy.pitLanes };
+    legacy.boundaries = buildBoundaries(legacy);
+    runtime.ramps = planStairs(legacy).ramps.filter((ramp) => !runtime.pitLanes.some((lane) => {
+      const ahead = loopDelta(ramp.s, lane.entryTrackT * runtime.length - lane.approachLength, runtime.length);
+      return ahead > -ramp.length && ahead < lane.approachLength + ramp.length;
+    }));
+  }
   runtime.deletedStairs = stairs.deleted;
   runtime.solidWalls = buildSolidWalls(runtime);
   console.info(`[stairs] deleted=${stairs.deleted.length} ramps=${stairs.ramps.length} deletedAt=${stairs.deleted.map((stair) => `${stair.index}@${stair.x.toFixed(1)},${stair.z.toFixed(1)}`).join(";")}`);
@@ -993,7 +1003,7 @@ function placeSafePits(
   const exitMeters = SPEED.base * 0.62;
   const chosen: number[] = [];
   const forestPrefT = Math.min(0.145, 252 / Math.max(1, length));
-  const preferredTs = trackId === "forest" ? [forestPrefT] : [...PIT_NORM_POSITIONS];
+  const preferredTs = trackId === "forest" ? [forestPrefT, ...PIT_NORM_POSITIONS.slice(1)] : [...PIT_NORM_POSITIONS];
   return preferredTs.map((preferred, index) => {
     let bestT: number = preferred;
     let bestScore = Infinity;

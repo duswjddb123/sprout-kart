@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { ROAD_SURFACE_LIFT, SIDE_FENCE_HEIGHT, TERRAIN_CARVE_DEPTH, type TrackId } from "../config/constants";
 import { glowPanel, listTextures } from "./textures";
-import { pitSurfaceY } from "./pitHub";
+import { insidePitApproach, nearPitLaneT, pitSurfaceY } from "./pitHub";
 import { decorOutsideWalls, nudgeDecorOutside } from "./solidWalls";
 import { gridFor } from "./sampleGrid";
 import { frameAt, pitAt, projectNear, tInRange, type Frame, type TrackRuntime } from "./tracks/trackData";
@@ -90,7 +90,7 @@ function bake(store: MeshStore, root: THREE.Object3D, geometry: THREE.BufferGeom
 }
 
 function blocked(track: TrackRuntime, t: number): boolean {
-  return track.pits.some((pit) => tInRange(t, pit.t0 - 0.02, pit.t1 + 0.02));
+  return track.pits.some((pit) => tInRange(t, pit.t0 - 0.02, pit.t1 + 0.02)) || nearPitLaneT(track, t, 0.02);
 }
 
 function clearance(track: TrackRuntime): number {
@@ -133,6 +133,7 @@ function seatNearRoad(track: TrackRuntime, frame: Frame, side: number, extra: nu
 
 function iceRoadBlocked(track: TrackRuntime, x: number, z: number): boolean {
   const clear = track.def.roadHalfWidth + 4.5;
+  if (insidePitApproach(track, x, z, 4.5)) return true;
   for (const sample of track.samples) {
     if (Math.hypot(sample.x - x, sample.z - z) < clear) return true;
   }
@@ -150,6 +151,7 @@ function nearPitWorks(track: TrackRuntime, x: number, z: number, pad: number): b
   const hub = track.pitHub;
   if (hub && Math.hypot(x - hub.center.x, z - hub.center.z) < hub.radius + pad) return true;
   if (pitSurfaceY(track, x, z) !== null) return true;
+  if (insidePitApproach(track, x, z, pad)) return true;
   for (const lane of track.pitLanes) {
     const lists = track.def.id === "ice"
       ? [lane.approachSamples, lane.entrySamples, lane.exitSamples]

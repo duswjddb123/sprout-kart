@@ -59,7 +59,6 @@ import {
   MONKEY_TIRE_LOSS,
   DRIVE_SPEED,
   GUARD_ULT_CHARGE,
-  PIT_TUNNEL_SIDE,
   WOLF_STUN_SEC,
   ITEMS,
   JUMP,
@@ -229,7 +228,7 @@ import {
   snapToBay,
   stepPitExpress,
 } from "./pitExpress";
-import { createPitCutscene, pitApproachHit, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, resetUniqueSkillOnBaton, setIcePitGuideActive, setPitPortalSpent, type PitCutsceneController } from "./pitHub";
+import { createPitCutscene, pitApproachHit, pitSideAt, pitSurfaceY, pitTunnelTrigger, resetPitSpeedDecay, resetUniqueSkillOnBaton, setIcePitGuideActive, setPitPortalSpent, type PitCutsceneController } from "./pitHub";
 import { createPitBlackholeScene, type PitBlackholeScene } from "./pitBlackholeScene";
 import { aiDifficultyPreset, getAiDifficulty, readStoredAiDifficulty, setAiDifficulty } from "./aiDifficulty";
 import {
@@ -1527,7 +1526,7 @@ class Game {
     }
     this.lastTireHealth = player.body.tireHealth;
     const ahead = this.state === "RACING" && this.countdown <= 0 && pitApproach(this.runtime, player.body.s);
-    if (ahead && !this.pitHint) this.pushToast(PIT_TUNNEL_SIDE === "left" ? "앞에 피트 있음 ←" : "앞에 피트 있음 →");
+    if (ahead && !this.pitHint) this.pushToast(pitSideAt(this.runtime, player.body.s) > 0 ? "앞에 피트 있음 ←" : "앞에 피트 있음 →");
     this.pitHint = ahead;
     this.noteGhostSector(player.body);
     if (this.isSoloTutorial()) {
@@ -2248,12 +2247,14 @@ class Game {
     });
     setPitPortalSpent(pitUsedThisLap(this.player().body));
     const pitGuideKart = this.player().body;
-    const pitLane = this.runtime.pitLanes[0];
     let pitGuideOn = false;
-    if (this.runtime.def.id === "ice" && pitLane && pitGuideKart.tireHealth <= 30) {
-      const mouthS = pitLane.entryTrackT * this.runtime.length - pitLane.approachLength;
-      const toMouth = (mouthS - pitGuideKart.s + this.runtime.length) % this.runtime.length;
-      pitGuideOn = toMouth <= 150 || (pitGuideKart.s - mouthS + this.runtime.length) % this.runtime.length <= pitLane.approachLength + 4;
+    if (this.runtime.def.id === "ice" && pitGuideKart.tireHealth <= 30) {
+      const length = this.runtime.length;
+      pitGuideOn = this.runtime.pitLanes.some((pitLane) => {
+        const mouthS = pitLane.entryTrackT * length - pitLane.approachLength;
+        const toMouth = (mouthS - pitGuideKart.s + length) % length;
+        return toMouth <= 150 || (pitGuideKart.s - mouthS + length) % length <= pitLane.approachLength + 4;
+      });
     }
     setIcePitGuideActive(pitGuideOn);
     this.view.update(this.time, this.camera);

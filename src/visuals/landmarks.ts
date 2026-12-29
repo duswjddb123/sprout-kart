@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { ROAD_SURFACE_LIFT } from "../config/constants";
 import { decorOutsideWalls, nudgeDecorOutside } from "../game/solidWalls";
+import { insidePitApproach, nearPitLaneT } from "../game/pitHub";
 import { frameAt, tInRange, type TrackRuntime } from "../game/tracks/trackData";
 import { desertHitsOtherRoad, desertHitsRoad, desertObbClearsRoads, desertResolveDecor } from "../game/tracks/desertDecor";
 import { inIceLoopRail } from "../game/tracks/iceLoop";
@@ -53,7 +54,7 @@ function bakeOasis(store: MeshStore, root: THREE.Object3D, geometry: THREE.Buffe
 }
 
 function nearPit(track: TrackRuntime, t: number): boolean {
-  return track.pits.some((pit) => tInRange(t, pit.t0 - 0.04, pit.t1 + 0.04));
+  return track.pits.some((pit) => tInRange(t, pit.t0 - 0.04, pit.t1 + 0.04)) || nearPitLaneT(track, t, 0.04);
 }
 
 function seat(track: TrackRuntime, s: number, side: number, extra: number, objRadius = 1.2): { x: number; y: number; z: number; yaw: number } | null {
@@ -78,6 +79,7 @@ function seat(track: TrackRuntime, s: number, side: number, extra: number, objRa
 
 function iceDecorBlocked(track: TrackRuntime, x: number, z: number): boolean {
   const clear = track.def.roadHalfWidth + 4.5;
+  if (insidePitApproach(track, x, z, 4.5)) return true;
   for (const sample of track.samples) {
     if (Math.hypot(sample.x - x, sample.z - z) < clear) return true;
   }

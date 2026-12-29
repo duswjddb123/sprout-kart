@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { ROAD_SURFACE_LIFT } from "../../config/constants";
 import type { MeshStore } from "../props";
 import { decorOutsideWalls, nudgeDecorOutside } from "../solidWalls";
+import { nearPitLaneT } from "../pitHub";
 import {
   carveMineRock,
   createMineRockMaterial,
@@ -39,7 +40,7 @@ function groundY(x: number, z: number, fallback: number): number {
 }
 
 function nearPit(track: TrackRuntime, t: number): boolean {
-  return track.pits.some((pit) => tInRange(t, pit.t0 - 0.05, pit.t1 + 0.05));
+  return track.pits.some((pit) => tInRange(t, pit.t0 - 0.05, pit.t1 + 0.05)) || nearPitLaneT(track, t, 0.05);
 }
 
 function zoneKind(track: TrackRuntime, t: number): string {
