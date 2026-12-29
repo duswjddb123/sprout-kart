@@ -1450,10 +1450,6 @@ class Game {
         this.audio.boost();
         this.boostCount += 1;
       }
-      if (racer.body.wallHit) {
-        this.audio.wallHit();
-        this.wallHitCount += 1;
-      }
       if (racer.body.kartHit) {
         this.audio.kartHit();
         this.kartHitCount += 1;
@@ -1471,6 +1467,10 @@ class Game {
     }
     this.resolveBullCrush();
     const playerBody = this.player().body;
+    if (playerBody.wallHit && this.state === "RACING" && !playerBody.asleep && !this.isNetDriven(playerBody)) {
+      this.audio.wallHit();
+      this.wallHitCount += 1;
+    }
     const impacting = playerBody.wallHit || playerBody.kartHit;
     if (impacting && !this.impactContact) this.noteImpact(playerBody);
     this.impactContact = impacting;

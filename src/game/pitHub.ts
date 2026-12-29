@@ -1036,6 +1036,61 @@ export function driveCorridor(track: TrackRuntime, s: number): DriveCorridor {
   return base;
 }
 
+/** 피트 분리대 중심선까지의 트랙 로컬 거리. */
+export function pitDividerOffset(track: TrackRuntime): number {
+  return track.def.roadHalfWidth + pitForkShift(track) + PIT_APPROACH_GAP * 0.5;
+}
+
+/** 피트 분기 콜라이더가 본선 가장자리 바깥에 머무는 최소 거리. */
+export const PIT_COLLIDER_CLEAR = 0.6;
+
+export function pitDividerColliderOffset(track: TrackRuntime): number {
+  return Math.max(pitDividerOffset(track), track.def.roadHalfWidth + PIT_COLLIDER_CLEAR);
+}
+
+export const PIT_FORK_TAPER_M = 18;
+
+/** 분기 끝에서 본선 펜스 선으로 매끄럽게 돌아오는 분리대 콜라이더 위치. */
+export function pitDividerColliderAt(track: TrackRuntime, along: number, length: number): number {
+  const full = pitDividerColliderOffset(track);
+  const fence = track.def.roadHalfWidth + PIT_COLLIDER_CLEAR;
+  const t = Math.max(0, Math.min(1, (length - along) / PIT_FORK_TAPER_M));
+  return fence + (full - fence) * t;
+}
+
+export interface PitForkSpan {
+  lane: PitLaneRoad;
+  side: 1 | -1;
+  along: number;
+  mouthS: number;
+}
+
+/** s가 피트 분기 구간(앞뒤 여유 포함) 안에 있으면 그 분기를 돌려준다. */
+export function pitForkAt(track: TrackRuntime, s: number, before = 0.4, after = 0.6): PitForkSpan | null {
+  if (!USE_BLACKHOLE_PIT_TUNNEL) return null;
+  for (const lane of track.pitLanes) {
+    const mouthS = lane.entryTrackT * track.length - lane.approachLength;
+    const along = loopDelta(s, mouthS, track.length);
+    if (along < -before || along > lane.approachLength + after) continue;
+    return { lane, side: lane.entrySide === "left" ? 1 : -1, along, mouthS };
+  }
+  return null;
+}
+
+/** 본선 바깥, 피트 전용 차로 안에 있는 위치만 피트 분기로 판정한다. */
+export function pitBranchAt(track: TrackRuntime, x: number, z: number, hintS: number, kartY: number): PitForkSpan | null {
+  if (!USE_BLACKHOLE_PIT_TUNNEL || !pitForkAt(track, hintS, 20, 20)) return null;
+  const proj = projectNear(track, x, z, hintS, kartY);
+  if (Math.abs(proj.frame.y - kartY) > 2.6) return null;
+  const fork = pitForkAt(track, proj.s, 0, PIT_TRIGGER_INSIDE);
+  if (!fork) return null;
+  const offset = proj.lateral * fork.side;
+  const divider = pitDividerColliderOffset(track);
+  const inner = fork.along >= PIT_DIVIDER_START_AHEAD ? divider : track.def.roadHalfWidth + 0.35;
+  const outer = divider + PIT_APPROACH_GAP * 0.5 + pitApproachWidthOf(track) + PIT_TRIGGER_WIDTH_PAD;
+  return offset > inner && offset <= outer ? fork : null;
+}
+
 function approachSWindow(track: TrackRuntime, lane: PitLaneRoad, hintS: number): boolean {
   const mouthS = lane.entryTrackT * track.length - lane.approachLength;
   const ahead = loopDelta(hintS, mouthS, track.length);
@@ -2025,15 +2080,49 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
       root.add(wedge);
 
       // Slanted 3D sliding guide barrier shown ONLY when pit has already been used this lap (비스듬한 슬라이딩 유도벽).
-      const startF = frameAt(track, mouthS + 0.6);
-      const endF = frameAt(track, mouthS + PIT_DIVIDER_START_AHEAD);
-      const sx = startF.x + startF.nx * side * (half + pitForkShift(track) + 0.25);
-      const sz = startF.z + startF.nz * side * (half + pitForkShift(track) + 0.25);
-      const ex = endF.x + endF.nx * side * (half + pitForkShift(track) + PIT_APPROACH_GAP * 0.5);
-      const ez = endF.z + endF.nz * side * (half + pitForkShift(track) + PIT_APPROACH_GAP * 0.5);
-      const barrierLen = Math.hypot(ex - sx, ez - sz) || 1;
-      const barrierYaw = Math.atan2(ex - sx, ez - sz);
-      const midY = (startF.y + endF.y) * 0.5 + ROAD_SURFACE_LIFT;
+      const barrierFrom = 0.6;
+      const barrierSpan = PIT_DIVIDER_START_AHEAD - barrierFrom;
+      const barrierEnd = pitDividerColliderOffset(track) + 0.25;
+      const barrierLat = (u: number): number => {
+        const wall = half + pitForkShift(track) + pitOuterWiden(barrierFrom + barrierSpan * u, track);
+        const slant = barrierEnd + 0.8 * (1 - u);
+        return Math.max(barrierEnd, Math.min(slant, wall - 0.3));
+      };
+      const barrierStrip = (width: number, y0: number, y1: number): THREE.BufferGeometry => {
+        const positions: number[] = [];
+        const uvs: number[] = [];
+        const indices: number[] = [];
+        const steps = 28;
+        for (let i = 0; i <= steps; i += 1) {
+          const u = i / steps;
+          const along = barrierFrom + barrierSpan * u;
+          const f = frameAt(track, mouthS + along);
+          const lat = barrierLat(u);
+          const base = f.y + ROAD_SURFACE_LIFT;
+          const corners: [number, number][] = [[lat - width * 0.5, y0], [lat - width * 0.5, y1], [lat + width * 0.5, y1], [lat + width * 0.5, y0]];
+          corners.forEach(([c, y], k) => {
+            positions.push(f.x + f.nx * side * c, base + y, f.z + f.nz * side * c);
+            uvs.push(along / 4, k === 1 || k === 2 ? 1 : 0);
+          });
+          if (i === 0) continue;
+          const a = (i - 1) * 4;
+          const b = i * 4;
+          for (let k = 0; k < 4; k += 1) {
+            const n = (k + 1) % 4;
+            indices.push(a + k, b + k, a + n, a + n, b + k, b + n);
+          }
+        }
+        const last = steps * 4;
+        indices.push(0, 1, 2, 0, 2, 3, last, last + 2, last + 1, last, last + 3, last + 2);
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+        geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+        geometry.setIndex(indices);
+        geometry.computeVertexNormals();
+        return geometry;
+      };
+      const midF = frameAt(track, mouthS + barrierFrom + barrierSpan * 0.5);
+      const midLat = side * barrierLat(0.5);
       const spentGroup = new THREE.Group();
       spentGroup.userData.spentPitBarrier = true;
       spentGroup.userData.pitForkKeep = true;
@@ -2058,18 +2147,15 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
         emissiveIntensity: 0.45,
         roughness: 0.32,
         metalness: 0.16,
+        side: THREE.DoubleSide,
       });
-      const spentBeam = new THREE.Mesh(new THREE.BoxGeometry(0.36, SIDE_FENCE_HEIGHT * 0.92, barrierLen), spentWallMat);
-      spentBeam.position.set((sx + ex) * 0.5, midY + SIDE_FENCE_HEIGHT * 0.46, (sz + ez) * 0.5);
-      spentBeam.rotation.y = barrierYaw;
+      const spentBeam = new THREE.Mesh(barrierStrip(0.36, 0, SIDE_FENCE_HEIGHT * 0.92), spentWallMat);
       spentBeam.userData.pitForkKeep = true;
       spentGroup.add(spentBeam);
       const neonTop = new THREE.Mesh(
-        new THREE.BoxGeometry(0.42, 0.14, barrierLen + 0.1),
-        new THREE.MeshBasicMaterial({ color: 0xffd166 }),
+        barrierStrip(0.42, SIDE_FENCE_HEIGHT * 0.94 - 0.07, SIDE_FENCE_HEIGHT * 0.94 + 0.07),
+        new THREE.MeshBasicMaterial({ color: 0xffd166, side: THREE.DoubleSide }),
       );
-      neonTop.position.set((sx + ex) * 0.5, midY + SIDE_FENCE_HEIGHT * 0.94, (sz + ez) * 0.5);
-      neonTop.rotation.y = barrierYaw;
       neonTop.userData.pitForkKeep = true;
       spentGroup.add(neonTop);
       const spentLabelMap = canvasTexture((ctx, width, height) => {
@@ -2088,8 +2174,8 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
         new THREE.PlaneGeometry(5.8, 0.92),
         new THREE.MeshBasicMaterial({ map: spentLabelMap, side: THREE.DoubleSide }),
       );
-      spentSign.position.set((sx + ex) * 0.5, midY + SIDE_FENCE_HEIGHT + 0.65, (sz + ez) * 0.5);
-      spentSign.rotation.y = Math.atan2(-startF.tx, -startF.tz);
+      spentSign.position.set(midF.x + midF.nx * midLat, midF.y + ROAD_SURFACE_LIFT + SIDE_FENCE_HEIGHT + 0.65, midF.z + midF.nz * midLat);
+      spentSign.rotation.y = Math.atan2(-midF.tx, -midF.tz);
       spentSign.userData.pitForkKeep = true;
       spentGroup.add(spentSign);
       root.add(spentGroup);

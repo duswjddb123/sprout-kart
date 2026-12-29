@@ -38,6 +38,7 @@ import {
   STAIR_BOOST_COOLDOWN_SEC,
   STAIR_BOOST_MULT,
   WALL_COLLISION_COOLDOWN_SEC,
+  WALL_PENALTY_COOLDOWN_SEC,
   COLLISION_SLOW_IMMUNITY_SEC,
   WALL_BOUNCE_RETAIN,
   WALL_BOUNCE_MIN_KMH,
@@ -136,8 +137,6 @@ import {
   TANUKI_PULL_STEER_AI,
   TANUKI_PULL_STEER_PLAYER,
   getUltimate,
-  PIT_APPROACH_GAP,
-  PIT_APPROACH_CLEAR_OFFSET,
   PIT_DIVIDER_START_AHEAD,
   PIT_WALL_MARGIN,
   SPEED,
@@ -152,7 +151,7 @@ import {
 } from "../config/constants";
 import { clamp, damp, lerp, positiveMod, wrapAngle } from "./math";
 import { aiDifficultyPreset } from "./aiDifficulty";
-import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachHit, pitApproachOpen, pitApproachWidthOf, pitForkShift, pitSideAt, pitSurfaceY, pitTunnelTrigger } from "./pitHub";
+import { containPitNetwork, driveCorridor, insideDriveBounds, pitApproachWidthOf, PIT_FORK_TAPER_M, pitBranchAt, pitDividerColliderOffset, pitForkAt, pitForkShift, pitOuterWiden, pitSideAt, pitSurfaceY, pitTunnelTrigger, type PitForkSpan } from "./pitHub";
 import { rampAt, rampSidePush, rampSurfaceY, straightRunway } from "./ramps";
 import { resolveSolidWalls, substepCount, wallPenetration } from "./solidWalls";
 import { boundaryAt, checkpointCursor, frameAt, loopDelta, onShortcut, pitApproach, pitAt, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
@@ -2187,56 +2186,41 @@ function knock(body: KartBody, awayX: number, awayZ: number, otherMass = body.ma
   body.kartHit = true;
 }
 
-function dividerNoseNormal(body: KartBody, track: TrackRuntime): { nx: number; nz: number } | null {
-  if (!USE_BLACKHOLE_PIT_TUNNEL) return null;
-  const half = track.def.roadHalfWidth;
-  for (const lane of track.pitLanes) {
-    const side = lane.entrySide === "left" ? 1 : -1;
-    const mouthS = lane.entryTrackT * track.length - lane.approachLength;
-    const noseS = mouthS + PIT_DIVIDER_START_AHEAD;
-    const noseF = frameAt(track, noseS - 1.2);
-    if (Math.abs(body.y - noseF.y) > 2.4) continue;
-    const noseLat = side * (half + pitForkShift(track) + PIT_APPROACH_GAP * 0.5);
-    const nx0 = noseF.x + noseF.nx * noseLat;
-    const nz0 = noseF.z + noseF.nz * noseLat;
-    if (Math.hypot(body.x - nx0, body.z - nz0) > 4.2) continue;
-    const kartLat = (body.x - noseF.x) * noseF.nx + (body.z - noseF.z) * noseF.nz;
-    const goPit = !body.pitUsedThisLap && (body.isPlayer || Boolean(body.wantPit)) && kartLat * side >= (half + pitForkShift(track) + PIT_APPROACH_GAP * 0.5 - 0.15);
-    const pushSign = goPit ? side : -side;
-    const wx = noseF.nx * pushSign * 0.9 + noseF.tx * 0.44;
-    const wz = noseF.nz * pushSign * 0.9 + noseF.tz * 0.44;
-    const mag = Math.hypot(wx, wz) || 1;
-    return { nx: wx / mag, nz: wz / mag };
-  }
-  return null;
-}
-
 function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackRuntime): void {
-  if (USE_BLACKHOLE_PIT_TUNNEL && pitTunnelTrigger(track, body.x, body.z, body.s, body.y) && !body.pitUsedThisLap) return;
-  body.wallHit = true;
-  body.scrape = Math.max(body.scrape, 0.22);
-  const noseDeflect = dividerNoseNormal(body, track);
-  const rawNx = noseDeflect ? noseDeflect.nx : nx;
-  const rawNz = noseDeflect ? noseDeflect.nz : nz;
-  const len = Math.hypot(rawNx, rawNz) || 1;
-  const ix = rawNx / len;
-  const iz = rawNz / len;
-
-  const pitHit = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z, body.s, body.y) : null;
-  let refTx: number;
-  let refTz: number;
-  if (pitHit) {
-    refTx = pitHit.sample.tx;
-    refTz = pitHit.sample.tz;
-  } else {
-    const projWall = projectNear(track, body.x, body.z, body.s, body.y);
-    const aheadFrame = frameAt(track, projWall.s + 4.5);
-    const sumTx = projWall.frame.tx * 0.45 + aheadFrame.tx * 0.55;
-    const sumTz = projWall.frame.tz * 0.45 + aheadFrame.tz * 0.55;
-    const tMag = Math.hypot(sumTx, sumTz) || 1;
-    refTx = sumTx / tMag;
-    refTz = sumTz / tMag;
+  if (USE_BLACKHOLE_PIT_TUNNEL && !pitSpent(body) && pitTunnelTrigger(track, body.x, body.z, body.s, body.y)) return;
+  const projWall = projectNear(track, body.x, body.z, body.s, body.y);
+  const fork = pitForkAt(track, projWall.s, PIT_FORK_LEAD_M, PIT_FORK_TAIL_M);
+  const len = Math.hypot(nx, nz) || 1;
+  let ix = nx / len;
+  let iz = nz / len;
+  if (fork) {
+    const side = fork.side;
+    const offset = projWall.lateral * side;
+    const outward = (ix * projWall.frame.nx + iz * projWall.frame.nz) * side;
+    if (pitSpent(body) && outward < 0) {
+      const margin = body.radius + Math.max(PIT_WALL_MARGIN, WALL_SAFE_INSET);
+      slideOffSpentPit(body, projWall.frame, projWall.lateral, side, track.def.roadHalfWidth - margin);
+      return;
+    }
+    // 본선 위에서는 분기 콜라이더가 카트를 바깥으로 밀어내지 않는다.
+    if (offset < track.def.roadHalfWidth && outward > 0.2) {
+      ix = -projWall.frame.nx * side;
+      iz = -projWall.frame.nz * side;
+    }
   }
+  const freshHit = body.wallCooldown <= 0;
+  if (freshHit) {
+    body.wallHit = true;
+    body.wallCooldown = WALL_PENALTY_COOLDOWN_SEC;
+  }
+  body.scrape = Math.max(body.scrape, 0.22);
+
+  const aheadFrame = frameAt(track, projWall.s + 4.5);
+  const sumTx = projWall.frame.tx * 0.45 + aheadFrame.tx * 0.55;
+  const sumTz = projWall.frame.tz * 0.45 + aheadFrame.tz * 0.55;
+  const tMag = Math.hypot(sumTx, sumTz) || 1;
+  const refTx = sumTx / tMag;
+  const refTz = sumTz / tMag;
   let slideTx = refTx;
   let slideTz = refTz;
   const wallDot = slideTx * ix + slideTz * iz;
@@ -2274,7 +2258,7 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
     nextDelta = inwardSign * Math.min(slideMaxYaw, 0.06);
   }
   body.yaw = wrapAngle(tangent + nextDelta);
-  if (track.def.id === "ice" && (noseDeflect || driveCorridor(track, body.s).split)) {
+  if (track.def.id === "ice" && driveCorridor(track, body.s).split) {
     const slide = wrapAngle(body.yaw - tangent);
     body.yaw = wrapAngle(tangent + clamp(slide * 0.18, -maxYaw * 0.35, maxYaw * 0.35));
   }
@@ -2287,7 +2271,7 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
 
   if (!body.flying && body.wallReboundCooldown <= 0) {
     body.wallReboundCooldown = 0.65;
-    const pushClear = noseDeflect ? WALL_BOUNCE_PUSH_OUT + 0.06 : WALL_BOUNCE_PUSH_OUT;
+    const pushClear = WALL_BOUNCE_PUSH_OUT;
     body.x += ix * pushClear;
     body.z += iz * pushClear;
     const reboundSpeed = clamp(Math.max(body.speed, 8) * (0.04 + 0.07 * Math.max(0, into)), 0.7, 2.1);
@@ -2313,7 +2297,7 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
     body.z += iz * 0.04;
   }
 
-  if (body.flying || body.wallCollisionCooldown > 0) return;
+  if (!freshHit || body.flying || body.wallCollisionCooldown > 0) return;
   if (pitExitBuffActive(body)) return;
   if (ultimateActive(body) && body.characterId === "bull") return;
   const wasSlowImmune = collisionSlowImmune(body);
@@ -2950,45 +2934,102 @@ function advanceProgress(body: KartBody, track: TrackRuntime, prevS: number, pro
   if (!body.flying) body.wrongWay = body.wrongWayTime >= WRONG_WAY.hold;
 }
 
+const PIT_FORK_LEAD_M = 4;
+const PIT_FORK_TAIL_M = 8;
+const PIT_NOSE_FUNNEL_M = 6;
+
+function pitSpent(body: KartBody): boolean {
+  return body.pitUsedThisLap || body.pitStopsThisLap >= 1;
+}
+
+function shiftLateral(body: KartBody, frame: ReturnType<typeof frameAt>, delta: number): void {
+  body.x += frame.nx * delta;
+  body.z += frame.nz * delta;
+}
+
+/** 피트 완료 안내 구역: 충돌 페널티 없이 본선 안쪽으로 위치만 되돌린다. */
+function slideOffSpentPit(body: KartBody, frame: ReturnType<typeof frameAt>, lateral: number, side: 1 | -1, limit: number): void {
+  const over = lateral * side - limit;
+  if (over <= 0) return;
+  shiftLateral(body, frame, -side * over);
+  const outX = frame.nx * side;
+  const outZ = frame.nz * side;
+  const tangent = Math.atan2(frame.tx, frame.tz);
+  const heading = Math.sin(body.yaw) * outX + Math.cos(body.yaw) * outZ;
+  const forward = Math.sin(body.yaw) * frame.tx + Math.cos(body.yaw) * frame.tz;
+  if (heading > 0 && forward > 0.2) {
+    const rel = wrapAngle(body.yaw - tangent);
+    body.yaw = wrapAngle(tangent + rel * 0.82);
+  }
+  const slip = body.iceVx * outX + body.iceVz * outZ;
+  if (slip > 0) {
+    const ix = body.iceVx - outX * slip;
+    const iz = body.iceVz - outZ * slip;
+    const mag = Math.hypot(ix, iz);
+    body.iceVx = mag > 1e-4 ? ix / mag : frame.tx;
+    body.iceVz = mag > 1e-4 ? iz / mag : frame.tz;
+  }
+  const rebound = body.wallReboundVx * outX + body.wallReboundVz * outZ;
+  if (rebound > 0) {
+    body.wallReboundVx -= outX * rebound;
+    body.wallReboundVz -= outZ * rebound;
+  }
+}
+
+/** 열린 피트 분기에서 피트 쪽 허용 범위. 값은 피트 방향 오프셋이다. */
+function openForkRange(body: KartBody, track: TrackRuntime, fork: PitForkSpan, offset: number, margin: number): { min: number; max: number; soft: boolean } {
+  const half = track.def.roadHalfWidth;
+  const main = half - margin;
+  const length = fork.lane.approachLength;
+  if (fork.along < 0 || fork.along > length) {
+    if (fork.along > length && offset > pitDividerColliderOffset(track) && (body.isPlayer || body.wantPit)) {
+      const outer = half + pitForkShift(track) + pitOuterWiden(length, track) - margin;
+      return { min: pitDividerColliderOffset(track) + margin, max: outer, soft: true };
+    }
+    return { min: -Infinity, max: main, soft: false };
+  }
+  const outer = Math.max(main, half + pitForkShift(track) + pitOuterWiden(fork.along, track) - margin);
+  const divider = pitDividerColliderOffset(track);
+  const taper = clamp((length - fork.along) / PIT_FORK_TAPER_M, 0, 1);
+  const mainMax = main + Math.max(0, divider - margin - main) * taper;
+  const pitMin = divider + margin;
+  const pastNose = fork.along - PIT_DIVIDER_START_AHEAD;
+  if (pastNose < 0) return { min: -Infinity, max: outer, soft: false };
+  const wantsPit = body.isPlayer || Boolean(body.wantPit);
+  const soft = pastNose < PIT_NOSE_FUNNEL_M;
+  if (wantsPit && offset >= divider) return { min: pitMin, max: outer, soft };
+  return { min: -Infinity, max: mainMax, soft };
+}
+
 function clampDriveCorridor(body: KartBody, track: TrackRuntime, s: number): { nx: number; nz: number } | null {
   if (body.flying) return null;
   const proj = projectNear(track, body.x, body.z, s, body.y);
-  const corridor = driveCorridor(track, proj.s);
   const margin = body.radius + Math.max(PIT_WALL_MARGIN, WALL_SAFE_INSET);
-  const pit = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z, body.s, body.y) : null;
-  const pitSide = pitSideAt(track, proj.s);
-  const onPitSide = pit !== null || (corridor.lane !== null && proj.lateral * pitSide > track.def.roadHalfWidth + pitForkShift(track) - 0.8);
-  if (body.pitUsedThisLap && corridor.lane && onPitSide) {
-    const slide = pitSide > 0 ? Math.min(proj.lateral, track.def.roadHalfWidth - margin) : Math.max(proj.lateral, -(track.def.roadHalfWidth - margin));
-    const delta = slide - proj.lateral;
-    body.x += proj.frame.nx * delta;
-    body.z += proj.frame.nz * delta;
-    const yaw = Math.atan2(proj.frame.tx, proj.frame.tz);
-    body.yaw += wrapAngle(yaw - body.yaw) * 0.28;
-    return { nx: pitSide > 0 ? -proj.frame.nx * 0.78 - proj.frame.tx * 0.62 : proj.frame.nx * 0.78 - proj.frame.tx * 0.62, nz: pitSide > 0 ? -proj.frame.nz * 0.78 - proj.frame.tz * 0.62 : proj.frame.nz * 0.78 - proj.frame.tz * 0.62 };
-  }
-  if (onPitSide && pit && pit.sample.s >= PIT_DIVIDER_START_AHEAD) {
-    const limit = pitApproachWidthOf(track) * 0.5 - margin;
-    if (Math.abs(pit.lateral) > limit) {
-      const push = (pit.lateral > 0 ? limit : -limit) - pit.lateral;
-      body.x += pit.sample.nx * push;
-      body.z += pit.sample.nz * push;
-      const sign = pit.lateral > 0 ? -1 : 1;
-      return { nx: pit.sample.nx * sign, nz: pit.sample.nz * sign };
-    }
-    return null;
-  }
-  let maxLat = corridor.leftWall - margin;
-  let minLat = -(corridor.rightWall - margin);
-  if (corridor.split && corridor.dividerLat !== null && !onPitSide) {
-    if (corridor.dividerLat < 0) minLat = Math.max(minLat, corridor.dividerLat + margin);
-    else maxLat = Math.min(maxLat, corridor.dividerLat - margin);
-  }
+  const half = track.def.roadHalfWidth;
+  const maxLat = half - margin;
+  const minLat = -(half - margin);
   const bound = boundaryAt(track, proj.s);
-  const leftPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, 1);
-  const rightPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, -1);
-  const leftClosed = bound.hasLeftWall || leftPitOpen || (corridor.lane !== null && pitSide > 0);
-  const rightClosed = bound.hasRightWall || rightPitOpen || (corridor.lane !== null && pitSide < 0);
+  let leftClosed = bound.hasLeftWall;
+  let rightClosed = bound.hasRightWall;
+  const fork = Math.abs(proj.frame.y - body.y) < 2.6 ? pitForkAt(track, proj.s, PIT_FORK_LEAD_M, PIT_FORK_TAIL_M) : null;
+  if (fork) {
+    const side = fork.side;
+    if (side > 0) leftClosed = false;
+    else rightClosed = false;
+    const offset = proj.lateral * side;
+    if (pitSpent(body)) {
+      slideOffSpentPit(body, proj.frame, proj.lateral, side, half - margin);
+    } else {
+      const range = openForkRange(body, track, fork, offset, margin);
+      if (offset > range.max) {
+        shiftLateral(body, proj.frame, side * (range.max - offset));
+        if (!range.soft) return { nx: -proj.frame.nx * side, nz: -proj.frame.nz * side };
+      } else if (offset < range.min) {
+        shiftLateral(body, proj.frame, side * (range.min - offset));
+        if (!range.soft) return { nx: proj.frame.nx * side, nz: proj.frame.nz * side };
+      }
+    }
+  }
   if (leftClosed && proj.lateral > maxLat) {
     const delta = maxLat - proj.lateral;
     body.x += proj.frame.nx * delta;
@@ -3056,77 +3097,43 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   }
   const leftCommitted = committed?.side === 1 || (committed?.side ?? 0) > 0;
   const rightCommitted = (committed?.side ?? 0) < 0;
-  const pitHitNow = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z, body.s, body.y) : null;
-  const corridorNow = driveCorridor(track, proj.s);
-  const pitSideNow = pitSideAt(track, proj.s);
-  const onApproach = USE_BLACKHOLE_PIT_TUNNEL && (pitHitNow !== null || (corridorNow.lane !== null && proj.lateral * pitSideNow > half + pitForkShift(track) - 0.6));
-  const pitOuter = half + pitForkShift(track) + PIT_APPROACH_GAP + pitApproachWidthOf(track) + PIT_APPROACH_CLEAR_OFFSET - body.radius * 0.35;
-  const leftPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, 1);
-  const rightPitOpen = USE_BLACKHOLE_PIT_TUNNEL && pitApproachOpen(track, proj.s, -1);
-  if (!onApproach && leftCommitted && proj.lateral > positiveOuter) {
+  const forkNow = Math.abs(proj.frame.y - body.y) < 2.6 ? pitForkAt(track, proj.s, PIT_FORK_LEAD_M, PIT_FORK_TAIL_M) : null;
+  const leftFork = forkNow?.side === 1;
+  const rightFork = forkNow?.side === -1;
+  if (!leftFork && leftCommitted && proj.lateral > positiveOuter) {
     const delta = positiveOuter - proj.lateral;
     body.x += proj.frame.nx * delta;
     body.z += proj.frame.nz * delta;
     wallContact = { nx: -proj.frame.nx, nz: -proj.frame.nz };
     proj = projectNear(track, body.x, body.z, proj.s, body.y);
-  } else if (!onApproach && bound.hasLeftWall && proj.lateral > limit) {
+  } else if (!leftFork && bound.hasLeftWall && proj.lateral > limit) {
     const delta = limit - proj.lateral;
     body.x += proj.frame.nx * delta;
     body.z += proj.frame.nz * delta;
     wallContact = { nx: -proj.frame.nx, nz: -proj.frame.nz };
     proj = projectNear(track, body.x, body.z, body.s, body.y);
-  } else if (!onApproach && leftPitOpen && proj.lateral > pitOuter) {
-    const delta = pitOuter - proj.lateral;
-    body.x += proj.frame.nx * delta;
-    body.z += proj.frame.nz * delta;
-    wallContact = { nx: -proj.frame.nx, nz: -proj.frame.nz };
-    proj = projectNear(track, body.x, body.z, body.s, body.y);
   }
-  if (!onApproach && rightCommitted && proj.lateral < negativeOuter) {
+  if (!rightFork && rightCommitted && proj.lateral < negativeOuter) {
     const delta = negativeOuter - proj.lateral;
     body.x += proj.frame.nx * delta;
     body.z += proj.frame.nz * delta;
     wallContact = { nx: proj.frame.nx, nz: proj.frame.nz };
     proj = projectNear(track, body.x, body.z, proj.s, body.y);
-  } else if (!onApproach && bound.hasRightWall && proj.lateral < -limit) {
+  } else if (!rightFork && bound.hasRightWall && proj.lateral < -limit) {
     const delta = -limit - proj.lateral;
     body.x += proj.frame.nx * delta;
     body.z += proj.frame.nz * delta;
     wallContact = { nx: proj.frame.nx, nz: proj.frame.nz };
     proj = projectNear(track, body.x, body.z, body.s, body.y);
-  } else if (!onApproach && rightPitOpen && proj.lateral < -pitOuter) {
-    const delta = -pitOuter - proj.lateral;
-    body.x += proj.frame.nx * delta;
-    body.z += proj.frame.nz * delta;
-    wallContact = { nx: proj.frame.nx, nz: proj.frame.nz };
-    proj = projectNear(track, body.x, body.z, body.s, body.y);
   }
-  const approach = USE_BLACKHOLE_PIT_TUNNEL ? pitApproachHit(track, body.x, body.z, body.s, body.y) : null;
-  if (approach && approach.sample.s >= PIT_DIVIDER_START_AHEAD && (body.isPlayer || onApproach)) {
-    const limitA = pitApproachWidthOf(track) * 0.5 - body.radius - 0.06;
-    if (Math.abs(approach.lateral) > limitA) {
-      const push = (approach.lateral > 0 ? limitA : -limitA) - approach.lateral;
-      body.x += approach.sample.nx * push;
-      body.z += approach.sample.nz * push;
-      const sign = approach.lateral > 0 ? -1 : 1;
-      wallContact = { nx: approach.sample.nx * sign, nz: approach.sample.nz * sign };
-    }
-    body.y = Math.max(approach.sample.y, body.y < approach.sample.y - 0.02 ? approach.sample.y : approach.sample.y);
-  } else if (!committed) {
+  if (!committed) {
     const dx = body.x - proj.frame.x;
     const dz = body.z - proj.frame.z;
     const dist = Math.hypot(dx, dz);
     const side = proj.lateral >= 0 ? 1 : -1;
-    const closed = side > 0 ? bound.hasLeftWall : bound.hasRightWall;
-    const tunnelSide = pitSideAt(track, proj.s);
-    const inTunnelMouth = USE_BLACKHOLE_PIT_TUNNEL && track.pitLanes.some((lane) => {
-      const mouthS = lane.entryTrackT * track.length - lane.approachLength;
-      const ahead = loopDelta(proj.s, mouthS, track.length);
-      return ahead >= -1 && ahead <= lane.approachLength + 1.2;
-    });
-    const outer = inTunnelMouth && side === tunnelSide ? half + pitForkShift(track) + PIT_APPROACH_GAP + pitApproachWidthOf(track) + PIT_APPROACH_CLEAR_OFFSET - body.radius * 0.35 : limit;
-    if ((closed || (inTunnelMouth && side === tunnelSide)) && dist > outer + 0.02) {
-      const pull = dist - outer;
+    const closed = forkNow?.side !== side && (side > 0 ? bound.hasLeftWall : bound.hasRightWall);
+    if (closed && dist > limit + 0.02) {
+      const pull = dist - limit;
       body.x -= (dx / dist) * pull;
       body.z -= (dz / dist) * pull;
       wallContact = { nx: -(dx / dist), nz: -(dz / dist) };
@@ -3135,7 +3142,27 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   }
 
   holdPitLane(body);
-  const pitY = pitSurfaceY(track, body.x, body.z, body.s, body.y);
+  if (USE_BLACKHOLE_PIT_TUNNEL) {
+    const branch = pitSpent(body) ? null : pitBranchAt(track, body.x, body.z, proj.s, body.y);
+    if (branch) {
+      if (!body.isPlayer && !body.wantPit) {
+        const lateral = Math.max(-limit, Math.min(limit, proj.lateral));
+        body.x = proj.frame.x + proj.frame.nx * lateral;
+        body.z = proj.frame.z + proj.frame.nz * lateral;
+        body.y = proj.frame.y;
+        body.inPitLane = false;
+        advanceProgress(body, track, prevS, proj.s, proj.frame.tx, proj.frame.tz, dt);
+        return wallContact;
+      }
+      body.y = proj.frame.y;
+      body.pitch = Math.atan2(proj.frame.ty, Math.hypot(proj.frame.tx, proj.frame.tz) || 1);
+      body.inPitLane = true;
+      body.lastValidS = proj.s;
+      advanceProgress(body, track, prevS, proj.s, proj.frame.tx, proj.frame.tz, dt);
+      return wallContact;
+    }
+  }
+  const pitY = USE_BLACKHOLE_PIT_TUNNEL ? null : pitSurfaceY(track, body.x, body.z, body.s, body.y);
   const insideMain = Math.abs(proj.lateral) <= half + 0.35 && Math.abs(body.y - proj.frame.y) < 2.2;
   if (pitY !== null && !insideMain && body.committedPit === 0) {
     if (!body.isPlayer && !body.wantPit) {
@@ -3157,13 +3184,6 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
     }
     if (body.y < pitY) body.y = pitY;
     body.inPitLane = true;
-    const along = pitApproachHit(track, body.x, body.z, body.s, body.y);
-    if (along) {
-      const mouthS = along.lane.entryTrackT * track.length - along.lane.approachLength;
-      const nextPitS = positiveMod(mouthS + along.sample.s, track.length);
-      body.lastValidS = nextPitS;
-      advanceProgress(body, track, prevS, nextPitS, along.sample.tx, along.sample.tz, dt);
-    }
     return wallContact;
   }
   body.inPitLane = body.committedPit !== 0;
@@ -3197,7 +3217,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
     const follow = 1 - Math.exp(-SUSPENSION_Y_LAMBDA * dt);
     body.y += (targetY - body.y) * follow;
   }
-  const pitFloor = pitSurfaceY(track, body.x, body.z, body.s, body.y);
+  const pitFloor = USE_BLACKHOLE_PIT_TUNNEL ? null : pitSurfaceY(track, body.x, body.z, body.s, body.y);
   if (pitFloor !== null && body.y < pitFloor) body.y = pitFloor;
   const roadPitch = Math.atan2(proj.frame.ty, Math.hypot(proj.frame.tx, proj.frame.tz) || 1);
   if (ramp) {

@@ -11,6 +11,7 @@ import {
 } from "../config/constants";
 import { clearMeteorDebuffs, clearStormDebuffs, passNextCheckpoint, type DriveInput, type KartBody } from "./physics";
 import { insidePitBranch, pitApproachHit, pitSurfaceY, pitTunnelTrigger, type PitLaneRoad, type PitRoadSample } from "./pitHub";
+import { wallPenetration } from "./solidWalls";
 import { frameAt, loopDelta, projectNear, type PitId, type TrackRuntime } from "./tracks/trackData";
 
 const GATE_ALONG = 8;
@@ -29,35 +30,65 @@ function sideSign(lane: PitLaneRoad): 1 | -1 {
   return lane.entrySide === "left" ? 1 : -1;
 }
 
-export function returnKartToMain(body: KartBody, track: TrackRuntime): void {
-  const proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
-  const half = track.def.roadHalfWidth;
-  const lateral = Math.max(-(half - body.radius - 0.35), Math.min(half - body.radius - 0.35, proj.lateral));
-  if (track.def.id === "ice") {
-    body.x = proj.frame.x;
-    body.z = proj.frame.z;
-    body.y = proj.frame.y;
-  } else {
-    body.x = proj.frame.x + proj.frame.nx * lateral;
-    body.z = proj.frame.z + proj.frame.nz * lateral;
-    body.y = proj.frame.y;
-  }
-  body.yaw = Math.atan2(proj.frame.tx, proj.frame.tz);
-  body.pitch = Math.atan2(proj.frame.ty, 1);
-  body.s = proj.s;
-  body.lastValidS = proj.s;
-  body.iceVx = proj.frame.tx;
-  body.iceVz = proj.frame.tz;
+/** 본선 좌표에 카트를 다시 세우고 이전 피트·벽 충돌 상태를 비운다. */
+function seatOnMainRoad(body: KartBody, track: TrackRuntime, trackS: number, lateralOffset: number): void {
+  const s = wrapTrackS(trackS, track.length);
+  const frame = frameAt(track, s);
+  const safe = Math.max(0, track.def.roadHalfWidth - body.radius - 1.2);
+  let lateral = Math.max(-safe, Math.min(safe, lateralOffset));
+  const clear = (lat: number): boolean => wallPenetration(track, frame.x + frame.nx * lat, frame.z + frame.nz * lat, frame.y, body.radius + 0.4, s) <= 0;
+  if (!clear(lateral)) lateral = 0;
+  body.x = frame.x + frame.nx * lateral;
+  body.y = frame.y;
+  body.z = frame.z + frame.nz * lateral;
+  const horizLen = Math.hypot(frame.tx, frame.tz) || 1;
+  const fwdTx = frame.tx / horizLen;
+  const fwdTz = frame.tz / horizLen;
+  body.yaw = Math.atan2(fwdTx, fwdTz);
+  body.pitch = Math.atan2(frame.ty, 1);
+  body.s = s;
+  body.lastValidS = s;
+  body.iceVx = fwdTx;
+  body.iceVz = fwdTz;
   body.iceSlideYaw = 0;
+  body.iceReady = true;
+  body.preStepX = body.x;
+  body.preStepZ = body.z;
+  body.wallHit = false;
+  body.kartHit = false;
+  body.wallReboundVx = 0;
+  body.wallReboundVz = 0;
+  body.wallReboundCooldown = 0;
+  body.wallKnockTimer = 0;
+  body.wallBounceTimer = 0;
+  body.wallBounceSlowTimer = 0;
+  body.wallBounceNx = 0;
+  body.wallBounceNz = 0;
+  body.wallCooldown = 0;
+  body.wallCollisionCooldown = 0;
+  body.bumpTimer = 0;
+  body.scrape = 0;
+  body.impactHop = 0;
+  body.impactRoll = 0;
+  body.impactWobble = 0;
+  body.impactStrength = 0;
   body.unstuckHold = 0;
   body.unstuckOverlap = 0;
-  body.unstuckMarkT = proj.s / track.length;
+  body.unstuckMarkT = s / track.length;
   body.unstuckMarkX = body.x;
   body.unstuckMarkZ = body.z;
   body.inPitLane = false;
   body.pitExpressing = false;
+  body.committedPit = 0;
+  body.pitPhase = "none";
+  body.pitStopping = false;
   body.wrongWay = false;
   body.wrongWayTime = 0;
+}
+
+export function returnKartToMain(body: KartBody, track: TrackRuntime): void {
+  const proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
+  seatOnMainRoad(body, track, proj.s, track.def.id === "ice" ? 0 : proj.lateral);
 }
 
 export function detectPitGate(body: KartBody, track: TrackRuntime, input: DriveInput): PitLaneRoad | null {
@@ -298,56 +329,14 @@ export function mergePitExit(body: KartBody, track: TrackRuntime, lane: PitLaneR
   const rawExitS = lane.exitTrackT * track.length;
   const isDesert = track.def.id === "forest";
   const isIce = track.def.id === "ice";
-  const exitS = isDesert ? resolveDesertExitS(track, entryS, rawExitS) : rawExitS;
-  const frame = frameAt(track, exitS);
-  const half = track.def.roadHalfWidth;
-  body.s = exitS;
+  const exitS = wrapTrackS(isDesert ? resolveDesertExitS(track, entryS, rawExitS) : rawExitS, track.length);
   const clearLat = isDesert || isIce ? 0 : (lane.entrySide === "right" ? 1.4 : -1.4);
-  body.x = frame.x + frame.nx * clearLat;
-  body.y = frame.y;
-  body.z = frame.z + frame.nz * clearLat;
-  if (isIce) {
-    body.x = frame.x;
-    body.z = frame.z;
-    body.y = frame.y;
-  } else if (!isDesert) {
-    const proj = projectNear(track, body.x, body.z, exitS, body.y);
-    if (Math.abs(proj.lateral) > half - body.radius) {
-      const lateral = Math.max(-(half - body.radius), Math.min(half - body.radius, proj.lateral));
-      body.x = proj.frame.x + proj.frame.nx * lateral;
-      body.z = proj.frame.z + proj.frame.nz * lateral;
-    }
-  }
-  const horizLen = Math.hypot(frame.tx, frame.tz) || 1;
-  const fwdTx = frame.tx / horizLen;
-  const fwdTz = frame.tz / horizLen;
-  body.yaw = Math.atan2(fwdTx, fwdTz);
-  body.pitch = Math.atan2(frame.ty, 1);
-  body.s = exitS;
-  body.lastValidS = exitS;
-  body.iceVx = fwdTx;
-  body.iceVz = fwdTz;
-  body.iceSlideYaw = 0;
-  body.wallReboundVx = 0;
-  body.wallReboundVz = 0;
-  body.wallKnockTimer = 0;
-  body.wallBounceTimer = 0;
+  seatOnMainRoad(body, track, exitS, clearLat);
   body.steerVisual = 0;
   body.steerHold = 0;
-  body.preStepX = body.x;
-  body.preStepZ = body.z;
-  body.unstuckHold = 0;
-  body.unstuckOverlap = 0;
-  body.unstuckMarkT = exitS / track.length;
-  body.unstuckMarkX = body.x;
-  body.unstuckMarkZ = body.z;
   body.speed = Math.max(body.speed, body.pitExpressSpeed * 0.72);
-  body.wrongWay = false;
-  body.wrongWayTime = 0;
-  body.pitExpressing = false;
   body.pitExpressKind = null;
   body.pitProgress = 1;
-  body.inPitLane = false;
   body.pitUsedThisLap = true;
   body.pitStopsThisLap = Math.max(body.pitStopsThisLap, 1);
   body.pitMergeBoostElapsed = 0.001;
