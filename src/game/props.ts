@@ -8,6 +8,7 @@ import { gridFor } from "./sampleGrid";
 import { frameAt, pitAt, projectNear, tInRange, type Frame, type TrackRuntime } from "./tracks/trackData";
 import { desertResolveDecor } from "./tracks/desertDecor";
 import { buildIndustrialTerrain } from "./tracks/industrialTerrain";
+import { buildMineTerrain } from "./tracks/mineTerrain";
 import { buildIceTerrain, createIceMaterial, iceSeatY, iceSpireGeometry, reseatIceDecor, tagIceSeat, type IcePad } from "./tracks/iceTerrain";
 
 export type VisualTheme = "desert" | "forest" | "sea" | "space" | "village";
@@ -631,6 +632,9 @@ export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackR
   if (track.def.id === "ice") return buildIceWorld(store, root, track, reach, lite);
   if (track.def.id === "village") {
     return { groundHeightAt: buildIndustrialTerrain(store, root, track, reach * 2.5, lite), update: () => undefined };
+  }
+  if (track.def.id === "mine") {
+    return { groundHeightAt: buildMineTerrain(store, root, track, reach * 2.5, lite), update: () => undefined };
   }
   const groundTex = theme === "desert" ? sandCanvas() : theme === "sea" ? snowIceCanvas() : theme === "space" ? plateCanvas() : mossCanvas();
   groundTex.repeat.set(theme === "space" ? 18 : theme === "village" ? 32 : 24, theme === "space" ? 18 : theme === "village" ? 32 : 24);
