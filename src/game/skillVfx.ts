@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { BRAKE_GUARD_SPARK_SEC, KART_BODY_WIDTH, SKILL_MUZZLE_SEC, SKILL_SIDE_FORWARD, SKILL_SIDE_OUTSET, SKILL_SIDE_Y, SKILL_VFX, ULTIMATE_VFX, getUltimate, getUniqueSkill, type CharacterId } from "../config/constants";
 import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "../vfx/alphaMaps";
+import { applyEmissiveNoise, applyVfxNoise, getSparkTexture, type VfxNoiseMode } from "../utils/vfxNoise";
 
 export interface SkillCastPose {
   id: string;
@@ -282,8 +283,8 @@ function makeFadeTexture(): THREE.CanvasTexture {
 
 const SKILL_FADE_MAP = makeFadeTexture();
 
-function additiveMat(color: THREE.Color, opacity: number, flame = false): THREE.MeshBasicMaterial {
-  return new THREE.MeshBasicMaterial({
+function additiveMat(color: THREE.Color, opacity: number, flame = false, mode?: VfxNoiseMode): THREE.MeshBasicMaterial {
+  return applyVfxNoise(new THREE.MeshBasicMaterial({
     color,
     map: flame ? FLAME_ALPHA_MAP : CIRCLE_ALPHA_MAP,
     transparent: true,
@@ -291,11 +292,11 @@ function additiveMat(color: THREE.Color, opacity: number, flame = false): THREE.
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-  });
+  }), mode ?? (flame ? "flow" : "swirl"));
 }
 
 function additivePlaneMat(color: THREE.Color, opacity: number, flame = false): THREE.MeshBasicMaterial {
-  return new THREE.MeshBasicMaterial({
+  return applyVfxNoise(new THREE.MeshBasicMaterial({
     color,
     map: flame ? FLAME_ALPHA_MAP : SKILL_FADE_MAP,
     transparent: true,
@@ -303,7 +304,7 @@ function additivePlaneMat(color: THREE.Color, opacity: number, flame = false): T
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-  });
+  }), "flow");
 }
 
 const ARC_SEGMENTS = 9;
@@ -405,7 +406,7 @@ function createCinematic(): CinematicSet {
     riseGeo,
     new THREE.PointsMaterial({
       color,
-      map: SKILL_FADE_MAP,
+      map: getSparkTexture(),
       size: 0.16,
       transparent: true,
       opacity: 0,
@@ -572,8 +573,8 @@ function makeAttackShot(kind: CharacterId): AttackShot {
       new THREE.SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2),
       additiveMat(hdrColor("#ff3318", 2.4), 0.68),
     );
-    const ringA = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.08, 40), additiveMat(hdrColor("#ff9a22", 2.9), 0.94));
-    const ringB = new THREE.Mesh(new THREE.RingGeometry(1.04, 1.34, 40), additiveMat(hdrColor("#fff27a", 3.2), 0.9));
+    const ringA = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.08, 40), additiveMat(hdrColor("#ff9a22", 2.9), 0.94, false, "radial"));
+    const ringB = new THREE.Mesh(new THREE.RingGeometry(1.04, 1.34, 40), additiveMat(hdrColor("#fff27a", 3.2), 0.9, false, "radial"));
     ringA.rotation.x = -Math.PI / 2;
     ringB.rotation.x = -Math.PI / 2;
     const horns = new THREE.Group();
@@ -623,7 +624,7 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     root.add(dome, ringA, ringB, horns, debris, flashCore, arcs, wings);
   } else if (kind === "tanuki") {
     // Vivid 3.5m 3D Emerald Mini-Tornado + Bright White-Mint Inner Vortex + 6 Large 4-Leaf Clovers + Helical Wind Arcs
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.85, 3.5, 16, 1, true), additiveMat(hdrColor("#18f295", 2.4), 0.78));
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.85, 3.5, 16, 1, true), additiveMat(hdrColor("#18f295", 2.4), 0.78, false, "vortex"));
     cone.position.y = 1.75;
     const bands = new THREE.Group();
     for (let i = 0; i < 4; i += 1) {
@@ -637,7 +638,7 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     }
     const leaves = new THREE.Group();
     for (let i = 0; i < 6; i += 1) leaves.add(makeClover(1.75));
-    const innerCone = new THREE.Mesh(new THREE.ConeGeometry(0.95, 3.3, 14, 1, true), additiveMat(hdrColor("#e2fff0", 3.1), 0.74));
+    const innerCone = new THREE.Mesh(new THREE.ConeGeometry(0.95, 3.3, 14, 1, true), additiveMat(hdrColor("#e2fff0", 3.1), 0.74, false, "vortex"));
     innerCone.position.y = 1.72;
     const arcs = new THREE.Group();
     arcs.add(makeArcLine(hdrColor("#ffffff", 3.2), 0.95), makeArcLine(hdrColor("#5effb3", 2.9), 0.92));
@@ -651,7 +652,7 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     body.scale.set(1, 1.16, 1);
     const cap = new THREE.Mesh(
       new THREE.SphereGeometry(0.62, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
-      new THREE.MeshStandardMaterial({ color: 0x7c3f12, emissive: 0x4a2206, emissiveIntensity: 0.75, roughness: 0.42, metalness: 0.2 }),
+      applyEmissiveNoise(new THREE.MeshStandardMaterial({ color: 0x7c3f12, emissive: 0x4a2206, emissiveIntensity: 0.75, roughness: 0.42, metalness: 0.2 }), 0xffa040, 0.25, 1.2, 4),
     );
     cap.position.y = 0.4;
     const stem = new THREE.Mesh(
@@ -757,7 +758,7 @@ function makeHitBurst(kind: CharacterId | "block" | "spark" | "guard"): HitBurst
     goldRing.userData.flashRing = true;
     root.add(goldRing);
   } else if (kind === "tanuki") {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.9, 3.4, 14, 1, true), additiveMat(hdrColor(color, 2.5), 0.76));
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.9, 3.4, 14, 1, true), additiveMat(hdrColor(color, 2.5), 0.76, false, "vortex"));
     cone.position.y = 1.7;
     root.add(cone);
     for (let i = 0; i < 6; i += 1) root.add(makeClover(1.65));
@@ -804,7 +805,7 @@ function makeDebuff(kind: "ice" | "leaf"): DebuffFx {
     }
   } else {
     // 1.3s Emerald Cyclone wrapping rival kart
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.85, 3.3, 16, 1, true), additiveMat(hdrColor("#22e58b", 2.4), 0.72));
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.85, 3.3, 16, 1, true), additiveMat(hdrColor("#22e58b", 2.4), 0.72, false, "vortex"));
     cone.position.y = 1.65;
     root.add(cone);
     for (let i = 0; i < 6; i += 1) root.add(makeClover(1.6));
@@ -830,7 +831,7 @@ function makeMeteorFx(): AcornFx {
   core.scale.set(1, 1.15, 1);
   const cap = new THREE.Mesh(
     new THREE.SphereGeometry(0.78, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
-    new THREE.MeshStandardMaterial({ color: 0x7a3b10, emissive: 0x5c2604, emissiveIntensity: 0.85, roughness: 0.4 }),
+    applyEmissiveNoise(new THREE.MeshStandardMaterial({ color: 0x7a3b10, emissive: 0x5c2604, emissiveIntensity: 0.85, roughness: 0.4 }), 0xffa040, 0.25, 1.2, 4),
   );
   cap.position.y = 0.52;
     const flame = new THREE.Mesh(new THREE.ConeGeometry(0.78, 2.6, 14, 1, true), additiveMat(hdrColor("#ff5912", 2.7), 0.86, true));
@@ -979,7 +980,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
     if (existing) return existing;
     const mesh = new THREE.Mesh(
       new THREE.RingGeometry(0.55, 0.92, 28),
-      additiveMat(new THREE.Color("#ffffff"), 0),
+      additiveMat(new THREE.Color("#ffffff"), 0, false, "radial"),
     );
     mesh.rotation.x = -Math.PI / 2;
     mesh.frustumCulled = false;
@@ -1350,7 +1351,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           const casterRoot = new THREE.Group();
           const outerRing = new THREE.Mesh(
             new THREE.RingGeometry(1.95, 2.35, 36),
-            additiveMat(hdrColor(theme, 2.9), 0.92),
+            additiveMat(hdrColor(theme, 2.9), 0.92, false, "radial"),
           );
           outerRing.rotation.x = -Math.PI / 2;
           outerRing.position.y = 0.12;
@@ -1370,7 +1371,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           );
           const beam = new THREE.Mesh(
             new THREE.CylinderGeometry(0.28, 0.85, 4.6, 14, 1, true),
-            additiveMat(hdrColor(theme, 2.4), 0.48),
+            additiveMat(hdrColor(theme, 2.4), 0.48, false, "vortex"),
           );
           beam.position.y = 2.3;
           const arcs: THREE.Line[] = [];
@@ -1386,7 +1387,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           const targetRoot = new THREE.Group();
           const targetRing = new THREE.Mesh(
             new THREE.RingGeometry(1.55, 1.92, 36),
-            additiveMat(hdrColor(item.characterId === "bull" ? "#ff4d2a" : theme, 2.8), 0.88),
+            additiveMat(hdrColor(item.characterId === "bull" ? "#ff4d2a" : theme, 2.8), 0.88, false, "radial"),
           );
           targetRing.rotation.x = -Math.PI / 2;
           targetRing.position.y = 0.11;
@@ -1503,16 +1504,18 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           );
           hex.position.y = 0.78;
           (hex.material as THREE.MeshBasicMaterial).map = CIRCLE_ALPHA_MAP;
-          (hex.material as THREE.MeshBasicMaterial).needsUpdate = true;
+          (hex.material as THREE.MeshBasicMaterial).blending = THREE.AdditiveBlending;
+          applyVfxNoise(hex.material as THREE.MeshBasicMaterial, "vortex", { speed: 1.2 });
           const ring = new THREE.Mesh(
             new THREE.TorusGeometry(1.38, 0.045, 8, 28),
-            new THREE.MeshBasicMaterial({
+            applyVfxNoise(new THREE.MeshBasicMaterial({
               color: 0x9be7ff,
               map: CIRCLE_ALPHA_MAP,
               transparent: true,
               opacity: 0.55,
               depthWrite: false,
-            }),
+              blending: THREE.AdditiveBlending,
+            }), "vortex"),
           );
           ring.rotation.x = Math.PI / 2;
           ring.position.y = 0.12;

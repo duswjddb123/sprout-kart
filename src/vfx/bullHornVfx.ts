@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyEmissiveNoise, applyVfxNoise, getSparkTexture } from "../utils/vfxNoise";
 import {
   BULL_MANTLE_RISE_SEC,
   BULL_MANTLE_WARN_SEC,
@@ -76,24 +77,6 @@ interface StarFx {
   id: string;
 }
 
-function makeSoftSprite(): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    const gradient = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-    gradient.addColorStop(0, "rgba(255,255,255,1)");
-    gradient.addColorStop(0.55, "rgba(255,255,255,0.45)");
-    gradient.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 64, 64);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.needsUpdate = true;
-  return texture;
-}
-
 function disableShadows(root: THREE.Object3D): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
@@ -159,6 +142,9 @@ function makeMantle(): MantleFx {
     transparent: true,
     opacity: 0.92,
   });
+  applyEmissiveNoise(bodyMat, 0xff6a1a, 0.35, 1.6, 5);
+  applyEmissiveNoise(rimMat, 0xffc060, 0.4, 2.0, 5);
+  applyEmissiveNoise(visorMat, 0xff5a20, 0.3, 1.6, 5);
   horns.add(makeHorn(-1, bodyMat, 0.13));
   horns.add(makeHorn(1, bodyMat, 0.13));
   const rimL = makeHorn(-1, rimMat, 0.045);
@@ -172,19 +158,19 @@ function makeMantle(): MantleFx {
   visor.rotation.x = 0.72;
   const ring = new THREE.Mesh(
     new THREE.TorusGeometry(1.22, 0.055, 8, 28),
-    new THREE.MeshBasicMaterial({ color: 0xff3b1f, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }),
+    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xff3b1f, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }), "vortex"),
   );
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.1;
   const ringInner = new THREE.Mesh(
     new THREE.TorusGeometry(0.86, 0.035, 8, 24),
-    new THREE.MeshBasicMaterial({ color: 0xffd27a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.82, depthWrite: false, blending: THREE.AdditiveBlending }),
+    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xffd27a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.82, depthWrite: false, blending: THREE.AdditiveBlending }), "vortex"),
   );
   ringInner.rotation.x = Math.PI / 2;
   ringInner.position.y = 0.12;
   const wave = new THREE.Mesh(
     new THREE.TorusGeometry(1.05, 0.028, 6, 26),
-    new THREE.MeshBasicMaterial({ color: 0xffe08a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }),
+    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xffe08a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }), "vortex"),
   );
   wave.rotation.x = Math.PI / 2;
   wave.position.y = 0.55;
@@ -193,7 +179,7 @@ function makeMantle(): MantleFx {
   trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos, 3));
   const trail = new THREE.Points(
     trailGeo,
-    new THREE.PointsMaterial({ color: 0xff4a22, map: makeSoftSprite(), size: 0.16, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.PointsMaterial({ color: 0xff4a22, map: getSparkTexture(), size: 0.16, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   trail.frustumCulled = false;
   const sparkPos = new Float32Array(SPARK_COUNT * 3);
@@ -201,7 +187,7 @@ function makeMantle(): MantleFx {
   sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
   const sparks = new THREE.Points(
     sparkGeo,
-    new THREE.PointsMaterial({ color: 0xffd27a, map: makeSoftSprite(), size: 0.12, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.PointsMaterial({ color: 0xffd27a, map: getSparkTexture(), size: 0.12, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   sparks.frustumCulled = false;
   root.add(horns, visor, ring, ringInner, wave, trail, sparks);
@@ -216,17 +202,17 @@ function makeBurst(): BurstFx {
   const root = new THREE.Group();
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.22, 0.48, 22),
-    new THREE.MeshBasicMaterial({ color: 0xff3a1a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xff3a1a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "radial"),
   );
   ring.rotation.x = -Math.PI / 2;
   const ringGold = new THREE.Mesh(
     new THREE.RingGeometry(0.12, 0.28, 18),
-    new THREE.MeshBasicMaterial({ color: 0xffe08a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xffe08a, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "radial"),
   );
   ringGold.rotation.x = -Math.PI / 2;
   const shards = new THREE.InstancedMesh(
     new THREE.SphereGeometry(0.11, 8, 6),
-    new THREE.MeshBasicMaterial({ color: 0xff6a22, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }),
+    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xff6a22, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }), "swirl"),
     10,
   );
   shards.frustumCulled = false;
@@ -269,7 +255,7 @@ function makeStars(): StarFx {
   for (const star of stars) root.add(star);
   const ring = new THREE.Mesh(
     new THREE.TorusGeometry(0.42, 0.03, 6, 18),
-    new THREE.MeshBasicMaterial({ color: 0xfff1b0, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }),
+    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xfff1b0, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }), "vortex"),
   );
   ring.rotation.x = Math.PI / 2;
   root.add(ring);

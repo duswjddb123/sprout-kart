@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyVfxNoise, getSmokeTexture, type VfxNoiseMode } from "../utils/vfxNoise";
 import {
   HAMSTER_METEOR_AFTERIMAGE_SEC,
   HAMSTER_METEOR_CRATER_SEC,
@@ -90,8 +91,8 @@ function disableShadows(root: THREE.Object3D): void {
   });
 }
 
-function additive(color: number, opacity: number, flame = false): THREE.MeshBasicMaterial {
-  return new THREE.MeshBasicMaterial({
+function additive(color: number, opacity: number, flame = false, mode?: VfxNoiseMode): THREE.MeshBasicMaterial {
+  return applyVfxNoise(new THREE.MeshBasicMaterial({
     color,
     map: flame ? FLAME_ALPHA_MAP : CIRCLE_ALPHA_MAP,
     transparent: true,
@@ -99,7 +100,7 @@ function additive(color: number, opacity: number, flame = false): THREE.MeshBasi
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-  });
+  }), mode ?? (flame ? "flow" : "swirl"));
 }
 
 function hideInstance(mesh: THREE.InstancedMesh, index: number): void {
@@ -115,7 +116,7 @@ function makeView(): MeteorView {
   const acorn = new THREE.Group();
   const body = new THREE.Mesh(
     new THREE.SphereGeometry(SMALL_SIZE * 0.72, 12, 10),
-    new THREE.MeshBasicMaterial({ color: 0xff9800, transparent: true, opacity: 1, depthWrite: false }),
+    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xff9800, transparent: true, opacity: 1, depthWrite: false }), "swirl", { strength: 0.3 }),
   );
   body.scale.set(0.92, 1.18, 0.92);
   const core = new THREE.Mesh(
@@ -153,23 +154,23 @@ function makeView(): MeteorView {
   acorn.add(body, core, cap, shock, coreTrail, coreRibbon, plasma);
 
   const marker = new THREE.Group();
-  const warnRing = new THREE.Mesh(new THREE.RingGeometry(SMALL_SIZE * 0.72, SMALL_SIZE * 0.92, 24), additive(0xff9a2a, 0.88));
-  const warnFill = new THREE.Mesh(new THREE.CircleGeometry(SMALL_SIZE * 0.7, 20), additive(0xffd27a, 0.22));
+  const warnRing = new THREE.Mesh(new THREE.RingGeometry(SMALL_SIZE * 0.72, SMALL_SIZE * 0.92, 24), additive(0xff9a2a, 0.88, false, "radial"));
+  const warnFill = new THREE.Mesh(new THREE.CircleGeometry(SMALL_SIZE * 0.7, 20), additive(0xffd27a, 0.22, false, "radial"));
   marker.add(warnRing, warnFill);
 
   const magic = new THREE.Group();
-  const magicRing = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.15, 36), additive(0xffc44a, 0));
-  const magicInner = new THREE.Mesh(new THREE.RingGeometry(0.7, 1.05, 28), additive(0xfff1b0, 0));
+  const magicRing = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.15, 36), additive(0xffc44a, 0, false, "radial"));
+  const magicInner = new THREE.Mesh(new THREE.RingGeometry(0.7, 1.05, 28), additive(0xfff1b0, 0, false, "radial"));
   magicRing.visible = false;
   magicInner.visible = false;
   magic.add(magicRing, magicInner);
 
   const crater = new THREE.Mesh(
     new THREE.CircleGeometry(SMALL_SIZE * 0.7, 20),
-    new THREE.MeshBasicMaterial({ color: 0x5a2410, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }),
+    new THREE.MeshBasicMaterial({ color: 0x5a2410, map: getSmokeTexture(), transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }),
   );
-  const shockA = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.52, 24), additive(0xff9a2a, 0));
-  const shockB = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.7, 24), additive(0xffe08a, 0));
+  const shockA = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.52, 24), additive(0xff9a2a, 0, false, "radial"));
+  const shockB = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.7, 24), additive(0xffe08a, 0, false, "radial"));
   const fireball = new THREE.Mesh(new THREE.SphereGeometry(0.7, 12, 10), additive(0xffb347, 0));
   const after = new THREE.Mesh(
     new THREE.ConeGeometry(SMALL_SIZE * 0.22, SMALL_SIZE * 8.5, 6, 1, true),

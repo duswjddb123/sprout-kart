@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyEmissiveNoise, applyVfxNoise } from "../utils/vfxNoise";
 import { KART_METER_M } from "../config/constants";
 import type { KartBody } from "../game/physics";
 
@@ -40,7 +41,9 @@ const coolMat = new THREE.MeshStandardMaterial({
   roughness: 0.28,
   metalness: 0.35,
 });
-const beamMat = new THREE.LineBasicMaterial({ color: 0x2ecc71, transparent: true, opacity: 0.85 });
+const beamMat = new THREE.LineBasicMaterial({ color: 0x2ecc71, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending });
+applyVfxNoise(shieldMat, "swirl", { speed: 1.0, strength: 0.7 });
+applyEmissiveNoise(coolMat, 0x8fd3f4, 0.4, 1.4, 8);
 shieldMat.userData.shared = true;
 coolMat.userData.shared = true;
 beamMat.userData.shared = true;

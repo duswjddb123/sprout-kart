@@ -179,6 +179,7 @@ import { pickAiCloverReward, rollCloverOffer } from "./cloverRewards";
 import { createRewardVfx, type RewardVfx } from "../vfx/rewardVfx";
 import { createImpacts, createSkids, createSpeedLines, type ImpactField, type SkidField, type SpeedLines } from "./fx";
 import { createDrivingVfx, type DrivingVfx } from "../vfx/drivingVfx";
+import { applyVfxNoise, getSparkTexture, updateVfxNoiseTime } from "../utils/vfxNoise";
 import { createItemVfx, type ItemVfx } from "../vfx/itemVfx";
 import { blobShadowTexture } from "../visuals/trackTextures";
 import {
@@ -455,13 +456,13 @@ function makeDove(): { root: THREE.Group; wings: THREE.Mesh[]; arcs: THREE.Line[
   // Soft purple plasma aura surrounding the golden dove (Image 4)
   const aura = new THREE.Mesh(
     new THREE.SphereGeometry(0.28, 12, 10),
-    new THREE.MeshBasicMaterial({
+    applyVfxNoise(new THREE.MeshBasicMaterial({
       color: new THREE.Color("#c084fc").multiplyScalar(1.9),
       transparent: true,
       opacity: 0.26,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-    }),
+    }), "swirl"),
   );
   aura.scale.set(1.35, 0.95, 1.15);
   root.add(aura);
@@ -484,11 +485,11 @@ function createPitBuffFx(): PitBuffFx {
   // Low-opacity golden protective shield so shoulder doves & purple lightning remain crisp
   const shield = new THREE.Mesh(
     new THREE.SphereGeometry(1.35, 16, 12),
-    new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.13, depthWrite: false, blending: THREE.AdditiveBlending }),
+    applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.13, depthWrite: false, blending: THREE.AdditiveBlending }), "swirl", { strength: 0.7 }),
   );
   shield.scale.set(1, 0.92, 1.15);
-  const ringMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe89e).multiplyScalar(1.8), transparent: true, opacity: 0.65, depthWrite: false, blending: THREE.AdditiveBlending });
-  const violetRingMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xd946ef).multiplyScalar(2.2), transparent: true, opacity: 0.58, depthWrite: false, blending: THREE.AdditiveBlending });
+  const ringMat = applyVfxNoise(new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe89e).multiplyScalar(1.8), transparent: true, opacity: 0.65, depthWrite: false, blending: THREE.AdditiveBlending }), "vortex");
+  const violetRingMat = applyVfxNoise(new THREE.MeshBasicMaterial({ color: new THREE.Color(0xd946ef).multiplyScalar(2.2), transparent: true, opacity: 0.58, depthWrite: false, blending: THREE.AdditiveBlending }), "vortex");
   const ringA = new THREE.Mesh(new THREE.TorusGeometry(1.28, 0.024, 6, 26), ringMat);
   const ringB = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.02, 6, 26), violetRingMat);
   ringA.rotation.x = Math.PI / 2.4;
@@ -496,11 +497,11 @@ function createPitBuffFx(): PitBuffFx {
   const sparkPos = new Float32Array(18 * 3);
   const sparkGeo = new THREE.BufferGeometry();
   sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
-  const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({ color: 0xf5d0fe, size: 0.09, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
+  const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({ color: 0xf5d0fe, map: getSparkTexture(), size: 0.09, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
   const trailPos = new Float32Array(8 * 3);
   const trailGeo = new THREE.BufferGeometry();
   trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos, 3));
-  const trail = new THREE.Points(trailGeo, new THREE.PointsMaterial({ color: 0xe879f9, size: 0.08, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }));
+  const trail = new THREE.Points(trailGeo, new THREE.PointsMaterial({ color: 0xe879f9, map: getSparkTexture(), size: 0.08, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }));
   const left = makeDove();
   const right = makeDove();
   root.add(shield, ringA, ringB, sparks, trail, left.root, right.root);
@@ -1247,6 +1248,7 @@ class Game {
     if (this.state === "FINISH" && this.ceremonyLeft <= 0 && !this.resultsShown) this.showResults();
     if (this.bloom) this.bloom.strength = isPitLocked(this.state) ? 0 : 0.28;
     if (isPitLocked(this.state)) this.applyPitHubLook();
+    updateVfxNoiseTime(now * 0.001);
     const warp = USE_BLACKHOLE_PIT_TUNNEL && isPitExpress(this.state) && this.blackhole;
     if (warp && this.blackhole) this.renderer.render(this.blackhole.scene, this.blackhole.camera);
     else if (this.composer) this.composer.render();

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyVfxNoise, getSmokeTexture, type VfxNoiseMode } from "../utils/vfxNoise";
 import {
   ROAD_SURFACE_LIFT,
   TANUKI_EXPLODE_AT,
@@ -113,8 +114,8 @@ function disableShadows(root: THREE.Object3D): void {
   });
 }
 
-function additive(color: number, opacity: number, flame = false): THREE.MeshBasicMaterial {
-  return new THREE.MeshBasicMaterial({
+function additive(color: number, opacity: number, flame = false, mode: VfxNoiseMode = "swirl"): THREE.MeshBasicMaterial {
+  return applyVfxNoise(new THREE.MeshBasicMaterial({
     color,
     map: flame ? FLAME_ALPHA_MAP : CIRCLE_ALPHA_MAP,
     transparent: true,
@@ -122,18 +123,18 @@ function additive(color: number, opacity: number, flame = false): THREE.MeshBasi
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-  });
+  }), mode);
 }
 
-function cloudMat(color: number, opacity: number): THREE.MeshBasicMaterial {
-  return new THREE.MeshBasicMaterial({
+function cloudMat(color: number, opacity: number, mode: VfxNoiseMode = "swirl"): THREE.MeshBasicMaterial {
+  return applyVfxNoise(new THREE.MeshBasicMaterial({
     color,
-    map: CIRCLE_ALPHA_MAP,
+    map: mode === "vortex" ? CIRCLE_ALPHA_MAP : getSmokeTexture(),
     transparent: true,
     opacity,
     depthWrite: false,
     side: THREE.DoubleSide,
-  });
+  }), mode, { strength: 0.8 });
 }
 
 function hideInstance(mesh: THREE.InstancedMesh, index: number): void {
@@ -173,7 +174,7 @@ function makeClover(gold: boolean): THREE.Group {
 }
 
 function makeFunnelMesh(radiusTop: number, radiusBot: number, height: number, color: number, opacity: number): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radiusTop, radiusBot, height, 16, 1, true), cloudMat(color, opacity));
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radiusTop, radiusBot, height, 16, 1, true), cloudMat(color, opacity, "vortex"));
   mesh.frustumCulled = false;
   return mesh;
 }
@@ -186,7 +187,7 @@ function makeFunnel(): FunnelView {
   funnelB.position.y = 3.3;
   const funnelC = makeFunnelMesh(1.35, 0.28, 5.4, 0x2c333d, 0.28);
   funnelC.position.y = 2.9;
-  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.55, 5.6, 10, 1, true), additive(CORE_ORANGE, 0));
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.55, 5.6, 10, 1, true), additive(CORE_ORANGE, 0, false, "vortex"));
   core.position.y = 2.9;
   const dust = Array.from({ length: 5 }, (_, i) => {
     const puff = new THREE.Mesh(new THREE.SphereGeometry(0.55 + i * 0.08, 8, 6), cloudMat(0x6b7280, 0.28));
@@ -206,7 +207,7 @@ function makeStorm(): StormView {
   const giant = makeFunnel();
   const warn = new THREE.Mesh(
     new THREE.RingGeometry(0.72, 1, 36),
-    additive(0x34d399, 0.0),
+    additive(0x34d399, 0.0, false, "radial"),
   );
   warn.rotation.x = -Math.PI / 2;
   warn.position.y = Y_MARK;
@@ -225,7 +226,7 @@ function makeSteal(): StealView {
   gold.visible = false;
   const beam = new THREE.Mesh(
     new THREE.CylinderGeometry(0.055, 0.03, 1, 6, 1, true),
-    additive(0x7dffb0, 0.82),
+    additive(0x7dffb0, 0.82, false, "flow"),
   );
   beam.frustumCulled = false;
   root.add(clover, gold, beam);

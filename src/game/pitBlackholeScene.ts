@@ -8,6 +8,7 @@ import {
   PIT_BLACKHOLE_TOTAL_SEC,
   PIT_EXIT_WARP_SEC,
 } from "../config/constants";
+import { applyEmissiveNoise, applyMetalGrain, createWarpDomeMaterial, getSparkTexture, VFX_NOISE_GLSL } from "../utils/vfxNoise";
 
 const RAIL_LENGTH = 145;
 const RAIL_WIDTH = 13;
@@ -144,7 +145,13 @@ export function createPitBlackholeScene(): PitBlackholeScene {
   [22, 19, 15].forEach((radius, index) => {
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(radius, 0.35, 8, 28),
-      new THREE.MeshStandardMaterial({ color: 0xc89b3c, metalness: 0.7, roughness: 0.3, emissive: 0x8a6420, emissiveIntensity: 0.3 }),
+      applyEmissiveNoise(
+        applyMetalGrain(new THREE.MeshStandardMaterial({ color: 0xc89b3c, metalness: 0.7, roughness: 0.3, emissive: 0x8a6420, emissiveIntensity: 0.3 }), 0.18),
+        0x22d3ee,
+        0.25,
+        0.5,
+        0.35,
+      ),
     );
     ring.position.set(0, 2.2, RAIL_LENGTH + 2);
     scene.add(ring);
@@ -159,28 +166,8 @@ export function createPitBlackholeScene(): PitBlackholeScene {
   });
 
   const domeUniforms = { uTime: { value: 0 }, uProgress: { value: 0 } };
-  const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(90, 32, 20),
-    new THREE.ShaderMaterial({
-      uniforms: domeUniforms,
-      side: THREE.BackSide,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      vertexShader: `varying vec3 vPos; void main(){ vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: `${shaderPrecision()}
-        uniform float uTime; uniform float uProgress; varying vec3 vPos;
-        void main(){
-          vec3 dir = normalize(vPos);
-          float nebula = 0.5 + 0.5 * sin(dir.x * 4.0 + uTime) * cos(dir.y * 3.0 - uTime * 0.4);
-          vec3 neb = mix(vec3(0.114,0.153,0.220), mix(vec3(0.561,0.643,0.745), vec3(0.784,0.710,0.596), nebula), nebula);
-          float spiral = 0.5 + 0.5 * sin(atan(dir.y, dir.x) * 6.0 + length(dir.xz) * 8.0 - uTime * 2.2);
-          vec3 swirl = mix(vec3(0.910,0.933,0.961), mix(vec3(0.290,0.396,0.541), vec3(0.875,0.745,0.510), spiral), spiral);
-          vec3 color = mix(neb, swirl, smoothstep(0.16, 0.62, uProgress));
-          gl_FragColor = vec4(color, 0.85);
-        }`,
-    }),
-  );
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(90, 32, 20), createWarpDomeMaterial(domeUniforms.uProgress));
+  dome.renderOrder = -10;
   scene.add(dome);
 
   const holeUniforms = { uTime: { value: 0 }, uProgress: { value: 0 }, uPulse: { value: 0 } };
@@ -194,12 +181,15 @@ export function createPitBlackholeScene(): PitBlackholeScene {
       vertexShader: `varying vec3 vN; varying vec3 vPos; void main(){ vN = normalize(normal); vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: `${shaderPrecision()}
         uniform float uTime; uniform float uProgress; uniform float uPulse; varying vec3 vN; varying vec3 vPos;
+        ${VFX_NOISE_GLSL}
         void main(){
           float rim = pow(1.0 - abs(vN.z), 2.2);
-          float lobes = 0.5 + 0.5 * sin(atan(vPos.y, vPos.x) * 6.0 + uTime * 3.0);
+          float holeA = atan(vPos.y, vPos.x) + uTime * 0.8;
+          float holeN = vfxFbm2(vec2(cos(holeA), sin(holeA)) * 1.6 + vec2(rim * 2.0 + uTime * 0.5, 0.0));
+          float lobes = (0.5 + 0.5 * sin(atan(vPos.y, vPos.x) * 6.0 + uTime * 3.0)) * (0.5 + holeN);
           vec3 edge = mix(vec3(1.0), vec3(0.949, 0.824, 0.608), rim);
           float core = smoothstep(0.82, 0.2, rim);
-          vec3 color = edge * rim * (1.0 + uPulse * lobes) + vec3(0.0) * core;
+          vec3 color = edge * rim * (0.75 + holeN * 0.4 + uPulse * lobes) + vec3(0.0) * core;
           gl_FragColor = vec4(color, clamp(rim + 0.15, 0.0, 1.0));
         }`,
     }),
@@ -220,7 +210,7 @@ export function createPitBlackholeScene(): PitBlackholeScene {
     streakPos[i * 3 + 2] = 20 + (i % 40);
   }
   streakGeo.setAttribute("position", new THREE.BufferAttribute(streakPos, 3));
-  const streaks = new THREE.Points(streakGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.16, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const streaks = new THREE.Points(streakGeo, new THREE.PointsMaterial({ color: 0xffffff, map: getSparkTexture(), size: 0.16, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
   scene.add(streaks);
 
   const spiralGeo = new THREE.BufferGeometry();
@@ -240,7 +230,7 @@ export function createPitBlackholeScene(): PitBlackholeScene {
   }
   spiralGeo.setAttribute("position", new THREE.BufferAttribute(spiralPos, 3));
   spiralGeo.setAttribute("color", new THREE.BufferAttribute(spiralCol, 3));
-  const spiral = new THREE.Points(spiralGeo, new THREE.PointsMaterial({ size: 0.22, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const spiral = new THREE.Points(spiralGeo, new THREE.PointsMaterial({ size: 0.22, map: getSparkTexture(), vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
   scene.add(spiral);
 
   const audio = createWarpAudio();

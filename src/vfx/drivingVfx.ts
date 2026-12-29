@@ -7,6 +7,7 @@ import {
   VFX_LITE_SCALE,
 } from "../config/constants";
 import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "./alphaMaps";
+import { applyFlameNoise, applyVfxNoise, createSmokeSprite, getSkidTexture } from "../utils/vfxNoise";
 
 export interface DrivingVfxKart {
   id: string;
@@ -80,14 +81,14 @@ function tierColor(tier: 0 | 1 | 2 | 3): number {
 function makeSparkMesh(): THREE.Mesh {
   const geo = new THREE.ConeGeometry(0.045, 0.22, 10);
   geo.rotateX(Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({
+  const mat = applyVfxNoise(new THREE.MeshBasicMaterial({
     color: 0x00e5ff,
     map: FLAME_ALPHA_MAP,
     transparent: true,
     opacity: 0,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-  });
+  }), "flow", { strength: 0.45 });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.visible = false;
   mesh.frustumCulled = false;
@@ -97,14 +98,14 @@ function makeSparkMesh(): THREE.Mesh {
 function makeRingMesh(): THREE.Mesh {
   const mesh = new THREE.Mesh(
     new THREE.TorusGeometry(0.42, 0.035, 6, 20),
-    new THREE.MeshBasicMaterial({
+    applyVfxNoise(new THREE.MeshBasicMaterial({
       color: 0xffffff,
       map: CIRCLE_ALPHA_MAP,
       transparent: true,
       opacity: 0,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-    }),
+    }), "vortex"),
   );
   mesh.rotation.x = Math.PI / 2;
   mesh.visible = false;
@@ -116,17 +117,22 @@ function makeRibbon(maxSeg: number): SkidRibbon {
   const vertCount = maxSeg * 4;
   const positions = new Float32Array(vertCount * 3);
   const colors = new Float32Array(vertCount * 4);
+  const uvs = new Float32Array(vertCount * 2);
   const indices: number[] = [];
   for (let i = 0; i < maxSeg; i += 1) {
     const b = i * 4;
     indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+    const v0 = (i % 4) * 0.25;
+    uvs.set([0, v0, 1, v0, 0, v0 + 0.25, 1, v0 + 0.25], b * 2);
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 4));
+  geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   const material = new THREE.MeshBasicMaterial({
     vertexColors: true,
+    map: getSkidTexture(),
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
@@ -177,18 +183,24 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
 
   const sparkDir = new THREE.Vector3();
   const sparkForward = new THREE.Vector3(0, 0, 1);
-  const exhaustL = new THREE.Mesh(
-    new THREE.ConeGeometry(0.09, 1, 7, 1, true),
-    new THREE.MeshBasicMaterial({
-      color: 0xff7a2a,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    }),
-  );
-  const exhaustR = exhaustL.clone();
+  const exhaustGeo = new THREE.ConeGeometry(0.09, 1, 12, 4, true);
+  const makeExhaustMat = (): THREE.MeshBasicMaterial => applyFlameNoise(new THREE.MeshBasicMaterial({
+    color: 0xff7a2a,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  }), { axis: "y", tailSign: -1, halfLength: 0.5 });
+  const exhaustL = new THREE.Mesh(exhaustGeo, makeExhaustMat());
+  const exhaustR = new THREE.Mesh(exhaustGeo, makeExhaustMat());
+  const dustPool: { sprite: THREE.Sprite; life: number; vx: number; vy: number; vz: number }[] = [];
+  for (let i = 0; i < 16; i += 1) {
+    const sprite = createSmokeSprite(0xd8c3a0, 0.5);
+    scene.add(sprite);
+    dustPool.push({ sprite, life: 0, vx: 0, vy: 0, vz: 0 });
+  }
+  let dustCursor = 0;
   exhaustL.rotation.x = Math.PI / 2;
   exhaustR.rotation.x = Math.PI / 2;
   exhaustL.visible = false;
@@ -293,6 +305,10 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
         ring.life = 0;
         ring.mesh.visible = false;
       }
+      for (const puff of dustPool) {
+        puff.life = 0;
+        puff.sprite.visible = false;
+      }
       hideRibbon(leftSkid);
       hideRibbon(rightSkid);
       exhaustL.visible = false;
@@ -317,6 +333,18 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
         ring.mesh.scale.setScalar(1 + u * ring.grow);
         (ring.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, ring.life / ring.maxLife) * 0.9;
         if (ring.life <= 0) ring.mesh.visible = false;
+      }
+      for (const puff of dustPool) {
+        if (puff.life <= 0) continue;
+        puff.life -= dt;
+        const left = Math.max(0, puff.life / 0.45);
+        puff.sprite.position.x += puff.vx * dt;
+        puff.sprite.position.y += puff.vy * dt;
+        puff.sprite.position.z += puff.vz * dt;
+        puff.sprite.scale.setScalar(0.45 + (1 - left) * 0.55);
+        puff.sprite.material.rotation += dt * 0.9;
+        puff.sprite.material.opacity = left * left * (3 - 2 * left) * 0.5;
+        if (puff.life <= 0) puff.sprite.visible = false;
       }
       fadeSkid(leftSkid, dt);
       fadeSkid(rightSkid, dt);
@@ -475,16 +503,18 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
     landDust(x, y, z) {
       const count = lite ? (heatSave ? 2 : 4) : 8;
       for (let i = 0; i < count; i += 1) {
-        const spark = takeSpark();
+        const puff = dustPool[dustCursor];
+        dustCursor = (dustCursor + 1) % dustPool.length;
         const ang = (i / count) * Math.PI * 2;
-        spark.mesh.visible = true;
-        spark.mesh.position.set(x, y + 0.08, z);
-        spark.life = 0.3;
-        spark.maxLife = 0.3;
-        spark.vx = Math.cos(ang) * 1.8;
-        spark.vy = 0.7;
-        spark.vz = Math.sin(ang) * 1.8;
-        (spark.mesh.material as THREE.MeshBasicMaterial).color.setHex(0xd8c3a0);
+        puff.sprite.visible = true;
+        puff.sprite.position.set(x, y + 0.15, z);
+        puff.sprite.scale.setScalar(0.45);
+        puff.sprite.material.rotation = Math.random() * Math.PI * 2;
+        puff.sprite.material.opacity = 0.5;
+        puff.life = 0.45;
+        puff.vx = Math.cos(ang) * 1.8;
+        puff.vy = 0.7;
+        puff.vz = Math.sin(ang) * 1.8;
       }
       const ring = takeRing();
       ring.mesh.visible = true;
@@ -515,6 +545,10 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
       (exhaustL.material as THREE.Material).dispose();
       (exhaustR.material as THREE.Material).dispose();
       scene.remove(exhaustL, exhaustR);
+      for (const puff of dustPool) {
+        puff.sprite.material.dispose();
+        scene.remove(puff.sprite);
+      }
     },
   };
 }

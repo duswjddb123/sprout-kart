@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { getCharacter, type CharacterId, type DriveMode } from "../config/constants";
+import { applyFlameNoise, applySmokePoints, applyVfxNoise, getSparkTexture, isSharedVfxTexture } from "../utils/vfxNoise";
 
 interface Bag {
   geos: THREE.BufferGeometry[];
@@ -16,6 +17,7 @@ interface Particle {
   vy: number;
   vz: number;
   life: number;
+  maxLife: number;
 }
 
 export interface KartVisual {
@@ -519,7 +521,10 @@ function addArcadeKart(store: Bag, tilt: THREE.Group, look: KartLook): { fl: THR
   const rr = addWheel(store, tilt, track, -0.58, !!look.wide);
   const flames = new THREE.Group();
   flames.userData.role = "flames";
-  const flameMat = mat(store, new THREE.MeshStandardMaterial({ color: 0xfff6d0, emissive: 0xfff1a8, emissiveIntensity: 3.2, roughness: 0.3, transparent: true, opacity: 0.92, depthWrite: false }));
+  const flameMat = mat(store, applyFlameNoise(
+    new THREE.MeshStandardMaterial({ color: 0xfff6d0, emissive: 0xfff1a8, emissiveIntensity: 3.2, roughness: 0.3, transparent: true, opacity: 0.92, depthWrite: false }),
+    { axis: "z", tailSign: -1, halfLength: 0.12 },
+  ));
   for (const x of [-0.22, 0.22]) {
     const flame = addMesh(flames, sharedGeo("flame", () => new THREE.SphereGeometry(0.12, 8, 6)), flameMat, x, 0.34, -1.12, 1, 1, 2.4);
     flame.userData.ignoreBounds = true;
@@ -549,33 +554,13 @@ function addScarfTails(store: Bag, scarf: THREE.Group, color: number, stripe: nu
   box(store, scarf, 0.1, 0.05, 0.085, stripe, 0.16, -0.06, -0.1);
 }
 
-function makeSoftPointMap(): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    const gradient = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-    gradient.addColorStop(0, "rgba(255,255,255,1)");
-    gradient.addColorStop(0.45, "rgba(255,255,255,0.7)");
-    gradient.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 64, 64);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.needsUpdate = true;
-  return texture;
-}
-
-const SOFT_POINT_MAP = makeSoftPointMap();
-
 function pointCloud(store: Bag, parent: THREE.Object3D, count: number, color: number, size: number, opacity: number): { points: THREE.Points; parts: Particle[] } {
   const positions = new Float32Array(count * 3);
   const geometry = geo(store, new THREE.BufferGeometry());
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   const material = mat(store, new THREE.PointsMaterial({
     color,
-    map: SOFT_POINT_MAP,
+    map: getSparkTexture(),
     size,
     transparent: true,
     opacity,
@@ -588,7 +573,7 @@ function pointCloud(store: Bag, parent: THREE.Object3D, count: number, color: nu
   points.castShadow = false;
   parent.add(points);
   const parts: Particle[] = [];
-  for (let i = 0; i < count; i += 1) parts.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0 });
+  for (let i = 0; i < count; i += 1) parts.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1 });
   return { points, parts };
 }
 
@@ -689,8 +674,9 @@ function finishRig(
   armPaw: number,
 ): KartVisual {
   const sparks = pointCloud(store, tilt, 36, 0xffe7a0, 0.42, 0.95);
-  const smoke = pointCloud(store, tilt, 28, 0xd5dde6, 0.7, 0.45);
+  const smoke = pointCloud(store, tilt, 28, 0xd5dde6, 0.85, 0.7);
   (smoke.points.material as THREE.PointsMaterial).blending = THREE.NormalBlending;
+  applySmokePoints(smoke.points, smoke.parts.length);
   const boostLight = new THREE.PointLight(0xffd27a, 0, 5, 2);
   boostLight.position.set(0, 0.45, -0.8);
   tilt.add(boostLight);
@@ -720,10 +706,10 @@ function finishRig(
     if (mesh.userData.role === "tire-ring") rings.push(mesh.material as THREE.MeshStandardMaterial);
     if (mesh.userData.role === "flames") flames = mesh;
   });
-  const shock = addMesh(tilt, sharedGeo("shock", () => new THREE.TorusGeometry(0.45, 0.05, 6, 18)), mat(store, new THREE.MeshBasicMaterial({ color: 0xfff4c8, transparent: true, opacity: 0, depthWrite: false })), 0, 0.08, 0);
+  const shock = addMesh(tilt, sharedGeo("shock", () => new THREE.TorusGeometry(0.45, 0.05, 6, 18)), mat(store, applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xfff4c8, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }), "swirl")), 0, 0.08, 0);
   shock.rotation.x = Math.PI / 2;
   shock.visible = false;
-  const halo = addMesh(tilt, sharedGeo("halo", () => new THREE.TorusGeometry(0.55, 0.035, 6, 16)), mat(store, new THREE.MeshBasicMaterial({ color: 0xfff1a8, transparent: true, opacity: 0, depthWrite: false })), 0, 1.35, 0);
+  const halo = addMesh(tilt, sharedGeo("halo", () => new THREE.TorusGeometry(0.55, 0.035, 6, 16)), mat(store, applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xfff1a8, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }), "swirl")), 0, 1.35, 0);
   halo.visible = false;
   const gliderMat = satin(store, 0xf4fbff, 0.4, 0.04);
   const gliderGeo = sharedGeo("glider", () => new THREE.PlaneGeometry(1.7, 0.72));
@@ -1163,7 +1149,7 @@ export function disposeKartVisual(visual: KartVisual): void {
   for (const material of visual.bag.mats) {
     if (sharedMatSet.has(material)) continue;
     const mapped = material as THREE.MeshBasicMaterial;
-    if (mapped.map && mapped.map !== sharedTread && mapped.map !== sharedSpoke && mapped.map !== sharedShadowTex && mapped.map !== faceTexCache.get(visual.id)) {
+    if (mapped.map && !isSharedVfxTexture(mapped.map) && mapped.map !== sharedTread && mapped.map !== sharedSpoke && mapped.map !== sharedShadowTex && mapped.map !== faceTexCache.get(visual.id)) {
       mapped.map.dispose();
     }
     material.dispose();
@@ -1179,24 +1165,35 @@ function respawn(part: Particle, smoke: boolean): void {
   part.vy = smoke ? 0.45 + Math.random() * 0.3 : 0.8 + Math.random() * 0.8;
   part.vz = -0.3 - Math.random() * (smoke ? 0.4 : 1.1);
   part.life = smoke ? 0.35 + Math.random() * 0.25 : 0.18 + Math.random() * 0.16;
+  part.maxLife = part.life;
 }
 
 function simParticles(parts: Particle[], points: THREE.Points, dt: number, emit: boolean, smoke: boolean, chance = 1): void {
   const attr = points.geometry.getAttribute("position") as THREE.BufferAttribute;
+  const puff = smoke ? (points.geometry.getAttribute("aSmoke") as THREE.BufferAttribute | undefined) : undefined;
   let alive = false;
   for (let i = 0; i < parts.length; i += 1) {
     const part = parts[i];
     part.life -= dt;
-    if (part.life <= 0 && emit && Math.random() < chance) respawn(part, smoke);
+    if (part.life <= 0 && emit && Math.random() < chance) {
+      respawn(part, smoke);
+      if (puff) puff.setX(i, Math.random() * Math.PI * 2);
+    }
     if (part.life > 0) {
       alive = true;
       part.x += part.vx * dt;
       part.y += part.vy * dt;
       part.z += part.vz * dt;
     }
+    if (puff) {
+      const left = Math.max(0, part.life / part.maxLife);
+      puff.setY(i, left * left * (3 - 2 * left));
+      puff.setX(i, puff.getX(i) + dt * 0.8);
+    }
     attr.setXYZ(i, part.x, part.life > 0 ? part.y : -10, part.z);
   }
   attr.needsUpdate = true;
+  if (puff) puff.needsUpdate = true;
   points.visible = alive;
 }
 

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyVfxNoise, createSmokeSprite, getSkidTexture } from "../utils/vfxNoise";
 
 export interface SkidField {
   drop: (x: number, y: number, z: number, yaw: number) => void;
@@ -11,7 +12,7 @@ export function createSkids(scene: THREE.Scene): SkidField {
   geometry.rotateX(-Math.PI / 2);
   const marks: { mesh: THREE.Mesh; life: number }[] = [];
   for (let i = 0; i < 56; i += 1) {
-    const material = new THREE.MeshBasicMaterial({ color: 0x242424, transparent: true, opacity: 0, depthWrite: false });
+    const material = new THREE.MeshBasicMaterial({ color: 0x242424, map: getSkidTexture(), transparent: true, opacity: 0, depthWrite: false });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.visible = false;
     mesh.renderOrder = 2;
@@ -88,16 +89,20 @@ export interface ImpactField {
 
 export function createImpacts(scene: THREE.Scene): ImpactField {
   const sparks: { mesh: THREE.Mesh; life: number; vx: number; vy: number; vz: number }[] = [];
-  const dust: { mesh: THREE.Mesh; life: number; vx: number; vy: number; vz: number }[] = [];
+  const dust: { mesh: THREE.Sprite; life: number; vx: number; vy: number; vz: number }[] = [];
   const sparkGeo = new THREE.SphereGeometry(0.08, 6, 6);
-  const dustGeo = new THREE.SphereGeometry(0.16, 6, 6);
   for (let i = 0; i < 28; i += 1) {
-    const spark = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xffb347 : 0xfff1a8, transparent: true, opacity: 0 }));
+    const spark = new THREE.Mesh(sparkGeo, applyVfxNoise(new THREE.MeshBasicMaterial({
+      color: i % 2 === 0 ? 0xffb347 : 0xfff1a8,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }), "swirl", { strength: 0.4 }));
     spark.visible = false;
     scene.add(spark);
     sparks.push({ mesh: spark, life: 0, vx: 0, vy: 0, vz: 0 });
-    const puff = new THREE.Mesh(dustGeo, new THREE.MeshBasicMaterial({ color: 0xd8c3a0, transparent: true, opacity: 0, depthWrite: false }));
-    puff.visible = false;
+    const puff = createSmokeSprite(0xd8c3a0, 0.4);
     scene.add(puff);
     dust.push({ mesh: puff, life: 0, vx: 0, vy: 0, vz: 0 });
   }
@@ -121,6 +126,7 @@ export function createImpacts(scene: THREE.Scene): ImpactField {
         puff.mesh.visible = true;
         puff.mesh.position.set(x, y + 0.18, z);
         puff.life = 0.36;
+        puff.mesh.material.rotation = Math.random() * Math.PI * 2;
         puff.vx = nx * 0.8 + (Math.random() - 0.5) * 1.4;
         puff.vy = 0.6 + Math.random();
         puff.vz = nz * 0.8 + (Math.random() - 0.5) * 1.4;
@@ -143,14 +149,15 @@ export function createImpacts(scene: THREE.Scene): ImpactField {
         puff.mesh.position.x += puff.vx * dt;
         puff.mesh.position.y += puff.vy * dt;
         puff.mesh.position.z += puff.vz * dt;
-        puff.mesh.scale.setScalar(1 + (0.36 - puff.life) * 2.2);
-        (puff.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, puff.life / 0.36) * 0.55;
+        const left = Math.max(0, puff.life / 0.36);
+        puff.mesh.scale.setScalar(0.4 + (1 - left) * 0.4);
+        puff.mesh.material.rotation += dt * 0.9;
+        puff.mesh.material.opacity = left * left * (3 - 2 * left) * 0.6;
         if (puff.life <= 0) puff.mesh.visible = false;
       }
     },
     dispose() {
       sparkGeo.dispose();
-      dustGeo.dispose();
       for (const spark of sparks) {
         (spark.mesh.material as THREE.Material).dispose();
         scene.remove(spark.mesh);

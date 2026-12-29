@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyVfxNoise } from "../utils/vfxNoise";
 import { ITEM_LOCKON_SEC, ITEM_VFX_LITE_SCALE, VFX_HEATSAVE_SCALE } from "../config/constants";
 import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "./alphaMaps";
 
@@ -67,7 +68,7 @@ const RING_POOL = 16;
 function particleMesh(color: number): THREE.Mesh {
   const mesh = new THREE.Mesh(
     new THREE.SphereGeometry(0.07, 5, 4),
-    new THREE.MeshBasicMaterial({ color, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0, depthWrite: false }),
+    applyVfxNoise(new THREE.MeshBasicMaterial({ color, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0, depthWrite: false }), "swirl", { strength: 0.4 }),
   );
   mesh.visible = false;
   mesh.frustumCulled = false;
@@ -77,14 +78,14 @@ function particleMesh(color: number): THREE.Mesh {
 function ringMesh(): THREE.Mesh {
   const mesh = new THREE.Mesh(
     new THREE.TorusGeometry(0.55, 0.045, 6, 22),
-    new THREE.MeshBasicMaterial({
+    applyVfxNoise(new THREE.MeshBasicMaterial({
       color: 0xffffff,
       map: CIRCLE_ALPHA_MAP,
       transparent: true,
       opacity: 0,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-    }),
+    }), "vortex"),
   );
   mesh.rotation.x = Math.PI / 2;
   mesh.visible = false;
@@ -107,14 +108,14 @@ export function createItemVfx(scene: THREE.Scene): ItemVfx {
   for (let i = 0; i < 8; i += 1) {
     const mesh = new THREE.Mesh(
       new THREE.ConeGeometry(0.16, 1.15, 12),
-      new THREE.MeshBasicMaterial({
+      applyVfxNoise(new THREE.MeshBasicMaterial({
         color: 0x9ad7ff,
         map: FLAME_ALPHA_MAP,
         transparent: true,
         opacity: 0,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-      }),
+      }), "flow"),
     );
     mesh.visible = false;
     mesh.frustumCulled = false;
@@ -169,13 +170,13 @@ export function createItemVfx(scene: THREE.Scene): ItemVfx {
     const group = new THREE.Group();
     const aura = new THREE.Mesh(
       new THREE.SphereGeometry(0.55, 10, 8),
-      new THREE.MeshBasicMaterial({
+      applyVfxNoise(new THREE.MeshBasicMaterial({
         color: 0x5dff8a,
         transparent: true,
         opacity: 0,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-      }),
+      }), "swirl"),
     );
     const emblem = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.18, 0),
@@ -184,19 +185,19 @@ export function createItemVfx(scene: THREE.Scene): ItemVfx {
     emblem.position.set(0.55, 1.15, -0.15);
     const shield = new THREE.Mesh(
       new THREE.SphereGeometry(1.15, 12, 10),
-      new THREE.MeshBasicMaterial({
+      applyVfxNoise(new THREE.MeshBasicMaterial({
         color: 0x7af0ff,
         transparent: true,
         opacity: 0.22,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         wireframe: true,
-      }),
+      }), "swirl"),
     );
     shield.position.y = 0.55;
     const lock = new THREE.Mesh(
       new THREE.TorusGeometry(0.28, 0.035, 6, 16),
-      new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.9, depthWrite: false }),
+      applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.9, depthWrite: false }), "vortex", { strength: 0.4 }),
     );
     lock.rotation.x = Math.PI / 2;
     lock.position.y = 1.7;

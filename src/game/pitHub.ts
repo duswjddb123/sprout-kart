@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyEmissiveNoise, applyMetalGrain, createTunnelMaterial, VFX_NOISE_GLSL } from "../utils/vfxNoise";
 import {
   DECK_1F_Y,
   PIT_COUNT,
@@ -496,11 +497,14 @@ function portalShader(): THREE.ShaderMaterial {
       uniform float uTime;
       uniform float uDim;
       varying vec2 vUv;
+      ${VFX_NOISE_GLSL}
       void main() {
         vec2 p = vUv - 0.5;
         float r = length(p) * 2.0;
         float a = atan(p.y, p.x);
-        float swirl = sin(a * 6.0 - uTime * 3.4 + r * 11.0);
+        float warpA = a + r * 2.2 - uTime * 0.9;
+        float warpN = vfxFbm2(vec2(cos(warpA), sin(warpA)) * 1.4 + vec2(r * 3.0 + uTime * 0.6, 0.0));
+        float swirl = sin(a * 6.0 - uTime * 3.4 + r * 11.0 + warpN * 2.4) * (0.55 + warpN * 0.7);
         vec3 deep = vec3(0.231, 0.027, 0.392);
         vec3 royal = vec3(0.494, 0.133, 0.808);
         vec3 electric = vec3(0.659, 0.333, 0.969);
@@ -1638,6 +1642,10 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
   const bulbs: THREE.Mesh[] = [];
   const steel = new THREE.MeshStandardMaterial({ color: 0x2e3440, roughness: 0.55, metalness: 0.42 });
   const gold = new THREE.MeshStandardMaterial({ color: 0xc89b3c, roughness: 0.32, metalness: 0.72, emissive: 0x8a6420, emissiveIntensity: 0.28 });
+  applyMetalGrain(steel, 0.4);
+  applyMetalGrain(gold, 0.18);
+  applyEmissiveNoise(gold, 0x7c5cff, 0.22, 0.45);
+  const tunnelMat = createTunnelMaterial(7);
   const roadMat = surfaceMaterial(guideAsphalt(), { bumpScale: 0.04, metalness: 0.03, roughness: 1, envMapIntensity: 0.3 });
   roadMat.polygonOffset = true;
   roadMat.polygonOffsetFactor = -1;
@@ -1939,8 +1947,9 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
     badge.rotation.y = Math.PI;
     badge.visible = SHOW_PIT_KO_LABEL;
     gate.add(badge);
-    const tunnel = new THREE.Mesh(new THREE.BoxGeometry(innerW, innerH, 14), new THREE.MeshStandardMaterial({ color: 0x030408, roughness: 1, side: THREE.BackSide }));
+    const tunnel = new THREE.Mesh(new THREE.BoxGeometry(innerW, innerH, 14), tunnelMat);
     tunnel.position.set(0, innerH * 0.5, 7);
+    tunnel.userData.portalTunnel = true;
     gate.add(tunnel);
     for (let rib = 0; rib < 4; rib += 1) {
       const ring = new THREE.Mesh(new THREE.TorusGeometry(innerW * 0.42, 0.05, 6, 16, Math.PI), gold);
@@ -2186,6 +2195,9 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
           const material = mesh.material as THREE.ShaderMaterial;
           material.uniforms.uTime.value = time;
           material.uniforms.uDim.value = pitPortalSpent ? 1 : 0;
+        }
+        if (mesh.userData.portalTunnel) {
+          (mesh.material as THREE.ShaderMaterial).uniforms.uDim.value = pitPortalSpent ? 1 : 0;
         }
         const points = obj as THREE.Points;
         if (points.userData.portalBits) {

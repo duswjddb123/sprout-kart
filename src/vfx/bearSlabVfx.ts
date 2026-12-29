@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyFlameNoise, applySmokePoints, applyVfxNoise, getSparkTexture, VFX_NOISE_GLSL, vfxTime } from "../utils/vfxNoise";
 import {
   BEAR_SLAB_ACTIVE_SEC,
   BEAR_SLAB_DEPLOY_SEC,
@@ -73,24 +74,6 @@ export interface BearSlabVfx {
 const dummy = new THREE.Object3D();
 const spikeUp = new THREE.Vector3(0, 1, 0);
 const spikeNormal = new THREE.Vector3();
-
-function makeSoftSprite(): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    const gradient = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-    gradient.addColorStop(0, "rgba(255,255,255,1)");
-    gradient.addColorStop(0.55, "rgba(255,255,255,0.45)");
-    gradient.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 64, 64);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.needsUpdate = true;
-  return texture;
-}
 
 function easeOutBack(t: number): number {
   const c = 1.70158;
@@ -174,6 +157,7 @@ function makeIceMaterial(map: THREE.CanvasTexture): THREE.ShaderMaterial {
       uOpacity: { value: 0 },
       uWarn: { value: 0 },
       uFlow: { value: 0 },
+      uVfxTime: vfxTime,
     },
     vertexShader: `
       varying vec2 vUv;
@@ -191,12 +175,17 @@ function makeIceMaterial(map: THREE.CanvasTexture): THREE.ShaderMaterial {
       uniform float uOpacity;
       uniform float uWarn;
       uniform float uFlow;
+      uniform float uVfxTime;
       varying vec2 vUv;
       varying vec3 vWorld;
+      ${VFX_NOISE_GLSL}
       void main() {
         vec2 uv = vUv;
+        vec2 frostP = vec2(uv.x * 3.0 + sin(uv.y * 6.0 + uVfxTime * 0.8) * 0.35, uv.y * 12.0 - uVfxTime * 1.1);
+        float frostN = vfxFbm2(frostP);
+        float frostK = smoothstep(0.35, 0.75, frostN);
         vec3 tex = texture2D(uMap, vec2(uv.x, fract(uv.y * 1.6 + uFlow * 0.02))).rgb;
-        float flow = fract(uv.y * 3.4 - uTime * 0.55 - uFlow);
+        float flow = fract(uv.y * 3.4 - uTime * 0.55 - uFlow + frostN * 0.35);
         float vein = smoothstep(0.78, 0.98, sin((uv.x * 18.0 + flow * 6.0) * 3.1415) * 0.5 + 0.5);
         float crack = smoothstep(0.86, 0.99, abs(sin((uv.x * 7.0 - uv.y * 11.0 + uTime * 0.2) * 3.1415)));
         float rim = smoothstep(0.0, 0.08, uv.x) * smoothstep(0.0, 0.08, 1.0 - uv.x);
@@ -205,11 +194,12 @@ function makeIceMaterial(map: THREE.CanvasTexture): THREE.ShaderMaterial {
         ice = mix(ice, tex, 0.82);
         ice += vec3(0.18, 0.72, 0.95) * vein * 0.35;
         ice += vec3(0.72, 0.96, 1.0) * crack * 0.22;
+        ice = ice * (0.86 + frostK * 0.28) + vec3(0.3, 0.85, 1.0) * frostK * 0.12;
         float edge = 1.0 - rim;
         ice += vec3(0.35, 0.95, 1.0) * edge * 0.55;
         float blink = 0.55 + 0.45 * sin(uTime * 18.0);
         ice = mix(ice, vec3(0.85, 0.98, 1.0), uWarn * blink * 0.55);
-        float alpha = uOpacity * (0.68 + edge * 0.22 + vein * 0.08 + crack * 0.06);
+        float alpha = uOpacity * (0.6 + frostK * 0.14 + edge * 0.22 + vein * 0.08 + crack * 0.06);
         gl_FragColor = vec4(ice, alpha);
       }
     `,
@@ -429,6 +419,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
     depthWrite: false,
   });
   spikeMat.toneMapped = false;
+  applyVfxNoise(spikeMat, "flow", { strength: 0.4, speed: 1.2 });
   const shardGeo = new THREE.SphereGeometry(0.18, 8, 6);
   const shardMat = new THREE.MeshBasicMaterial({
     color: 0xd7fbff,
@@ -438,6 +429,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
     depthWrite: false,
   });
   shardMat.toneMapped = false;
+  applyVfxNoise(shardMat, "swirl", { strength: 0.35 });
 
   const views: SlabView[] = [];
   for (let i = 0; i < POOL; i += 1) {
@@ -459,7 +451,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
     frostGeo.setAttribute("position", new THREE.BufferAttribute(frostPos, 3));
     const frost = new THREE.Points(
       frostGeo,
-      new THREE.PointsMaterial({ color: 0xd7fbff, map: makeSoftSprite(), size: 0.16, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
+      new THREE.PointsMaterial({ color: 0xd7fbff, map: getSparkTexture(), size: 0.16, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
     );
     frost.frustumCulled = false;
     root.add(frost);
@@ -508,14 +500,14 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
   for (let i = 0; i < 3; i += 1) {
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(1.35 + i * 0.42, 0.07 + i * 0.015, 8, 28),
-      new THREE.MeshBasicMaterial({
+      applyVfxNoise(new THREE.MeshBasicMaterial({
         color: i === 2 ? 0xffffff : 0x5ad8ff,
         map: CIRCLE_ALPHA_MAP,
         transparent: true,
         opacity: 0,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-      }),
+      }), "vortex"),
     );
     ring.rotation.x = Math.PI / 2 + (i - 1) * 0.42;
     ring.castShadow = false;
@@ -528,7 +520,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
 
   const shock = new THREE.Mesh(
     new THREE.RingGeometry(1.15, 2.15, 40),
-    new THREE.MeshBasicMaterial({
+    applyVfxNoise(new THREE.MeshBasicMaterial({
       color: 0x7ee8ff,
       map: CIRCLE_ALPHA_MAP,
       transparent: true,
@@ -536,7 +528,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
-    }),
+    }), "radial"),
   );
   shock.rotation.x = -Math.PI / 2;
   shock.visible = false;
@@ -552,7 +544,6 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
     smokeGeo,
     new THREE.PointsMaterial({
       color: 0xd8f7ff,
-      map: makeSoftSprite(),
       size: 0.85,
       transparent: true,
       opacity: 0,
@@ -560,6 +551,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
       blending: THREE.AdditiveBlending,
     }),
   );
+  const smokePuffs = applySmokePoints(smoke, SMOKE_COUNT);
   smoke.frustumCulled = false;
   smoke.visible = false;
   scene.add(smoke);
@@ -585,7 +577,10 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
 
   const exhaustL = new THREE.Mesh(
     new THREE.ConeGeometry(0.2, 1.35, 12),
-    new THREE.MeshBasicMaterial({ color: 0x49d7ff, map: FLAME_ALPHA_MAP, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
+    applyFlameNoise(
+      new THREE.MeshBasicMaterial({ color: 0x49d7ff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
+      { axis: "y", tailSign: -1, halfLength: 0.675 },
+    ),
   );
   const exhaustR = exhaustL.clone();
   exhaustL.castShadow = false;
@@ -626,6 +621,8 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
     for (let i = 0; i < SMOKE_COUNT; i += 1) {
       const ang = (i / SMOKE_COUNT) * Math.PI * 2;
       const speed = 3.2 + (i % 4) * 0.7;
+      smokePuffs.data[i * 2] = Math.random() * Math.PI * 2;
+      smokePuffs.data[i * 2 + 1] = 1;
       smokePos[i * 3] = point.x;
       smokePos[i * 3 + 1] = point.y + 0.2;
       smokePos[i * 3 + 2] = point.z;
@@ -634,6 +631,7 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
       smokeVel[i * 3 + 2] = Math.sin(ang) * speed;
     }
     (smoke.geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
+    smokePuffs.attribute.needsUpdate = true;
     shards.visible = true;
     for (let i = 0; i < SHARD_COUNT; i += 1) {
       const shard = shardState[i];
@@ -808,12 +806,16 @@ export function createBearSlabVfx(scene: THREE.Scene): BearSlabVfx {
           smokeVel[i * 3] *= 0.96;
           smokeVel[i * 3 + 1] -= 1.4 * dt;
           smokeVel[i * 3 + 2] *= 0.96;
+          const puffLeft = Math.max(0, smokeLife / 0.7);
+          smokePuffs.data[i * 2] += dt * 0.8;
+          smokePuffs.data[i * 2 + 1] = puffLeft * puffLeft * (3 - 2 * puffLeft);
           smokePos[i * 3] += smokeVel[i * 3] * dt;
           smokePos[i * 3 + 1] += smokeVel[i * 3 + 1] * dt;
           smokePos[i * 3 + 2] += smokeVel[i * 3 + 2] * dt;
         }
         (smoke.geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
-        (smoke.material as THREE.PointsMaterial).opacity = Math.max(0, smokeLife / 0.7) * 0.72;
+    smokePuffs.attribute.needsUpdate = true;
+        (smoke.material as THREE.PointsMaterial).opacity = 0.72;
         if (smokeLife <= 0) smoke.visible = false;
       }
       let anyShard = false;
