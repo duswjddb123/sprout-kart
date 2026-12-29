@@ -53,8 +53,6 @@ export interface HudModel {
   roulette: boolean;
   rouletteIcon: string;
   rouletteLock: boolean;
-  rearWarn: boolean;
-  rearWarnIcon: string;
   roseVignette: boolean;
   splash: boolean;
   awakenGlow: boolean;
@@ -128,6 +126,8 @@ export interface HudController {
   rearCamHeld: () => boolean;
   releaseRear: () => void;
   ultAura: HTMLElement;
+  hitVignette: HTMLElement;
+  pulseHitVignette: () => void;
   skillPad: HTMLElement;
 }
 
@@ -170,6 +170,18 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   ultSpeedlines.dataset.testid = "ult-speedlines";
   const ultAura = el("div", "ult-edge-aura hidden");
   ultAura.dataset.testid = "ult-edge-aura";
+  const hitVignette = el("div", "hit-edge-vignette");
+  hitVignette.dataset.testid = "hit-edge-vignette";
+  let hitPulseFlip = false;
+  const clearHitVignette = (): void => {
+    hitVignette.classList.remove("is-pulse-a", "is-pulse-b");
+  };
+  const pulseHitVignette = (): void => {
+    hitPulseFlip = !hitPulseFlip;
+    hitVignette.classList.remove(hitPulseFlip ? "is-pulse-b" : "is-pulse-a");
+    hitVignette.classList.add(hitPulseFlip ? "is-pulse-a" : "is-pulse-b");
+  };
+  hitVignette.addEventListener("animationend", clearHitVignette);
   const bearIceFlash = el("div", "bear-ice-flash hidden");
   bearIceFlash.dataset.testid = "bear-ice-flash";
   const hamsterMeteorFlash = el("div", "hamster-meteor-flash hidden");
@@ -346,10 +358,6 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   veil.style.background = "#000";
   veil.style.pointerEvents = "none";
   veil.style.opacity = "0";
-  const rearWarn = el("div", "rear-warn hidden");
-  rearWarn.dataset.testid = "rear-warn";
-  const rearIcon = el("strong");
-  rearWarn.append(rearIcon);
   const roseVignette = el("div", "rose-vignette hidden");
   const reverseBadge = el("div", "meteor-reverse-badge hidden");
   reverseBadge.dataset.testid = "meteor-reverse-badge";
@@ -462,7 +470,6 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     wrongWay,
     lobbyConfirm,
     veil,
-    rearWarn,
     roseVignette,
     reverseVignette,
     splash,
@@ -495,6 +502,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     rearCamHeld: () => rearPointers.size > 0,
     releaseRear: releaseRearHold,
     ultAura,
+    hitVignette,
+    pulseHitVignette,
     skillPad,
     update(model) {
       const flash = model.visible ? Math.max(0, Math.min(0.35, model.bearIceFlash)) : 0;
@@ -512,6 +521,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         hamsterMeteorFlash.style.opacity = String(meteorQ / 100);
       }
       const raceHud = model.visible && !model.hideDriveHud;
+      if (!raceHud && hitVignette.classList.length > 1) clearHitVignette();
       root.classList.toggle("hidden", !model.visible);
       root.classList.toggle("is-race-hud", raceHud);
       if (!model.visible) closeLobbyConfirm();
@@ -713,8 +723,6 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
       roulette.classList.toggle("hidden", !model.roulette);
       roulette.classList.toggle("is-lock", model.rouletteLock);
       if (changed("rouletteIcon", model.rouletteIcon)) rouletteIcon.textContent = model.rouletteIcon;
-      rearWarn.classList.toggle("hidden", !model.rearWarn);
-      if (changed("rearIcon", model.rearWarnIcon)) rearIcon.textContent = model.rearWarnIcon;
       roseVignette.classList.toggle("hidden", !model.roseVignette);
       const reverseOn = model.visible && !model.hideDriveHud && model.reverseText.length > 0;
       if (model.reverseText !== lastReverseText) {

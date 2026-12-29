@@ -809,6 +809,7 @@ class Game {
   private skillHitText = "";
   private skillHitUntil = 0;
   private skillHitSeq = 0;
+  private hitVignetteAt = -1;
   private skillDebuffs: { id: string; kind: "ice" | "leaf"; until: number }[] = [];
   private ultChargeText = "";
   private ultChargeUntil = 0;
@@ -1139,7 +1140,7 @@ class Game {
       onLobby: () => this.exitToLobby(),
     });
     this.itemPick = createItemPick((id) => this.chooseItem(id));
-    this.stage.append(this.hud.ultAura, this.lobby.root, this.hud.root, this.pitUi.root, this.results.root, this.itemPick.root);
+    this.stage.append(this.hud.ultAura, this.hud.hitVignette, this.lobby.root, this.hud.root, this.pitUi.root, this.results.root, this.itemPick.root);
     this.tutorialOverlay = createTutorialOverlay(this.stage);
     this.tutorialCharSelect = createTutorialCharSelect(this.stage, {
       onPick: (id) => this.launchSoloTutorial(id),
@@ -2730,8 +2731,6 @@ class Game {
         roulette: this.time < this.rouletteUntil || this.time < this.rouletteLockUntil,
         rouletteIcon: this.time < this.rouletteUntil ? this.spinIcon() : this.rouletteIcon,
         rouletteLock: this.time >= this.rouletteUntil && this.time < this.rouletteLockUntil,
-        rearWarn: this.time < this.rearWarnUntil && (this.rearWarnIcon === "⚡" || this.raceTime >= REAR_WARN_START_GRACE_SEC),
-        rearWarnIcon: this.rearWarnIcon,
         roseVignette: this.time < this.roseVignetteUntil,
         splash: this.time < this.splashUntil,
         awakenGlow: this.time < this.awakenUntil,
@@ -3683,6 +3682,14 @@ class Game {
   private reactSkillHit(target: KartBody): void {
     const racer = this.racers.find((item) => item.body.id === target.id);
     if (racer) this.startHitSpin(racer);
+    this.flashHitVignette(target);
+  }
+
+  private flashHitVignette(target: KartBody): void {
+    if (!target.isPlayer || this.state !== "RACING") return;
+    if (this.time - this.hitVignetteAt < 0.12) return;
+    this.hitVignetteAt = this.time;
+    this.hud.pulseHitVignette();
   }
 
   private startHitSpin(racer: Racer): void {
@@ -4600,6 +4607,7 @@ class Game {
       this.triggerHit(racer, false);
       this.audio.tanukiStunSpin();
       if (body.isPlayer) {
+        this.flashHitVignette(body);
         this.skillHitText = "폭풍 기절! (1.0s)";
         this.skillHitUntil = this.time + 1.05;
         this.skillHitSeq += 1;
@@ -4625,6 +4633,7 @@ class Game {
         }
         if (!applyTornadoAirborne(body)) continue;
         if (body.isPlayer) {
+          this.flashHitVignette(body);
           this.skillHitText = "🌪️ 공중 부양! (1.5s)";
           this.skillHitUntil = this.time + 1.05;
           this.skillHitSeq += 1;
@@ -4745,6 +4754,7 @@ class Game {
           this.skillHitSeq += 1;
         }
         if (rival.body.isPlayer) {
+          this.flashHitVignette(rival.body);
           this.skillHitText = "💫 찌그러짐! 2.0초";
           this.skillHitUntil = this.time + 1.4;
           this.skillHitSeq += 1;
@@ -4861,6 +4871,7 @@ class Game {
           if (applyUltMeteorHit(racer.body, meteor.kind)) {
             this.skillVfx.playHit({ kind: "hamster", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
             this.audio.hamsterConfuseHit();
+            this.flashHitVignette(racer.body);
             if (racer.body.isPlayer && meteor.kind === "small") this.pushToast("유성 피격! -50%");
             if (meteor.kind === "giant" && racer.body.isPlayer) {
               this.camShake.trigger(1.85, 0.9);
@@ -4880,6 +4891,7 @@ class Game {
             }
             if (applyMeteorAirborne(body)) {
               this.skillVfx.playHit({ kind: "hamster", targetId: body.id, x: body.x, y: body.y, z: body.z });
+              this.flashHitVignette(body);
               if (body.isPlayer) this.pushToast("유성 폭발! 에어본 1.5초");
             }
           }
@@ -4943,7 +4955,9 @@ class Game {
       const body = racer.body;
       const immune = pitExitBuffActive(body) || ultimateInvuln(body);
       body.slabSpeedTarget = slabSpeedTarget(this.runtime, this.bearSlabs, body, immune);
+      const wasSlowed = body.slabSlowing;
       body.slabSlowing = body.slabSpeedTarget < 0.99;
+      if (body.slabSlowing && !wasSlowed) this.flashHitVignette(body);
       if (body.characterId !== "bear" || !ultimateActive(body)) body.bearSlabLane = null;
     }
   }
