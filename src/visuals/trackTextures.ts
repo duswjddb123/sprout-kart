@@ -1,3 +1,4 @@
+import { textureAnisotropy } from "../game/thermal";
 import * as THREE from "three";
 import type { SurfaceSet } from "../game/textures";
 
@@ -9,7 +10,7 @@ function asTexture(canvas: HTMLCanvasElement, color: boolean): THREE.CanvasTextu
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.anisotropy = 8;
+  texture.anisotropy = textureAnisotropy();
   texture.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   texture.needsUpdate = true;
   return texture;

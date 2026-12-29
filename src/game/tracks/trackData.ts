@@ -462,8 +462,20 @@ export function frameAt(track: TrackRuntime, s: number): Frame {
   const dz = catmullRomDeriv(prev.z, a.z, b.z, next.z, u);
   const horiz = Math.hypot(dx, dz);
   const span = track.length / count;
-  const tx = horiz > 0.08 ? dx / horiz : a.tx;
-  const tz = horiz > 0.08 ? dz / horiz : a.tz;
+  let tx = horiz > 0.08 ? dx / horiz : a.tx;
+  let tz = horiz > 0.08 ? dz / horiz : a.tz;
+  if (track.iceLoop) {
+    const after = positiveMod(wrapped - track.iceLoop.railS1, track.length);
+    if (after < 6) {
+      const w = after / 6;
+      const blend = w * w * (3 - 2 * w);
+      const mx = track.iceLoop.tx + (tx - track.iceLoop.tx) * blend;
+      const mz = track.iceLoop.tz + (tz - track.iceLoop.tz) * blend;
+      const mag = Math.hypot(mx, mz) || 1;
+      tx = mx / mag;
+      tz = mz / mag;
+    }
+  }
   return {
     s: wrapped,
     x,
@@ -569,9 +581,20 @@ export function createTrackRuntime(def: TrackDef): TrackRuntime {
   const crossings = findCrossings(samples, length, def.roadHalfWidth);
   const openings: WallOpening[] = [];
   const under = crossings.find((mark) => mark.kind === "under");
-  const shortcut = def.id === "ice"
+  let shortcut = def.id === "ice"
     ? buildShortcut(samples, length, def.roadHalfWidth, under ? under.s + 36 : length * 0.74)
     : null;
+  // A shortcut anchored on the 360° loop cuts across the loop exit and traps every lane.
+  if (shortcut && iceLoop) {
+    const probe = { length, iceLoop } as TrackRuntime;
+    const span = positiveMod(shortcut.s1 - shortcut.s0, length);
+    for (let d = 0; d <= span; d += 4) {
+      if (nearIceLoopRail(probe, shortcut.s0 + d, 40)) {
+        shortcut = null;
+        break;
+      }
+    }
+  }
   const gateHalf = PIT_GATE_OPEN_WIDTH * 0.5;
   const pushWindow = (s: number, side: WallOpening["side"]): void => {
     openings.push({

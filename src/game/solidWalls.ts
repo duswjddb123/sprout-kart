@@ -16,7 +16,7 @@ import {
   WALL_LAYER_Y_TOLERANCE,
   WALL_SLIDE_MAX_ANGLE_DEG,
 } from "../config/constants";
-import { clamp } from "./math";
+import { clamp, positiveMod } from "./math";
 import type { KartBody } from "./physics";
 import { driveCorridor, insidePitApproach, pitApproachWidthOf, pitForkShift, pitRailBlocked, pitSideAt } from "./pitHub";
 import { gridFor } from "./sampleGrid";
@@ -49,6 +49,7 @@ export interface SolidWallSegment {
   segIdx: number;
   side: number;
   twoSided?: boolean;
+  ownerS?: number;
 }
 
 export interface SolidWallWorld {
@@ -108,6 +109,7 @@ function pushSegment(
   source: WallSource,
   segIdx: number,
   side: number,
+  ownerS?: number,
 ): void {
   if (Math.hypot(x2 - x1, z2 - z1) < 0.02) return;
   const normal = inwardNormal(x1, z1, x2, z2, insideX, insideZ);
@@ -123,6 +125,7 @@ function pushSegment(
     source,
     segIdx,
     side,
+    ownerS,
   });
 }
 
@@ -188,6 +191,7 @@ function addMainWalls(track: TrackRuntime, segments: SolidWallSegment[]): void {
           "main",
           run,
           side,
+          frame.s,
         );
       }
       prev = node;
@@ -209,6 +213,7 @@ function addMainWalls(track: TrackRuntime, segments: SolidWallSegment[]): void {
         "main",
         run,
         side,
+        frame.s,
       );
     }
   }
@@ -460,6 +465,7 @@ function addApproachWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
       "main",
       920 + lane.id,
       side,
+      postF.s,
     );
     // Sleek V-prow deflection wedge on divider nose so oncoming karts glide left or right instead of stalling.
     const noseS = mouthS + PIT_DIVIDER_START_AHEAD;
@@ -658,7 +664,7 @@ function addLaneSeals(track: TrackRuntime, segments: SolidWallSegment[]): void {
           const wall = pointOnWall(frame, side, half + 0.55);
           const end = nearestEndpoint(segments, wall.x, wall.z, frame.y, "main");
           const join = end && end.dist < 6 ? end : { x: wall.x, z: wall.z };
-          pushSegment(segments, prev.x, prev.z, join.x, join.z, frame.y - 1.15, frame.y + SIDE_FENCE_HEIGHT + WALL_BLOCK_Y_MAX, frame.x, frame.z, "main", i, side);
+          pushSegment(segments, prev.x, prev.z, join.x, join.z, frame.y - 1.15, frame.y + SIDE_FENCE_HEIGHT + WALL_BLOCK_Y_MAX, frame.x, frame.z, "main", i, side, frame.s);
         }
         prev = null;
         continue;
@@ -680,6 +686,7 @@ function addLaneSeals(track: TrackRuntime, segments: SolidWallSegment[]): void {
           "main",
           i,
           side,
+          frame.s,
         );
       } else {
         const prevIndex = (i - 1 + track.samples.length) % track.samples.length;
@@ -693,7 +700,7 @@ function addLaneSeals(track: TrackRuntime, segments: SolidWallSegment[]): void {
         const wall = pointOnWall(prevFrame, side, half + 0.55);
         const end = nearestEndpoint(segments, wall.x, wall.z, prevFrame.y, "main");
         const join = end && end.dist < 6 ? end : { x: wall.x, z: wall.z };
-        pushSegment(segments, join.x, join.z, node.x, node.z, frame.y - 1.15, frame.y + SIDE_FENCE_HEIGHT + WALL_BLOCK_Y_MAX, frame.x, frame.z, "main", i, side);
+        pushSegment(segments, join.x, join.z, node.x, node.z, frame.y - 1.15, frame.y + SIDE_FENCE_HEIGHT + WALL_BLOCK_Y_MAX, frame.x, frame.z, "main", i, side, frame.s);
       }
       prev = node;
     }
@@ -702,7 +709,7 @@ function addLaneSeals(track: TrackRuntime, segments: SolidWallSegment[]): void {
       const wall = pointOnWall(frame, side, half + 0.55);
       const end = nearestEndpoint(segments, wall.x, wall.z, frame.y, "main");
       const join = end && end.dist < 6 ? end : { x: wall.x, z: wall.z };
-      pushSegment(segments, prev.x, prev.z, join.x, join.z, frame.y - 1.15, frame.y + SIDE_FENCE_HEIGHT + WALL_BLOCK_Y_MAX, frame.x, frame.z, "main", 0, side);
+      pushSegment(segments, prev.x, prev.z, join.x, join.z, frame.y - 1.15, frame.y + SIDE_FENCE_HEIGHT + WALL_BLOCK_Y_MAX, frame.x, frame.z, "main", 0, side, frame.s);
     }
   }
 }
@@ -739,6 +746,7 @@ function addShortcutWalls(track: TrackRuntime, segments: SolidWallSegment[]): vo
           "shortcut",
           side,
           side,
+          positiveMod(shortcut.s0 + Math.max(0, loopDelta(shortcut.s1, shortcut.s0, track.length)) * (i / Math.max(1, shortcut.samples.length - 1)), track.length),
         );
       }
       prev = node;
@@ -875,6 +883,7 @@ function fillClosedMainHoles(track: TrackRuntime, segments: SolidWallSegment[]):
         "main",
         i,
         side,
+        frame.s,
       );
     }
   }
@@ -934,7 +943,7 @@ function sealOpenBoundaryGaps(track: TrackRuntime, segments: SolidWallSegment[])
       const t = frame.s / track.length;
       const closed = side > 0 ? bound.hasLeftWall : bound.hasRightWall;
       const sealed = side > 0 ? bound.hasLeftSeal : bound.hasRightSeal;
-      if (closed || intendedOpening(track, t, side)) {
+      if (closed || intendedOpening(track, t, side) || nearIceLoopRail(track, frame.s)) {
         prev = null;
         continue;
       }
@@ -948,7 +957,7 @@ function sealOpenBoundaryGaps(track: TrackRuntime, segments: SolidWallSegment[])
       if (prev) {
         const probe = { x1: prev.x, z1: prev.z, x2: node.x, z2: node.z, yMin: frame.y - 1.15, yMax: frame.y + SIDE_FENCE_HEIGHT + WALL_BLOCK_Y_MAX, nx: 0, nz: 0, source: "main" as const, segIdx: i, side };
         if (!wallCrossesDriveLane(track, probe) && !wallInsideAnyRoad(track, probe)) {
-          pushSegment(segments, prev.x, prev.z, node.x, node.z, Math.min(prev.y, node.y) - 1.15, Math.max(prev.y, node.y) + SIDE_FENCE_HEIGHT + WALL_BLOCK_Y_MAX, (prev.cx + node.cx) * 0.5, (prev.cz + node.cz) * 0.5, "main", 700 + i, side);
+          pushSegment(segments, prev.x, prev.z, node.x, node.z, Math.min(prev.y, node.y) - 1.15, Math.max(prev.y, node.y) + SIDE_FENCE_HEIGHT + WALL_BLOCK_Y_MAX, (prev.cx + node.cx) * 0.5, (prev.cz + node.cz) * 0.5, "main", 700 + i, side, frame.s);
         }
       }
       prev = node;
@@ -1128,6 +1137,7 @@ function restoreClosedWallGaps(track: TrackRuntime, segments: SolidWallSegment[]
         "main",
         i,
         side,
+        frame.s,
       );
     }
   }
@@ -1364,6 +1374,12 @@ export function buildSolidWalls(track: TrackRuntime): SolidWallWorld {
   weldFenceEndpoints(segments);
   addApproachWalls(track, segments);
   dropForkMainLaneIntruders(track, segments);
+  if (track.iceLoop) {
+    for (let i = segments.length - 1; i >= 0; i -= 1) {
+      const ownerS = segments[i].ownerS;
+      if (segments[i].source === "main" && ownerS !== undefined && nearIceLoopRail(track, ownerS, 0)) segments.splice(i, 1);
+    }
+  }
   measureInward(segments, track);
   const world = {
     segments,
@@ -1455,8 +1471,21 @@ function pointOnLayer(y: number, seg: SolidWallSegment): boolean {
   return y >= roadY - 1.1 && y <= layerCeiling(roadY, false);
 }
 
+const WALL_PROGRESS_WINDOW_M = 34;
+
+function wallInProgressWindow(track: TrackRuntime, kartS: number, seg: SolidWallSegment): boolean {
+  if (seg.ownerS === undefined) return true;
+  const count = track.samples.length;
+  const windowIdx = Math.ceil((WALL_PROGRESS_WINDOW_M / track.length) * count);
+  const kartIdx = Math.round((positiveMod(kartS, track.length) / track.length) * count) % count;
+  const wallIdx = Math.round((positiveMod(seg.ownerS, track.length) / track.length) * count) % count;
+  const diff = Math.abs(kartIdx - wallIdx);
+  return Math.min(diff, count - diff) <= windowIdx;
+}
+
 function wallBelongsToKart(track: TrackRuntime, body: KartBody, seg: SolidWallSegment): boolean {
   if (!sameLayer(body, seg)) return false;
+  if (!wallInProgressWindow(track, body.s, seg)) return false;
   const roadY = wallRoadY(seg);
   const proj = projectNear(track, body.x, body.z, body.s, body.y);
   if (Math.abs(proj.frame.y - roadY) > 1.85) return false;
@@ -1503,6 +1532,7 @@ export function wallPenetration(track: TrackRuntime, x: number, z: number, y: nu
   for (const seg of queryWalls(world, x, z, radius + 3)) {
     if (ignoresPitWallOnMain(track, x, z, y, seg.source, hintS) || ignoresMainWallOnPit(track, x, z, y, seg.source, hintS)) continue;
     if (!pointOnLayer(y, seg)) continue;
+    if (hintS !== undefined && !wallInProgressWindow(track, hintS, seg)) continue;
     const proj = projectNear(track, x, z, hintS, y);
     if (Math.abs(proj.frame.y - wallRoadY(seg)) > 2.4) continue;
     const closest = closestOnSegment(x, z, seg);

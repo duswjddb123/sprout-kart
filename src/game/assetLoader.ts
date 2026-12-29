@@ -1,3 +1,4 @@
+import { textureAnisotropy } from "./thermal";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
@@ -67,7 +68,7 @@ function fallbackModel(): LoadedModel {
 
 function prepareTexture(texture: THREE.Texture, seamless: boolean): THREE.Texture {
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+  texture.anisotropy = textureAnisotropy();
   if (seamless) {
     texture.wrapS = THREE.RepeatWrapping;
     texture.wrapT = THREE.RepeatWrapping;
@@ -223,16 +224,27 @@ export function createSpriteBillboard(texture: THREE.Texture, options: Billboard
 }
 
 /** 카메라의 좌우 방향만 따라가고 위아래로는 기울지 않는 Y축 빌보드. */
+const billboardCache = new WeakMap<THREE.Object3D, { list: THREE.Object3D[]; at: number }>();
+
 export function updateYBillboards(root: THREE.Object3D, camera: THREE.Camera): void {
-  root.traverse((obj) => {
-    if (!obj.userData.yBillboard) return;
+  const now = performance.now();
+  let entry = billboardCache.get(root);
+  if (!entry || now - entry.at > 2000) {
+    const list: THREE.Object3D[] = [];
+    root.traverse((obj) => {
+      if (obj.userData.yBillboard) list.push(obj);
+    });
+    entry = { list, at: now };
+    billboardCache.set(root, entry);
+  }
+  for (const obj of entry.list) {
     const dx = camera.position.x - obj.position.x;
     const dz = camera.position.z - obj.position.z;
-    if (dx * dx + dz * dz > 90 * 90) return;
+    if (dx * dx + dz * dz > 90 * 90) continue;
     obj.rotation.x = 0;
     obj.rotation.z = 0;
     obj.rotation.y = Math.atan2(dx, dz);
-  });
+  }
 }
 
 export async function loadSpriteBillboard(path: string, options: BillboardOptions): Promise<THREE.Mesh> {

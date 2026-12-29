@@ -1,3 +1,4 @@
+import { isLowPowerGpu } from "./thermal";
 import * as THREE from "three";
 import { BRAKE_GUARD_SPARK_SEC, KART_BODY_WIDTH, SKILL_MUZZLE_SEC, SKILL_SIDE_FORWARD, SKILL_SIDE_OUTSET, SKILL_SIDE_Y, SKILL_VFX, ULTIMATE_VFX, getUltimate, getUniqueSkill, type CharacterId } from "../config/constants";
 import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "../vfx/alphaMaps";
@@ -197,27 +198,29 @@ function makeVideo(characterId: CharacterId): HTMLVideoElement {
   return video;
 }
 
+const zigzagScratch = Array.from({ length: 12 }, () => new THREE.Vector3());
+const skyBranchScratch = Array.from({ length: 4 }, () => new THREE.Vector3());
+
 function zigzagPoints(height: number, seed: number): THREE.Vector3[] {
-  const points: THREE.Vector3[] = [];
+  const points = zigzagScratch;
   const steps = 11;
   for (let i = 0; i <= steps; i += 1) {
     const t = i / steps;
     const y = height * (1 - t);
     const wobble = i === 0 || i === steps ? 0 : Math.sin(seed * 7.1 + i * 1.7) * 0.72;
     const depth = i === 0 || i === steps ? 0 : Math.cos(seed * 5.3 + i * 1.3) * 0.48;
-    points.push(new THREE.Vector3(wobble, y, depth));
+    points[i].set(wobble, y, depth);
   }
   return points;
 }
 
 function skyBranchPoints(side: number, seed: number): THREE.Vector3[] {
   const x0 = side * (12 + (seed % 3) * 2);
-  return [
-    new THREE.Vector3(x0, 16.5, -3.2),
-    new THREE.Vector3(x0 + side * 1.4, 13.2, -1.6),
-    new THREE.Vector3(x0 - side * 0.8, 10.4, -2.4),
-    new THREE.Vector3(x0 + side * 1.1, 7.6, -1.1),
-  ];
+  skyBranchScratch[0].set(x0, 16.5, -3.2);
+  skyBranchScratch[1].set(x0 + side * 1.4, 13.2, -1.6);
+  skyBranchScratch[2].set(x0 - side * 0.8, 10.4, -2.4);
+  skyBranchScratch[3].set(x0 + side * 1.1, 7.6, -1.1);
+  return skyBranchScratch;
 }
 
 const BOLT_POINT_COUNT = 12;
@@ -256,6 +259,17 @@ function disableShadows(root: THREE.Object3D): void {
   root.traverse((obj) => {
     obj.castShadow = false;
     obj.receiveShadow = false;
+  });
+}
+
+function releaseFx(root: THREE.Object3D): void {
+  root.removeFromParent();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.material) return;
+    mesh.geometry?.dispose();
+    const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of list) material.dispose();
   });
 }
 
@@ -706,6 +720,20 @@ function skillThemePair(kind: CharacterId): [string, string] {
   return ["#22e58b", "#b6ff3a"];
 }
 
+const particleGeos = new Map<number, THREE.SphereGeometry>();
+function particleGeo(radius: number): THREE.SphereGeometry {
+  let geo = particleGeos.get(radius);
+  if (!geo) {
+    geo = new THREE.SphereGeometry(radius, 6, 4);
+    particleGeos.set(radius, geo);
+  }
+  return geo;
+}
+const SKILL_LITE = isLowPowerGpu();
+function particleCount(full: number): number {
+  return SKILL_LITE ? Math.max(4, Math.ceil(full * 0.5)) : full;
+}
+
 function makeSideMuzzle(): {
   root: THREE.Group;
   ring: THREE.Mesh;
@@ -719,8 +747,9 @@ function makeSideMuzzle(): {
   ring.rotation.x = Math.PI / 2;
   root.add(ring);
   const sparks: THREE.Mesh[] = [];
-  for (let i = 0; i < 6; i += 1) {
-    const spark = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), additiveMat(hdrColor("#ffffff", 3.2), 0.96));
+  const sparkMats = [additiveMat(hdrColor("#ffffff", 3.2), 0.96), additiveMat(hdrColor("#ffffff", 3.2), 0.96)];
+  for (let i = 0; i < particleCount(6); i += 1) {
+    const spark = new THREE.Mesh(particleGeo(0.12), sparkMats[i % 2]);
     sparks.push(spark);
     root.add(spark);
   }
@@ -747,12 +776,10 @@ function makeHitBurst(kind: CharacterId | "block" | "spark" | "guard"): HitBurst
     root.add(frostRing);
   } else if (kind === "hamster") {
     // Golden shards + bright 3D stars + flash ring explosion
-    for (let i = 0; i < 10; i += 1) {
-      root.add(new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), additiveMat(hdrColor("#ffc400", 2.9), 0.96)));
-    }
-    for (let i = 0; i < 6; i += 1) {
-      root.add(new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), additiveMat(hdrColor("#fff9c4", 3.4), 0.98)));
-    }
+    const shardMat = additiveMat(hdrColor("#ffc400", 2.9), 0.96);
+    const starMat = additiveMat(hdrColor("#fff9c4", 3.4), 0.98);
+    for (let i = 0; i < particleCount(10); i += 1) root.add(new THREE.Mesh(particleGeo(0.2), shardMat));
+    for (let i = 0; i < particleCount(6); i += 1) root.add(new THREE.Mesh(particleGeo(0.24), starMat));
     const goldRing = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.12, 8, 26), additiveMat(hdrColor("#ffe14a", 3.0), 0.95));
     goldRing.rotation.x = Math.PI / 2;
     goldRing.userData.flashRing = true;
@@ -763,18 +790,15 @@ function makeHitBurst(kind: CharacterId | "block" | "spark" | "guard"): HitBurst
     root.add(cone);
     for (let i = 0; i < 6; i += 1) root.add(makeClover(1.65));
   } else if (kind === "block") {
-    for (let i = 0; i < 12; i += 1) {
-      root.add(new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), additiveMat(hdrColor("#ffe14a", 2.8), 0.95)));
-    }
+    const blockMat = additiveMat(hdrColor("#ffe14a", 2.8), 0.95);
+    for (let i = 0; i < particleCount(12); i += 1) root.add(new THREE.Mesh(particleGeo(0.16), blockMat));
   } else if (kind === "guard") {
-    for (let i = 0; i < 14; i += 1) {
-      root.add(new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), additiveMat(hdrColor(i % 2 === 0 ? "#7af0ff" : "#ffffff", 3.1), 0.96)));
-    }
+    const guardMats = [additiveMat(hdrColor("#7af0ff", 3.1), 0.96), additiveMat(hdrColor("#ffffff", 3.1), 0.96)];
+    for (let i = 0; i < particleCount(14); i += 1) root.add(new THREE.Mesh(particleGeo(0.13), guardMats[i % 2]));
   } else {
-    const count = kind === "spark" ? 10 : 16;
-    for (let i = 0; i < count; i += 1) {
-      root.add(new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), additiveMat(hdrColor(color, 3.0), 0.96)));
-    }
+    const count = particleCount(kind === "spark" ? 10 : 16);
+    const burstMat = additiveMat(hdrColor(color, 3.0), 0.96);
+    for (let i = 0; i < count; i += 1) root.add(new THREE.Mesh(particleGeo(0.18), burstMat));
     if (kind === "bull") {
       const fireRing = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.15, 8, 26), additiveMat(hdrColor("#ff7b29", 3.1), 0.95));
       fireRing.rotation.x = Math.PI / 2;
@@ -896,6 +920,16 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
     age: number;
     active: boolean;
   }> = [];
+  const live = new Set<string>();
+  const markLive = (items: readonly { id: string }[]): Set<string> => {
+    live.clear();
+    for (const item of items) live.add(item.id);
+    return live;
+  };
+  const boltPool: AttackShot[] = [];
+  const telegraphPool: TelegraphFx[] = [];
+  const hitCapPerKind = SKILL_LITE ? 2 : 4;
+  const muzzleCap = SKILL_LITE ? 4 : 8;
   let unlocked = false;
   let decoding: VideoSlot | null = null;
   let lastVideoUpload = 0;
@@ -1051,6 +1085,16 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       const spawn = (kind: CharacterId | "block" | "spark" | "guard", life: number): void => {
         let burst = hits.find((item) => !item.active && item.kind === kind);
         if (!burst) {
+          let same = 0;
+          let oldest: HitBurst | undefined;
+          for (const item of hits) {
+            if (item.kind !== kind) continue;
+            same += 1;
+            if (!oldest || item.age > oldest.age) oldest = item;
+          }
+          if (same >= hitCapPerKind) burst = oldest;
+        }
+        if (!burst) {
           burst = makeHitBurst(kind);
           scene.add(burst.root);
           hits.push(burst);
@@ -1102,6 +1146,9 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       const rz = -Math.sin(pose.yaw);
       for (const side of [-1, 1] as const) {
         let muzzle = muzzles.find((item) => !item.active);
+        if (!muzzle && muzzles.length >= muzzleCap) {
+          muzzle = muzzles.reduce((a, b) => (b.age > a.age ? b : a));
+        }
         if (!muzzle) {
           muzzle = makeSideMuzzle();
           scene.add(muzzle.root);
@@ -1116,10 +1163,10 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           pose.z + rz * side * (half + SKILL_SIDE_OUTSET) + fz * SKILL_SIDE_FORWARD,
         );
         muzzle.root.rotation.y = Math.atan2(fx, fz);
-        (muzzle.ring.material as THREE.MeshBasicMaterial).color.copy(hdrColor(core, 3.0));
-        muzzle.sparks.forEach((spark, index) => {
-          (spark.material as THREE.MeshBasicMaterial).color.copy(hdrColor(index % 2 === 0 ? accent : core, 3.1));
-        });
+        (muzzle.ring.material as THREE.MeshBasicMaterial).color.set(core).multiplyScalar(3.0);
+        for (let index = 0; index < Math.min(2, muzzle.sparks.length); index += 1) {
+          (muzzle.sparks[index].material as THREE.MeshBasicMaterial).color.set(index % 2 === 0 ? accent : core).multiplyScalar(3.1);
+        }
       }
     },
     playCast(pose, isLocalCaster) {
@@ -1156,7 +1203,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       tryPlayGuardian(pose.characterId);
     },
     syncAcorns(nextShots) {
-      const live = new Set(nextShots.map((shot) => shot.id));
+      markLive(nextShots);
       for (const [id, fx] of acorns) {
         if (live.has(id)) continue;
         fx.root.visible = false;
@@ -1179,18 +1226,28 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       }
     },
     syncProjectiles(nextShots) {
-      const live = new Set(nextShots.map((shot) => shot.id));
+      markLive(nextShots);
       for (const [id, fx] of bolts) {
         if (live.has(id)) continue;
         fx.active = false;
         fx.root.visible = false;
+        bolts.delete(id);
+        boltPool.push(fx);
       }
       for (const shot of nextShots) {
         let fx = bolts.get(shot.id);
         if (!fx || fx.kind !== shot.kind) {
-          if (fx) fx.root.removeFromParent();
-          fx = makeAttackShot(shot.kind);
-          scene.add(fx.root);
+          if (fx) {
+            fx.active = false;
+            fx.root.visible = false;
+            boltPool.push(fx);
+          }
+          const pooled = boltPool.findIndex((item) => item.kind === shot.kind);
+          if (pooled >= 0) fx = boltPool.splice(pooled, 1)[0];
+          else {
+            fx = makeAttackShot(shot.kind);
+            scene.add(fx.root);
+          }
           bolts.set(shot.id, fx);
         }
         fx.active = true;
@@ -1302,7 +1359,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       }
     },
     syncMeteors(nextShots) {
-      const live = new Set(nextShots.map((shot) => shot.id));
+      markLive(nextShots);
       for (const [id, fx] of meteors) {
         if (live.has(id)) continue;
         fx.root.visible = false;
@@ -1331,19 +1388,29 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       }
     },
     syncTelegraphs(items) {
-      const live = new Set(items.map((item) => item.id));
+      markLive(items);
       for (const [id, fx] of telegraphs) {
         if (live.has(id)) continue;
         fx.casterRoot.visible = false;
         fx.targetRoot.visible = false;
+        telegraphs.delete(id);
+        telegraphPool.push(fx);
       }
       for (const item of items) {
         let fx = telegraphs.get(item.id);
         if (fx && fx.characterId !== item.characterId) {
-          fx.casterRoot.removeFromParent();
-          fx.targetRoot.removeFromParent();
+          fx.casterRoot.visible = false;
+          fx.targetRoot.visible = false;
+          telegraphPool.push(fx);
           telegraphs.delete(item.id);
           fx = undefined;
+        }
+        if (!fx) {
+          const pooled = telegraphPool.findIndex((entry) => entry.characterId === item.characterId);
+          if (pooled >= 0) {
+            fx = telegraphPool.splice(pooled, 1)[0];
+            telegraphs.set(item.id, fx);
+          }
         }
         if (!fx) {
           const spec = getUniqueSkill(item.characterId);
@@ -1483,7 +1550,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       }
     },
     syncBrakeGuards(items) {
-      const live = new Set(items.map((item) => item.id));
+      markLive(items);
       for (const [id, group] of brakeShields) {
         if (live.has(id)) continue;
         group.visible = false;
@@ -1529,7 +1596,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       }
     },
     syncUltFx(items) {
-      const live = new Set(items.map((item) => item.id));
+      markLive(items);
       for (const [id, group] of ultFx) {
         if (live.has(id)) continue;
         group.visible = false;
@@ -1537,7 +1604,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       for (const item of items) {
         let group = ultFx.get(item.id);
         if (group && group.userData.characterId !== item.characterId) {
-          group.removeFromParent();
+          releaseFx(group);
           ultFx.delete(item.id);
           group = undefined;
         }
@@ -1586,7 +1653,8 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       }
     },
     syncDebuffs(items) {
-      const live = new Set(items.map((item) => `${item.kind}:${item.id}`));
+      live.clear();
+      for (const item of items) live.add(`${item.kind}:${item.id}`);
       for (const [key, fx] of debuffs) {
         if (live.has(key)) continue;
         fx.active = false;
@@ -1885,28 +1953,35 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         (flash.mesh.material as THREE.Material).dispose();
       }
       flashes.length = 0;
-      for (const muzzle of muzzles) muzzle.root.removeFromParent();
+      for (const muzzle of muzzles) releaseFx(muzzle.root);
       muzzles.length = 0;
-      for (const shot of shots) shot.root.removeFromParent();
+      for (const shot of shots) releaseFx(shot.root);
       shots.length = 0;
-      for (const burst of hits) burst.root.removeFromParent();
+      for (const burst of hits) releaseFx(burst.root);
       hits.length = 0;
-      for (const fx of acorns.values()) fx.root.removeFromParent();
+      for (const fx of acorns.values()) releaseFx(fx.root);
       acorns.clear();
-      for (const fx of bolts.values()) fx.root.removeFromParent();
+      for (const fx of bolts.values()) releaseFx(fx.root);
       bolts.clear();
-      for (const fx of meteors.values()) fx.root.removeFromParent();
+      for (const fx of boltPool) releaseFx(fx.root);
+      boltPool.length = 0;
+      for (const fx of meteors.values()) releaseFx(fx.root);
       meteors.clear();
-      for (const group of ultFx.values()) group.removeFromParent();
+      for (const group of ultFx.values()) releaseFx(group);
       ultFx.clear();
-      for (const group of brakeShields.values()) group.removeFromParent();
+      for (const group of brakeShields.values()) releaseFx(group);
       brakeShields.clear();
       for (const fx of telegraphs.values()) {
-        fx.casterRoot.removeFromParent();
-        fx.targetRoot.removeFromParent();
+        releaseFx(fx.casterRoot);
+        releaseFx(fx.targetRoot);
       }
       telegraphs.clear();
-      for (const fx of debuffs.values()) fx.root.removeFromParent();
+      for (const fx of telegraphPool) {
+        releaseFx(fx.casterRoot);
+        releaseFx(fx.targetRoot);
+      }
+      telegraphPool.length = 0;
+      for (const fx of debuffs.values()) releaseFx(fx.root);
       debuffs.clear();
       for (const slot of videos.values()) {
         slot.texture.dispose();

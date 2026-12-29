@@ -1,3 +1,4 @@
+import { batchStaticMeshes } from "../staticBatch";
 import * as THREE from "three";
 import { ROAD_SURFACE_LIFT } from "../../config/constants";
 import {
@@ -531,6 +532,7 @@ export function buildDesertTheme(
   addCatchFences(store, group, track, groundHeightAt);
   addGrandstands(store, group, track, lite, groundHeightAt);
   addRuins(store, group, track, lite, groundHeightAt);
+  batchStaticMeshes(group, [...group.children], (geometry) => keepGeo(store, geometry));
   const alive = { current: true };
   void dressSprites(store, group, track, alive, groundHeightAt);
   return {

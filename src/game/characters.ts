@@ -1,3 +1,4 @@
+import { isLowPowerGpu, textureAnisotropy } from "./thermal";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { getCharacter, type CharacterId, type DriveMode } from "../config/constants";
@@ -231,7 +232,7 @@ function canvasTex(width: number, height: number, draw: (ctx: CanvasRenderingCon
   if (ctx) draw(ctx);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+  texture.anisotropy = textureAnisotropy();
   return texture;
 }
 
@@ -673,15 +674,18 @@ function finishRig(
   armFur: number,
   armPaw: number,
 ): KartVisual {
-  const sparks = pointCloud(store, tilt, 36, 0xffe7a0, 0.42, 0.95);
-  const smoke = pointCloud(store, tilt, 28, 0xd5dde6, 0.85, 0.7);
+  const liteFx = isLowPowerGpu();
+  const sparks = pointCloud(store, tilt, liteFx ? 18 : 36, 0xffe7a0, 0.42, 0.95);
+  const smoke = pointCloud(store, tilt, liteFx ? 14 : 28, 0xd5dde6, 0.85, 0.7);
   (smoke.points.material as THREE.PointsMaterial).blending = THREE.NormalBlending;
   applySmokePoints(smoke.points, smoke.parts.length);
   const boostLight = new THREE.PointLight(0xffd27a, 0, 5, 2);
   boostLight.position.set(0, 0.45, -0.8);
+  boostLight.visible = false;
   tilt.add(boostLight);
   const headLight = new THREE.PointLight(0xd7ecff, 0, 16, 2);
   headLight.position.set(0, 0.55, 1.15);
+  headLight.visible = false;
   tilt.add(headLight);
   const bulbMat = glow(store, 0xf4fbff, 0xf7fbff, 3.2);
   const bulbGeo = sharedGeo("head-bulb", () => new THREE.SphereGeometry(0.07, 8, 6));
@@ -973,7 +977,7 @@ function prepareBearGltf(): Promise<THREE.Object3D | null> {
             const std = material as THREE.MeshStandardMaterial;
             if (std.map) {
               std.map.colorSpace = THREE.SRGBColorSpace;
-              std.map.anisotropy = 4;
+              std.map.anisotropy = textureAnisotropy();
               std.map.needsUpdate = true;
             }
             if (std.emissiveMap) {

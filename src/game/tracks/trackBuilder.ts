@@ -1,3 +1,6 @@
+import { isSharedVfxTexture } from "../../utils/vfxNoise";
+import { batchStaticMeshes } from "../staticBatch";
+import { textureAnisotropy } from "../thermal";
 import * as THREE from "three";
 import { buildMegaArch, buildWorld, dressCircuit, visualTheme, type MeshStore } from "../props";
 import { createArcadeSky, type ArcadeSky, type SkyStyle } from "../sky";
@@ -334,7 +337,32 @@ function addInstancedFencePillars(store: Store, root: THREE.Group, post: THREE.M
   mesh.castShadow = false;
   mesh.receiveShadow = false;
   mesh.userData.sideFence = true;
+  mesh.userData.fencePillars = true;
   root.add(mesh);
+}
+
+function mergeFencePillars(store: Store, root: THREE.Group): void {
+  const parts = root.children.filter((obj) => obj.userData.fencePillars && obj.visible) as THREE.InstancedMesh[];
+  if (parts.length < 2) return;
+  const total = parts.reduce((sum, part) => sum + part.count, 0);
+  const merged = new THREE.InstancedMesh(geo(store, new THREE.BoxGeometry(0.28, SIDE_FENCE_HEIGHT + 0.12, 0.28)), parts[0].material, total);
+  const matrix = new THREE.Matrix4();
+  let index = 0;
+  for (const part of parts) {
+    for (let i = 0; i < part.count; i += 1) {
+      part.getMatrixAt(i, matrix);
+      merged.setMatrixAt(index, matrix);
+      index += 1;
+    }
+    part.removeFromParent();
+    part.dispose();
+  }
+  merged.instanceMatrix.needsUpdate = true;
+  merged.computeBoundingSphere();
+  merged.castShadow = false;
+  merged.receiveShadow = false;
+  merged.userData.sideFence = true;
+  root.add(merged);
 }
 
 function addSafetyBarrier(store: Store, root: THREE.Group, track: TrackRuntime, frames: Frame[], side: number, half: number, panel: THREE.Material, post: THREE.Material, occluders: THREE.Mesh[]): void {
@@ -916,12 +944,17 @@ function clampRoadLateral(track: TrackRuntime, frame: Frame, x: number, z: numbe
   };
 }
 
+const alignRight = new THREE.Vector3();
+const alignUp = new THREE.Vector3();
+const alignForward = new THREE.Vector3();
+const alignBasis = new THREE.Matrix4();
+
 function alignRoadDecal(mesh: THREE.Object3D, frame: Frame, x: number, z: number, lift: number): void {
   const basis = desertRoadBasis(frame);
-  const right = new THREE.Vector3(basis.nx, basis.ny, basis.nz);
-  const up = new THREE.Vector3(basis.ux, basis.uy, basis.uz);
-  const back = new THREE.Vector3(-basis.tx, -basis.ty, -basis.tz);
-  mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, back, up));
+  const right = alignRight.set(basis.nx, basis.ny, basis.nz);
+  const up = alignUp.set(basis.ux, basis.uy, basis.uz);
+  const back = alignForward.set(-basis.tx, -basis.ty, -basis.tz);
+  mesh.quaternion.setFromRotationMatrix(alignBasis.makeBasis(right, back, up));
   mesh.position.set(
     x + basis.ux * lift,
     frame.y + ROAD_SURFACE_LIFT + basis.uy * lift,
@@ -931,10 +964,10 @@ function alignRoadDecal(mesh: THREE.Object3D, frame: Frame, x: number, z: number
 
 function alignRoadBox(mesh: THREE.Object3D, frame: Frame, x: number, z: number, lift: number): void {
   const basis = desertRoadBasis(frame);
-  const right = new THREE.Vector3(basis.nx, basis.ny, basis.nz);
-  const up = new THREE.Vector3(basis.ux, basis.uy, basis.uz);
-  const forward = new THREE.Vector3(basis.tx, basis.ty, basis.tz);
-  mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, forward));
+  const right = alignRight.set(basis.nx, basis.ny, basis.nz);
+  const up = alignUp.set(basis.ux, basis.uy, basis.uz);
+  const forward = alignForward.set(basis.tx, basis.ty, basis.tz);
+  mesh.quaternion.setFromRotationMatrix(alignBasis.makeBasis(right, up, forward));
   mesh.position.set(
     x + basis.ux * lift,
     frame.y + ROAD_SURFACE_LIFT + basis.uy * lift,
@@ -961,6 +994,9 @@ function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime):
   arrowMats.up.transparent = false;
   arrowMats.up.opacity = 1;
   store.textures.push(arrowMats.up.map as THREE.Texture, arrowMats.left.map as THREE.Texture, arrowMats.right.map as THREE.Texture);
+  const signMats = new Map<SignKind, THREE.MeshBasicMaterial>();
+  const signGeo = geo(store, new THREE.PlaneGeometry(4.4, 2.1));
+  const arrowGeo = geo(store, new THREE.PlaneGeometry(3.4, 4.2));
   for (let i = 0; i < track.samples.length; i += 8) {
     const frame = track.samples[i];
     const next = track.samples[(i + 6) % track.samples.length];
@@ -970,16 +1006,18 @@ function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime):
     const leftTurn = sideDot < 0;
     const hard = Math.abs(sideDot) > 0.22;
     const kind: SignKind = leftTurn ? (hard ? "hard-left" : "left") : (hard ? "hard-right" : "right");
-    const texture = directionSignTexture(kind);
-    store.textures.push(texture);
     const outside = leftTurn ? -1 : 1;
     const bound = track.boundaries[i];
     const wallOpen = outside > 0 ? !bound.hasLeftWall : !bound.hasRightWall;
     if (wallOpen) continue;
-    const sign = new THREE.Mesh(
-      geo(store, new THREE.PlaneGeometry(4.4, 2.1)),
-      mat(store, new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide })),
-    );
+    let signMat = signMats.get(kind);
+    if (!signMat) {
+      const texture = directionSignTexture(kind);
+      store.textures.push(texture);
+      signMat = mat(store, new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide }));
+      signMats.set(kind, signMat);
+    }
+    const sign = new THREE.Mesh(signGeo, signMat);
     const iceSignLat = track.def.roadHalfWidth + ICE_DECOR_CLEAR_M + 2.2;
     const signLat = track.def.id === "ice" ? iceSignLat : decorOutsideSlot(track.def.roadHalfWidth, 0.7);
     const signX = frame.x + frame.nx * outside * signLat;
@@ -1001,7 +1039,7 @@ function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime):
     root.add(sign);
     placed += 1;
     const ahead = frameAt(track, frame.s - 25);
-    const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(3.4, 4.2)), leftTurn ? arrowMats.left : arrowMats.right);
+    const arrow = new THREE.Mesh(arrowGeo, leftTurn ? arrowMats.left : arrowMats.right);
     layTrackArrow(track, arrow, ahead, ahead.x, ahead.z, ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT);
     arrow.userData.driveSurface = true;
     arrow.userData.visualOnly = true;
@@ -1010,7 +1048,7 @@ function addCurveChevrons(store: Store, root: THREE.Group, track: TrackRuntime):
   if (track.shortcut) {
     for (const s of [track.shortcut.s0, track.shortcut.s1]) {
       const frame = frameAt(track, s - 18);
-      const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(3.4, 4.2)), arrowMats.up);
+      const arrow = new THREE.Mesh(arrowGeo, arrowMats.up);
       layTrackArrow(track, arrow, frame, frame.x, frame.z, ROAD_SURFACE_LIFT + DECAL_VISUAL_LIFT);
       arrow.userData.driveSurface = true;
       arrow.userData.visualOnly = true;
@@ -1053,6 +1091,7 @@ function chevronStrip(frames: Frame[], side: number, half: number): THREE.Buffer
 function addChevronRails(store: Store, root: THREE.Group, track: TrackRuntime, lite: boolean): THREE.Texture[] {
   const theme = themeFromTrack(track.def.id);
   const maps: THREE.Texture[] = [];
+  const chevronMats = new Map<boolean, THREE.MeshBasicMaterial>();
   const step = lite ? 20 : 10;
   let run: Frame[] = [];
   let runSide = 0;
@@ -1063,10 +1102,14 @@ function addChevronRails(store: Store, root: THREE.Group, track: TrackRuntime, l
       return;
     }
     const leftGlyph = runSide < 0 ? !runLeft : runLeft;
-    const texture = chevronBanner(leftGlyph, theme);
-    store.textures.push(texture);
-    maps.push(texture);
-    const material = mat(store, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, transparent: false, depthWrite: true }));
+    let material = chevronMats.get(leftGlyph);
+    if (!material) {
+      const texture = chevronBanner(leftGlyph, theme);
+      store.textures.push(texture);
+      maps.push(texture);
+      material = mat(store, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, transparent: false, depthWrite: true }));
+      chevronMats.set(leftGlyph, material);
+    }
     const railHalf = track.def.id === "ice" ? track.def.roadHalfWidth + ICE_DECOR_CLEAR_M - DECOR_WALL_CLEAR_M : track.def.roadHalfWidth;
     const mesh = new THREE.Mesh(geo(store, chevronStrip(run, runSide, railHalf)), material);
     mesh.userData.visualOnly = true;
@@ -1237,7 +1280,7 @@ function signTexture(paint: (ctx: CanvasRenderingContext2D, width: number, heigh
   if (ctx) paint(ctx, width, height);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  texture.anisotropy = textureAnisotropy();
   return texture;
 }
 
@@ -1278,6 +1321,9 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     root.add(gantry);
   };
 
+  let sharedStripe: THREE.CanvasTexture | undefined;
+  let sharedRail: THREE.CanvasTexture | undefined;
+  let sharedArrow: THREE.MeshBasicMaterial | undefined;
   for (const lane of track.pitLanes) {
     const side = lane.entrySide === "left" ? 1 : -1;
     const mouthS = lane.entryTrackT * track.length - lane.approachLength;
@@ -1314,7 +1360,7 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     const dividerStartS = mouthS + PIT_DIVIDER_START_AHEAD;
     const nose = frameAt(track, dividerStartS);
     const noseLat = side * (half + pitForkShift(track) + PIT_APPROACH_GAP * 0.5);
-    const stripeMap = signTexture((ctx, width, height) => {
+    const stripeMap = sharedStripe ??= signTexture((ctx, width, height) => {
       ctx.fillStyle = "#F5C542";
       ctx.fillRect(0, 0, width, height);
       ctx.fillStyle = "#1A1D24";
@@ -1328,7 +1374,6 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
         ctx.fill();
       }
     }, 128, 128);
-    store.textures.push(stripeMap);
     const attenuator = new THREE.Mesh(
       geo(store, new THREE.CylinderGeometry(0.92, 0.98, PIT_SEPARATOR_HEIGHT + 0.18, 20)),
       mat(store, new THREE.MeshStandardMaterial({ map: stripeMap, roughness: 0.42, metalness: 0.08 })),
@@ -1390,7 +1435,7 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     const previewX = half + iceInner;
     addGantry(previewFrame, lane.entrySide, previewX, -previewX, Math.min(previewX * 2 - 0.8, 15), 0, 9.4);
 
-    const arrowMat = mat(store, new THREE.MeshBasicMaterial({
+    const arrowMat = sharedArrow ??= mat(store, new THREE.MeshBasicMaterial({
       map: roadArrowTexture("up", "#ffe14a"),
       transparent: false,
       depthWrite: true,
@@ -1398,7 +1443,6 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -3,
     }));
-    store.textures.push(arrowMat.map as THREE.Texture);
     const mainLat = side * -Math.min(half * 0.28, Math.max(2.2, FORK_MAIN_CLEAR_WIDTH * 0.12));
     for (let s = mouthS - 8; s <= endS - 6; s += 6.5) {
       const frame = frameAt(track, s);
@@ -1417,7 +1461,7 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
     if (dividerFrames.length === 0 || Math.hypot(dividerFrames[dividerFrames.length - 1].x - endFrame.x, dividerFrames[dividerFrames.length - 1].z - endFrame.z) > 0.4) {
       dividerFrames.push(endFrame);
     }
-    const railMap = signTexture((ctx, width, height) => {
+    const railMap = sharedRail ??= signTexture((ctx, width, height) => {
       ctx.fillStyle = "#F5C542";
       ctx.fillRect(0, 0, width, height);
       ctx.fillStyle = "#1A1D24";
@@ -1431,7 +1475,6 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
         ctx.fill();
       }
     }, 128, 64);
-    store.textures.push(railMap);
     const railMat = mat(store, new THREE.MeshStandardMaterial({ map: railMap, roughness: 0.42, metalness: 0.08, side: THREE.DoubleSide }));
     const postMatStripe = mat(store, new THREE.MeshStandardMaterial({ color: 0xffe14a, emissive: 0xaa8800, emissiveIntensity: 0.42, roughness: 0.38 }));
     const lampMat = mat(store, new THREE.MeshBasicMaterial({ color: 0xffe14a }));
@@ -1494,6 +1537,9 @@ function addPitForkGuides(store: Store, root: THREE.Group, track: TrackRuntime, 
       root.add(lastPost);
     }
   }
+  if (sharedStripe) store.textures.push(sharedStripe);
+  if (sharedRail) store.textures.push(sharedRail);
+  if (sharedArrow?.map) store.textures.push(sharedArrow.map);
 }
 
 function clearForkMainLaneVisuals(track: TrackRuntime, root: THREE.Object3D): void {
@@ -1596,7 +1642,14 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const sky = createArcadeSky(ATMOSPHERE[id].sky, reach + 640);
   root.add(sky.object);
   const fenceOccluders: THREE.Mesh[] = [];
-  addCourse(store, root, track, main, alt, tunnel, stone, dirt, wood, shoulder, curb, skirt, panel, post, fenceOccluders);
+  const staticNodes: THREE.Object3D[] = [];
+  const addStatic = <T>(build: () => T): T => {
+    const from = root.children.length;
+    const result = build();
+    for (let i = from; i < root.children.length; i += 1) staticNodes.push(root.children[i]);
+    return result;
+  };
+  addStatic(() => addCourse(store, root, track, main, alt, tunnel, stone, dirt, wood, shoulder, curb, skirt, panel, post, fenceOccluders));
   const iceLoopView = buildIceLoopView(track);
   if (iceLoopView) {
     root.add(iceLoopView);
@@ -1625,22 +1678,22 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const leftMatch = leftSeg === leftWalls || (leftWalls === track.boundaries.length && leftSeg === leftWalls);
   const rightMatch = rightSeg === rightWalls || (rightWalls === track.boundaries.length && rightSeg === rightWalls);
   console.info(`[fence-mesh] leftMeshes=${leftMeshes} leftSeg=${leftSeg} leftWalls=${leftWalls} leftMatch=${leftSeg === leftWalls} rightMeshes=${rightMeshes} rightSeg=${rightSeg} rightWalls=${rightWalls} rightMatch=${rightSeg === rightWalls} leftOk=${leftMatch} rightOk=${rightMatch}`);
-  addCrossings(store, root, track, main);
-  const occluders = addTunnelAndDeck(store, root, track);
+  addStatic(() => addCrossings(store, root, track, main));
+  const occluders = addStatic(() => addTunnelAndDeck(store, root, track));
   occluders.push(...fenceOccluders);
-  addLaneSealFences(store, root, track, panel, post, fenceOccluders);
-  addOpenBoundaryFences(store, root, track, panel, post, fenceOccluders);
+  addStatic(() => addLaneSealFences(store, root, track, panel, post, fenceOccluders));
+  addStatic(() => addOpenBoundaryFences(store, root, track, panel, post, fenceOccluders));
   if (!USE_BLACKHOLE_PIT_TUNNEL) addPitLanes(store, root, track, pit);
-  const signCount = addCurveChevrons(store, root, track);
+  const signCount = addStatic(() => addCurveChevrons(store, root, track));
   console.info(`[dir-sign] count=${signCount} size=4.4x2.1`);
-  const chevronMaps = addChevronRails(store, root, track, lite);
+  const chevronMaps = addStatic(() => addChevronRails(store, root, track, lite));
   const circuit = dressCircuit(store, root, track, look, lite);
   const landmarks = buildLandmarks(store, root, track, lite);
   console.info(`[landmarks] ${JSON.stringify(landmarks.counts)}`);
   addStartLine(store, root, track);
   const pitHub = buildPitHubView(track);
   root.add(pitHub.object);
-  addPitForkGuides(store, root, track, panel, post);
+  addStatic(() => addPitForkGuides(store, root, track, panel, post));
   clearForkMainLaneVisuals(track, root);
   occluders.push(...pitHub.occluders);
   pitHub.object.traverse((obj) => {
@@ -1652,11 +1705,11 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const world = buildWorld(store, root, track, look, reach, lite);
   const villageTheme: VillageThemeView | null = id === "village" ? buildVillageTheme(store, root, track, world.groundHeightAt, lite) : null;
   const desertTheme: DesertThemeView | null = id === "forest" ? buildDesertTheme(store, root, track, world.groundHeightAt, lite) : null;
-  if (id === "forest") buildDesertHighway(store, root, track);
+  if (id === "forest") addStatic(() => buildDesertHighway(store, root, track));
   const mineTheme: MineThemeView | null = id === "mine" ? buildMineTheme(store, root, track, lite) : null;
   const iceTheme: IceThemeView | null = id === "ice" ? buildIceTheme(store, root, track, lite) : null;
   if (id === "ice") cullIceAirDebris(root, track);
-  addJumpLips(store, root, track);
+  addStatic(() => addJumpLips(store, root, track));
   const ramps = addBoostRamps(store, root, track);
   const cinemaHide: THREE.Object3D[] = [];
   pitHub.object.traverse((obj) => {
@@ -1673,6 +1726,15 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
     }
   });
 
+  mergeFencePillars(store, root);
+  const savedDraws = batchStaticMeshes(
+    root,
+    staticNodes.filter((node) => node.parent === root),
+    (geometry) => geo(store, geometry),
+    new Set<THREE.Object3D>([...occluders, ...cinemaHide]),
+  );
+  console.info(`[static-batch] ${id} savedDraws=${savedDraws}`);
+
   const motions = [circuit, garages, world, pitHub, ramps, landmarks];
   const update = (time: number, camera?: THREE.Camera): void => {
     sky.update(time);
@@ -1688,21 +1750,18 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   };
 
   const dispose = (): void => {
-    villageTheme?.dispose();
-    desertTheme?.dispose();
-    mineTheme?.dispose();
-    iceTheme?.dispose();
-    root.removeFromParent();
-    sky.dispose();
     const shared = sharedSurfaceTextures();
+    const owned = (texture: THREE.Texture | undefined): texture is THREE.Texture =>
+      Boolean(texture?.isTexture) && !shared.has(texture as THREE.Texture) && !isSharedVfxTexture(texture);
     const geos = new Set<THREE.BufferGeometry>(store.geos);
     const mats = new Set<THREE.Material>(store.mats);
     const texs = new Set<THREE.Texture>();
     for (const texture of store.textures) {
-      if (!shared.has(texture)) texs.add(texture);
+      if (owned(texture)) texs.add(texture);
     }
     root.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
+      if ((obj as THREE.InstancedMesh).isInstancedMesh) (obj as THREE.InstancedMesh).dispose();
       const points = obj as THREE.Points;
       const line = obj as THREE.Line;
       const geometry = mesh.geometry ?? points.geometry ?? line.geometry;
@@ -1714,13 +1773,32 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
         mats.add(item);
         for (const value of Object.values(item)) {
           const texture = value as THREE.Texture;
-          if (texture?.isTexture && !shared.has(texture)) texs.add(texture);
+          if (owned(texture)) texs.add(texture);
+        }
+        const uniforms = (item as THREE.ShaderMaterial).uniforms;
+        if (uniforms) {
+          for (const uniform of Object.values(uniforms)) {
+            const texture = uniform?.value as THREE.Texture;
+            if (owned(texture)) texs.add(texture);
+          }
         }
       }
     });
+    villageTheme?.dispose();
+    desertTheme?.dispose();
+    mineTheme?.dispose();
+    iceTheme?.dispose();
+    root.removeFromParent();
+    sky.dispose();
     for (const geometry of geos) geometry.dispose();
     for (const material of mats) material.dispose();
     for (const texture of texs) texture.dispose();
+    root.clear();
+    store.geos.length = 0;
+    store.mats.length = 0;
+    store.textures.length = 0;
+    occluders.length = 0;
+    staticNodes.length = 0;
   };
 
   return {

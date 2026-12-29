@@ -40,7 +40,8 @@ export interface DrivingVfx {
 }
 
 interface Spark {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
+  color: THREE.Color;
   life: number;
   maxLife: number;
   vx: number;
@@ -67,8 +68,9 @@ interface SkidRibbon {
   active: boolean;
 }
 
-const SPARK_POOL = 112;
-const RING_POOL = 24;
+const SPARK_POOL = 64;
+const RING_POOL = 12;
+const DUST_POOL = 12;
 const SKID_LIFE = 4.2;
 const SKID_WIDTH = 0.11;
 
@@ -78,26 +80,29 @@ function tierColor(tier: 0 | 1 | 2 | 3): number {
   return DRIFT_CHARGE.color1;
 }
 
-function makeSparkMesh(): THREE.Mesh {
-  const geo = new THREE.ConeGeometry(0.045, 0.22, 10);
+function makeSparkInstances(): THREE.InstancedMesh {
+  const geo = new THREE.ConeGeometry(0.045, 0.22, 6);
   geo.rotateX(Math.PI / 2);
-  const mat = applyVfxNoise(new THREE.MeshBasicMaterial({
-    color: 0x00e5ff,
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
     map: FLAME_ALPHA_MAP,
     transparent: true,
-    opacity: 0,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-  }), "flow", { strength: 0.45 });
-  const mesh = new THREE.Mesh(geo, mat);
+  });
+  const mesh = new THREE.InstancedMesh(geo, mat, SPARK_POOL);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(SPARK_POOL * 3), 3);
+  mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  mesh.count = 0;
   mesh.visible = false;
   mesh.frustumCulled = false;
   return mesh;
 }
 
-function makeRingMesh(): THREE.Mesh {
+function makeRingMesh(geo: THREE.BufferGeometry): THREE.Mesh {
   const mesh = new THREE.Mesh(
-    new THREE.TorusGeometry(0.42, 0.035, 6, 20),
+    geo,
     applyVfxNoise(new THREE.MeshBasicMaterial({
       color: 0xffffff,
       map: CIRCLE_ALPHA_MAP,
@@ -162,16 +167,20 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
   let lite = false;
   let heatSave = false;
   let sparkCap = SPARK_POOL;
+  let ringCap = RING_POOL;
+  let dustCap = DUST_POOL;
   let skidCap = SKID_SEGMENT_MAX;
   const sparks: Spark[] = [];
   const rings: RingFx[] = [];
+  const sparkInstances = makeSparkInstances();
+  scene.add(sparkInstances);
+  const sparkTint = new THREE.Color();
   for (let i = 0; i < SPARK_POOL; i += 1) {
-    const mesh = makeSparkMesh();
-    scene.add(mesh);
-    sparks.push({ mesh, life: 0, maxLife: 0.28, vx: 0, vy: 0, vz: 0 });
+    sparks.push({ mesh: new THREE.Object3D(), color: new THREE.Color(), life: 0, maxLife: 0.28, vx: 0, vy: 0, vz: 0 });
   }
+  const ringGeo = new THREE.TorusGeometry(0.42, 0.035, 6, 20);
   for (let i = 0; i < RING_POOL; i += 1) {
-    const mesh = makeRingMesh();
+    const mesh = makeRingMesh(ringGeo);
     scene.add(mesh);
     rings.push({ mesh, life: 0, maxLife: SHOCKWAVE_SEC, grow: 8 });
   }
@@ -195,7 +204,7 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
   const exhaustL = new THREE.Mesh(exhaustGeo, makeExhaustMat());
   const exhaustR = new THREE.Mesh(exhaustGeo, makeExhaustMat());
   const dustPool: { sprite: THREE.Sprite; life: number; vx: number; vy: number; vz: number }[] = [];
-  for (let i = 0; i < 16; i += 1) {
+  for (let i = 0; i < DUST_POOL; i += 1) {
     const sprite = createSmokeSprite(0xd8c3a0, 0.5);
     scene.add(sprite);
     dustPool.push({ sprite, life: 0, vx: 0, vy: 0, vz: 0 });
@@ -210,6 +219,8 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
   const applyLite = (): void => {
     const scale = lite ? (heatSave ? VFX_HEATSAVE_SCALE : VFX_LITE_SCALE) : 1;
     sparkCap = Math.max(8, Math.round(SPARK_POOL * scale));
+    ringCap = Math.max(4, Math.round(RING_POOL * scale));
+    dustCap = Math.max(4, Math.round(DUST_POOL * scale));
     skidCap = Math.max(24, Math.round(SKID_SEGMENT_MAX * scale));
   };
 
@@ -220,8 +231,8 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
   };
 
   const takeRing = (): RingFx => {
-    const ring = rings[ringCursor];
-    ringCursor = (ringCursor + 1) % RING_POOL;
+    const ring = rings[ringCursor % ringCap];
+    ringCursor = (ringCursor + 1) % ringCap;
     return ring;
   };
 
@@ -297,10 +308,9 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
       applyLite();
     },
     reset() {
-      for (const spark of sparks) {
-        spark.life = 0;
-        spark.mesh.visible = false;
-      }
+      for (const spark of sparks) spark.life = 0;
+      sparkInstances.count = 0;
+      sparkInstances.visible = false;
       for (const ring of rings) {
         ring.life = 0;
         ring.mesh.visible = false;
@@ -315,16 +325,26 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
       exhaustR.visible = false;
     },
     update(dt) {
-      for (let i = 0; i < sparkCap; i += 1) {
+      let live = 0;
+      for (let i = 0; i < SPARK_POOL; i += 1) {
         const spark = sparks[i];
         if (spark.life <= 0) continue;
         spark.life -= dt;
+        if (spark.life <= 0) continue;
         spark.mesh.position.x += spark.vx * dt;
         spark.mesh.position.y += spark.vy * dt;
         spark.mesh.position.z += spark.vz * dt;
         spark.vy -= 7 * dt;
-        (spark.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, spark.life / spark.maxLife);
-        if (spark.life <= 0) spark.mesh.visible = false;
+        spark.mesh.updateMatrix();
+        sparkInstances.setMatrixAt(live, spark.mesh.matrix);
+        sparkInstances.setColorAt(live, sparkTint.copy(spark.color).multiplyScalar(spark.life / spark.maxLife));
+        live += 1;
+      }
+      sparkInstances.count = live;
+      sparkInstances.visible = live > 0;
+      if (live > 0) {
+        sparkInstances.instanceMatrix.needsUpdate = true;
+        if (sparkInstances.instanceColor) sparkInstances.instanceColor.needsUpdate = true;
       }
       for (const ring of rings) {
         if (ring.life <= 0) continue;
@@ -377,7 +397,7 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
           spark.vx = -fx * 2.4 + lx * side * 1.6;
           spark.vy = 0.8;
           spark.vz = -fz * 2.4 + lz * side * 1.6;
-          (spark.mesh.material as THREE.MeshBasicMaterial).color.setHex(tierColor(kart.chargeTier));
+          spark.color.setHex(tierColor(kart.chargeTier));
           sparkDir.set(spark.vx, 0.2, spark.vz).normalize();
           spark.mesh.quaternion.setFromUnitVectors(sparkForward, sparkDir);
         }
@@ -433,7 +453,7 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
         spark.vx = -fx * (3.2 + (i % 3)) + lx * side * (1.8 + (i % 2));
         spark.vy = 1.1 + (i % 3) * 0.25;
         spark.vz = -fz * (3.2 + (i % 3)) + lz * side * (1.8 + (i % 2));
-        (spark.mesh.material as THREE.MeshBasicMaterial).color.setHex(tierColor(tier === 0 ? 1 : tier));
+        spark.color.setHex(tierColor(tier === 0 ? 1 : tier));
       }
     },
     burstChargeSparks(x, y, z, yaw) {
@@ -452,7 +472,7 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
         spark.vx = fx * (2.4 + (i % 3) * 0.7) + lx * side * (1.4 + (i % 2));
         spark.vy = 1.15 + (i % 3) * 0.28;
         spark.vz = fz * (2.4 + (i % 3) * 0.7) + lz * side * (1.4 + (i % 2));
-        (spark.mesh.material as THREE.MeshBasicMaterial).color.setHex(i % 2 === 0 ? 0xff2a2a : 0xf5c542);
+        spark.color.setHex(i % 2 === 0 ? 0xff2a2a : 0xf5c542);
         sparkDir.set(spark.vx, 0.25, spark.vz).normalize();
         spark.mesh.quaternion.setFromUnitVectors(sparkForward, sparkDir);
       }
@@ -473,7 +493,7 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
         spark.vx = -fx * (2.8 + (i % 3) * 0.55) + lx * side * (1.5 + (i % 2));
         spark.vy = 1.25 + (i % 3) * 0.3;
         spark.vz = -fz * (2.8 + (i % 3) * 0.55) + lz * side * (1.5 + (i % 2));
-        (spark.mesh.material as THREE.MeshBasicMaterial).color.setHex(i % 2 === 0 ? 0x2ecc71 : 0xf5c542);
+        spark.color.setHex(i % 2 === 0 ? 0x2ecc71 : 0xf5c542);
         sparkDir.set(spark.vx, 0.28, spark.vz).normalize();
         spark.mesh.quaternion.setFromUnitVectors(sparkForward, sparkDir);
       }
@@ -503,8 +523,8 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
     landDust(x, y, z) {
       const count = lite ? (heatSave ? 2 : 4) : 8;
       for (let i = 0; i < count; i += 1) {
-        const puff = dustPool[dustCursor];
-        dustCursor = (dustCursor + 1) % dustPool.length;
+        const puff = dustPool[dustCursor % dustCap];
+        dustCursor = (dustCursor + 1) % dustCap;
         const ang = (i / count) * Math.PI * 2;
         puff.sprite.visible = true;
         puff.sprite.position.set(x, y + 0.15, z);
@@ -526,11 +546,10 @@ export function createDrivingVfx(scene: THREE.Scene): DrivingVfx {
       (ring.mesh.material as THREE.MeshBasicMaterial).color.setHex(0xe8d7b0);
     },
     dispose() {
-      for (const spark of sparks) {
-        spark.mesh.geometry.dispose();
-        (spark.mesh.material as THREE.Material).dispose();
-        scene.remove(spark.mesh);
-      }
+      sparkInstances.geometry.dispose();
+      (sparkInstances.material as THREE.Material).dispose();
+      sparkInstances.dispose();
+      scene.remove(sparkInstances);
       for (const ring of rings) {
         ring.mesh.geometry.dispose();
         (ring.mesh.material as THREE.Material).dispose();

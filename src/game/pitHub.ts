@@ -1,5 +1,7 @@
+import { batchStaticMeshes } from "./staticBatch";
+import { textureAnisotropy } from "./thermal";
 import * as THREE from "three";
-import { applyEmissiveNoise, applyMetalGrain, createTunnelMaterial, VFX_NOISE_GLSL } from "../utils/vfxNoise";
+import { applyEmissiveNoise, applyMetalGrain, createTunnelMaterial, VFX_NOISE_GLSL, vfxNoiseUniform } from "../utils/vfxNoise";
 import {
   DECK_1F_Y,
   PIT_COUNT,
@@ -532,6 +534,7 @@ function portalShader(): THREE.ShaderMaterial {
     uniforms: {
       uTime: { value: 0 },
       uDim: { value: 0 },
+      uVfxNoise: vfxNoiseUniform(),
     },
     vertexShader: `
       varying vec2 vUv;
@@ -1822,7 +1825,7 @@ export function createPitChangeSignMaterial(side: "left" | "right"): THREE.MeshB
     ctx.fill();
     ctx.restore();
   }, PIT_CHANGE_SIGN_TEX_W, PIT_CHANGE_SIGN_TEX_H);
-  map.anisotropy = 16;
+  map.anisotropy = textureAnisotropy();
   map.generateMipmaps = true;
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
@@ -1928,8 +1931,11 @@ function addPitEntryGuides(root: THREE.Group, track: TrackRuntime, lane: PitLane
   root.add(group);
 }
 
-function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonNullable<TrackRuntime["pitNetwork"]>): THREE.Mesh[] {
-  const bulbs: THREE.Mesh[] = [];
+function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonNullable<TrackRuntime["pitNetwork"]>): THREE.InstancedMesh[] {
+  const bulbs: THREE.InstancedMesh[] = [];
+  const bulbGeo = new THREE.SphereGeometry(0.11, 6, 4);
+  const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const bulbMatrix = new THREE.Matrix4();
   const steel = new THREE.MeshStandardMaterial({ color: 0x2e3440, roughness: 0.55, metalness: 0.42 });
   const gold = new THREE.MeshStandardMaterial({ color: 0xc89b3c, roughness: 0.32, metalness: 0.72, emissive: 0x8a6420, emissiveIntensity: 0.28 });
   applyMetalGrain(steel, 0.4);
@@ -2155,17 +2161,19 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
     const checkerBot = new THREE.Mesh(new THREE.BoxGeometry(innerW + 1.2, 0.22, 0.18), checkerMat);
     checkerBot.position.set(0, 0.16, 0.2);
     gate.add(checkerBot);
+    const leds = new THREE.InstancedMesh(bulbGeo, bulbMat, 32);
+    leds.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(32 * 3), 3);
+    leds.instanceColor.setUsage(THREE.DynamicDrawUsage);
     for (let ring = 0; ring < 2; ring += 1) {
       for (let i = 0; i < 16; i += 1) {
         const angle = Math.PI + (i / 15) * Math.PI;
         const radius = innerW * (ring === 0 ? 0.5 : 0.62);
-        const led = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), new THREE.MeshStandardMaterial({ color: 0xffcf56, emissive: 0xffcf56, emissiveIntensity: 0.5 }));
-        led.position.set(Math.cos(angle) * radius, innerH * 0.42 + Math.sin(angle) * radius * archSquash, 0.22);
-        led.userData.bulbIndex = ring * 16 + i;
-        gate.add(led);
-        bulbs.push(led);
+        leds.setMatrixAt(ring * 16 + i, bulbMatrix.makeTranslation(Math.cos(angle) * radius, innerH * 0.42 + Math.sin(angle) * radius * archSquash, 0.22));
       }
     }
+    leds.computeBoundingSphere();
+    gate.add(leds);
+    bulbs.push(leds);
     const bannerW = Math.min(innerW * 0.72, 18);
     const bannerH = bannerW / PIT_CHANGE_SIGN_ASPECT;
     const banner = new THREE.Mesh(new THREE.PlaneGeometry(bannerW, bannerH), changeSignMats[lane.entrySide]);
@@ -2210,6 +2218,31 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
     console.info(`[pit-portal] P${lane.id} t=${lane.entryTrackT.toFixed(3)} side=${lane.entrySide} xz=(${gate.position.x.toFixed(1)}, ${gate.position.z.toFixed(1)}) inner=${innerW.toFixed(2)}x${innerH.toFixed(2)} approach=${lane.approachLength.toFixed(1)}x${pitApproachWidthOf(track).toFixed(2)} clear=${nearest.toFixed(2)} sep=${PIT_SEPARATOR_HEIGHT.toFixed(2)}`);
   }
   root.userData.pitPortals = true;
+  const noop = (): void => undefined;
+  batchStaticMeshes(root, root.children.filter((obj) => obj.userData.pitDivider && (obj as THREE.Mesh).material === curbMat), noop);
+  for (const gate of root.children) {
+    if (!gate.userData.pitTunnel) continue;
+    batchStaticMeshes(gate, [...gate.children], noop);
+  }
+  const guides = root.children.filter((obj) => obj.userData.icePitGuide) as THREE.Mesh[];
+  for (const hex of [0xc084fc, 0x5eead4]) {
+    const list = guides.filter((guide) => (guide.material as THREE.MeshBasicMaterial).color.getHex() === hex);
+    if (list.length === 0) continue;
+    const material = new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.9 });
+    const batch = new THREE.InstancedMesh(new THREE.ConeGeometry(0.4, 1.0, 3), material, list.length);
+    list.forEach((guide, index) => {
+      guide.updateMatrix();
+      batch.setMatrixAt(index, guide.matrix);
+      guide.removeFromParent();
+      guide.geometry.dispose();
+      (guide.material as THREE.Material).dispose();
+    });
+    batch.computeBoundingSphere();
+    batch.userData.icePitGuide = true;
+    batch.userData.visualOnly = true;
+    batch.visible = false;
+    root.add(batch);
+  }
   return bulbs;
 }
 
@@ -2397,6 +2430,13 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
     }
   });
   const gateBulbs = USE_BLACKHOLE_PIT_TUNNEL ? addBlackholeGates(root, track, network) : [];
+  const bulbBase = new THREE.Color(0xffcf56);
+  const bulbTint = new THREE.Color();
+  const animated: THREE.Object3D[] = [];
+  root.traverse((obj) => {
+    const d = obj.userData;
+    if (d.spentPitBarrier || d.pitEntryGuide || d.icePitGuide || d.portalDisk || d.portalTunnel || d.portalBits) animated.push(obj);
+  });
 
   return {
     object: root,
@@ -2405,12 +2445,14 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
       const pulse = 0.7 + Math.sin(time * 5) * 0.35;
       gold.emissiveIntensity = pulse;
       for (const bulb of gateBulbs) {
-        const index = Number(bulb.userData.bulbIndex) || 0;
-        const material = bulb.material as THREE.MeshStandardMaterial;
-        const phase = (time / 0.45 + index / 32) % 1;
-        material.emissiveIntensity = pitPortalSpent ? 0.12 : phase < 0.35 ? 1.8 : 0.25;
+        for (let index = 0; index < bulb.count; index += 1) {
+          const phase = (time / 0.45 + index / 32) % 1;
+          const glow = pitPortalSpent ? 0.35 : phase < 0.35 ? 2.2 : 0.55;
+          bulb.setColorAt(index, bulbTint.copy(bulbBase).multiplyScalar(glow));
+        }
+        if (bulb.instanceColor) bulb.instanceColor.needsUpdate = true;
       }
-      root.traverse((obj) => {
+      for (const obj of animated) {
         if (obj.userData.spentPitBarrier) {
           obj.visible = pitPortalSpent;
         }
@@ -2443,7 +2485,7 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
           attr.needsUpdate = true;
           (points.material as THREE.PointsMaterial).opacity = pitPortalSpent ? 0.28 : 0.9;
         }
-      });
+      }
       for (const chevron of chevrons) {
         const travel = (chevron.offset + time * 8) % chevron.samples.length;
         const index = Math.floor(travel) % chevron.samples.length;

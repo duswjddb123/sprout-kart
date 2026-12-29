@@ -149,6 +149,12 @@ import {
   OCCLUDER_FADE_OPACITY,
   PC_IGPU_SHADOW_MAP,
   PC_SHADOW_MAP,
+  DPR_HARD_CAP,
+  DPR_ADAPTIVE_FLOOR,
+  DPR_ADAPTIVE_FRAME_MS,
+  DPR_ADAPTIVE_HOLD_SEC,
+  MOBILE_DPR_FLOOR,
+  SPEED_BADGE_REPEAT_COOLDOWN_SEC,
   type CharacterId,
   type GameState,
   type TrackId,
@@ -177,7 +183,7 @@ import { ANIMAL_ITEMS, createAnimalCastView, type AnimalCastView, type AnimalIte
 import { pickAiCloverReward, rollCloverOffer } from "./cloverRewards";
 import { createRewardVfx, type RewardVfx } from "../vfx/rewardVfx";
 import { createImpacts, createSkids, createSpeedLines, type ImpactField, type SkidField, type SpeedLines } from "./fx";
-import { createDrivingVfx, type DrivingVfx } from "../vfx/drivingVfx";
+import { createDrivingVfx, type DrivingVfx, type DrivingVfxKart } from "../vfx/drivingVfx";
 import { applyVfxNoise, getSparkTexture, updateVfxNoiseTime } from "../utils/vfxNoise";
 import { createItemVfx, type ItemVfx } from "../vfx/itemVfx";
 import { blobShadowTexture } from "../visuals/trackTextures";
@@ -233,6 +239,7 @@ import { createPitBlackholeScene, type PitBlackholeScene } from "./pitBlackholeS
 import { aiDifficultyPreset, getAiDifficulty, readStoredAiDifficulty, setAiDifficulty } from "./aiDifficulty";
 import {
   hudIntervalMs,
+  setMaxAnisotropy,
   isIntegratedGpu,
   isLowPowerGpu,
   isMobileGpu,
@@ -332,6 +339,10 @@ const _stormHorizon = new THREE.Color(0x1a2438);
 const _stormCloudLit = new THREE.Color(0x243044);
 const _stormCloudShade = new THREE.Color(0x101826);
 const _fadeRay = new THREE.Raycaster();
+const _pitHubBg = new THREE.Color(0x1b2433);
+const _themeColor = new THREE.Color();
+const _fadeHits: THREE.Intersection[] = [];
+const _fadeBlocked = new Set<THREE.Object3D>();
 const EMPTY_SHOTS: SkillAcornView[] = [];
 const _skillPose = { id: "", characterId: "bear" as CharacterId, x: 0, y: 0, z: 0, yaw: 0 };
 
@@ -657,6 +668,9 @@ class Game {
   private readonly netMotion = new Map<string, { pose: NetPose; vx: number; vy: number; vz: number; vyaw: number; receivedAt: number }>();
   private readonly aiAuxAt = new Map<string, number>();
   private adaptiveDpr = 0;
+  private bumpToastAt = 0;
+  private lastHudAt = 0;
+  private lastHudKey = "";
   private fpsEma = 60;
   private lowFpsSec = 0;
   private heatSave = readHeatSave();
@@ -902,6 +916,9 @@ class Game {
   private impacts: ImpactField;
   private speedLines: SpeedLines;
   private drivingVfx: DrivingVfx;
+  private readonly drivingFxKart: DrivingVfxKart = {
+    id: "", x: 0, y: 0, z: 0, yaw: 0, speed: 0, drifting: false, boosting: false, chargeTier: 0, local: false,
+  };
   private itemVfx: ItemVfx;
   private rewardVfx: RewardVfx;
   private rouletteUntil = 0;
@@ -975,12 +992,13 @@ class Game {
       alpha: false,
       stencil: false,
     });
+    setMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = !mobileGpu;
-    this.renderer.shadowMap.type = lowPower ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
-    this.renderer.shadowMap.autoUpdate = !isIntegratedGpu() || mobileGpu;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = mobileGpu;
     this.stage.append(this.renderer.domElement);
     this.speedLines = createSpeedLines(this.stage);
     this.skids = createSkids(this.scene);
@@ -1480,7 +1498,10 @@ class Game {
       }
     }
     if (player.body.kartHit && player.body.kartChargeTimer <= 0 && !getCharacter(player.body.characterId).kartCollisionSlowImmune) {
-      this.pushToast("BUMP -10%");
+      if (this.time >= this.bumpToastAt) {
+        this.bumpToastAt = this.time + SPEED_BADGE_REPEAT_COOLDOWN_SEC;
+        this.pushToast("BUMP -10%");
+      }
     }
     if (player.body.driftStarted) this.pushToast("DRIFT -20%");
     if (player.body.driftTierFlash === 1 || player.body.driftTierFlash === 2 || player.body.driftTierFlash === 3) {
@@ -2161,23 +2182,20 @@ class Game {
         racer.body.startBoostElapsed > 0 ||
         racer.body.landBoostTimer > 0 ||
         racer.body.kartChargeTimer > 0;
-      this.drivingVfx.syncKart(
-        {
-          id: racer.body.id,
-          x: racer.body.x,
-          y: racer.body.y,
-          z: racer.body.z,
-          yaw: racer.body.yaw,
-          speed: racer.body.speed,
-          drifting: racer.body.mode === "DRIFTING" || Math.abs(racer.body.iceSlideYaw) > 0.16,
-          boosting: boostingNow || racer.body.hyperTurboTimer > 0,
-          hyper: racer.body.hyperTurboTimer > 0,
-          chargeTier: racer.body.driftChargeTier,
-          local: racer.body.isPlayer,
-          skipFx: farFx,
-        },
-        dt,
-      );
+      const fxKart = this.drivingFxKart;
+      fxKart.id = racer.body.id;
+      fxKart.x = racer.body.x;
+      fxKart.y = racer.body.y;
+      fxKart.z = racer.body.z;
+      fxKart.yaw = racer.body.yaw;
+      fxKart.speed = racer.body.speed;
+      fxKart.drifting = racer.body.mode === "DRIFTING" || Math.abs(racer.body.iceSlideYaw) > 0.16;
+      fxKart.boosting = boostingNow || racer.body.hyperTurboTimer > 0;
+      fxKart.hyper = racer.body.hyperTurboTimer > 0;
+      fxKart.chargeTier = racer.body.driftChargeTier;
+      fxKart.local = racer.body.isPlayer;
+      fxKart.skipFx = farFx;
+      this.drivingVfx.syncKart(fxKart, dt);
       this.itemVfx.syncKart({
         id: racer.body.id,
         x: racer.body.x,
@@ -2190,8 +2208,9 @@ class Game {
       });
       const glow = racer.body.isPlayer && inTunnel(this.runtime, racer.body.s);
       racer.visual.headLight.intensity = !isLowPowerGpu() && glow ? 7 : 0;
-      racer.visual.boostLight.visible = !isLowPowerGpu();
-      racer.visual.headLight.visible = !isLowPowerGpu();
+      const kartLights = racer.body.isPlayer && !isLowPowerGpu();
+      racer.visual.boostLight.visible = kartLights;
+      racer.visual.headLight.visible = kartLights;
       for (const bulb of racer.visual.headBulbs) {
         const material = bulb.material as THREE.MeshStandardMaterial;
         material.emissiveIntensity = glow ? 2.6 : 0.05;
@@ -2272,7 +2291,7 @@ class Game {
     this.sun.target.updateMatrixWorld();
     if (this.renderer.shadowMap.enabled && !this.renderer.shadowMap.autoUpdate) {
       this.shadowTick += 1;
-      this.renderer.shadowMap.needsUpdate = this.shadowTick % 2 === 0;
+      this.renderer.shadowMap.needsUpdate = this.shadowTick % (isIntegratedGpu() ? 3 : 2) === 0;
     }
     this.rim.position.set(player.body.x - 12, player.body.y + 7, player.body.z - 14);
     this.rim.target.position.set(player.body.x, player.body.y + 0.8, player.body.z);
@@ -2627,103 +2646,110 @@ class Game {
     if (this.time > this.toastUntil) this.toast = "";
     if (this.time > this.decayBannerUntil) this.decayBanner = "";
     if (this.time > this.techUntil) this.techText = "";
-    this.hud.update({
-      visible: this.state !== "MENU",
-      hideDriveHud: this.state !== "RACING" && (isPitLocked(this.state) || isPitCutscene(this.state) || isPitExpress(this.state)),
-      speedText: `${kmh}`,
-      boosting,
-      hot: body.speed / Math.max(1, DRIVE_SPEED * getCharacter(body.characterId).speed) >= 1.02 || boosting,
-      cloverText: `클로버 ${this.clovers}/${this.playerCloverGoal()}`,
-      clovers: this.clovers,
-      cloverGoal: this.playerCloverGoal(),
-      driftGauge: Math.max(0, Math.min(1, body.driftChargeTime / Math.max(0.01, driftChargeNeed(body)))),
-      boostGauge: Math.max(body.mode === "DRIFT_BOOST" ? 0.7 : 0, body.itemBoostTimer > 0 ? 1 : 0, boosting ? 0.85 : 0),
-      tireText: `${tire.tireConditionPercent}%`,
-      tireRatio: tire.tireConditionPercent,
-      tireTone: tire.tone,
-      tireHint: tire.tone !== "good" || atFloor || tire.tireConditionPercent <= 0,
-      tireHintText,
-      tireFlashHeavy: this.tireFlashHeavy,
-      tireWearPulse: this.time < this.tireWearPulseUntil,
-      speedDeltaText: this.time < this.skillHitUntil ? "" : speedDeltaText,
-      speedDeltaKind: this.time < this.skillHitUntil ? "" : speedDeltaKind,
-      speedDeltaSeq: this.speedDeltaSeq,
-      skillHitText: this.time < this.skillHitUntil ? this.skillHitText : "",
-      skillHitSeq: this.skillHitSeq,
-      speedTag,
-      speedTone,
-      lapText: `LAP ${lap}/${laps}`,
-      remainText: "",
-      timeText: formatClock(this.raceTime),
-      toast: this.toast,
-      decayBanner: this.decayBanner,
-      pitBanner: expressing && this.countdown <= 0,
-      online: Boolean(this.roomCode),
-      countdown,
-      lights: this.countdown > 2 ? 1 : this.countdown > 1 ? 2 : this.countdown > 0 ? 3 : countdown === "GO!" ? 3 : 0,
-      wrongWay: this.state === "RACING" && this.countdown <= 0 && this.raceTime >= REAR_WARN_START_GRACE_SEC && body.wrongWay,
-      castText: this.castLabel,
-      damageText: this.time < this.wallHitBannerUntil ? `벽 충돌! 타이어 -${getCharacter(body.characterId).wallTireDamage}%` : "",
-      techText: this.techText,
-      techTone: this.techTone,
-      warpHide: USE_BLACKHOLE_PIT_TUNNEL && isPitExpress(this.state) && body.pitTransitTimer < 0.35,
-      blackout: USE_BLACKHOLE_PIT_TUNNEL && this.state === "PIT_ENTRY_EXPRESS" && body.pitTransitTimer >= 2.45 && body.pitTransitTimer < 2.6
-        ? 1
-        : USE_BLACKHOLE_PIT_TUNNEL && this.state === "PIT_ENTRY_EXPRESS" && body.pitTransitTimer >= 2.6
-          ? Math.max(0, 1 - (body.pitTransitTimer - 2.6) / 0.2)
-          : 0,
-      roulette: this.time < this.rouletteUntil || this.time < this.rouletteLockUntil,
-      rouletteIcon: this.time < this.rouletteUntil ? this.spinIcon() : this.rouletteIcon,
-      rouletteLock: this.time >= this.rouletteUntil && this.time < this.rouletteLockUntil,
-      rearWarn: this.time < this.rearWarnUntil && (this.rearWarnIcon === "⚡" || this.raceTime >= REAR_WARN_START_GRACE_SEC),
-      rearWarnIcon: this.rearWarnIcon,
-      roseVignette: this.time < this.roseVignetteUntil,
-      splash: this.time < this.splashUntil,
-      awakenGlow: this.time < this.awakenUntil,
-      ranks: this.rankRows(),
-      finalLap: this.time < this.finalLapUntil,
-      lapBannerText: this.time < this.lapBannerUntil ? this.lapBannerText : "",
-      lapBannerKind: this.time < this.lapBannerUntil ? this.lapBannerKind : "",
-      lapBannerSeq: this.lapBannerSeq,
-      lapBadgePulse: this.time < this.lapBadgePulseUntil,
-      finishText: this.finishText,
-      recordFlash: this.recordFlash,
-      startFlame: this.time < this.startFlameUntil,
-      deltaText: this.time < this.ghostDeltaUntil ? this.ghostDelta : "",
-      deltaTone: this.time < this.ghostDeltaUntil ? this.ghostDeltaTone : "",
-      ghostOn: this.ghostOn,
-      pitBuffText: pitExitBuffActive(body) ? "3초간 무적 + 속도 +30%" : "",
-      pitBuffRemain: Math.max(0, body.pitExitBuffTimer),
-      pitBuffRatio: Math.max(0, Math.min(1, body.pitExitBuffTimer / PIT_EXIT_BUFF_DURATION)),
-      skillReady: this.playerSkillReady(),
-      skillRemain: this.playerSkillRemain(),
-      skillCooldown: Math.max(getUniqueSkill(body.characterId).cooldown, this.playerSkillRemain()),
-      skillTheme: getUniqueSkill(body.characterId).theme,
-      skillBurstSeq: this.skillBurstSeq,
-      leafOverlay: this.time < this.leafUntil,
-      ultGauge: body.ultimateGauge,
-      ultReady: body.ultimateGauge >= 100 && body.ultimateTimer <= 0 && this.skillClockOpen(),
-      ultActive: ultimateActive(body),
-      ultBanner: ultimateActive(body) ? `각성! ${getUltimate(body.characterId).name}` : "",
-      ultChargeText: this.time < this.ultChargeUntil ? this.ultChargeText : "",
-      ultChargeSeq: this.ultChargeSeq,
-      ultGuardFlashSeq: this.ultGuardFlashSeq,
-      ultSpeedlines: ultimateActive(body) && this.state === "RACING",
-      ultAura: this.state === "RACING" ? this.ultAura : 0,
-      bearIceFlash: this.state === "RACING" ? this.bearIceFlash : 0,
-      hamsterMeteorFlash: this.state === "RACING" ? this.hamsterMeteorFlash : 0,
-      reverseText: this.state === "RACING" && body.reverseControlTimer > 0 ? `좌우 조작 반전! (${body.reverseControlTimer.toFixed(1)}s)` : "",
-      reverseVignette: this.state === "RACING" && body.reverseControlTimer > 0,
-      stormStunText: this.state === "RACING" && body.stormStunTimer > 0 ? "폭풍 기절! (1.0s)" : "",
-      rearView: this.rearViewActive(),
-      rearCamEnabled: this.rearViewAllowed(),
-      bgmMuted: this.audio.getSettings().muted,
-    });
+    const hudNow = performance.now();
+    const hudKey = `${this.state}|${countdown}|${this.toast}`;
+    const hudDue = hudKey !== this.lastHudKey || hudNow - this.lastHudAt >= hudIntervalMs();
+    if (hudDue) {
+      this.lastHudAt = hudNow;
+      this.lastHudKey = hudKey;
+      this.hud.update({
+        visible: this.state !== "MENU",
+        hideDriveHud: this.state !== "RACING" && (isPitLocked(this.state) || isPitCutscene(this.state) || isPitExpress(this.state)),
+        speedText: `${kmh}`,
+        boosting,
+        hot: body.speed / Math.max(1, DRIVE_SPEED * getCharacter(body.characterId).speed) >= 1.02 || boosting,
+        cloverText: `클로버 ${this.clovers}/${this.playerCloverGoal()}`,
+        clovers: this.clovers,
+        cloverGoal: this.playerCloverGoal(),
+        driftGauge: Math.max(0, Math.min(1, body.driftChargeTime / Math.max(0.01, driftChargeNeed(body)))),
+        boostGauge: Math.max(body.mode === "DRIFT_BOOST" ? 0.7 : 0, body.itemBoostTimer > 0 ? 1 : 0, boosting ? 0.85 : 0),
+        tireText: `${tire.tireConditionPercent}%`,
+        tireRatio: tire.tireConditionPercent,
+        tireTone: tire.tone,
+        tireHint: tire.tone !== "good" || atFloor || tire.tireConditionPercent <= 0,
+        tireHintText,
+        tireFlashHeavy: this.tireFlashHeavy,
+        tireWearPulse: this.time < this.tireWearPulseUntil,
+        speedDeltaText: this.time < this.skillHitUntil ? "" : speedDeltaText,
+        speedDeltaKind: this.time < this.skillHitUntil ? "" : speedDeltaKind,
+        speedDeltaSeq: this.speedDeltaSeq,
+        skillHitText: this.time < this.skillHitUntil ? this.skillHitText : "",
+        skillHitSeq: this.skillHitSeq,
+        speedTag,
+        speedTone,
+        lapText: `LAP ${lap}/${laps}`,
+        remainText: "",
+        timeText: formatClock(this.raceTime),
+        toast: this.toast,
+        decayBanner: this.decayBanner,
+        pitBanner: expressing && this.countdown <= 0,
+        online: Boolean(this.roomCode),
+        countdown,
+        lights: this.countdown > 2 ? 1 : this.countdown > 1 ? 2 : this.countdown > 0 ? 3 : countdown === "GO!" ? 3 : 0,
+        wrongWay: this.state === "RACING" && this.countdown <= 0 && this.raceTime >= REAR_WARN_START_GRACE_SEC && body.wrongWay,
+        castText: this.castLabel,
+        damageText: this.time < this.wallHitBannerUntil ? `벽 충돌! 타이어 -${getCharacter(body.characterId).wallTireDamage}%` : "",
+        techText: this.techText,
+        techTone: this.techTone,
+        warpHide: USE_BLACKHOLE_PIT_TUNNEL && isPitExpress(this.state) && body.pitTransitTimer < 0.35,
+        blackout: USE_BLACKHOLE_PIT_TUNNEL && this.state === "PIT_ENTRY_EXPRESS" && body.pitTransitTimer >= 2.45 && body.pitTransitTimer < 2.6
+          ? 1
+          : USE_BLACKHOLE_PIT_TUNNEL && this.state === "PIT_ENTRY_EXPRESS" && body.pitTransitTimer >= 2.6
+            ? Math.max(0, 1 - (body.pitTransitTimer - 2.6) / 0.2)
+            : 0,
+        roulette: this.time < this.rouletteUntil || this.time < this.rouletteLockUntil,
+        rouletteIcon: this.time < this.rouletteUntil ? this.spinIcon() : this.rouletteIcon,
+        rouletteLock: this.time >= this.rouletteUntil && this.time < this.rouletteLockUntil,
+        rearWarn: this.time < this.rearWarnUntil && (this.rearWarnIcon === "⚡" || this.raceTime >= REAR_WARN_START_GRACE_SEC),
+        rearWarnIcon: this.rearWarnIcon,
+        roseVignette: this.time < this.roseVignetteUntil,
+        splash: this.time < this.splashUntil,
+        awakenGlow: this.time < this.awakenUntil,
+        ranks: this.rankRows(),
+        finalLap: this.time < this.finalLapUntil,
+        lapBannerText: this.time < this.lapBannerUntil ? this.lapBannerText : "",
+        lapBannerKind: this.time < this.lapBannerUntil ? this.lapBannerKind : "",
+        lapBannerSeq: this.lapBannerSeq,
+        lapBadgePulse: this.time < this.lapBadgePulseUntil,
+        finishText: this.finishText,
+        recordFlash: this.recordFlash,
+        startFlame: this.time < this.startFlameUntil,
+        deltaText: this.time < this.ghostDeltaUntil ? this.ghostDelta : "",
+        deltaTone: this.time < this.ghostDeltaUntil ? this.ghostDeltaTone : "",
+        ghostOn: this.ghostOn,
+        pitBuffText: pitExitBuffActive(body) ? "3초간 무적 + 속도 +30%" : "",
+        pitBuffRemain: Math.max(0, body.pitExitBuffTimer),
+        pitBuffRatio: Math.max(0, Math.min(1, body.pitExitBuffTimer / PIT_EXIT_BUFF_DURATION)),
+        skillReady: this.playerSkillReady(),
+        skillRemain: this.playerSkillRemain(),
+        skillCooldown: Math.max(getUniqueSkill(body.characterId).cooldown, this.playerSkillRemain()),
+        skillTheme: getUniqueSkill(body.characterId).theme,
+        skillBurstSeq: this.skillBurstSeq,
+        leafOverlay: this.time < this.leafUntil,
+        ultGauge: body.ultimateGauge,
+        ultReady: body.ultimateGauge >= 100 && body.ultimateTimer <= 0 && this.skillClockOpen(),
+        ultActive: ultimateActive(body),
+        ultBanner: ultimateActive(body) ? `각성! ${getUltimate(body.characterId).name}` : "",
+        ultChargeText: this.time < this.ultChargeUntil ? this.ultChargeText : "",
+        ultChargeSeq: this.ultChargeSeq,
+        ultGuardFlashSeq: this.ultGuardFlashSeq,
+        ultSpeedlines: ultimateActive(body) && this.state === "RACING",
+        ultAura: this.state === "RACING" ? this.ultAura : 0,
+        bearIceFlash: this.state === "RACING" ? this.bearIceFlash : 0,
+        hamsterMeteorFlash: this.state === "RACING" ? this.hamsterMeteorFlash : 0,
+        reverseText: this.state === "RACING" && body.reverseControlTimer > 0 ? `좌우 조작 반전! (${body.reverseControlTimer.toFixed(1)}s)` : "",
+        reverseVignette: this.state === "RACING" && body.reverseControlTimer > 0,
+        stormStunText: this.state === "RACING" && body.stormStunTimer > 0 ? "폭풍 기절! (1.0s)" : "",
+        rearView: this.rearViewActive(),
+        rearCamEnabled: this.rearViewAllowed(),
+        bgmMuted: this.audio.getSettings().muted,
+      });
+    }
     this.scanRearDanger();
     const counting = this.state === "RACING" && this.countdown > 0;
     this.controls.setCountdown(counting && SHOW_START_PEDAL_GUIDE, this.startPedalHoldSec);
-    this.syncOverhead();
     this.flushSpeedNotes();
+    if (hudDue) this.syncOverhead();
     const warpDrive = USE_BLACKHOLE_PIT_TUNNEL && expressing;
     this.controls.setVisible(this.state === "RACING" || (expressing && !warpDrive));
     this.controls.setEnabled(this.state === "RACING" || (expressing && !warpDrive));
@@ -2756,8 +2782,12 @@ class Game {
     _fadeRay.set(origin, _fadeDir);
     _fadeRay.near = 0.2;
     _fadeRay.far = Math.max(0.4, dist - 0.4);
-    const hits = _fadeRay.intersectObjects(this.view.occluders, false);
-    const blocked = new Set(hits.map((hit) => hit.object));
+    _fadeHits.length = 0;
+    _fadeRay.intersectObjects(this.view.occluders, false, _fadeHits);
+    const blocked = _fadeBlocked;
+    blocked.clear();
+    for (const hit of _fadeHits) blocked.add(hit.object);
+    _fadeHits.length = 0;
     for (const mesh of this.view.occluders) {
       const loopOccluder = Boolean(mesh.userData.loopOccluder);
       if (mesh.userData.driveSurface && !loopOccluder) {
@@ -2789,6 +2819,7 @@ class Game {
         material.depthWrite = false;
       }
     }
+    blocked.clear();
   }
 
   private updateLamps(): void {
@@ -3230,12 +3261,12 @@ class Game {
       this.pushToast("START BOOST +40%!");
       this.showTech("완벽 출발!", "gold");
       this.drivingVfx.shockwave(player.x, player.y, player.z, player.yaw, 0xff9f1c);
-      this.overhead?.emit(player.id, Math.round((START_BOOST_MULT - 1) * 100), "fast");
+      this.overhead?.emit(player.id, Math.round((START_BOOST_MULT - 1) * 100), "fast", undefined, true);
     } else if (verdict === "stun") {
       player.startStunTimer = START_STUN_SEC;
       player.speed = 0;
       this.pushToast("과열 폭발! 기절!");
-      this.overhead?.emit(player.id, 100, "slow", "100%↓");
+      this.overhead?.emit(player.id, 100, "slow", "100%↓", true);
     }
   }
 
@@ -3243,14 +3274,14 @@ class Game {
     for (const racer of this.racers) {
       for (const note of racer.body.speedNotes) {
         if (!isRoadCenterWearNote(note.note)) {
-          this.overhead?.emit(racer.body.id, note.percent, note.kind, note.note);
+          this.overhead?.emit(racer.body.id, note.percent, note.kind, note.note, racer.body.isPlayer);
         }
         if (racer.body.isPlayer) {
           this.poseBadgeSeq += 1;
           this.poseBadge = { percent: note.percent, kind: note.kind, seq: this.poseBadgeSeq };
         }
       }
-      racer.body.speedNotes = [];
+      racer.body.speedNotes.length = 0;
     }
   }
 
@@ -3757,7 +3788,7 @@ class Game {
     const owner = this.racers.find((racer) => racer.body.id === launch.ownerId)?.body;
     if (!owner) return;
     const spec = getUniqueSkill(launch.kind);
-    this.drivingVfx.shockwave(owner.x, owner.y, owner.z, owner.yaw, new THREE.Color(spec.theme).getHex());
+    this.drivingVfx.shockwave(owner.x, owner.y, owner.z, owner.yaw, _themeColor.set(spec.theme).getHex());
     this.skillVfx.playSideMuzzle({
       id: owner.id,
       characterId: launch.kind,
@@ -5155,7 +5186,7 @@ class Game {
 
   private applyPitHubLook(): void {
     this.scene.fog = null;
-    this.scene.background = new THREE.Color(0x1b2433);
+    this.scene.background = _pitHubBg.setHex(0x1b2433);
     this.hemi.color.setHex(0x8aa0b8);
     this.hemi.groundColor.setHex(0x1e293b);
     this.hemi.intensity = 0.42;
@@ -5641,6 +5672,7 @@ class Game {
     this.tutorialProps = null;
     this.crews = [];
     this.currentBuiltTrackId = null;
+    this.renderer.renderLists.dispose();
   }
 
   private applyAtmosphere(atmo: TrackView["atmosphere"]): void {
@@ -6144,14 +6176,14 @@ class Game {
   }
 
   private noteAdaptiveDpr(rawDt: number): void {
-    if (!isLowPowerGpu() || rawDt <= 0) return;
+    if (rawDt <= 0 || this.adaptiveDpr > 0) return;
     if (this.thermalIdleSim() || this.thermalIdleRender()) return;
     const fps = 1 / rawDt;
     this.fpsEma = this.fpsEma * 0.9 + fps * 0.1;
-    if (this.fpsEma < 48) this.lowFpsSec += rawDt;
+    if (1000 / this.fpsEma >= DPR_ADAPTIVE_FRAME_MS) this.lowFpsSec += rawDt;
     else this.lowFpsSec = Math.max(0, this.lowFpsSec - rawDt * 0.5);
-    const floor = isMobileGpu() ? 0.85 : 1;
-    if (this.lowFpsSec >= 1.5 && this.adaptiveDpr !== floor) {
+    const floor = isMobileGpu() ? MOBILE_DPR_FLOOR : DPR_ADAPTIVE_FLOOR;
+    if (this.lowFpsSec >= DPR_ADAPTIVE_HOLD_SEC && this.adaptiveDpr !== floor) {
       this.adaptiveDpr = floor;
       this.resize();
     }
@@ -6200,11 +6232,11 @@ class Game {
     this.camera.far = mobileCameraFar();
     this.camera.updateProjectionMatrix();
     this.renderer.shadowMap.enabled = !mobile;
-    this.renderer.shadowMap.autoUpdate = !isIntegratedGpu() || mobile;
+    this.renderer.shadowMap.autoUpdate = mobile;
     this.sun.castShadow = !mobile;
     for (const racer of this.racers) {
-      racer.visual.boostLight.visible = !lowPower;
-      racer.visual.headLight.visible = !lowPower;
+      racer.visual.boostLight.visible = !lowPower && racer.body.isPlayer;
+      racer.visual.headLight.visible = !lowPower && racer.body.isPlayer;
       if (lowPower) {
         racer.visual.boostLight.intensity = 0;
         racer.visual.headLight.intensity = 0;
@@ -6591,7 +6623,7 @@ class Game {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     const pixelCap = mobilePixelCap(this.heatSave, this.adaptiveDpr > 0);
-    const ratio = Math.min(window.devicePixelRatio || 1, pixelCap);
+    const ratio = Math.min(window.devicePixelRatio || 1, DPR_HARD_CAP, pixelCap);
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height, false);
     if (this.composer) {

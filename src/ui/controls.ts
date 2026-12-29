@@ -272,6 +272,12 @@ export function createControls(parent: HTMLElement): ControlsController {
     return swipeSteer;
   };
 
+  let lastCountdownOn: boolean | null = null;
+  let lastGaugePct = -1;
+  let lastZone = "";
+  let lastVisible: boolean | null = null;
+  let lastEnabled: boolean | null = null;
+
   return {
     root,
     getInput: () => {
@@ -287,19 +293,34 @@ export function createControls(parent: HTMLElement): ControlsController {
     accelHeld: () => accelKey || accelPtr,
     rearCamHeld: () => rearKey || rearPointers.size > 0,
     setCountdown(on, holdSec) {
-      drift.classList.toggle("hidden", on);
-      brake.classList.toggle("hidden", on);
-      rear.classList.toggle("hidden", on);
-      accel.classList.toggle("hidden", !on);
-      gauge.classList.toggle("hidden", !on);
-      const ratio = Math.max(0, Math.min(1, holdSec / 2));
-      gaugeFill.style.width = `${Math.round(ratio * 100)}%`;
-      gauge.dataset.zone = holdSec >= 1.5 ? "danger" : holdSec > 1 ? "boost" : "normal";
+      if (on !== lastCountdownOn) {
+        lastCountdownOn = on;
+        drift.classList.toggle("hidden", on);
+        brake.classList.toggle("hidden", on);
+        rear.classList.toggle("hidden", on);
+        accel.classList.toggle("hidden", !on);
+        gauge.classList.toggle("hidden", !on);
+      }
+      if (!on) return;
+      const pct = Math.round(Math.max(0, Math.min(1, holdSec / 2)) * 100);
+      if (pct !== lastGaugePct) {
+        lastGaugePct = pct;
+        gaugeFill.style.width = `${pct}%`;
+      }
+      const zone = holdSec >= 1.5 ? "danger" : holdSec > 1 ? "boost" : "normal";
+      if (zone !== lastZone) {
+        lastZone = zone;
+        gauge.dataset.zone = zone;
+      }
     },
     setVisible(on) {
+      if (on === lastVisible) return;
+      lastVisible = on;
       root.classList.toggle("hidden", !on);
     },
     setEnabled(on) {
+      if (on === lastEnabled) return;
+      lastEnabled = on;
       root.classList.toggle("is-disabled", !on);
     },
     reset() {

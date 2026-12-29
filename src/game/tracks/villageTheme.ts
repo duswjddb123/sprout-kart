@@ -1,3 +1,4 @@
+import { textureAnisotropy } from "../thermal";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { KART_METER_M, ROAD_SURFACE_LIFT, START_LINE_S } from "../../config/constants";
@@ -151,7 +152,7 @@ function extractPalette(models: Record<PieceKey, LoadedModel>): THREE.Texture | 
         const std = item as THREE.MeshStandardMaterial;
         if (std.map) {
           std.map.colorSpace = THREE.SRGBColorSpace;
-          std.map.anisotropy = 4;
+          std.map.anisotropy = textureAnisotropy();
           std.map.needsUpdate = true;
           found = std.map;
           break;

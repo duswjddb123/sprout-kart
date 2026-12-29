@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { applyFlameNoise, applySmokePoints, applyVfxNoise, getSparkTexture, VFX_NOISE_GLSL, vfxTime } from "../utils/vfxNoise";
+import { applyFlameNoise, applySmokePoints, applyVfxNoise, getSparkTexture, VFX_NOISE_GLSL, vfxNoiseUniform, vfxTime } from "../utils/vfxNoise";
 import {
   BEAR_SLAB_ACTIVE_SEC,
   BEAR_SLAB_DEPLOY_SEC,
@@ -158,6 +158,7 @@ function makeIceMaterial(map: THREE.CanvasTexture): THREE.ShaderMaterial {
       uWarn: { value: 0 },
       uFlow: { value: 0 },
       uVfxTime: vfxTime,
+      uVfxNoise: vfxNoiseUniform(),
     },
     vertexShader: `
       varying vec2 vUv;

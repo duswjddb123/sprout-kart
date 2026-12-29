@@ -8,7 +8,7 @@ import {
   PIT_BLACKHOLE_TOTAL_SEC,
   PIT_EXIT_WARP_SEC,
 } from "../config/constants";
-import { applyEmissiveNoise, applyMetalGrain, createWarpDomeMaterial, getSparkTexture, VFX_NOISE_GLSL } from "../utils/vfxNoise";
+import { applyEmissiveNoise, applyMetalGrain, createWarpDomeMaterial, getSparkTexture, VFX_NOISE_GLSL, vfxNoiseUniform } from "../utils/vfxNoise";
 
 const RAIL_LENGTH = 145;
 const RAIL_WIDTH = 13;
@@ -170,7 +170,7 @@ export function createPitBlackholeScene(): PitBlackholeScene {
   dome.renderOrder = -10;
   scene.add(dome);
 
-  const holeUniforms = { uTime: { value: 0 }, uProgress: { value: 0 }, uPulse: { value: 0 } };
+  const holeUniforms = { uTime: { value: 0 }, uProgress: { value: 0 }, uPulse: { value: 0 }, uVfxNoise: vfxNoiseUniform() };
   const hole = new THREE.Mesh(
     new THREE.SphereGeometry(4.2, 32, 24),
     new THREE.ShaderMaterial({

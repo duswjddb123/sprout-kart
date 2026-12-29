@@ -207,6 +207,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   let lastTire = 100;
   let tireFlashUntil = 0;
   let lastSpeedShown = "";
+  let lastIceFlash = -1;
+  let lastMeteorFlash = -1;
   let lastTireText = "";
   let lastTireTone: TireTone | "" = "";
   let lastSpeedTone = "";
@@ -478,6 +480,14 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     leafOverlay,
   );
 
+  const written = new Map<string, string | number | boolean>();
+  const changed = (key: string, value: string | number | boolean): boolean => {
+    if (written.get(key) === value) return false;
+    written.set(key, value);
+    return true;
+  };
+  const alerts = [skillHit, speedDelta, toast];
+
   return {
     root,
     rearCamHeld: () => rearPointers.size > 0,
@@ -486,10 +496,18 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     update(model) {
       const flash = model.visible ? Math.max(0, Math.min(0.35, model.bearIceFlash)) : 0;
       bearIceFlash.classList.toggle("hidden", flash <= 0.001);
-      bearIceFlash.style.opacity = String(flash);
+      const flashQ = Math.round(flash * 100);
+      if (flashQ !== lastIceFlash) {
+        lastIceFlash = flashQ;
+        bearIceFlash.style.opacity = String(flashQ / 100);
+      }
       const meteorFlash = model.visible ? Math.max(0, Math.min(1, model.hamsterMeteorFlash)) : 0;
       hamsterMeteorFlash.classList.toggle("hidden", meteorFlash <= 0.001);
-      hamsterMeteorFlash.style.opacity = String(meteorFlash);
+      const meteorQ = Math.round(meteorFlash * 100);
+      if (meteorQ !== lastMeteorFlash) {
+        lastMeteorFlash = meteorQ;
+        hamsterMeteorFlash.style.opacity = String(meteorQ / 100);
+      }
       const raceHud = model.visible && !model.hideDriveHud;
       root.classList.toggle("hidden", !model.visible);
       root.classList.toggle("is-race-hud", raceHud);
@@ -523,7 +541,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         speed.classList.toggle("is-slow", model.speedTone === "slow" || model.speedTone === "min");
       }
       if (speedTag.textContent !== model.speedTag) speedTag.textContent = model.speedTag;
-      speedTag.dataset.kind = model.speedTone;
+      if (speedTag.dataset.kind !== model.speedTone) speedTag.dataset.kind = model.speedTone;
       speedTag.classList.toggle("hidden", model.speedTag.length === 0);
       const gaugePct = Math.round(Math.max(0, Math.min(1, model.boosting ? model.boostGauge : model.driftGauge)) * 100);
       const gaugeKind = model.boosting ? "boost" : "drift";
@@ -581,7 +599,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         lastTechText = model.techText;
         tech.textContent = model.techText;
       }
-      tech.dataset.tone = model.techTone;
+      if (tech.dataset.tone !== model.techTone) tech.dataset.tone = model.techTone;
       tech.classList.toggle("hidden", model.techText.length === 0);
       if (model.lapText !== lastLapText) {
         lastLapText = model.lapText;
@@ -595,7 +613,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         lastDeltaText = model.deltaText;
         delta.textContent = model.deltaText;
       }
-      delta.dataset.tone = model.deltaTone;
+      if (delta.dataset.tone !== model.deltaTone) delta.dataset.tone = model.deltaTone;
       delta.classList.toggle("hidden", model.deltaText.length === 0);
       if (model.toast !== lastToastText) {
         lastToastText = model.toast;
@@ -610,8 +628,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         const rootTop = root.getBoundingClientRect().top;
         const sheetBottom = rewardSheet.getBoundingClientRect().bottom;
         const alertTop = Math.max(0, Math.round(sheetBottom - rootTop + 8));
-        root.style.setProperty("--hud-alert-top", `${alertTop}px`);
-      } else {
+        if (changed("alertTop", alertTop)) root.style.setProperty("--hud-alert-top", `${alertTop}px`);
+      } else if (changed("alertTop", -1)) {
         root.style.removeProperty("--hud-alert-top");
       }
       if (model.speedDeltaText.length > 0 && (model.speedDeltaSeq !== lastSpeedDeltaSeq || speedDelta.textContent !== model.speedDeltaText)) {
@@ -621,7 +639,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         speedDelta.classList.remove("hidden", "is-pop");
         void speedDelta.offsetWidth;
         speedDelta.classList.add("is-pop");
-      } else if (model.speedDeltaText.length === 0) {
+      } else if (model.speedDeltaText.length === 0 && speedDelta.textContent !== "") {
         speedDelta.classList.add("hidden");
         speedDelta.classList.remove("is-pop");
         speedDelta.textContent = "";
@@ -633,13 +651,13 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         skillHit.classList.toggle("is-guard", model.skillHitText.includes("GUARD"));
         void skillHit.offsetWidth;
         skillHit.classList.add("is-pop");
-      } else if (model.skillHitText.length === 0) {
+      } else if (model.skillHitText.length === 0 && skillHit.textContent !== "") {
         skillHit.classList.add("hidden");
         skillHit.classList.remove("is-pop", "is-guard");
         skillHit.textContent = "";
       }
       let alertShown = 0;
-      for (const alert of [skillHit, speedDelta, toast]) {
+      for (const alert of alerts) {
         const overflow = !alert.classList.contains("hidden") && alertShown >= 2;
         alert.classList.toggle("is-stack-overflow", overflow);
         if (!alert.classList.contains("hidden") && !overflow) alertShown += 1;
@@ -655,7 +673,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         lastPitBuffTime = pitBuffTimeText;
         pitBuffTime.textContent = pitBuffTimeText;
       }
-      pitBuffFill.style.width = `${Math.round(Math.max(0, Math.min(1, model.pitBuffRatio)) * 100)}%`;
+      const pitBuffPct = Math.round(Math.max(0, Math.min(1, model.pitBuffRatio)) * 100);
+      if (changed("pitBuff", pitBuffPct)) pitBuffFill.style.width = `${pitBuffPct}%`;
       if (buffOn) {
         if (pitBuffHideTimer) {
           window.clearTimeout(pitBuffHideTimer);
@@ -676,7 +695,8 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         countdown.classList.toggle("is-go", model.countdown === "GO!");
       }
       lights.classList.toggle("hidden", model.countdown.length === 0);
-      lamps.forEach((lamp, index) => lamp.classList.toggle("is-on", model.lights > index || model.countdown === "GO!"));
+      const litCount = model.countdown === "GO!" ? lamps.length : model.lights;
+      if (changed("lights", litCount)) lamps.forEach((lamp, index) => lamp.classList.toggle("is-on", litCount > index));
       lights.classList.toggle("is-go", model.countdown === "GO!");
       wrongWay.classList.toggle("hidden", !model.wrongWay);
       if (model.castText !== lastCastText) {
@@ -685,15 +705,18 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         cast.classList.toggle("hidden", model.castText.length === 0);
       }
       const warpOpacity = model.warpHide ? "0" : "1";
-      map.style.opacity = warpOpacity;
-      lapBadge.style.opacity = warpOpacity;
-      time.style.opacity = warpOpacity;
-      veil.style.opacity = String(Math.max(0, Math.min(1, model.blackout)));
+      if (changed("warp", warpOpacity)) {
+        map.style.opacity = warpOpacity;
+        lapBadge.style.opacity = warpOpacity;
+        time.style.opacity = warpOpacity;
+      }
+      const blackout = Math.round(Math.max(0, Math.min(1, model.blackout)) * 100);
+      if (changed("blackout", blackout)) veil.style.opacity = String(blackout / 100);
       roulette.classList.toggle("hidden", !model.roulette);
       roulette.classList.toggle("is-lock", model.rouletteLock);
-      rouletteIcon.textContent = model.rouletteIcon;
+      if (changed("rouletteIcon", model.rouletteIcon)) rouletteIcon.textContent = model.rouletteIcon;
       rearWarn.classList.toggle("hidden", !model.rearWarn);
-      rearIcon.textContent = model.rearWarnIcon;
+      if (changed("rearIcon", model.rearWarnIcon)) rearIcon.textContent = model.rearWarnIcon;
       roseVignette.classList.toggle("hidden", !model.roseVignette);
       const reverseOn = model.visible && !model.hideDriveHud && model.reverseText.length > 0;
       if (model.reverseText !== lastReverseText) {
@@ -744,19 +767,20 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         lapBanner.classList.add("hidden");
         lapBanner.classList.remove("is-play");
       }
-      finishBanner.textContent = model.finishText;
+      if (changed("finishBanner", model.finishText)) finishBanner.textContent = model.finishText;
       finishBanner.classList.toggle("hidden", model.finishText.length === 0);
       finishBanner.classList.toggle("is-record", model.recordFlash);
       startFlame.classList.toggle("hidden", !model.startFlame);
       skillPad.classList.toggle("hidden", !raceHud);
       rearBtn.classList.toggle("hidden", !model.visible || !model.rearCamEnabled);
-      skillBtn.style.setProperty("--skill-theme", model.skillTheme);
-      const cdRatio = model.skillCooldown > 0 ? Math.max(0, Math.min(1, model.skillRemain / model.skillCooldown)) : 0;
-      skillBtn.style.setProperty("--skill-cd", String(cdRatio));
+      if (changed("skillTheme", model.skillTheme)) skillBtn.style.setProperty("--skill-theme", model.skillTheme);
+      const cdRatio = model.skillCooldown > 0 ? Math.round(Math.max(0, Math.min(1, model.skillRemain / model.skillCooldown)) * 100) : 0;
+      if (changed("skillCd", cdRatio)) skillBtn.style.setProperty("--skill-cd", String(cdRatio / 100));
       skillBtn.classList.toggle("is-ready", model.skillReady);
       skillBtn.classList.toggle("is-cool", !model.skillReady);
-      skillBtn.disabled = !model.skillReady;
-      skillSub.textContent = model.skillReady ? "스킬" : `${Math.max(1, Math.ceil(model.skillRemain - 1e-4))}`;
+      if (changed("skillReady", model.skillReady)) skillBtn.disabled = !model.skillReady;
+      const skillSubText = model.skillReady ? "스킬" : `${Math.max(1, Math.ceil(model.skillRemain - 1e-4))}`;
+      if (changed("skillSub", skillSubText)) skillSub.textContent = skillSubText;
       if (model.skillBurstSeq !== lastSkillBurst) {
         lastSkillBurst = model.skillBurstSeq;
         skillBtn.classList.remove("is-burst");
@@ -783,10 +807,12 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         ultWrap.classList.add("is-guard-flash");
       }
       ultWrap.classList.toggle("hidden", model.hideDriveHud);
-      ultBtn.style.setProperty("--ult-cd", String(ultPctValue / 100));
-      ultPct.textContent = `${ultPctValue}%`;
+      if (changed("ultPct", ultPctValue)) {
+        ultBtn.style.setProperty("--ult-cd", String(ultPctValue / 100));
+        ultPct.textContent = `${ultPctValue}%`;
+      }
       ultBtn.classList.toggle("is-ready", model.ultReady);
-      ultBtn.disabled = !model.ultReady;
+      if (changed("ultReady", model.ultReady)) ultBtn.disabled = !model.ultReady;
       if (model.ultChargeSeq !== lastUltChargeSeq && model.ultChargeText.length > 0) {
         lastUltChargeSeq = model.ultChargeSeq;
         ultPop.textContent = model.ultChargeText;
@@ -797,15 +823,18 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         ultPop.classList.add("hidden");
         ultPop.classList.remove("is-pop");
       }
-      ultBanner.textContent = model.ultBanner;
+      if (changed("ultBanner", model.ultBanner)) ultBanner.textContent = model.ultBanner;
       ultBanner.classList.toggle("hidden", model.ultBanner.length === 0);
       root.classList.toggle("is-ult-banner", model.ultBanner.length > 0);
       ultSpeedlines.classList.toggle("hidden", !model.ultSpeedlines);
       const aura = model.visible ? Math.max(0, Math.min(1, model.ultAura)) : 0;
       ultAura.classList.toggle("hidden", aura <= 0.01);
-      bgmBtn.textContent = model.bgmMuted ? "🔇" : "🔊";
-      bgmBtn.setAttribute("aria-label", model.bgmMuted ? "소리 켜기" : "소리 끄기");
-      ultAura.style.opacity = String(aura);
+      if (changed("bgm", model.bgmMuted)) {
+        bgmBtn.textContent = model.bgmMuted ? "🔇" : "🔊";
+        bgmBtn.setAttribute("aria-label", model.bgmMuted ? "소리 켜기" : "소리 끄기");
+      }
+      const auraQ = Math.round(aura * 100);
+      if (changed("aura", auraQ)) ultAura.style.opacity = String(auraQ / 100);
     },
     drawMap(samples, pins, extras) {
       const ctx = map.getContext("2d");

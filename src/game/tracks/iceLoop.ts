@@ -275,11 +275,27 @@ function loopFramesOf(track: TrackRuntime): LoopFrame[] | null {
   const cached = frameCache.get(loop);
   if (cached) return cached;
   const span = iceLoopRailSpan(track);
+  const railLen = loop.approach + Math.PI * 2 * loop.radius + loop.exit;
+  // Map track progress onto the rail by arc length so the exit never stalls on a clamped point.
+  const arc: number[] = [0];
+  const steps = 720;
+  let prev = loopPoint(loop, 0);
+  for (let i = 1; i <= steps; i += 1) {
+    const next = loopPoint(loop, (i / steps) * railLen);
+    arc.push(arc[i - 1] + hypot3(next.x - prev.x, next.y - prev.y, next.z - prev.z));
+    prev = next;
+  }
+  const total = arc[steps] || 1;
   const frames: LoopFrame[] = [];
+  let k = 0;
   for (let i = 0; i <= ICE_LOOP_FRAME_STEPS; i += 1) {
     const t = i / ICE_LOOP_FRAME_STEPS;
     const s = positiveMod(loop.railS0 + span * t, track.length);
-    frames.push(rawLoopFrame(loop, span * t, s, t));
+    const target = t * total;
+    while (k < steps - 1 && arc[k + 1] < target) k += 1;
+    const u = Math.max(0, Math.min(1, (target - arc[k]) / Math.max(1e-6, arc[k + 1] - arc[k])));
+    const dist = ((k + u) / steps) * railLen;
+    frames.push(rawLoopFrame(loop, dist, s, dist / railLen));
   }
   stabilizeFrames(frames, loop);
   frameCache.set(loop, frames);
@@ -445,7 +461,10 @@ function resamplePath(path: Frame[], count: number): { samples: Frame[]; length:
       ty: a.ty + (b.ty - a.ty) * t,
       tz: a.tz + (b.tz - a.tz) * t,
     };
-    samples.push(frameFromPoint(s, point, a.nx, a.nz));
+    const nx = a.nx + (b.nx - a.nx) * t;
+    const nz = a.nz + (b.nz - a.nz) * t;
+    const nLen = Math.hypot(nx, nz) || 1;
+    samples.push(frameFromPoint(s, point, nx / nLen, nz / nLen));
   }
   return { samples, length };
 }
@@ -492,10 +511,12 @@ export function installIceLoop(samples: Frame[], sampleCount: number): { samples
   }
   path.push({ ...lead, y: start.y, z: start.z, tx: 1, ty: 0, tz: 0, nx: 0, nz: -1 });
   const railSteps = 168;
+  const railStartIdx = path.length - 1;
   for (let k = 1; k <= railSteps; k += 1) {
     const point = loopPoint(loop, (k / railSteps) * railLen);
     path.push(frameFromPoint(0, point, bx, bz));
   }
+  const railEndIdx = path.length - 1;
   const exitPoint = loopPoint(loop, railLen);
   const rejoinTargetX = Math.max(exitPoint.x, lead.x) + ICE_LOOP_REJOIN;
   let resume = span.i1;
@@ -505,22 +526,33 @@ export function installIceLoop(samples: Frame[], sampleCount: number): { samples
       break;
     }
   }
-  const resumeSample = {
-    ...samples[resume],
-    z: start.z,
-    y: start.y,
-  };
-  const rejoinSteps = 16;
+  // Blend into the original line with matching tangents so the rejoin has no kink.
+  while (resume < samples.length - 2 && Math.hypot(samples[resume].x - exitPoint.x, samples[resume].z - exitPoint.z) < 40) resume += 1;
+  const resumeSample = samples[resume];
+  const reach = Math.hypot(resumeSample.x - exitPoint.x, resumeSample.z - exitPoint.z);
+  const rejoinSteps = 24;
   for (let k = 1; k <= rejoinSteps; k += 1) {
-    const t = smooth01(k / rejoinSteps);
+    const t = k / rejoinSteps;
+    const t2 = t * t;
+    const t3 = t2 * t;
+    const h00 = 2 * t3 - 3 * t2 + 1;
+    const h10 = t3 - 2 * t2 + t;
+    const h01 = -2 * t3 + 3 * t2;
+    const h11 = t3 - t2;
+    const d00 = 6 * t2 - 6 * t;
+    const d10 = 3 * t2 - 4 * t + 1;
+    const d11 = 3 * t2 - 2 * t;
+    const tx = d00 * exitPoint.x + d10 * heading.x * reach - d00 * resumeSample.x + d11 * resumeSample.tx * reach;
+    const tz = d00 * exitPoint.z + d10 * heading.z * reach - d00 * resumeSample.z + d11 * resumeSample.tz * reach;
+    const mag = Math.hypot(tx, tz) || 1;
     path.push(frameFromPoint(0, {
-      x: exitPoint.x + (resumeSample.x - exitPoint.x) * t,
-      y: exitPoint.y + (resumeSample.y - exitPoint.y) * t,
-      z: exitPoint.z + (resumeSample.z - exitPoint.z) * t,
-      tx: heading.x,
+      x: h00 * exitPoint.x + h10 * heading.x * reach + h01 * resumeSample.x + h11 * resumeSample.tx * reach,
+      y: exitPoint.y + (resumeSample.y - exitPoint.y) * smooth01(t),
+      z: h00 * exitPoint.z + h10 * heading.z * reach + h01 * resumeSample.z + h11 * resumeSample.tz * reach,
+      tx: tx / mag,
       ty: 0,
-      tz: heading.z,
-    }, bx, bz));
+      tz: tz / mag,
+    }, tz / mag, -tx / mag));
   }
   i = (resume + 1) % samples.length;
   while (i !== 0) {
@@ -530,21 +562,9 @@ export function installIceLoop(samples: Frame[], sampleCount: number): { samples
   const rebuilt = resamplePath(path, sampleCount);
   let railS0 = 0;
   let railS1 = 0;
-  let best0 = Infinity;
-  let best1 = Infinity;
-  const railStart = loopPoint(loop, 0);
-  const railEnd = loopPoint(loop, railLen);
-  for (const sample of rebuilt.samples) {
-    const d0 = hypot3(sample.x - railStart.x, sample.y - railStart.y, sample.z - railStart.z);
-    const d1 = hypot3(sample.x - railEnd.x, sample.y - railEnd.y, sample.z - railEnd.z);
-    if (d0 < best0) {
-      best0 = d0;
-      railS0 = sample.s;
-    }
-    if (d1 < best1) {
-      best1 = d1;
-      railS1 = sample.s;
-    }
+  for (let n = 1; n <= railEndIdx; n += 1) {
+    railS1 += hypot3(path[n].x - path[n - 1].x, path[n].y - path[n - 1].y, path[n].z - path[n - 1].z);
+    if (n === railStartIdx) railS0 = railS1;
   }
   loop.railS0 = railS0;
   loop.railS1 = railS1;

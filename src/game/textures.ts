@@ -1,3 +1,4 @@
+import { textureAnisotropy } from "./thermal";
 import * as THREE from "three";
 
 export interface SurfaceSet {
@@ -61,7 +62,7 @@ function asTexture(canvas: HTMLCanvasElement, color: boolean): THREE.CanvasTextu
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.anisotropy = 16;
+  texture.anisotropy = textureAnisotropy();
   texture.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   return texture;
 }
@@ -557,7 +558,7 @@ export function directionSignTexture(kind: SignKind): THREE.CanvasTexture {
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  texture.anisotropy = textureAnisotropy();
   texture.wrapS = THREE.ClampToEdgeWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
   return texture;

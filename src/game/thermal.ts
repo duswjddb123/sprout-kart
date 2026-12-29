@@ -1,6 +1,7 @@
 import {
+  DPR_ADAPTIVE_FLOOR,
   HEAT_SAVE_STORAGE_KEY,
-  MINIMAP_HZ,
+  HUD_TEXT_HZ,
   MOBILE_CAMERA_FAR,
   MOBILE_DPR_CAP,
   MOBILE_DPR_FLOOR,
@@ -83,7 +84,18 @@ export function mobilePixelCap(heatSave: boolean, adaptiveFloor: boolean): numbe
     if (heatSave || adaptiveFloor) return PC_IGPU_DPR_FLOOR;
     return PC_IGPU_DPR_CAP;
   }
+  if (heatSave || adaptiveFloor) return DPR_ADAPTIVE_FLOOR;
   return PC_DPR_CAP;
+}
+
+let maxAnisotropy = 4;
+
+export function setMaxAnisotropy(value: number): void {
+  maxAnisotropy = Math.max(1, value || 1);
+}
+
+export function textureAnisotropy(): number {
+  return Math.min(isLowPowerGpu() ? 2 : 4, maxAnisotropy);
 }
 
 export function mobileCameraFar(): number {
@@ -107,7 +119,7 @@ export function renderIntervalMs(idleRender: boolean, heatSave: boolean): number
 }
 
 export function hudIntervalMs(): number {
-  return isMobileGpu() ? 1000 / MINIMAP_HZ : 0;
+  return 1000 / HUD_TEXT_HZ;
 }
 
 /** 120Hz rAF에서도 목표 FPS에 맞춰 다음 작업 시각을 누적한다. 물리는 호출 간격과 분리한다. */

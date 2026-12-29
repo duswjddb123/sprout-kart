@@ -1,3 +1,4 @@
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import * as THREE from "three";
 
 export type SkyStyle = "sun" | "sea" | "nebula" | "meadow" | "city";
@@ -226,24 +227,33 @@ export function createArcadeSky(style: SkyStyle, radius: number): ArcadeSky {
       depthWrite: false,
     });
     const puffGeo = new THREE.IcosahedronGeometry(1, 1);
+    const parts = [
+      { x: 0, y: 0.2, z: 0, s: 1, shade: false },
+      { x: 0.85, y: 0.05, z: 0.2, s: 0.72, shade: false },
+      { x: -0.78, y: 0.08, z: -0.15, s: 0.66, shade: false },
+      { x: 0.15, y: -0.28, z: 0.1, s: 0.8, shade: true },
+    ];
+    const buildPuffs = (shade: boolean): THREE.BufferGeometry => {
+      const pieces = parts.filter((part) => part.shade === shade).map((part) =>
+        puffGeo.clone().scale(part.s * 1.35, part.s * 0.62, part.s).translate(part.x, part.y, part.z));
+      const merged = mergeGeometries(pieces) ?? pieces[0];
+      pieces.forEach((piece) => { if (piece !== merged) piece.dispose(); });
+      return merged;
+    };
+    const lightGeo = buildPuffs(false);
+    const shadeGeo = buildPuffs(true);
+    puffGeo.dispose();
     for (let i = 0; i < 16; i += 1) {
       const cluster = new THREE.Group();
       const angle = (i / 16) * Math.PI * 2 + (i % 3) * 0.18;
       const dist = radius * (0.26 + (i % 5) * 0.05);
       cluster.position.set(Math.cos(angle) * dist, 78 + (i % 5) * 16, Math.sin(angle) * dist);
       const scale = 9 + (i % 4) * 3.5;
-      const parts = [
-        { x: 0, y: 0.2, z: 0, s: 1, shade: false },
-        { x: 0.85, y: 0.05, z: 0.2, s: 0.72, shade: false },
-        { x: -0.78, y: 0.08, z: -0.15, s: 0.66, shade: false },
-        { x: 0.15, y: -0.28, z: 0.1, s: 0.8, shade: true },
-      ];
-      for (const part of parts) {
-        const puff = new THREE.Mesh(puffGeo, part.shade ? shadeMat : puffMat);
-        puff.position.set(part.x * scale, part.y * scale, part.z * scale);
-        puff.scale.set(scale * part.s * 1.35, scale * part.s * 0.62, scale * part.s);
-        cluster.add(puff);
-      }
+      const light = new THREE.Mesh(lightGeo, puffMat);
+      const shade = new THREE.Mesh(shadeGeo, shadeMat);
+      light.scale.setScalar(scale);
+      shade.scale.setScalar(scale);
+      cluster.add(light, shade);
       group.add(cluster);
       clouds.push(cluster);
       cloudBases.push(cluster.position.clone());

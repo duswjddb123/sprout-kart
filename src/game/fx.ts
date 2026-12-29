@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { applyVfxNoise, createSmokeSprite, getSkidTexture } from "../utils/vfxNoise";
+import { createSmokeSprite, getSkidTexture } from "../utils/vfxNoise";
+import { isLowPowerGpu } from "./thermal";
 
 export interface SkidField {
   drop: (x: number, y: number, z: number, yaw: number) => void;
@@ -11,7 +12,8 @@ export function createSkids(scene: THREE.Scene): SkidField {
   const geometry = new THREE.PlaneGeometry(0.16, 0.62);
   geometry.rotateX(-Math.PI / 2);
   const marks: { mesh: THREE.Mesh; life: number }[] = [];
-  for (let i = 0; i < 56; i += 1) {
+  const markCap = isLowPowerGpu() ? 24 : 40;
+  for (let i = 0; i < markCap; i += 1) {
     const material = new THREE.MeshBasicMaterial({ color: 0x242424, map: getSkidTexture(), transparent: true, opacity: 0, depthWrite: false });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.visible = false;
@@ -60,11 +62,20 @@ export function createSpeedLines(parent: HTMLElement): SpeedLines {
   node.className = "speed-lines";
   parent.append(node);
   let impactLeft = 0;
+  let lastOn: boolean | null = null;
+  let lastOpacity = "";
   return {
     set(on, intensity = 1) {
       const active = on || impactLeft > 0;
-      node.classList.toggle("is-on", active);
-      node.style.opacity = active ? String(Math.max(0.12, Math.min(0.42, 0.16 + intensity * 0.26))) : "0";
+      if (active !== lastOn) {
+        lastOn = active;
+        node.classList.toggle("is-on", active);
+      }
+      const opacity = active ? Math.max(0.12, Math.min(0.42, 0.16 + intensity * 0.26)).toFixed(2) : "0";
+      if (opacity !== lastOpacity) {
+        lastOpacity = opacity;
+        node.style.opacity = opacity;
+      }
     },
     impact(seconds) {
       impactLeft = Math.max(impactLeft, seconds);
@@ -88,20 +99,32 @@ export interface ImpactField {
 }
 
 export function createImpacts(scene: THREE.Scene): ImpactField {
-  const sparks: { mesh: THREE.Mesh; life: number; vx: number; vy: number; vz: number }[] = [];
+  const lite = isLowPowerGpu();
+  const sparkCap = lite ? 12 : 20;
+  const dustCap = lite ? 6 : 12;
+  const sparks: { x: number; y: number; z: number; life: number; vx: number; vy: number; vz: number; color: THREE.Color }[] = [];
   const dust: { mesh: THREE.Sprite; life: number; vx: number; vy: number; vz: number }[] = [];
-  const sparkGeo = new THREE.SphereGeometry(0.08, 6, 6);
-  for (let i = 0; i < 28; i += 1) {
-    const spark = new THREE.Mesh(sparkGeo, applyVfxNoise(new THREE.MeshBasicMaterial({
-      color: i % 2 === 0 ? 0xffb347 : 0xfff1a8,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    }), "swirl", { strength: 0.4 }));
-    spark.visible = false;
-    scene.add(spark);
-    sparks.push({ mesh: spark, life: 0, vx: 0, vy: 0, vz: 0 });
+  const sparkGeo = new THREE.SphereGeometry(0.08, 5, 4);
+  const sparkMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const sparkMesh = new THREE.InstancedMesh(sparkGeo, sparkMat, sparkCap);
+  sparkMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  sparkMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(sparkCap * 3), 3);
+  sparkMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  sparkMesh.count = 0;
+  sparkMesh.visible = false;
+  sparkMesh.frustumCulled = false;
+  scene.add(sparkMesh);
+  const matrix = new THREE.Matrix4();
+  const tint = new THREE.Color();
+  for (let i = 0; i < sparkCap; i += 1) {
+    sparks.push({ x: 0, y: 0, z: 0, life: 0, vx: 0, vy: 0, vz: 0, color: new THREE.Color(i % 2 === 0 ? 0xffb347 : 0xfff1a8) });
+  }
+  for (let i = 0; i < dustCap; i += 1) {
     const puff = createSmokeSprite(0xd8c3a0, 0.4);
     scene.add(puff);
     dust.push({ mesh: puff, life: 0, vx: 0, vy: 0, vz: 0 });
@@ -110,17 +133,20 @@ export function createImpacts(scene: THREE.Scene): ImpactField {
   let dustCursor = 0;
   return {
     burst(x, y, z, nx, nz) {
-      for (let i = 0; i < 8; i += 1) {
+      const sparkCount = lite ? 4 : 8;
+      for (let i = 0; i < sparkCount; i += 1) {
         const spark = sparks[sparkCursor];
         sparkCursor = (sparkCursor + 1) % sparks.length;
-        spark.mesh.visible = true;
-        spark.mesh.position.set(x, y + 0.35, z);
+        spark.x = x;
+        spark.y = y + 0.35;
+        spark.z = z;
         spark.life = 0.28;
         spark.vx = nx * (1.4 + Math.random() * 2.2) + (Math.random() - 0.5) * 2.4;
         spark.vy = 1.6 + Math.random() * 2.2;
         spark.vz = nz * (1.4 + Math.random() * 2.2) + (Math.random() - 0.5) * 2.4;
       }
-      for (let i = 0; i < 5; i += 1) {
+      const dustCount = lite ? 2 : 4;
+      for (let i = 0; i < dustCount; i += 1) {
         const puff = dust[dustCursor];
         dustCursor = (dustCursor + 1) % dust.length;
         puff.mesh.visible = true;
@@ -133,15 +159,24 @@ export function createImpacts(scene: THREE.Scene): ImpactField {
       }
     },
     update(dt) {
+      let live = 0;
       for (const spark of sparks) {
         if (spark.life <= 0) continue;
         spark.life -= dt;
-        spark.mesh.position.x += spark.vx * dt;
-        spark.mesh.position.y += spark.vy * dt;
-        spark.mesh.position.z += spark.vz * dt;
+        if (spark.life <= 0) continue;
+        spark.x += spark.vx * dt;
+        spark.y += spark.vy * dt;
+        spark.z += spark.vz * dt;
         spark.vy -= 8 * dt;
-        (spark.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, spark.life / 0.28);
-        if (spark.life <= 0) spark.mesh.visible = false;
+        sparkMesh.setMatrixAt(live, matrix.makeTranslation(spark.x, spark.y, spark.z));
+        sparkMesh.setColorAt(live, tint.copy(spark.color).multiplyScalar(spark.life / 0.28));
+        live += 1;
+      }
+      sparkMesh.count = live;
+      sparkMesh.visible = live > 0;
+      if (live > 0) {
+        sparkMesh.instanceMatrix.needsUpdate = true;
+        if (sparkMesh.instanceColor) sparkMesh.instanceColor.needsUpdate = true;
       }
       for (const puff of dust) {
         if (puff.life <= 0) continue;
@@ -158,10 +193,9 @@ export function createImpacts(scene: THREE.Scene): ImpactField {
     },
     dispose() {
       sparkGeo.dispose();
-      for (const spark of sparks) {
-        (spark.mesh.material as THREE.Material).dispose();
-        scene.remove(spark.mesh);
-      }
+      sparkMat.dispose();
+      sparkMesh.dispose();
+      scene.remove(sparkMesh);
       for (const puff of dust) {
         (puff.mesh.material as THREE.Material).dispose();
         scene.remove(puff.mesh);

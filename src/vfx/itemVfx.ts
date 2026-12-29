@@ -62,13 +62,16 @@ interface Crystal {
   life: number;
 }
 
-const PARTICLE_POOL = 96;
-const RING_POOL = 16;
+const PARTICLE_POOL = 48;
+const RING_POOL = 8;
+const PARTICLE_GEO = new THREE.SphereGeometry(0.07, 5, 4);
+const RING_GEO = new THREE.TorusGeometry(0.55, 0.045, 6, 22);
+const CRYSTAL_GEO = new THREE.ConeGeometry(0.16, 1.15, 12);
 
 function particleMesh(color: number): THREE.Mesh {
   const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.07, 5, 4),
-    applyVfxNoise(new THREE.MeshBasicMaterial({ color, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0, depthWrite: false }), "swirl", { strength: 0.4 }),
+    PARTICLE_GEO,
+    new THREE.MeshBasicMaterial({ color, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0, depthWrite: false }),
   );
   mesh.visible = false;
   mesh.frustumCulled = false;
@@ -77,7 +80,7 @@ function particleMesh(color: number): THREE.Mesh {
 
 function ringMesh(): THREE.Mesh {
   const mesh = new THREE.Mesh(
-    new THREE.TorusGeometry(0.55, 0.045, 6, 22),
+    RING_GEO,
     applyVfxNoise(new THREE.MeshBasicMaterial({
       color: 0xffffff,
       map: CIRCLE_ALPHA_MAP,
@@ -107,7 +110,7 @@ export function createItemVfx(scene: THREE.Scene): ItemVfx {
 
   for (let i = 0; i < 8; i += 1) {
     const mesh = new THREE.Mesh(
-      new THREE.ConeGeometry(0.16, 1.15, 12),
+      CRYSTAL_GEO,
       applyVfxNoise(new THREE.MeshBasicMaterial({
         color: 0x9ad7ff,
         map: FLAME_ALPHA_MAP,

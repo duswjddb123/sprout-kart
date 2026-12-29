@@ -2679,7 +2679,14 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   if (inIceLoopRail(track, body.s) || body.loopLocked) return null;
   const prevS = body.s;
   let wallContact: { nx: number; nz: number } | null = null;
-  const cut = body.committedPit === 0 ? onShortcut(track, body.x, body.z, body.y) : null;
+  let cut = body.committedPit === 0 ? onShortcut(track, body.x, body.z, body.y) : null;
+  if (cut && track.shortcut) {
+    const main = projectNear(track, body.x, body.z, body.s, body.y);
+    const along = loopDelta(body.s, track.shortcut.s0, track.length);
+    const span = loopDelta(track.shortcut.s1, track.shortcut.s0, track.length);
+    const onMain = Math.abs(main.lateral) <= track.def.roadHalfWidth && Math.abs(body.y - main.frame.y) < 2.2;
+    if (onMain || along < -12 || along > span + 12) cut = null;
+  }
   if (cut && track.shortcut) {
     const limitCut = SHORTCUT_HALF_WIDTH - body.radius * 0.4;
     if (Math.abs(cut.lateral) > limitCut) {

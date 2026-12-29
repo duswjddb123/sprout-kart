@@ -7,32 +7,14 @@ export function updateVfxNoiseTime(time: number): void {
   vfxTime.value = time % 1200;
 }
 
+/** Samples a once-baked tiling fbm texture instead of computing octaves per pixel. */
 export const VFX_NOISE_GLSL = /* glsl */ `
-float vfxHash(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-float vfxNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = vfxHash(i);
-  float b = vfxHash(i + vec2(1.0, 0.0));
-  float c = vfxHash(i + vec2(0.0, 1.0));
-  float d = vfxHash(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
+uniform sampler2D uVfxNoise;
 float vfxFbm2(vec2 p) {
-  float n = vfxNoise(p) * 0.65;
-  n += vfxNoise(p * 2.03 + vec2(17.1, 9.2)) * 0.35;
-  return n;
+  return texture2D(uVfxNoise, p * 0.125).r;
 }
 float vfxFbm3(vec2 p) {
-  float n = vfxNoise(p) * 0.55;
-  n += vfxNoise(p * 2.03 + vec2(17.1, 9.2)) * 0.3;
-  n += vfxNoise(p * 4.07 + vec2(3.7, 21.4)) * 0.15;
-  return n;
+  return texture2D(uVfxNoise, p * 0.125).g;
 }
 `;
 
@@ -134,6 +116,23 @@ function writeAlpha(out: Uint8ClampedArray, i: number, alpha: number, shade = 1)
   out[i + 1] = c;
   out[i + 2] = c;
   out[i + 3] = Math.round(clamp01(alpha) * 255);
+}
+
+/** Tileable fbm: R = 2 octaves, G = 3 octaves. 8 noise cells per tile. */
+export function vfxNoiseUniform(): { value: THREE.Texture } {
+  const texture = bake("fbm", 256, (u, v, out, i) => {
+    const n0 = tileNoise(u * 8, v * 8, 8, 211);
+    const n1 = tileNoise(u * 16, v * 16, 16, 223);
+    const n2 = tileNoise(u * 32, v * 32, 32, 227);
+    out[i] = Math.round((n0 * 0.65 + n1 * 0.35) * 255);
+    out[i + 1] = Math.round((n0 * 0.55 + n1 * 0.3 + n2 * 0.15) * 255);
+    out[i + 2] = Math.round(n0 * 255);
+    out[i + 3] = 255;
+  }, true);
+  texture.generateMipmaps = false;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return { value: texture };
 }
 
 /** Soft cloud puff with noisy alpha. 128x128, 3 octaves. */
@@ -261,6 +260,7 @@ export function applyVfxNoise<T extends THREE.MeshBasicMaterial | THREE.MeshStan
   material.depthWrite = false;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uVfxTime = vfxTime;
+    shader.uniforms.uVfxNoise = vfxNoiseUniform();
     shader.uniforms.uVfxParams = uniform;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec2 vVfxUv;")
@@ -297,6 +297,7 @@ export function applyEmissiveNoise(
   const uniform = { value: new THREE.Vector3(strength, speed, scale) };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uVfxTime = vfxTime;
+    shader.uniforms.uVfxNoise = vfxNoiseUniform();
     shader.uniforms.uVfxTint = tintUniform;
     shader.uniforms.uVfxGlow = uniform;
     shader.vertexShader = shader.vertexShader
@@ -349,6 +350,7 @@ export function applyFlameNoise<T extends THREE.MeshBasicMaterial | THREE.MeshSt
   material.blending = THREE.AdditiveBlending;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uVfxTime = vfxTime;
+    shader.uniforms.uVfxNoise = vfxNoiseUniform();
     shader.uniforms.uFlameAxis = axisUniform;
     shader.uniforms.uFlameShape = shapeUniform;
     shader.vertexShader = shader.vertexShader
@@ -480,7 +482,7 @@ vec3 vfxTunnelColor(float n, float hue) {
 }
 `;
 
-/** Dark warp-tunnel walls with slowly inward-flowing energy veins. 3 octaves. */
+/** Dark warp-tunnel walls scrolling a baked fbm texture inward. */
 export function createTunnelMaterial(halfDepth: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -488,6 +490,7 @@ export function createTunnelMaterial(halfDepth: number): THREE.ShaderMaterial {
     uniforms: {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
       uTime: vfxTime,
+      uVfxNoise: vfxNoiseUniform(),
       uHalfDepth: { value: halfDepth },
       uDim: { value: 0 },
     },
@@ -515,7 +518,7 @@ export function createTunnelMaterial(halfDepth: number): THREE.ShaderMaterial {
         float radial = length(vTunnel.xy);
         float cap = step(uHalfDepth - 0.01, vTunnel.z);
         float along = mix(depth * 4.0, 4.0 + (1.0 - clamp(radial / 6.0, 0.0, 1.0)) * 1.5, cap);
-        vec2 p = vec2(cos(ang), sin(ang)) * 1.3 + vec2(along - uTime * 0.32, along * 0.6 - uTime * 0.18);
+        vec2 p = vec2(ang * 1.2732395, along - uTime * 0.32);
         float n = vfxFbm3(p);
         vec3 col = vfxTunnelColor(n, depth * 0.8 + n * 0.7 + uTime * 0.02);
         col *= 0.55 + 0.45 * smoothstep(0.0, 0.35, depth);
@@ -528,12 +531,12 @@ export function createTunnelMaterial(halfDepth: number): THREE.ShaderMaterial {
   });
 }
 
-/** Same warp energy wrapped around a dome, used by the blackhole warp scene. 3 octaves. */
+/** Same warp energy wrapped around a dome, used by the blackhole warp scene. */
 export function createWarpDomeMaterial(progress: { value: number }): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
-    uniforms: { uTime: vfxTime, uProgress: progress },
+    uniforms: { uTime: vfxTime, uProgress: progress, uVfxNoise: vfxNoiseUniform() },
     vertexShader: /* glsl */ `
       varying vec3 vTunnel;
       void main() {
@@ -552,7 +555,7 @@ export function createWarpDomeMaterial(progress: { value: number }): THREE.Shade
         float depth = dir.z * 0.5 + 0.5;
         float ang = atan(dir.y, dir.x) + depth * 1.8 + uTime * 0.15;
         float along = depth * 5.0;
-        vec2 p = vec2(cos(ang), sin(ang)) * 1.5 + vec2(along - uTime * 0.4, along * 0.55 - uTime * 0.22);
+        vec2 p = vec2(ang * 1.2732395, along - uTime * 0.4);
         float n = vfxFbm3(p);
         vec3 col = vfxTunnelColor(n, depth + n * 0.6 + uTime * 0.02);
         col *= 0.8 + 0.4 * smoothstep(0.1, 0.7, uProgress);

@@ -1,3 +1,4 @@
+import { textureAnisotropy } from "./thermal";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { ROAD_SURFACE_LIFT, SIDE_FENCE_HEIGHT, TERRAIN_CARVE_DEPTH, type TrackId } from "../config/constants";
@@ -211,7 +212,7 @@ function flowTexture(): THREE.CanvasTexture {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.anisotropy = 16;
+  texture.anisotropy = textureAnisotropy();
   return texture;
 }
 
@@ -381,7 +382,7 @@ function signCanvas(): THREE.CanvasTexture {
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  texture.anisotropy = textureAnisotropy();
   return texture;
 }
 
@@ -614,7 +615,7 @@ function awning(): THREE.CanvasTexture {
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  texture.anisotropy = textureAnisotropy();
   return texture;
 }
 
@@ -871,7 +872,7 @@ function sandCanvas(): THREE.CanvasTexture {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.anisotropy = 16;
+  texture.anisotropy = textureAnisotropy();
   return texture;
 }
 
@@ -892,7 +893,7 @@ function mossCanvas(): THREE.CanvasTexture {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.anisotropy = 8;
+  texture.anisotropy = textureAnisotropy();
   return texture;
 }
 
@@ -913,7 +914,7 @@ function snowIceCanvas(): THREE.CanvasTexture {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.anisotropy = 8;
+  texture.anisotropy = textureAnisotropy();
   return texture;
 }
 
@@ -938,7 +939,7 @@ function plateCanvas(): THREE.CanvasTexture {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.anisotropy = 8;
+  texture.anisotropy = textureAnisotropy();
   return texture;
 }
 
