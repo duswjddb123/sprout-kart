@@ -214,7 +214,7 @@ import { createBearSlabVfx, type BearSlabCaster, type BearSlabVfx } from "../vfx
 import { isFinalMeteor, kartHitByMeteor, kartInFinalBlast, meteorHitRadius, pickGiantMeteorTarget, pickSmallMeteorTarget, rivalInMeteorRange, spawnMeteor, startBarrage, type HamsterBarrage, type HamsterMeteor, type MeteorImpactEvent } from "./hamsterMeteor";
 import { createHamsterMeteorVfx, type HamsterConfuseView, type HamsterMeteorVfx } from "../vfx/hamsterMeteorVfx";
 import { createBullHornVfx, type BullHornVfx } from "../vfx/bullHornVfx";
-import { kartInExplode, kartInTornado, spawnTanukiTornado, tornadoExplodeEvent, tornadoHitCircles, tornadoLive, tornadoSplitSamples, tornadoWorld, trackTornadoAnchor, type TanukiTornado, type TornadoExplodeEvent, type TornadoHitCircle, type TornadoSplitSample } from "./tanukiTornado";
+import { applyTanukiPull, kartInExplode, kartInTornado, spawnTanukiTornado, tornadoExplodeEvent, tornadoHitCircles, tornadoLive, tornadoSplitSamples, tornadoWorld, trackTornadoAnchor, type TanukiTornado, type TornadoExplodeEvent, type TornadoHitCircle, type TornadoSplitSample } from "./tanukiTornado";
 import { createTanukiTornadoVfx, type TanukiPullView, type TanukiStealFx, type TanukiTornadoVfx } from "../vfx/tanukiTornadoVfx";
 import { buildPickups, getCloverPickupBonusRadius, type PickupField } from "./pickups";
 import { createTutorialGuides, type TutorialGuideSystem } from "./tutorialGuides";
@@ -264,6 +264,8 @@ import {
   applyUltMeteorHit,
   applyMeteorAirborne,
   applyTornadoAirborne,
+  applyTornadoKnockback,
+  releaseTornadoPull,
   applyStormStun,
   clearStormDebuffs,
   tickMeteorDebuffs,
@@ -1397,6 +1399,7 @@ class Game {
     this.tickBearSlabs(dt);
     this.tickHamsterMeteors(dt);
     this.tickTanukiTornado(dt);
+    this.applyTanukiHits();
     this.applyBearSlabSpeeds();
     this.tickUltAura(dt);
     const pitting = isPitLocked(this.state);
@@ -1422,6 +1425,7 @@ class Game {
       if (racer.body.isPlayer && this.state === "RACING") this.tryPitEntry();
       if (racer.body.isPlayer && this.state !== "RACING") continue;
       stepKart(racer.body, input, this.runtime, dt);
+      if (racer.body.tornadoWallImpact) this.playTornadoWallImpact(racer);
       if (racer.body.tutorialDummy) this.holdTutorialDummy(racer.body);
       if (!racer.body.isPlayer && !racer.body.tutorialDummy) this.tryAiPitStopThrottled(racer.body);
       const canUnstuck = this.state === "RACING" && this.countdown <= 0 && !pitting && !expressing && racer.body.startStunTimer <= 0 && !racer.body.isBrakeGuarding;
@@ -1459,7 +1463,6 @@ class Game {
     else if (this.state === "RACING") this.tryPitEntry();
     const pack = this.packBodies;
     const locked = (body: KartBody) => ((pitting || expressing) && body.isPlayer) || body.asleep || this.isNetDriven(body) || Boolean(this.netTargets.get(body.id)?.inPit) || body.inPitLane || body.pitExpressing || body.pitStopping;
-    this.applyTanukiHits();
     const softStart = this.state === "RACING" && this.countdown <= 0 && this.raceTime < START_PACK_SOFT_SEC;
     for (let pass = 0; pass < 3; pass += 1) {
       resolveKartCollisions(pack, locked, { softStart });
@@ -4593,7 +4596,7 @@ class Game {
       }
       if (owner) {
         const proj = projectNear(this.runtime, owner.x, owner.z, owner.s, owner.y, Math.sin(owner.yaw), Math.cos(owner.yaw));
-        trackTornadoAnchor(storm, proj.s, proj.lateral, dt);
+        trackTornadoAnchor(storm, proj.s, proj.lateral, dt, owner.speed);
       }
       const prev = storm.age;
       storm.age += dt;
@@ -4607,7 +4610,7 @@ class Game {
         storm.mergeShaken = true;
         const world = tornadoWorld(this.runtime, storm);
         const player = this.player().body;
-        this.camShake.trigger(0.38, 0.28, { x: world.x, z: world.z }, { x: player.x, z: player.z });
+        this.camShake.trigger(0.9, 0.34, { x: world.x, z: world.z }, { x: player.x, z: player.z });
         this.audio.tanukiMerge();
       }
       if (!storm.exploded && prev < TANUKI_EXPLODE_AT && storm.age >= TANUKI_EXPLODE_AT) {
@@ -4640,12 +4643,14 @@ class Game {
       const body = racer.body;
       if (body.id === event.casterId || body.asleep || body.finished || this.isNetDriven(body)) continue;
       if (body.pitPhase !== "none" || body.inPitLane) continue;
-      if (!kartInExplode(event, body)) continue;
+      if (!kartInExplode(this.runtime, event, body)) continue;
       if (this.ultimateBlocked(body)) {
+        releaseTornadoPull(body);
         this.skillVfx.playHit({ kind: "block", targetId: body.id, x: body.x, y: body.y, z: body.z });
         continue;
       }
       if (!applyStormStun(body)) continue;
+      applyTornadoKnockback(body, this.runtime, event.d);
       this.triggerHit(racer, false);
       this.audio.tanukiStunSpin();
       this.playSkillImpact(racer, "tanuki");
@@ -4658,6 +4663,16 @@ class Game {
     }
   }
 
+  private playTornadoWallImpact(racer: Racer): void {
+    const body = racer.body;
+    const nx = body.x - body.impactX;
+    const nz = body.z - body.impactZ;
+    const len = Math.hypot(nx, nz) || 1;
+    if (!body.isPlayer || !body.wallHit) this.impacts.burst(body.impactX, body.y, body.impactZ, nx / len, nz / len);
+    this.drivingVfx.burstDriftSparks(body.impactX, body.y, body.impactZ, body.yaw, 3);
+    if (body.isPlayer) this.hitMicroShake = HIT_MICRO_SHAKE_SEC;
+  }
+
   private applyTanukiHits(): void {
     if (this.tanukiStorms.length === 0 || this.state !== "RACING") return;
     for (const storm of this.tanukiStorms) {
@@ -4665,15 +4680,20 @@ class Game {
       for (const racer of this.racers) {
         const body = racer.body;
         if (body.id === storm.ownerId || body.asleep || body.finished || this.isNetDriven(body)) continue;
-        if (body.pitPhase !== "none" || body.inPitLane) continue;
-        if (!kartInTornado(this.runtime, storm, body)) continue;
+        if (body.pitPhase !== "none" || body.inPitLane) {
+          if (storm.captured.delete(body.id)) releaseTornadoPull(body);
+          continue;
+        }
+        if (!storm.captured.has(body.id) && !kartInTornado(this.runtime, storm, body)) continue;
         if (this.ultimateBlocked(body)) {
+          if (storm.captured.delete(body.id)) releaseTornadoPull(body);
           if (!storm.pullNoted.has(`block:${body.id}`)) {
             storm.pullNoted.add(`block:${body.id}`);
             this.skillVfx.playHit({ kind: "block", targetId: body.id, x: body.x, y: body.y, z: body.z });
           }
           continue;
         }
+        applyTanukiPull(this.runtime, storm, body);
         if (!applyTornadoAirborne(body)) continue;
         this.playSkillImpact(racer, "tanuki");
         if (body.isPlayer) {
@@ -4694,7 +4714,8 @@ class Game {
       for (const racer of this.racers) {
         if (racer.body.id === storm.ownerId || racer.body.asleep || !racer.visual.root.visible) continue;
         if (pitExitBuffActive(racer.body) || ultimateInvuln(racer.body)) continue;
-        if (!kartInTornado(this.runtime, storm, racer.body)) continue;
+        if (storm.age >= TANUKI_EXPLODE_AT) continue;
+        if (!storm.captured.has(racer.body.id) && !kartInTornado(this.runtime, storm, racer.body)) continue;
         pulls.push({
           id: racer.body.id,
           x: racer.body.x,
@@ -6700,7 +6721,7 @@ class Game {
 
   private holdTutorialDummy(body: KartBody): void {
     if (squashLocked(body) || body.squashRecover > 0) return;
-    if (this.tanukiStorms.length > 0) return;
+    if (this.tanukiStorms.length > 0 || body.tornadoKnockTimer > 0 || body.stormStunTimer > 0) return;
     const player = this.player().body;
     if (Math.abs(loopDelta(player.s, body.s, this.runtime.length)) > 34) {
       const home = dummyHomePose(this.runtime, player, player.characterId === "hamster", player.characterId === "bull" ? 10 : 16);

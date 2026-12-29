@@ -1,27 +1,41 @@
 import {
-  HUD_KMH_PER_MPS,
   KART_METER,
   TANUKI_CHARGE_SEC,
   TANUKI_EXPLODE_AT,
   TANUKI_EXPLODE_FX_SEC,
   TANUKI_EXPLODE_RADIUS,
+  TANUKI_GIANT_HEIGHT_SCALE_MAX,
+  TANUKI_GIANT_HEIGHT_SCALE_MIN,
   TANUKI_GIANT_RADIUS_MAX,
   TANUKI_GIANT_RADIUS_MIN,
+  TANUKI_GIANT_SCALE_MAX,
+  TANUKI_GIANT_SCALE_MIN,
   TANUKI_HOLD_SEC,
   TANUKI_LOCK_FORWARD_KM,
-  TANUKI_PULL_MIN_KMH,
+  TANUKI_MERGE_SWELL_SEC,
+  TANUKI_PULL_RATE_MERGED,
+  TANUKI_PULL_RATE_SPLIT,
   TANUKI_SPAWN_FORWARD_KM,
   TANUKI_SPAWN_LATERAL_KM,
   TANUKI_SPLIT_RADIUS,
+  TANUKI_SPLIT_SCALE,
   TANUKI_TWIN_SPLIT_SEC,
 } from "../config/constants";
-import type { KartBody } from "./physics";
+import { armTornadoPull, type KartBody } from "./physics";
 import { frameAt, loopDelta, projectNear, type TrackRuntime } from "./tracks/trackData";
 import { clamp } from "./math";
 
-export const TANUKI_MIN_SPEED = TANUKI_PULL_MIN_KMH / HUD_KMH_PER_MPS;
-export const TANUKI_CENTER_SEP = 0.58;
 export const TANUKI_STORM_LIVE_SEC = TANUKI_EXPLODE_AT + TANUKI_EXPLODE_FX_SEC;
+const TORNADO_DECK_GAP = 5;
+/** 흡인된 카트가 한 점에 겹치지 않도록 중심 주변에 두는 [진행, 좌우] 자리. */
+const TORNADO_SLOTS: readonly (readonly [number, number])[] = [
+  [0, 0.5],
+  [2.1, 0.6],
+  [-2.1, 0.6],
+  [4.1, 0.5],
+  [-4.1, 0.5],
+  [1, 1.9],
+];
 
 export type TanukiHitPhase = "split" | "merged";
 export type TanukiStormPhase = "split" | "merged" | "charge" | "explode";
@@ -47,6 +61,9 @@ export interface TornadoExplodeEvent {
   right: TornadoAxis;
   radius: number;
   casterId: string;
+  s: number;
+  d: number;
+  captured: ReadonlyMap<string, number>;
 }
 
 export interface TornadoSplitSample {
@@ -63,12 +80,14 @@ export interface TanukiTornado {
   endS: number;
   anchorS: number;
   anchorD: number;
+  anchorSpeed: number;
   age: number;
   stealApplied: boolean;
   riseShaken: boolean;
   mergeShaken: boolean;
   exploded: boolean;
   pullNoted: Set<string>;
+  captured: Map<string, number>;
 }
 
 export interface TornadoPose {
@@ -98,17 +117,20 @@ export function spawnTanukiTornado(ownerId: string, castS: number, length: numbe
     endS: lockS,
     anchorS: wrapped,
     anchorD: lateral,
+    anchorSpeed: 0,
     age: 0,
     stealApplied: false,
     riseShaken: false,
     mergeShaken: false,
     exploded: false,
     pullNoted: new Set(),
+    captured: new Map(),
   };
 }
 
-export function trackTornadoAnchor(storm: TanukiTornado, s: number, lateral: number, dt: number): void {
+export function trackTornadoAnchor(storm: TanukiTornado, s: number, lateral: number, dt: number, speed = 0): void {
   storm.anchorS = s;
+  storm.anchorSpeed = Math.max(0, speed);
   const follow = 1 - Math.exp(-8 * Math.max(0, dt));
   storm.anchorD += (lateral - storm.anchorD) * follow;
 }
@@ -131,29 +153,36 @@ export function tornadoForward(storm: TanukiTornado): number {
 }
 
 export function splitLateral(track: TrackRuntime, storm: TanukiTornado, side: -1 | 1): number {
-  const half = Math.max(1.4, track.def.roadHalfWidth - 0.85);
+  const half = Math.max(1.4, track.def.roadHalfWidth - 1.6);
   const edge = Math.min(TANUKI_SPAWN_LATERAL_KM * KART_METER, half);
   const u = rush(storm.age / TANUKI_TWIN_SPLIT_SEC);
   return side * edge * (1 - u);
-}
-
-function holdLateral(track: TrackRuntime, storm: TanukiTornado): number {
-  const half = Math.max(1.2, track.def.roadHalfWidth - 1.15);
-  const lane = clamp(storm.anchorD, -half, half);
-  if (storm.age <= TANUKI_TWIN_SPLIT_SEC) return 0;
-  const u = clamp((storm.age - TANUKI_TWIN_SPLIT_SEC) / TANUKI_HOLD_SEC, 0, 1);
-  const ease = u * u * (3 - 2 * u);
-  return lane * ease;
 }
 
 export function tornadoS(track: TrackRuntime, storm: TanukiTornado): number {
   return wrapTrackS(storm.anchorS + tornadoForward(storm), track.length);
 }
 
+export function mergeAge(storm: TanukiTornado): number {
+  return storm.age - TANUKI_TWIN_SPLIT_SEC;
+}
+
+function swellScale(storm: TanukiTornado, min: number, max: number): number {
+  const age = mergeAge(storm);
+  if (age < 0) return TANUKI_SPLIT_SCALE;
+  const swell = clamp(age / TANUKI_MERGE_SWELL_SEC, 0, 1);
+  const back = swell - 1;
+  const pop = 1 + 2.4 * back * back * back + 1.4 * back * back;
+  const grow = clamp((age - TANUKI_MERGE_SWELL_SEC) / Math.max(0.01, TANUKI_HOLD_SEC - TANUKI_MERGE_SWELL_SEC), 0, 1);
+  return TANUKI_SPLIT_SCALE + (min - TANUKI_SPLIT_SCALE) * pop + (max - min) * grow;
+}
+
 export function giantScale(storm: TanukiTornado): number {
-  if (storm.age < TANUKI_TWIN_SPLIT_SEC) return 1;
-  const u = clamp((storm.age - TANUKI_TWIN_SPLIT_SEC) / TANUKI_HOLD_SEC, 0, 1);
-  return 1 + u * 0.85;
+  return swellScale(storm, TANUKI_GIANT_SCALE_MIN, TANUKI_GIANT_SCALE_MAX);
+}
+
+export function giantHeightScale(storm: TanukiTornado): number {
+  return swellScale(storm, TANUKI_GIANT_HEIGHT_SCALE_MIN, TANUKI_GIANT_HEIGHT_SCALE_MAX);
 }
 
 export function giantRadius(storm: TanukiTornado): number {
@@ -186,7 +215,7 @@ function axesOf(pose: TornadoPose): { tangent: TornadoAxis; right: TornadoAxis }
 }
 
 export function tornadoWorld(track: TrackRuntime, storm: TanukiTornado): TornadoPose {
-  return poseAt(track, tornadoS(track, storm), holdLateral(track, storm));
+  return poseAt(track, tornadoS(track, storm), 0);
 }
 
 export function splitWorld(track: TrackRuntime, storm: TanukiTornado, side: -1 | 1): TornadoPose {
@@ -233,6 +262,9 @@ export function tornadoExplodeEvent(track: TrackRuntime, storm: TanukiTornado): 
     ...axesOf(world),
     radius: TANUKI_EXPLODE_RADIUS,
     casterId: storm.ownerId,
+    s: world.s,
+    d: world.d,
+    captured: storm.captured,
   };
 }
 
@@ -240,94 +272,67 @@ export function tornadoLive(storm: TanukiTornado): boolean {
   return storm.age < TANUKI_STORM_LIVE_SEC;
 }
 
-export function kartInExplode(event: TornadoExplodeEvent, body: KartBody): boolean {
-  return Math.hypot(body.x - event.position.x, body.y - event.position.y, body.z - event.position.z) <= event.radius + body.radius;
+function kartTrackPose(track: TrackRuntime, body: KartBody): { s: number; lateral: number; y: number } {
+  if (body.loopLocked) return { s: body.s, lateral: body.loopLat, y: frameAt(track, body.s).y };
+  const proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
+  return { s: proj.s, lateral: proj.lateral, y: proj.frame.y };
+}
+
+export function kartInExplode(track: TrackRuntime, event: TornadoExplodeEvent, body: KartBody): boolean {
+  if (body.id === event.casterId) return false;
+  if (event.captured.has(body.id)) return true;
+  const pose = kartTrackPose(track, body);
+  if (Math.abs(pose.y - event.position.y) > TORNADO_DECK_GAP + Math.abs(loopDelta(pose.s, event.s, track.length)) * 0.6) return false;
+  const deltaS = loopDelta(pose.s, event.s, track.length);
+  return Math.hypot(pose.lateral - event.d, deltaS) <= event.radius + body.radius;
 }
 
 export function kartInTornado(track: TrackRuntime, storm: TanukiTornado, body: KartBody): boolean {
-  const circles = tornadoHitCircles(track, storm);
-  if (circles.length === 0) return false;
-  const proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
-  for (const circle of circles) {
-    if (circle.phase === "merged") {
-      const world = tornadoWorld(track, storm);
-      const deltaS = loopDelta(proj.s, world.s, track.length);
-      if (Math.hypot(proj.lateral - world.d, deltaS) <= circle.radius + body.radius * 0.2) return true;
-    } else if (Math.hypot(circle.position.x - body.x, circle.position.y - body.y, circle.position.z - body.z) <= circle.radius + body.radius) {
-      return true;
-    }
+  if (storm.age >= TANUKI_EXPLODE_AT || body.id === storm.ownerId) return false;
+  const world = tornadoWorld(track, storm);
+  const pose = kartTrackPose(track, body);
+  const deltaS = loopDelta(pose.s, world.s, track.length);
+  if (Math.abs(pose.y - world.y) > TORNADO_DECK_GAP + Math.abs(deltaS) * 0.6) return false;
+  if (stormPhase(storm) === "split") {
+    const reach = TANUKI_SPLIT_RADIUS + body.radius;
+    const left = splitLateral(track, storm, 1);
+    const right = splitLateral(track, storm, -1);
+    return Math.hypot(pose.lateral - left, deltaS) <= reach || Math.hypot(pose.lateral - right, deltaS) <= reach;
   }
-  return false;
+  return Math.hypot(pose.lateral - world.d, deltaS) <= giantRadius(storm) + body.radius;
 }
 
-export function applyTanukiPull(track: TrackRuntime, storm: TanukiTornado, body: KartBody, dt: number): boolean {
-  if (!kartInTornado(track, storm, body)) return false;
+/** 한 번 휘말린 카트는 폭발 전까지 토네이도 중심에 붙잡아 둔다. */
+export function applyTanukiPull(track: TrackRuntime, storm: TanukiTornado, body: KartBody): boolean {
+  if (body.id === storm.ownerId || storm.age >= TANUKI_EXPLODE_AT) return false;
   const world = tornadoWorld(track, storm);
-  const proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
-  const kartFrame = frameAt(track, proj.s);
-  const pull = 1 - Math.exp(-11.5 * dt);
-  const nextLat = proj.lateral * (1 - pull);
-  const latDelta = nextLat - proj.lateral;
-  body.x += kartFrame.nx * latDelta;
-  body.z += kartFrame.nz * latDelta;
-  const deltaS = loopDelta(proj.s, world.s, track.length);
-  const along = clamp(Math.abs(deltaS) / Math.max(0.2, giantRadius(storm)), 0, 1);
-  if (deltaS > 0.12) {
-    const slow = 0.25 + along * 0.1;
-    body.speed = Math.max(TANUKI_MIN_SPEED, body.speed * (1 - slow * (1 - Math.exp(-7.2 * dt))));
-    body.x -= kartFrame.tx * (2.4 + along * 2.2) * dt;
-    body.z -= kartFrame.tz * (2.4 + along * 2.2) * dt;
-  } else if (deltaS < -0.12) {
-    body.speed = Math.max(body.speed, Math.min(body.speed + (8.5 + along * 4) * dt, body.speed * (1 + 0.12 * dt * 8) + 1.6 * dt));
-    body.x += kartFrame.tx * (3.4 + along * 2.4) * dt;
-    body.z += kartFrame.tz * (3.4 + along * 2.4) * dt;
+  let slot = storm.captured.get(body.id);
+  if (slot === undefined) {
+    if (!kartInTornado(track, storm, body)) return false;
+    const entry = kartTrackPose(track, body).lateral - world.d;
+    const index = storm.captured.size;
+    const entrySide = Math.abs(entry) < 0.4 ? (index % 2 === 0 ? 1 : -1) : Math.sign(entry);
+    slot = entrySide * (index + 1);
+  } else if (Math.abs(loopDelta(body.s, world.s, track.length)) > TANUKI_EXPLODE_RADIUS * 2.5) {
+    storm.captured.delete(body.id);
+    return false;
   }
-  body.speed = Math.max(TANUKI_MIN_SPEED, body.speed);
-  const after = projectNear(track, body.x, body.z, proj.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
-  const afterDelta = loopDelta(after.s, world.s, track.length);
-  if (Math.hypot(after.lateral, afterDelta) < TANUKI_CENTER_SEP) {
-    const signS = afterDelta === 0 ? (body.id < storm.ownerId ? -1 : 1) : Math.sign(afterDelta);
-    const signD = after.lateral === 0 ? (body.id.charCodeAt(0) % 2 === 0 ? 1 : -1) : Math.sign(after.lateral);
-    const hold = frameAt(track, world.s + signS * TANUKI_CENTER_SEP * 0.72);
-    body.x = hold.x + hold.nx * signD * TANUKI_CENTER_SEP * 0.55;
-    body.z = hold.z + hold.nz * signD * TANUKI_CENTER_SEP * 0.55;
+  const merged = stormPhase(storm) !== "split";
+  const index = Math.abs(slot) - 1;
+  const [along, side] = TORNADO_SLOTS[index % TORNADO_SLOTS.length];
+  const swirl = merged ? 0.25 + Math.sin(storm.age * 8 + index * 1.7) * 0.25 : 0;
+  const rate = merged ? TANUKI_PULL_RATE_MERGED : TANUKI_PULL_RATE_SPLIT;
+  const targetS = wrapTrackS(world.s + along, track.length);
+  const targetD = world.d + Math.sign(slot) * (side + swirl);
+  if (!armTornadoPull(body, targetS, targetD, rate, storm.anchorSpeed)) {
+    storm.captured.delete(body.id);
+    return false;
   }
-  const settled = projectNear(track, body.x, body.z, after.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
-  body.s = settled.s;
-  body.impactRoll = Math.sin(storm.age * 12 + body.s) * 11;
+  storm.captured.set(body.id, slot);
+  body.impactRoll = Math.sin(storm.age * 12 + index * 1.3) * (merged ? 14 : 9);
   body.impactWobble = Math.max(body.impactWobble, 0.2);
   return true;
 }
-
-export function separateTornadoKarts(track: TrackRuntime, bodies: KartBody[]): void {
-  for (let i = 0; i < bodies.length; i += 1) {
-    for (let j = i + 1; j < bodies.length; j += 1) {
-      const a = bodies[i];
-      const b = bodies[j];
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist >= 0.92 || dist < 1e-5) {
-        if (dist < 1e-5) {
-          const frame = frameAt(track, a.s);
-          a.x -= frame.nx * 0.46;
-          a.z -= frame.nz * 0.46;
-          b.x += frame.nx * 0.46;
-          b.z += frame.nz * 0.46;
-        }
-        continue;
-      }
-      const push = (0.92 - dist) * 0.5;
-      const nx = dx / dist;
-      const nz = dz / dist;
-      a.x -= nx * push;
-      a.z -= nz * push;
-      b.x += nx * push;
-      b.z += nz * push;
-    }
-  }
-}
-
 export function chargePulse(storm: TanukiTornado): number {
   if (storm.age < TANUKI_EXPLODE_AT - TANUKI_CHARGE_SEC) return 0;
   if (storm.age >= TANUKI_EXPLODE_AT) return 0;

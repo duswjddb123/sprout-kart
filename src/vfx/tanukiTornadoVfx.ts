@@ -5,14 +5,19 @@ import {
   ROAD_SURFACE_LIFT,
   TANUKI_EXPLODE_AT,
   TANUKI_EXPLODE_FX_SEC,
+  TANUKI_EXPLODE_RADIUS,
+  TANUKI_MERGE_RING_SEC,
   TANUKI_SPLIT_RADIUS,
+  TANUKI_SPLIT_SCALE,
   TANUKI_STEAL_FLY_SEC,
   TUNNEL_CLEARANCE,
 } from "../config/constants";
 import {
   chargePulse,
+  giantHeightScale,
   giantRadius,
   giantScale,
+  mergeAge,
   splitWorld,
   stormPhase,
   tornadoWorld,
@@ -252,13 +257,19 @@ function makePull(): PullView {
   return { line, positions, live: false, id: "" };
 }
 
-function spinFunnel(funnel: FunnelView, age: number, spinMul: number, scale: number, heightMul: number, coreOn: boolean, pulse: number): void {
+const FUNNEL_HEIGHT = 7.2;
+
+function tunnelFit(tunnel: boolean, heightScale: number): number {
+  return tunnel ? Math.min(1, (TUNNEL_CLEARANCE - 1.15) / (FUNNEL_HEIGHT * heightScale)) : 1;
+}
+
+function spinFunnel(funnel: FunnelView, age: number, spinMul: number, scale: number, heightScale: number, coreOn: boolean, pulse: number): void {
   const spin = age * (6.2 + spinMul * 5.4);
   funnel.funnelA.rotation.y = spin;
   funnel.funnelB.rotation.y = -spin * 1.28;
   funnel.funnelC.rotation.y = spin * 1.62;
   funnel.core.rotation.y = -spin * 1.9;
-  funnel.root.scale.set(scale, heightMul * scale, scale);
+  funnel.root.scale.set(scale, heightScale, scale);
   (funnel.funnelA.material as THREE.MeshBasicMaterial).opacity = 0.56;
   (funnel.funnelB.material as THREE.MeshBasicMaterial).opacity = 0.5;
   (funnel.funnelC.material as THREE.MeshBasicMaterial).opacity = 0.45;
@@ -267,7 +278,7 @@ function spinFunnel(funnel: FunnelView, age: number, spinMul: number, scale: num
   for (let i = 0; i < funnel.dust.length; i += 1) {
     const puff = funnel.dust[i];
     const t = age * 2.4 + i;
-    puff.position.set(Math.cos(t) * 0.85 * scale, 0.22 + Math.sin(t * 1.7) * 0.08, Math.sin(t) * 0.85 * scale);
+    puff.position.set(Math.cos(t) * 0.85, 0.22 + Math.sin(t * 1.7) * 0.08, Math.sin(t) * 0.85);
     puff.scale.setScalar(0.9 + Math.sin(t * 2) * 0.12);
   }
 }
@@ -283,7 +294,7 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
     scene.add(view.root);
     return view;
   });
-  const pulls = Array.from({ length: 4 }, () => {
+  const pulls = Array.from({ length: 6 }, () => {
     const view = makePull();
     scene.add(view.line);
     return view;
@@ -410,7 +421,7 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
         }
         const phase = stormPhase(storm);
         const world = tornadoWorld(track, storm);
-        const heightMul = inTunnel(track, world.s) ? Math.min(1, (TUNNEL_CLEARANCE - 1.15) / 8.4) : 1;
+        const tunnel = inTunnel(track, world.s);
         const pulse = chargePulse(storm);
         view.root.visible = true;
         view.root.position.set(0, 0, 0);
@@ -419,11 +430,13 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
         const showSplit = phase === "split";
         const showGiant = phase === "merged" || phase === "charge";
         const exploding = phase === "explode";
+        const sinceMerge = mergeAge(storm);
+        const merging = showGiant && sinceMerge >= 0 && sinceMerge < TANUKI_MERGE_RING_SEC;
         view.left.root.visible = showSplit;
         view.right.root.visible = showSplit;
         view.giant.root.visible = showGiant;
-        view.warn.visible = phase === "charge";
-        view.flash.visible = exploding;
+        view.warn.visible = phase === "charge" || merging || exploding;
+        view.flash.visible = exploding || (merging && sinceMerge < 0.22);
 
         if (showSplit) {
           const left = splitWorld(track, storm, 1);
@@ -432,20 +445,21 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
           view.right.root.position.set(right.x, right.y, right.z);
           view.left.root.rotation.y = left.yaw;
           view.right.root.rotation.y = right.yaw;
-          spinFunnel(view.left, storm.age, 0.4, 1, heightMul, false, 0);
-          spinFunnel(view.right, storm.age + 0.4, 0.4, 1, heightMul, false, 0);
-          emitBolts(bolts, left.x, left.y, left.z, TANUKI_SPLIT_RADIUS, 6.6 * heightMul, storm.age, OUTER_BOLTS, false);
-          emitBolts(bolts, right.x, right.y, right.z, TANUKI_SPLIT_RADIUS, 6.6 * heightMul, storm.age + 0.3, OUTER_BOLTS, false);
+          const heightScale = TANUKI_SPLIT_SCALE * tunnelFit(tunnel, TANUKI_SPLIT_SCALE);
+          spinFunnel(view.left, storm.age, 0.4, TANUKI_SPLIT_SCALE, heightScale, false, 0);
+          spinFunnel(view.right, storm.age + 0.4, 0.4, TANUKI_SPLIT_SCALE, heightScale, false, 0);
+          emitBolts(bolts, left.x, left.y, left.z, TANUKI_SPLIT_RADIUS, 6.6 * heightScale, storm.age, OUTER_BOLTS, false);
+          emitBolts(bolts, right.x, right.y, right.z, TANUKI_SPLIT_RADIUS, 6.6 * heightScale, storm.age + 0.3, OUTER_BOLTS, false);
           for (const pose of [left, right]) {
             for (let i = 0; i < CLOVER_PER && cloverCursor < STORM_POOL * CLOVER_PER * 3; i += 1) {
               const t = storm.age * 2.1 + i * 0.62;
               const climb = (t * 0.33) % 1;
               dummy.position.set(
                 pose.x + Math.cos(t) * TANUKI_SPLIT_RADIUS * (0.35 + climb * 0.45),
-                pose.y + 0.3 + climb * 6.2 * heightMul,
+                pose.y + 0.3 + climb * 6.2 * heightScale,
                 pose.z + Math.sin(t) * TANUKI_SPLIT_RADIUS * (0.35 + climb * 0.45),
               );
-              dummy.scale.setScalar(0.85);
+              dummy.scale.setScalar(0.85 * TANUKI_SPLIT_SCALE);
               dummy.rotation.set(t, t * 1.4, 0);
               dummy.updateMatrix();
               cloverMesh.setMatrixAt(cloverCursor, dummy.matrix);
@@ -453,8 +467,9 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
             }
             for (let i = 0; i < DUST_PER && dustCursor < STORM_POOL * DUST_PER * 3; i += 1) {
               const t = storm.age * 1.6 + i * 0.4;
-              dummy.position.set(pose.x + Math.cos(t) * 1.3, pose.y + 0.18 + (i % 3) * 0.12, pose.z + Math.sin(t) * 1.3);
-              dummy.scale.setScalar(0.7 + (i % 4) * 0.12);
+              const orbit = 1.3 * TANUKI_SPLIT_SCALE;
+              dummy.position.set(pose.x + Math.cos(t) * orbit, pose.y + 0.18 + (i % 3) * 0.12, pose.z + Math.sin(t) * orbit);
+              dummy.scale.setScalar((0.7 + (i % 4) * 0.12) * TANUKI_SPLIT_SCALE);
               dummy.rotation.set(0, 0, 0);
               dummy.updateMatrix();
               dustMesh.setMatrixAt(dustCursor, dummy.matrix);
@@ -471,10 +486,26 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
           const jitter = pulse > 0 ? Math.sin(storm.age * 42) * 0.08 * pulse : 0;
           view.giant.root.position.x += jitter;
           view.giant.root.position.z -= jitter;
-          spinFunnel(view.giant, storm.age, scale, scale, heightMul, true, pulse);
-          emitBolts(bolts, world.x, world.y, world.z, radius, 7.4 * scale * heightMul, storm.age, OUTER_BOLTS + 1, false);
-          emitBolts(innerBolts, world.x, world.y, world.z, radius, 6.2 * scale * heightMul, storm.age + 0.2, INNER_BOLTS, true);
-          if (phase === "charge") {
+          const rawHeight = giantHeightScale(storm);
+          const heightScale = rawHeight * tunnelFit(tunnel, rawHeight);
+          spinFunnel(view.giant, storm.age, 1 + scale * 0.25, scale, heightScale, true, pulse);
+          emitBolts(bolts, world.x, world.y, world.z, radius, 7.0 * heightScale, storm.age, OUTER_BOLTS + 1, false);
+          emitBolts(innerBolts, world.x, world.y, world.z, radius, 6.2 * heightScale, storm.age + 0.2, INNER_BOLTS, true);
+          if (merging) {
+            const u = sinceMerge / TANUKI_MERGE_RING_SEC;
+            const ease = 1 - (1 - u) * (1 - u) * (1 - u);
+            view.warn.position.set(world.x, world.y + Y_MARK + 0.05, world.z);
+            view.warn.scale.setScalar(1.5 + ease * (radius * 1.45));
+            (view.warn.material as THREE.MeshBasicMaterial).opacity = 0.95 * (1 - u * u);
+            (view.warn.material as THREE.MeshBasicMaterial).color.setHex(u < 0.35 ? LIME : EMERALD);
+            if (view.flash.visible) {
+              const f = sinceMerge / 0.22;
+              view.flash.position.set(world.x, world.y + 2.6, world.z);
+              view.flash.scale.setScalar(1.6 + f * radius * 0.7);
+              (view.flash.material as THREE.MeshBasicMaterial).opacity = 0.7 * (1 - f);
+              (view.flash.material as THREE.MeshBasicMaterial).color.setHex(LIME);
+            }
+          } else if (phase === "charge") {
             const warnU = pulse;
             view.warn.position.set(world.x, world.y + Y_MARK, world.z);
             view.warn.scale.setScalar(radius * (0.7 + warnU * 0.9));
@@ -486,7 +517,7 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
             const climb = (t * 0.3) % 1;
             dummy.position.set(
               world.x + Math.cos(t) * radius * (0.28 + climb * 0.5),
-              world.y + 0.35 + climb * 7.2 * scale * heightMul,
+              world.y + 0.35 + climb * 7.0 * heightScale,
               world.z + Math.sin(t) * radius * (0.28 + climb * 0.5),
             );
             dummy.scale.setScalar(0.9 + scale * 0.12);
@@ -508,10 +539,16 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
         if (exploding) {
           const u = Math.min(1, (storm.age - TANUKI_EXPLODE_AT) / TANUKI_EXPLODE_FX_SEC);
           const fade = 1 - u;
+          const burst = TANUKI_EXPLODE_RADIUS;
+          const ease = 1 - fade * fade;
           view.flash.position.set(world.x, world.y + 2.2, world.z);
-          view.flash.scale.setScalar(1.4 + u * 9.5);
+          view.flash.scale.setScalar(2 + ease * burst * 0.85);
           (view.flash.material as THREE.MeshBasicMaterial).opacity = 0.88 * fade * fade;
           (view.flash.material as THREE.MeshBasicMaterial).color.setHex(u < 0.28 ? LIME : EMERALD);
+          view.warn.position.set(world.x, world.y + Y_MARK + 0.05, world.z);
+          view.warn.scale.setScalar(2 + ease * (burst - 2));
+          (view.warn.material as THREE.MeshBasicMaterial).opacity = 0.95 * fade;
+          (view.warn.material as THREE.MeshBasicMaterial).color.setHex(u < 0.4 ? LIME : EMERALD);
           for (let b = 0; fade > 0.08 && b < SKY_BOLTS; b += 1) {
             const ang = (b / SKY_BOLTS) * Math.PI * 2 + storm.age;
             let px = world.x;
@@ -519,9 +556,9 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
             let pz = world.z;
             for (let s = 0; s < BOLT_SEGS; s += 1) {
               const t = (s + 1) / BOLT_SEGS;
-              const nx = world.x + Math.cos(ang) * (1.2 + t * 5.5) + Math.sin(storm.age * 30 + s) * 0.4;
-              const ny = world.y + 1.2 + t * 8.5;
-              const nz = world.z + Math.sin(ang) * (1.2 + t * 5.5) + Math.cos(storm.age * 26 + s) * 0.4;
+              const nx = world.x + Math.cos(ang) * (1.2 + t * burst * 0.75) + Math.sin(storm.age * 30 + s) * 0.4;
+              const ny = world.y + 1.2 + t * 11;
+              const nz = world.z + Math.sin(ang) * (1.2 + t * burst * 0.75) + Math.cos(storm.age * 26 + s) * 0.4;
               placeBolt(boltMesh, bolts, boltCount, px, py, pz, nx, ny, nz, 0.14);
               px = nx;
               py = ny;
@@ -530,7 +567,7 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
           }
           for (let i = 0; i < STREAK_POOL && streakCursor < STORM_POOL * STREAK_POOL; i += 1) {
             const ang = (i / STREAK_POOL) * Math.PI * 2 + i * 0.17;
-            const dist = 0.8 + u * (7 + (i % 5));
+            const dist = 0.8 + ease * (burst * 0.8 + (i % 5) * 0.6);
             dummy.position.set(world.x + Math.cos(ang) * dist, world.y + 1.1 + Math.sin(i) * 1.4 + u * 2.2, world.z + Math.sin(ang) * dist);
             dummy.scale.set(fade, fade, fade * (1.1 + fade));
             dummy.rotation.set(0.4, ang, 0.2);
@@ -540,9 +577,9 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
           }
           for (let i = 0; i < SMOKE_POOL && smokeCursor < STORM_POOL * SMOKE_POOL; i += 1) {
             const ang = (i / SMOKE_POOL) * Math.PI * 2;
-            const dist = 0.6 + u * 4.2;
+            const dist = 0.6 + ease * burst * 0.55;
             dummy.position.set(world.x + Math.cos(ang) * dist, world.y + 0.8 + u * 2.4 + (i % 3) * 0.3, world.z + Math.sin(ang) * dist);
-            dummy.scale.setScalar(fade < 0.04 ? 0 : (1.1 + u * 1.8) * fade);
+            dummy.scale.setScalar(fade < 0.04 ? 0 : (1.6 + u * 2.4) * fade);
             dummy.rotation.set(0, 0, 0);
             dummy.updateMatrix();
             smokeMesh.setMatrixAt(smokeCursor, dummy.matrix);

@@ -128,6 +128,13 @@ import {
   TANUKI_AIRBORNE_SEC,
   TANUKI_STORM_STUN_SEC,
   TANUKI_TORNADO_HIT_CD,
+  TANUKI_KNOCK_REACH_SEC,
+  TANUKI_KNOCK_SEC,
+  TANUKI_KNOCK_SPEED_MAX,
+  TANUKI_KNOCK_SPEED_MIN,
+  TANUKI_PULL_MIN_KMH,
+  TANUKI_PULL_STEER_AI,
+  TANUKI_PULL_STEER_PLAYER,
   getUltimate,
   PIT_APPROACH_GAP,
   PIT_APPROACH_CLEAR_OFFSET,
@@ -320,6 +327,14 @@ export interface KartBody {
   tornadoHitCd: number;
   stormStunTimer: number;
   airborneLanded: boolean;
+  tornadoPullTimer: number;
+  tornadoPullS: number;
+  tornadoPullD: number;
+  tornadoPullRate: number;
+  tornadoPullSpeed: number;
+  tornadoKnockTimer: number;
+  tornadoKnockVel: number;
+  tornadoWallImpact: boolean;
   skillAcornHits: number;
   skillAcornWindow: number;
   freezeTimer: number;
@@ -567,6 +582,14 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     tornadoHitCd: 0,
     stormStunTimer: 0,
     airborneLanded: false,
+    tornadoPullTimer: 0,
+    tornadoPullS: 0,
+    tornadoPullD: 0,
+    tornadoPullRate: 0,
+    tornadoPullSpeed: 0,
+    tornadoKnockTimer: 0,
+    tornadoKnockVel: 0,
+    tornadoWallImpact: false,
     skillAcornHits: 0,
     skillAcornWindow: 0,
     freezeTimer: 0,
@@ -650,6 +673,7 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
 }
 
 export function clearStepFlags(body: KartBody): void {
+  body.tornadoWallImpact = false;
   body.driftStarted = false;
   body.boostStarted = false;
   body.driftTierFlash = 0;
@@ -1591,7 +1615,11 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.slipTimer > 0) body.slipTimer = Math.max(0, body.slipTimer - dt);
   const steerAxis = steerAxisOf(input);
   let steer = Math.abs(steerAxis) < SWIPE_STEER_BOOL_MIN ? 0 : steerAxis;
-  if (body.reverseControlTimer > 0 && !body.meteorAirborne) {
+  const tornadoHeld = tornadoMotionActive(body, track);
+  if (tornadoHeld) {
+    steer *= body.tornadoKnockTimer > 0 ? 0 : body.isPlayer ? TANUKI_PULL_STEER_PLAYER : TANUKI_PULL_STEER_AI;
+    if (body.mode === "DRIFTING") releaseDriftCharge(body, false);
+  } else if (body.reverseControlTimer > 0 && !body.meteorAirborne) {
     steer = body.isPlayer ? -steer : -steer * 0.62;
     if (!body.isPlayer) {
       const reverseProj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
@@ -1612,7 +1640,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (!driftHeld) body.driftLatch = false;
 
   // 좌/우 + DRIFT 동시 입력 시 드리프트 개시 (0.7초 -20% 유지 시 2.0초 +25% 부스트, 중도 해제 시 즉시 해제).
-  if (steer !== 0 && driftHeld && !body.driftLatch && body.boostCooldown <= 0 && body.mode !== "DRIFTING") {
+  if (steer !== 0 && driftHeld && !tornadoHeld && !body.driftLatch && body.boostCooldown <= 0 && body.mode !== "DRIFTING") {
     body.mode = "DRIFTING";
     body.driftTimer = DRIFT.duration;
     body.driftChargeTime = 0;
@@ -1823,6 +1851,12 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     const bounceFloor = WALL_BOUNCE_MIN_KMH / HUD_KMH_PER_MPS;
     if (body.speed < bounceFloor) body.speed = bounceFloor;
   }
+  if (tornadoHeld && body.tornadoPullTimer > 0 && body.freezeTimer <= 0 && body.spinTimer <= 0 && body.startStunTimer <= 0) {
+    const deltaS = loopDelta(body.s, body.tornadoPullS, track.length);
+    const floor = TANUKI_PULL_MIN_KMH / HUD_KMH_PER_MPS;
+    const want = Math.max(floor, body.tornadoPullSpeed - clamp(deltaS * 3.4, -18, 18));
+    body.speed += (want - body.speed) * (1 - Math.exp(-10 * dt));
+  }
 
   if (body.mode === "DRIFT_BOOST") {
     body.boostTimer -= dt;
@@ -1833,6 +1867,8 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   }
 
   const loopPrevS = body.s;
+  const loopTornado = (body.tornadoPullTimer > 0 || body.tornadoKnockTimer > 0) && inIceLoopRail(track, body.s);
+  const loopLatBefore = body.loopLocked ? body.loopLat : loopTornado ? tornadoLateralOf(body, frameAt(track, body.s)) : 0;
   const loopInput = body.reverseControlTimer > 0
     ? {
         ...input,
@@ -1842,6 +1878,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
       }
     : input;
   if (applyIceLoopRail(body, loopInput, track, dt)) {
+    if (loopTornado && body.loopLocked) stepTornadoLoop(body, track, dt, loopLatBefore);
     const frame = frameAt(track, body.s);
     advanceProgress(body, track, loopPrevS, body.s, frame.tx, frame.tz, dt);
     if (squashLocked(body)) {
@@ -1880,6 +1917,11 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     }
   } else {
     body.yaw = wrapAngle(body.yaw + yawRate * dt);
+  }
+  const tornadoFrame = tornadoHeld ? frameAt(track, body.s) : null;
+  if (tornadoFrame) {
+    const tangentYaw = Math.atan2(tornadoFrame.tx, tornadoFrame.tz);
+    body.yaw = wrapAngle(body.yaw + wrapAngle(tangentYaw - body.yaw) * (1 - Math.exp(-7 * dt)));
   }
 
   const fx = Math.sin(body.yaw);
@@ -1970,20 +2012,42 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   body.impactRoll *= Math.exp(-6.2 * dt);
   if (Math.abs(body.impactRoll) < 0.05) body.impactRoll = 0;
   body.impactWobble = Math.max(0, body.impactWobble - dt * 1.8);
-  const steps = substepCount(body.speed + Math.hypot(body.wallReboundVx, body.wallReboundVz), dt, body.radius);
+  if (tornadoFrame) {
+    const side = vx * tornadoFrame.nx + vz * tornadoFrame.nz;
+    const keep = body.tornadoKnockTimer > 0 ? 0 : 0.12;
+    vx -= tornadoFrame.nx * side * (1 - keep);
+    vz -= tornadoFrame.nz * side * (1 - keep);
+    const mag = Math.hypot(vx, vz);
+    if (mag > 0.2) {
+      vx /= mag;
+      vz /= mag;
+    } else {
+      vx = tornadoFrame.tx;
+      vz = tornadoFrame.tz;
+    }
+    body.iceVx = vx;
+    body.iceVz = vz;
+    body.wallReboundVx = 0;
+    body.wallReboundVz = 0;
+  }
+  const tornadoSpeed = tornadoHeld ? Math.abs(body.tornadoKnockVel) + (body.tornadoPullTimer > 0 ? 24 : 0) : 0;
+  const steps = substepCount(body.speed + Math.hypot(body.wallReboundVx, body.wallReboundVz) + tornadoSpeed, dt, body.radius);
   const sub = dt / steps;
   for (let step = 0; step < steps && !body.flying; step += 1) {
     const prevX = body.x;
     const prevZ = body.z;
     body.x += (vx * body.speed * driveScale + body.wallReboundVx) * sub;
     body.z += (vz * body.speed * driveScale + body.wallReboundVz) * sub;
+    const tornadoWall = tornadoHeld ? stepTornadoMotion(body, track, sub) : null;
+    if (body.stormStunTimer > 0 && !body.inPitLane && body.pitPhase === "none") holdTornadoBounds(body, track);
     const solidHit = resolveSolidWalls(body, prevX, prevZ, track, sub);
     const trackHit = collideTrack(body, track, sub);
     if (body.flying) break;
     const again = resolveSolidWalls(body, prevX, prevZ, track, sub);
     const corridorHit = clampDriveCorridor(body, track, body.s);
-    const wall = solidHit ?? again ?? trackHit ?? corridorHit;
+    const wall = solidHit ?? again ?? trackHit ?? corridorHit ?? tornadoWall;
     if (wall && !body.flying) handleWallContact(body, wall.nx, wall.nz, track);
+    if (tornadoHeld && wall && (tornadoWall || tornadoKnockMeets(body, track, wall.nx, wall.nz))) finishTornadoKnock(body, wall.nx, wall.nz);
     if (wallPenetration(track, body.x, body.z, body.y, body.radius, body.s) > 0.02) {
       resolveSolidWalls(body, prevX, prevZ, track, sub);
       clampDriveCorridor(body, track, body.s);
@@ -2070,6 +2134,7 @@ export function resolveKartCollisions(
       b.x += nx * overlap * (invB / inv);
       b.z += nz * overlap * (invB / inv);
       if (ghost || softStart) continue;
+      if (a.tornadoPullTimer > 0 && b.tornadoPullTimer > 0) continue;
       if ((a.kartCollisionCooldowns.get(b.id) ?? 0) > 0 || (b.kartCollisionCooldowns.get(a.id) ?? 0) > 0) continue;
       const slowA = !kinA && !guardA && !kartCollisionSlowImmune(a);
       const slowB = !kinB && !guardB && !kartCollisionSlowImmune(b);
@@ -2413,10 +2478,191 @@ export function clearStormDebuffs(body: KartBody): void {
   body.tornadoHitCd = 0;
   body.stormStunTimer = 0;
   body.airborneLanded = false;
+  clearTornadoMotion(body);
+}
+
+export function clearTornadoMotion(body: KartBody): void {
+  body.tornadoPullTimer = 0;
+  body.tornadoPullRate = 0;
+  body.tornadoPullSpeed = 0;
+  body.tornadoKnockTimer = 0;
+  body.tornadoKnockVel = 0;
+}
+
+function tornadoMotionActive(body: KartBody, track: TrackRuntime): boolean {
+  if (body.tornadoPullTimer <= 0 && body.tornadoKnockTimer <= 0) return false;
+  if (body.flying || body.loopLocked || inIceLoopRail(track, body.s)) return false;
+  if (ultimateImmune(body) || squashLocked(body) || kartPitGhost(body)) {
+    clearTornadoMotion(body);
+    return false;
+  }
+  if (onShortcut(track, body.x, body.z, body.y)) {
+    const proj = projectNear(track, body.x, body.z, body.s, body.y);
+    if (Math.abs(proj.lateral) > track.def.roadHalfWidth) {
+      clearTornadoMotion(body);
+      return false;
+    }
+  }
+  return true;
+}
+
+/** 넉백·흡인 중 카트 중심이 머물 수 있는 트랙 로컬 좌우 한계. */
+function tornadoWallLimit(body: KartBody, track: TrackRuntime, frame: ReturnType<typeof frameAt>): number {
+  const half = track.def.roadHalfWidth;
+  const fx = Math.sin(body.yaw);
+  const fz = Math.cos(body.yaw);
+  const heading = fx * frame.tx + fz * frame.tz;
+  const sideAmt = fx * frame.nx + fz * frame.nz;
+  const extent = Math.abs(sideAmt) * body.halfLength + Math.abs(heading) * body.radius;
+  const trackLimit = half - extent - 0.22;
+  const corridorLimit = half - body.radius - Math.max(PIT_WALL_MARGIN, WALL_SAFE_INSET);
+  return Math.max(0.5, Math.min(trackLimit, corridorLimit));
+}
+
+function tornadoLateralOf(body: KartBody, frame: ReturnType<typeof frameAt>): number {
+  return (body.x - frame.x) * frame.nx + (body.z - frame.z) * frame.nz;
+}
+
+function tornadoPullStep(body: KartBody, lateralOffset: number, dt: number): number {
+  const gap = body.tornadoPullD - lateralOffset;
+  const eased = gap * (1 - Math.exp(-body.tornadoPullRate * dt));
+  const floor = Math.min(Math.abs(gap), body.tornadoPullRate * 1.1 * dt) * Math.sign(gap);
+  const step = Math.abs(eased) > Math.abs(floor) ? eased : floor;
+  const cap = 26 * dt;
+  return clamp(step, -cap, cap);
+}
+
+function stepTornadoMotion(body: KartBody, track: TrackRuntime, dt: number): { nx: number; nz: number } | null {
+  const frame = frameAt(track, body.s);
+  const lateralOffset = tornadoLateralOf(body, frame);
+  const limit = tornadoWallLimit(body, track, frame);
+  if (body.tornadoKnockTimer > 0) {
+    const side = body.tornadoKnockVel >= 0 ? 1 : -1;
+    const next = lateralOffset + body.tornadoKnockVel * dt;
+    const reached = next * side >= limit;
+    const settled = reached ? (lateralOffset * side > limit ? lateralOffset : side * limit) : next;
+    body.x += frame.nx * (settled - lateralOffset);
+    body.z += frame.nz * (settled - lateralOffset);
+    return reached ? { nx: -frame.nx * side, nz: -frame.nz * side } : null;
+  }
+  if (body.tornadoPullTimer <= 0) return null;
+  const bound = Math.max(limit, Math.abs(lateralOffset));
+  const next = clamp(lateralOffset + tornadoPullStep(body, lateralOffset, dt), -bound, bound);
+  body.x += frame.nx * (next - lateralOffset);
+  body.z += frame.nz * (next - lateralOffset);
+  const along = (body.x - frame.x) * frame.tx + (body.z - frame.z) * frame.tz;
+  const deltaS = loopDelta(body.s + along, body.tornadoPullS, track.length);
+  const shift = clamp(-deltaS * (1 - Math.exp(-body.tornadoPullRate * 0.5 * dt)), -10 * dt, 10 * dt);
+  body.x += frame.tx * shift;
+  body.z += frame.tz * shift;
+  return null;
+}
+
+/** 폭발 기절 동안 열린 피트 입구로 흘러 나가지 않게 도로 경계 안에 둔다. */
+function holdTornadoBounds(body: KartBody, track: TrackRuntime): void {
+  const frame = frameAt(track, body.s);
+  const lateralOffset = tornadoLateralOf(body, frame);
+  const limit = tornadoWallLimit(body, track, frame);
+  if (Math.abs(lateralOffset) <= limit || Math.abs(lateralOffset) > track.def.roadHalfWidth + 1) return;
+  const delta = Math.sign(lateralOffset) * limit - lateralOffset;
+  body.x += frame.nx * delta;
+  body.z += frame.nz * delta;
+}
+
+function tornadoKnockMeets(body: KartBody, track: TrackRuntime, nx: number, nz: number): boolean {
+  if (body.tornadoKnockTimer <= 0) return false;
+  const frame = frameAt(track, body.s);
+  const side = body.tornadoKnockVel >= 0 ? 1 : -1;
+  return (nx * frame.nx + nz * frame.nz) * side < -0.2;
+}
+
+function finishTornadoKnock(body: KartBody, nx: number, nz: number): void {
+  body.tornadoKnockTimer = 0;
+  body.tornadoKnockVel = 0;
+  body.tornadoWallImpact = true;
+  body.impactX = body.x - nx * body.radius;
+  body.impactZ = body.z - nz * body.radius;
+  body.impactStrength = Math.max(body.impactStrength, 0.85);
+  body.impactHop = Math.max(body.impactHop, 0.34);
+  body.impactWobble = Math.max(body.impactWobble, 0.3);
+  body.scrape = Math.max(body.scrape, 0.4);
+}
+
+function stepTornadoLoop(body: KartBody, track: TrackRuntime, dt: number, lateralOffset: number): void {
+  const half = Math.max(1.2, track.def.roadHalfWidth - body.radius - 0.08);
+  let next: number;
+  let knockSide = 0;
+  if (body.tornadoKnockTimer > 0) {
+    const side = body.tornadoKnockVel >= 0 ? 1 : -1;
+    next = lateralOffset + body.tornadoKnockVel * dt;
+    if (next * side >= half) knockSide = side;
+  } else {
+    next = lateralOffset + tornadoPullStep(body, lateralOffset, dt);
+    const deltaS = loopDelta(body.s, body.tornadoPullS, track.length);
+    const shift = clamp(-deltaS * (1 - Math.exp(-body.tornadoPullRate * 0.5 * dt)), -10 * dt, 10 * dt);
+    const shifted = positiveMod(body.s + shift, track.length);
+    if (inIceLoopRail(track, shifted)) {
+      body.s = shifted;
+      body.lastValidS = shifted;
+    }
+  }
+  body.loopLat = clamp(next, -half, half);
+  const placed = iceLoopWorldPoint(track, body.s, body.loopLat, ICE_LOOP_SURFACE_LIFT + ICE_LOOP_KART_LIFT);
+  if (placed) {
+    body.x = placed.x;
+    body.y = placed.y;
+    body.z = placed.z;
+  }
+  if (knockSide !== 0) {
+    const frame = frameAt(track, body.s);
+    finishTornadoKnock(body, -frame.nx * knockSide, -frame.nz * knockSide);
+  }
+}
+
+export function armTornadoPull(body: KartBody, s: number, d: number, rate: number, speed: number): boolean {
+  if (ultimateImmune(body) || squashLocked(body) || body.tornadoKnockTimer > 0) return false;
+  body.tornadoPullTimer = 0.1;
+  body.tornadoPullS = s;
+  body.tornadoPullD = d;
+  body.tornadoPullRate = rate;
+  body.tornadoPullSpeed = speed;
+  return true;
+}
+
+export function releaseTornadoPull(body: KartBody): void {
+  body.tornadoPullTimer = 0;
+}
+
+/** 트랙 로컬 좌우 축을 따라 바깥 벽으로 밀어낸다. */
+export function applyTornadoKnockback(body: KartBody, track: TrackRuntime, centerD = 0): boolean {
+  if (ultimateImmune(body) || squashLocked(body)) return false;
+  const frame = frameAt(track, body.s);
+  const lateralOffset = body.loopLocked ? body.loopLat : tornadoLateralOf(body, frame);
+  const offset = lateralOffset - centerD;
+  let side = Math.sign(offset);
+  if (Math.abs(offset) < 0.4) {
+    let hash = 0;
+    for (let i = 0; i < body.id.length; i += 1) hash = (hash * 31 + body.id.charCodeAt(i)) | 0;
+    side = (hash & 1) === 0 ? 1 : -1;
+  }
+  const limit = tornadoWallLimit(body, track, frame);
+  const remain = Math.max(0, limit - lateralOffset * side);
+  body.tornadoPullTimer = 0;
+  body.tornadoKnockTimer = TANUKI_KNOCK_SEC;
+  body.tornadoKnockVel = side * clamp(remain / TANUKI_KNOCK_REACH_SEC, TANUKI_KNOCK_SPEED_MIN, TANUKI_KNOCK_SPEED_MAX);
+  body.wallReboundVx = 0;
+  body.wallReboundVz = 0;
+  body.wallKnockTimer = 0;
+  return true;
 }
 
 export function tickStormDebuffs(body: KartBody, dt: number): void {
   body.tornadoHitCd = Math.max(0, body.tornadoHitCd - dt);
+  if (body.tornadoPullTimer > 0) body.tornadoPullTimer = Math.max(0, body.tornadoPullTimer - dt);
+  if (body.tornadoKnockTimer > 0 && !body.flying) {
+    body.tornadoKnockTimer = Math.max(0, body.tornadoKnockTimer - dt);
+    if (body.tornadoKnockTimer <= 0) body.tornadoKnockVel = 0;
+  }
   if (body.airborneTimer > 0) {
     body.airborneAge += dt;
     body.airborneTimer = Math.max(0, body.airborneTimer - dt);
@@ -2955,7 +3201,7 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
       body.pitch = grounded ? rampPitch : body.pitch + (rampPitch - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
     }
     const facing = Math.sin(body.yaw) * ramp.tx + Math.cos(body.yaw) * ramp.tz;
-    if (!body.rampLatch && facing > 0.35 && body.stairBoostCooldown <= 0) beginFlight(body, track);
+    if (!body.rampLatch && facing > 0.35 && body.stairBoostCooldown <= 0 && body.tornadoPullTimer <= 0 && body.tornadoKnockTimer <= 0) beginFlight(body, track);
     body.rampLatch = true;
   } else {
     body.rampLatch = false;
@@ -3103,7 +3349,7 @@ function findSafeRespawn(track: TrackRuntime, lastValidS: number, radius: number
 
 export function tickUnstuck(body: KartBody, track: TrackRuntime, dt: number, enabled: boolean): boolean {
   if (body.unstuckImmune > 0) body.unstuckImmune = Math.max(0, body.unstuckImmune - dt);
-  if (!enabled || body.flying || body.startStunTimer > 0 || squashLocked(body) || body.pitExpressing || body.pitStopping || body.finished || body.isBrakeGuarding || body.brakeHeld) {
+  if (!enabled || body.flying || body.startStunTimer > 0 || squashLocked(body) || body.tornadoPullTimer > 0 || body.tornadoKnockTimer > 0 || body.pitExpressing || body.pitStopping || body.finished || body.isBrakeGuarding || body.brakeHeld) {
     body.unstuckHold = 0;
     body.unstuckOverlap = 0;
     body.unstuckMarkT = body.s / track.length;
