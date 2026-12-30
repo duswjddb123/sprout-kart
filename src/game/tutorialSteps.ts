@@ -137,7 +137,7 @@ export function ultResultCopy(id: CharacterId): { title: string; detail: string 
     : id === "hamster"
       ? "유성 폭격 · 맞으면 크게 감속"
       : id === "bull"
-        ? "속도 +40% · 충돌 시 상대 압착"
+        ? "화염 돌진 · 충돌 넉백 · 종료 시 대지 분쇄"
         : "에메랄드 태풍 · 트랙 중앙 스윕";
   return { title: `[Z 필살기 발동!] ${ult.name}`, detail };
 }

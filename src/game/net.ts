@@ -40,6 +40,7 @@ export interface NetPose {
   airborne?: number;
   airborneH?: number;
   meteorAir?: boolean;
+  bullAir?: boolean;
   stormStun?: number;
 }
 

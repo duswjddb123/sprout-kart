@@ -121,6 +121,11 @@ import {
   HAMSTER_METEOR_REVERSE_SEC,
   HAMSTER_FINAL_AIRBORNE_SEC,
   HAMSTER_FINAL_AIRBORNE_HEIGHT,
+  BULL_FINISH_SEC,
+  BULL_FINISH_AIRBORNE_SEC,
+  BULL_FINISH_AIRBORNE_HEIGHT,
+  BULL_STAMPEDE_KNOCK_MUL,
+  BULL_FINISH_KNOCK_MUL,
   HAMSTER_METEOR_SMALL_IMMUNE_SEC,
   HAMSTER_METEOR_SMALL_SPIN_SEC,
   HAMSTER_METEOR_SLOW,
@@ -323,6 +328,10 @@ export interface KartBody {
   airborneAge: number;
   airborneHeight: number;
   meteorAirborne: boolean;
+  bullAirborne: boolean;
+  bullFinishTimer: number;
+  bullFinishAge: number;
+  bullFinishFired: boolean;
   tornadoHitCd: number;
   stormStunTimer: number;
   airborneLanded: boolean;
@@ -578,6 +587,10 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     airborneAge: 0,
     airborneHeight: 0,
     meteorAirborne: false,
+    bullAirborne: false,
+    bullFinishTimer: 0,
+    bullFinishAge: 0,
+    bullFinishFired: false,
     tornadoHitCd: 0,
     stormStunTimer: 0,
     airborneLanded: false,
@@ -789,6 +802,10 @@ export function resetRaceState(body: KartBody): void {
   body.ceremonyTimer = 0;
   body.bullHitVictims.clear();
   body.bullHuntLane = null;
+  body.bullAirborne = false;
+  body.bullFinishTimer = 0;
+  body.bullFinishAge = 0;
+  body.bullFinishFired = false;
   body.aiGuardHold = 0;
   body.aiGuardKey = "";
   body.aiSteerHold = 0;
@@ -1052,6 +1069,7 @@ export function replaceTires(body: KartBody): void {
 export function tickPeriodicTireWear(body: KartBody, dt: number): boolean {
   if (body.finished || body.asleep || body.tutorialDummy || dt <= 0) return false;
   if (body.tireCoolTimer > 0) return false;
+  if (ultimateInvuln(body)) return false;
   body.tireWearTimer += dt;
   let dropped = false;
   const wear = tireWearPer15s(body.characterId);
@@ -1291,7 +1309,19 @@ export function ultimateActive(body: KartBody): boolean {
 }
 
 export function ultimateInvuln(body: KartBody): boolean {
-  return ultimateActive(body) && body.characterId === "bull";
+  return body.characterId === "bull" && (ultimateActive(body) || body.bullFinishTimer > 0);
+}
+
+export function bullFinishActive(body: KartBody): boolean {
+  return body.characterId === "bull" && body.bullFinishTimer > 0;
+}
+
+export function startBullFinish(body: KartBody): void {
+  if (body.characterId !== "bull" || body.bullFinishTimer > 0) return;
+  body.bullFinishTimer = BULL_FINISH_SEC;
+  body.bullFinishAge = 0;
+  body.bullFinishFired = false;
+  body.ultimateSpeedMul = 1;
 }
 
 export function addUltimateCharge(body: KartBody, amount: number): number {
@@ -1393,6 +1423,9 @@ export function beginUltimate(body: KartBody): void {
     body.bullHitVictims.clear();
     body.ceremonyTimer = 0;
     body.bullHuntLane = null;
+    body.bullFinishTimer = 0;
+    body.bullFinishAge = 0;
+    body.bullFinishFired = false;
   }
   if (body.mode === "DRIFTING") {
     body.mode = "NORMAL";
@@ -1405,6 +1438,10 @@ export function beginUltimate(body: KartBody): void {
 
 export function tickUltimateTimers(body: KartBody, dt: number): void {
   body.ultimateFreezeCd = Math.max(0, body.ultimateFreezeCd - dt);
+  if (body.bullFinishTimer > 0) {
+    body.bullFinishAge += dt;
+    body.bullFinishTimer = Math.max(0, body.bullFinishTimer - dt);
+  }
   if (body.ultimateTimer <= 0) {
     body.ultimateSpeedMul = 1;
     return;
@@ -1414,6 +1451,7 @@ export function tickUltimateTimers(body: KartBody, dt: number): void {
     body.ultimateSpeedMul = 1;
     body.ultimateMeteorsLeft = 0;
     body.ultimateStormWait = 0;
+    if (body.characterId === "bull") startBullFinish(body);
   }
 }
 
@@ -1618,7 +1656,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (tornadoHeld) {
     steer *= body.tornadoKnockTimer > 0 ? 0 : body.isPlayer ? TANUKI_PULL_STEER_PLAYER : TANUKI_PULL_STEER_AI;
     if (body.mode === "DRIFTING") releaseDriftCharge(body, false);
-  } else if (body.reverseControlTimer > 0 && !body.meteorAirborne) {
+  } else if (body.reverseControlTimer > 0 && !body.meteorAirborne && !body.bullAirborne) {
     steer = body.isPlayer ? -steer : -steer * 0.62;
     if (!body.isPlayer) {
       const reverseProj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
@@ -1786,7 +1824,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (!buffed && !ultSafe && body.slowTimer > 0 && body.roseShield <= 0) target *= body.slowFactor;
   if (!buffed && !ultSafe && body.skillSlowTimer > 0 && body.roseShield <= 0) target *= body.skillSlowFactor;
   if (!buffed && !ultSafe && body.meteorSlowTimer > 0 && body.roseShield <= 0) target *= body.meteorSlowFactor;
-  if (body.airborneTimer > 0) target *= body.meteorAirborne ? 0.6 : 0.32;
+  if (body.airborneTimer > 0) target *= body.meteorAirborne || body.bullAirborne ? 0.6 : 0.32;
   if (body.stormStunTimer > 0) target *= 0.08;
   if (!buffed && !ultSafe && body.wallBounceSlowTimer > 0) target *= WALL_BOUNCE_SLOW_MUL;
   if (body.bumpTimer > 0) {
@@ -2456,6 +2494,7 @@ export function airborneLiftOf(age: number, remain: number): number {
 
 export function clearStormDebuffs(body: KartBody): void {
   body.meteorAirborne = false;
+  body.bullAirborne = false;
   body.airborneTimer = 0;
   body.airborneAge = 0;
   body.airborneHeight = 0;
@@ -2655,16 +2694,19 @@ export function tickStormDebuffs(body: KartBody, dt: number): void {
       body.airborneAge = 0;
       body.airborneHeight = 0;
       body.airborneLanded = true;
-      if (!body.meteorAirborne) body.impactHop = Math.max(body.impactHop, 0.62);
+      if (!body.meteorAirborne && !body.bullAirborne) body.impactHop = Math.max(body.impactHop, 0.62);
       body.meteorAirborne = false;
+      body.bullAirborne = false;
     } else {
       if (body.meteorAirborne) body.airborneHeight = meteorAirborneLift(body);
+      else if (body.bullAirborne) body.airborneHeight = bullAirborneLift(body);
       else body.airborneHeight = airborneLiftOf(body.airborneAge, body.airborneTimer);
     }
   } else {
     body.airborneAge = 0;
     body.airborneHeight = 0;
     body.meteorAirborne = false;
+    body.bullAirborne = false;
   }
   if (body.stormStunTimer > 0) {
     body.stormStunTimer = Math.max(0, body.stormStunTimer - dt);
@@ -2675,6 +2717,7 @@ export function tickStormDebuffs(body: KartBody, dt: number): void {
 export function applyTornadoAirborne(body: KartBody): boolean {
   if (ultimateImmune(body) || body.tornadoHitCd > 0 || body.stormStunTimer > 0) return false;
   body.meteorAirborne = false;
+  body.bullAirborne = false;
   body.airborneTimer = TANUKI_AIRBORNE_SEC;
   body.airborneAge = 0;
   body.airborneHeight = 0;
@@ -2690,6 +2733,7 @@ export function applyTornadoAirborne(body: KartBody): boolean {
 export function applyStormStun(body: KartBody): boolean {
   if (ultimateImmune(body)) return false;
   body.meteorAirborne = false;
+  body.bullAirborne = false;
   body.airborneTimer = 0;
   body.airborneAge = 0;
   body.airborneHeight = 0;
@@ -2713,7 +2757,7 @@ export function tickMeteorDebuffs(body: KartBody, dt: number): void {
   } else {
     body.meteorSlowFactor = 1;
   }
-  if (body.reverseControlTimer > 0 && !body.meteorAirborne) {
+  if (body.reverseControlTimer > 0 && !body.meteorAirborne && !body.bullAirborne) {
     body.reverseControlTimer = Math.max(0, body.reverseControlTimer - dt);
     if (body.reverseControlTimer <= 0) body.reverseControlTimer = 0;
   }
@@ -2763,9 +2807,60 @@ export function meteorAirborneLift(body: KartBody): number {
   return Math.max(0, Math.sin(meteorAirborneProgress(body) * Math.PI) * HAMSTER_FINAL_AIRBORNE_HEIGHT);
 }
 
+export function bullAirborneProgress(body: KartBody): number {
+  if (!body.bullAirborne || body.airborneTimer <= 0) return 0;
+  return clamp(1 - body.airborneTimer / BULL_FINISH_AIRBORNE_SEC, 0, 1);
+}
+
+/** 도로에 붙은 `body.y`와 분리해 두는 뿔황소 피니시 미니 에어본 높이. */
+export function bullAirborneLift(body: KartBody): number {
+  if (!body.bullAirborne || body.airborneTimer <= 0) return 0;
+  return Math.max(0, Math.sin(bullAirborneProgress(body) * Math.PI) * BULL_FINISH_AIRBORNE_HEIGHT);
+}
+
+export function applyBullStampedeHit(body: KartBody, awayX: number, awayZ: number, otherMass = body.mass): boolean {
+  if (ultimateImmune(body) || body.pitExpressing) return false;
+  const beforeX = body.x;
+  const beforeZ = body.z;
+  applyKnockbackImpulse(body, awayX, awayZ, otherMass);
+  body.x += (body.x - beforeX) * (BULL_STAMPEDE_KNOCK_MUL - 1);
+  body.z += (body.z - beforeZ) * (BULL_STAMPEDE_KNOCK_MUL - 1);
+  const latX = Math.cos(body.yaw);
+  const latZ = -Math.sin(body.yaw);
+  const side = awayX * latX + awayZ * latZ;
+  body.x += latX * Math.sign(side || 1) * 0.85;
+  body.z += latZ * Math.sign(side || 1) * 0.85;
+  body.impactHop = Math.max(body.impactHop, 0.48);
+  body.impactRoll = side >= 0 ? -22 : 22;
+  body.bumpTimer = Math.max(body.bumpTimer, 0.18);
+  return true;
+}
+
+export function applyBullFinishAirborne(body: KartBody, awayX: number, awayZ: number): boolean {
+  if (ultimateImmune(body) || body.stormStunTimer > 0 || body.pitExpressing) return false;
+  body.meteorAirborne = false;
+  body.bullAirborne = true;
+  body.airborneTimer = BULL_FINISH_AIRBORNE_SEC;
+  body.airborneAge = 0;
+  body.airborneHeight = 0;
+  body.airborneLanded = false;
+  body.mode = "NORMAL";
+  body.driftTimer = 0;
+  body.driftChargeTime = 0;
+  body.driftChargeTier = 0;
+  body.boostTimer = 0;
+  const beforeX = body.x;
+  const beforeZ = body.z;
+  applyKnockbackImpulse(body, awayX, awayZ);
+  body.x += (body.x - beforeX) * (BULL_FINISH_KNOCK_MUL - 1);
+  body.z += (body.z - beforeZ) * (BULL_FINISH_KNOCK_MUL - 1);
+  return true;
+}
+
 export function applyMeteorAirborne(body: KartBody): boolean {
   if (ultimateImmune(body) || body.stormStunTimer > 0 || body.pitExpressing) return false;
   body.meteorAirborne = true;
+  body.bullAirborne = false;
   body.airborneTimer = HAMSTER_FINAL_AIRBORNE_SEC;
   body.airborneAge = 0;
   body.airborneHeight = 0;

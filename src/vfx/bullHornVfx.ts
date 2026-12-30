@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { getSparkTexture } from "../utils/vfxNoise";
 import { applyCharacterEmissive, applyCharacterNoise, applyCharacterPoints, CHARACTER_VFX, characterNoiseOf } from "./characterVfx";
 import {
+  BULL_FINISH_RADIUS_M,
   BULL_MANTLE_RISE_SEC,
   BULL_MANTLE_WARN_SEC,
   KART_METER_M,
@@ -11,10 +12,12 @@ import { CIRCLE_ALPHA_MAP } from "./alphaMaps";
 const CRIMSON = CHARACTER_VFX.bull.base;
 const LAVA = CHARACTER_VFX.bull.core;
 const MANTLE_POOL = 4;
-const BURST_POOL = 6;
+const BURST_POOL = 8;
 const STAR_POOL = 4;
-const SPARK_COUNT = 28;
-const TRAIL_COUNT = 18;
+const FINISH_POOL = 4;
+const FLASH_POOL = 4;
+const SPARK_COUNT = 36;
+const TRAIL_COUNT = 28;
 
 export interface BullMantleView {
   id: string;
@@ -42,6 +45,8 @@ export interface BullHornVfx {
   sync: (mantles: readonly BullMantleView[], squashes: readonly BullSquashView[], dt: number) => void;
   crushBurst: (x: number, y: number, z: number) => void;
   clashBurst: (x: number, y: number, z: number) => void;
+  castFlash: (x: number, y: number, z: number) => void;
+  finishBurst: (x: number, y: number, z: number, yaw: number) => void;
   reset: () => void;
   dispose: () => void;
 }
@@ -80,6 +85,24 @@ interface StarFx {
   id: string;
 }
 
+interface FinishFx {
+  root: THREE.Group;
+  ring: THREE.Mesh;
+  ringInner: THREE.Mesh;
+  crack: THREE.Mesh;
+  shards: THREE.InstancedMesh;
+  life: number;
+  maxLife: number;
+}
+
+interface FlashFx {
+  root: THREE.Group;
+  core: THREE.Mesh;
+  ring: THREE.Mesh;
+  life: number;
+  maxLife: number;
+}
+
 function disableShadows(root: THREE.Object3D): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
@@ -99,13 +122,13 @@ function easeOutBack(t: number): number {
 
 function hornCurve(side: number): THREE.CatmullRomCurve3 {
   return new THREE.CatmullRomCurve3([
-    new THREE.Vector3(side * 0.18, 0.4, 1.18),
-    new THREE.Vector3(side * 0.62, 0.46, 1.02),
-    new THREE.Vector3(side * 1.02, 0.62, 0.52),
-    new THREE.Vector3(side * 1.22, 0.94, -0.08),
-    new THREE.Vector3(side * 1.08, 1.32, -0.58),
-    new THREE.Vector3(side * 0.78, 1.74, -0.92),
-    new THREE.Vector3(side * 0.52, 2.08, -1.12),
+    new THREE.Vector3(side * 0.22, 0.42, 1.42),
+    new THREE.Vector3(side * 0.78, 0.52, 1.22),
+    new THREE.Vector3(side * 1.28, 0.72, 0.62),
+    new THREE.Vector3(side * 1.52, 1.12, -0.02),
+    new THREE.Vector3(side * 1.34, 1.58, -0.62),
+    new THREE.Vector3(side * 0.96, 2.08, -1.08),
+    new THREE.Vector3(side * 0.62, 2.52, -1.32),
   ]);
 }
 
@@ -149,10 +172,10 @@ function makeMantle(): MantleFx {
   applyCharacterEmissive(bodyMat, "bull", 0.45);
   applyCharacterEmissive(rimMat, "bull", 0.4);
   applyCharacterEmissive(visorMat, "bull", 0.35);
-  horns.add(makeHorn(-1, bodyMat, 0.13));
-  horns.add(makeHorn(1, bodyMat, 0.13));
-  const rimL = makeHorn(-1, rimMat, 0.045);
-  const rimR = makeHorn(1, rimMat, 0.045);
+  horns.add(makeHorn(-1, bodyMat, 0.18));
+  horns.add(makeHorn(1, bodyMat, 0.18));
+  const rimL = makeHorn(-1, rimMat, 0.06);
+  const rimR = makeHorn(1, rimMat, 0.06);
   rimL.scale.setScalar(1.04);
   rimR.scale.setScalar(1.04);
   horns.add(rimL, rimR);
@@ -183,7 +206,7 @@ function makeMantle(): MantleFx {
   trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos, 3));
   const trail = new THREE.Points(
     trailGeo,
-    applyCharacterPoints(new THREE.PointsMaterial({ color: CRIMSON, map: getSparkTexture(), size: 0.16, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }), "bull"),
+    applyCharacterPoints(new THREE.PointsMaterial({ color: CRIMSON, map: getSparkTexture(), size: 0.22, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }), "bull"),
   );
   trail.frustumCulled = false;
   const sparkPos = new Float32Array(SPARK_COUNT * 3);
@@ -191,7 +214,7 @@ function makeMantle(): MantleFx {
   sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
   const sparks = new THREE.Points(
     sparkGeo,
-    applyCharacterPoints(new THREE.PointsMaterial({ color: LAVA, map: getSparkTexture(), size: 0.12, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", true),
+    applyCharacterPoints(new THREE.PointsMaterial({ color: LAVA, map: getSparkTexture(), size: 0.16, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", true),
   );
   sparks.frustumCulled = false;
   root.add(horns, visor, ring, ringInner, wave, trail, sparks);
@@ -268,6 +291,60 @@ function makeStars(): StarFx {
   return { root, stars, ring, live: false, id: "" };
 }
 
+function makeFinish(): FinishFx {
+  const root = new THREE.Group();
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.42, 0.92, 36),
+    applyCharacterNoise(new THREE.MeshBasicMaterial({ color: CRIMSON, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.96, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "bull", { shape: "ring", boost: 1.45 }),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  const ringInner = new THREE.Mesh(
+    new THREE.RingGeometry(0.18, 0.48, 28),
+    applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "bull", { shape: "ring", core: true, boost: 1.45 }),
+  );
+  ringInner.rotation.x = -Math.PI / 2;
+  const crack = new THREE.Mesh(
+    new THREE.CircleGeometry(1, 28),
+    applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "bull", { boost: 1.35 }),
+  );
+  crack.rotation.x = -Math.PI / 2;
+  crack.position.y = 0.03;
+  const shards = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.16, 8, 6),
+    applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.94, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", { shape: "spark", core: true, boost: 1.4 }),
+    16,
+  );
+  shards.frustumCulled = false;
+  for (let i = 0; i < 16; i += 1) {
+    burstDummy.position.set(0, -40, 0);
+    burstDummy.scale.set(0, 0, 0);
+    burstDummy.updateMatrix();
+    shards.setMatrixAt(i, burstDummy.matrix);
+  }
+  shards.instanceMatrix.needsUpdate = true;
+  root.add(ring, ringInner, crack, shards);
+  disableShadows(root);
+  root.visible = false;
+  return { root, ring, ringInner, crack, shards, life: 0, maxLife: 0.62 };
+}
+
+function makeFlash(): FlashFx {
+  const root = new THREE.Group();
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(0.72, 12, 10),
+    applyCharacterNoise(new THREE.MeshBasicMaterial({ color: CRIMSON, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", { core: true, boost: 1.5 }),
+  );
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.28, 0.7, 24),
+    applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "bull", { shape: "ring", core: true, boost: 1.4 }),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  root.add(core, ring);
+  disableShadows(root);
+  root.visible = false;
+  return { root, core, ring, life: 0, maxLife: 0.28 };
+}
+
 export function createBullHornVfx(scene: THREE.Scene): BullHornVfx {
   const mantles = Array.from({ length: MANTLE_POOL }, () => {
     const fx = makeMantle();
@@ -281,6 +358,16 @@ export function createBullHornVfx(scene: THREE.Scene): BullHornVfx {
   });
   const stars = Array.from({ length: STAR_POOL }, () => {
     const fx = makeStars();
+    scene.add(fx.root);
+    return fx;
+  });
+  const finishes = Array.from({ length: FINISH_POOL }, () => {
+    const fx = makeFinish();
+    scene.add(fx.root);
+    return fx;
+  });
+  const flashes = Array.from({ length: FLASH_POOL }, () => {
+    const fx = makeFlash();
     scene.add(fx.root);
     return fx;
   });
@@ -331,21 +418,21 @@ export function createBullHornVfx(scene: THREE.Scene): BullHornVfx {
         (fx.ring.material as THREE.MeshBasicMaterial).opacity = 0.88 * fade;
         (fx.ringInner.material as THREE.MeshBasicMaterial).opacity = 0.8 * fade;
         for (let i = 0; i < TRAIL_COUNT; i += 1) {
-          const t = (view.age * 2.4 + i * 0.17) % 1;
+          const t = (view.age * 3.2 + i * 0.13) % 1;
           const side = i % 2 === 0 ? -1 : 1;
-          fx.trailPos[i * 3] = side * (0.42 + t * 0.18);
-          fx.trailPos[i * 3 + 1] = 0.18 + t * 0.22;
-          fx.trailPos[i * 3 + 2] = -0.72 - t * 1.55;
+          fx.trailPos[i * 3] = side * (0.48 + t * 0.28);
+          fx.trailPos[i * 3 + 1] = 0.12 + t * 0.18 + Math.sin(view.age * 10 + i) * 0.04;
+          fx.trailPos[i * 3 + 2] = -0.78 - t * 2.35;
         }
         fx.trail.geometry.attributes.position.needsUpdate = true;
-        (fx.trail.material as THREE.PointsMaterial).opacity = 0.82 * fade;
+        (fx.trail.material as THREE.PointsMaterial).opacity = 0.92 * fade;
         for (let i = 0; i < SPARK_COUNT; i += 1) {
-          const t = (view.age * 3.1 + i * 0.11) % 1;
+          const t = (view.age * 3.8 + i * 0.09) % 1;
           const along = i / SPARK_COUNT;
           const side = i % 2 === 0 ? -1 : 1;
-          fx.sparkPos[i * 3] = side * (0.55 + along * 0.4);
-          fx.sparkPos[i * 3 + 1] = 0.7 + along * 1.2 + Math.sin(view.age * 8 + i) * 0.06;
-          fx.sparkPos[i * 3 + 2] = 0.7 - along * 1.6;
+          fx.sparkPos[i * 3] = side * (0.62 + along * 0.5);
+          fx.sparkPos[i * 3 + 1] = 0.55 + along * 1.45 + Math.sin(view.age * 10 + i) * 0.08;
+          fx.sparkPos[i * 3 + 2] = 0.85 - along * 2.1;
           if (view.ceremony > 0) {
             fx.sparkPos[i * 3] = side * (0.42 + t * 0.2);
             fx.sparkPos[i * 3 + 1] = 1.55 + t * 0.45;
@@ -416,12 +503,80 @@ export function createBullHornVfx(scene: THREE.Scene): BullHornVfx {
         (burst.shards.material as THREE.MeshBasicMaterial).opacity = 0.92 * (1 - u);
         characterNoiseOf(burst.shards.material as THREE.Material)?.setDissolve(u * 0.8);
       }
+
+      for (const flash of flashes) {
+        if (flash.life <= 0) {
+          flash.root.visible = false;
+          continue;
+        }
+        flash.life = Math.max(0, flash.life - dt);
+        const u = 1 - flash.life / Math.max(0.01, flash.maxLife);
+        flash.core.scale.setScalar(1 + u * 2.4);
+        flash.ring.scale.setScalar(1 + u * 3.6);
+        (flash.core.material as THREE.MeshBasicMaterial).opacity = 0.95 * (1 - u);
+        (flash.ring.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - u);
+        characterNoiseOf(flash.core.material as THREE.Material)?.setDissolve(u);
+      }
+
+      for (const finish of finishes) {
+        if (finish.life <= 0) {
+          finish.root.visible = false;
+          for (let i = 0; i < 16; i += 1) {
+            burstDummy.position.set(0, -40, 0);
+            burstDummy.scale.set(0, 0, 0);
+            burstDummy.updateMatrix();
+            finish.shards.setMatrixAt(i, burstDummy.matrix);
+          }
+          finish.shards.instanceMatrix.needsUpdate = true;
+          continue;
+        }
+        finish.life = Math.max(0, finish.life - dt);
+        const u = 1 - finish.life / Math.max(0.01, finish.maxLife);
+        const radius = 0.55 + u * BULL_FINISH_RADIUS_M;
+        finish.ring.scale.setScalar(radius);
+        finish.ringInner.scale.setScalar(radius * 0.72);
+        finish.crack.scale.setScalar(radius * 0.92);
+        (finish.ring.material as THREE.MeshBasicMaterial).opacity = 0.96 * (1 - u);
+        (finish.ringInner.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - u);
+        (finish.crack.material as THREE.MeshBasicMaterial).opacity = 0.58 * (1 - u * 0.85);
+        characterNoiseOf(finish.ring.material as THREE.Material)?.setDissolve(u * 0.95);
+        characterNoiseOf(finish.crack.material as THREE.Material)?.setDissolve(u);
+        for (let i = 0; i < 16; i += 1) {
+          const ang = (i / 16) * Math.PI * 2;
+          burstDummy.position.set(Math.cos(ang) * u * BULL_FINISH_RADIUS_M * 0.82, 0.18 + u * 0.85, Math.sin(ang) * u * BULL_FINISH_RADIUS_M * 0.82);
+          burstDummy.rotation.set(u * 5, ang, u * 3);
+          burstDummy.scale.setScalar(1.15 - u * 0.6);
+          burstDummy.updateMatrix();
+          finish.shards.setMatrixAt(i, burstDummy.matrix);
+        }
+        finish.shards.instanceMatrix.needsUpdate = true;
+        (finish.shards.material as THREE.MeshBasicMaterial).opacity = 0.94 * (1 - u);
+        characterNoiseOf(finish.shards.material as THREE.Material)?.setDissolve(u * 0.85);
+      }
     },
     crushBurst(x, y, z) {
       spawnBurst(x, y, z, false);
     },
     clashBurst(x, y, z) {
       spawnBurst(x, y, z, true);
+    },
+    castFlash(x, y, z) {
+      const slot = flashes.find((item) => item.life <= 0) ?? flashes[0];
+      slot.life = 0.28;
+      slot.maxLife = slot.life;
+      slot.root.visible = true;
+      slot.root.position.set(x, y + 0.42, z);
+      slot.core.scale.setScalar(1);
+      slot.ring.scale.setScalar(1);
+    },
+    finishBurst(x, y, z, yaw) {
+      const slot = finishes.find((item) => item.life <= 0) ?? finishes[0];
+      slot.life = 0.62;
+      slot.maxLife = slot.life;
+      slot.root.visible = true;
+      slot.root.position.set(x, y + 0.08, z);
+      slot.root.rotation.y = yaw;
+      spawnBurst(x, y, z, false);
     },
     reset() {
       for (const fx of mantles) {
@@ -435,6 +590,14 @@ export function createBullHornVfx(scene: THREE.Scene): BullHornVfx {
       for (const burst of bursts) {
         burst.life = 0;
         burst.root.visible = false;
+      }
+      for (const finish of finishes) {
+        finish.life = 0;
+        finish.root.visible = false;
+      }
+      for (const flash of flashes) {
+        flash.life = 0;
+        flash.root.visible = false;
       }
     },
     dispose() {
@@ -452,6 +615,8 @@ export function createBullHornVfx(scene: THREE.Scene): BullHornVfx {
       for (const fx of mantles) dump(fx.root);
       for (const fx of bursts) dump(fx.root);
       for (const fx of stars) dump(fx.root);
+      for (const fx of finishes) dump(fx.root);
+      for (const fx of flashes) dump(fx.root);
     },
   };
 }

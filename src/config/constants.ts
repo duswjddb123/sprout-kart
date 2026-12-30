@@ -881,7 +881,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: "bull",
     name: "뿔황소",
     number: "03",
-    concept: `${BULL_TARGET_KMH} km/h · 15초 타이어 -11% · 카트 충돌 감속 없음·타이어 무손실·2초 +30% · 벽 -6% · A 용암 돔 15초 · Z 붉은 뿔 3초 +40%`,
+    concept: `${BULL_TARGET_KMH} km/h · 15초 타이어 -11% · 카트 충돌 감속 없음·타이어 무손실·2초 +30% · 벽 -6% · A 용암 돔 15초 · Z 용암 폭주 3.5초 +28%`,
     scale: 1.05,
     speed: speedMulForHudKmh(BULL_TARGET_KMH),
     speedGrade: "돌파형",
@@ -1269,16 +1269,26 @@ export const HAMSTER_FINAL_AIRBORNE_HEIGHT = 4.2;
 export const HAMSTER_FINAL_SEARCH_AHEAD = 120;
 export const HAMSTER_FINAL_SEARCH_BEHIND = 70;
 export const HAMSTER_FINAL_BLAST_MARK_SEC = 0.9;
-export const BULL_ULT_SEC = 3;
-export const BULL_ULT_SPEED_MUL = 1.4;
+export const BULL_ULT_SEC = 3.5;
+export const BULL_ULT_SPEED_MUL = 1.28;
+export const BULL_FINISH_SEC = 0.3;
+export const BULL_FINISH_SLAM_AT = 0.18;
+export const BULL_FINISH_RADIUS_KM = 6.5;
+export const BULL_FINISH_RADIUS_M = kartMeters(BULL_FINISH_RADIUS_KM);
+export const BULL_FINISH_AIRBORNE_SEC = 0.8;
+export const BULL_FINISH_AIRBORNE_HEIGHT = 1.8;
+export const BULL_STAMPEDE_KNOCK_MUL = 1.55;
+export const BULL_FINISH_KNOCK_MUL = 1.35;
 export const BULL_SQUASH_HEIGHT_KM = 0.3;
 export const BULL_SQUASH_IN_SEC = 0.1;
 export const BULL_SQUASH_STUN_SEC = 2;
 export const BULL_SQUASH_OUT_SEC = 0.22;
 export const BULL_CEREMONY_SEC = 0.85;
-export const BULL_MANTLE_RISE_SEC = 0.25;
+export const BULL_MANTLE_RISE_SEC = 0.18;
 export const BULL_MANTLE_WARN_SEC = 0.45;
-export const BULL_CRUSH_SHAKE_SEC = 0.28;
+export const BULL_CRUSH_SHAKE_SEC = 0.32;
+export const BULL_CAST_SHAKE_SEC = 0.28;
+export const BULL_FINISH_SHAKE_SEC = 0.42;
 export const BULL_AI_HUNT_MIN_M = 5;
 export const BULL_AI_HUNT_MAX_M = 22;
 export const TANUKI_ULT_SEC = 5;
@@ -1331,7 +1341,7 @@ export const TANUKI_STEAL_FLY_SEC = 0.3;
 export const ULTIMATES: Record<CharacterId, UltimateSpec> = {
   bear: { id: "bear", name: "대지 강타 빙하 장판", duration: BEAR_SLAB_DEPLOY_SEC + BEAR_SLAB_ACTIVE_SEC, speedMul: 1, theme: "#38D9FF" },
   hamster: { id: "hamster", name: "황금 도토리 유성 폭격", duration: HAMSTER_ULT_SEC, speedMul: 1, theme: "#FFD84D" },
-  bull: { id: "bull", name: "붉은 뿔 폭주", duration: BULL_ULT_SEC, speedMul: BULL_ULT_SPEED_MUL, theme: "#FF2A2A" },
+  bull: { id: "bull", name: "용암 폭주 스탬피드", duration: BULL_ULT_SEC, speedMul: BULL_ULT_SPEED_MUL, theme: "#FF2A2A" },
   tanuki: { id: "tanuki", name: "에메랄드 자석 태풍", duration: TANUKI_ULT_SEC, speedMul: 1, theme: "#22E58B" },
 };
 
@@ -1387,8 +1397,8 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
     skillDetail: `쿨 ${UNIQUE_SKILLS.bull.cooldown}초 · 반경 ${UNIQUE_SKILLS.bull.radius ?? UNIQUE_SKILLS.bull.range}m 충격파 · 락온 상대는 거리와 관계없이 적중 · ${UNIQUE_SKILLS.bull.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.bull.slowFactor) * 100)}% · 밀침 ×${UNIQUE_SKILLS.bull.shoveMul ?? 1.2} · 브레이크 방어 가능 · 타이어 피해 0%`,
     skillPractice: `A는 ${UNIQUE_SKILLS.bull.name}! 충격파가 가까운 상대를 자동으로 맞춰. 브레이크를 밟지 않으면 맞고, 막으면 방어돼.`,
     ultTitle: ULTIMATES.bull.name,
-    ultDetail: `${BULL_ULT_SEC}초 · 속도 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}% · CC 면역 · 충돌 시 상대를 Y축 ${BULL_SQUASH_HEIGHT_KM} 카트미터로 ${BULL_SQUASH_STUN_SEC}초 압착 · 두 손 세레모니 · BRAKE 방어 불가(관통)`,
-    ultPractice: `Z는 ${ULTIMATES.bull.name}! ${BULL_ULT_SEC}초 동안 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}%로 달리고, 부딪히면 상대를 ${BULL_SQUASH_STUN_SEC}초 납작하게 만들어. BRAKE로 막을 수 없어!`,
+    ultDetail: `${BULL_ULT_SEC}초 화염 돌진 · 속도 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}% · 타이어·충돌 손실 면역 · 충돌 시 좌우 넉백·스핀 · 종료 시 반경 ${BULL_FINISH_RADIUS_KM} 카트미터 대지 분쇄 · ${BULL_FINISH_AIRBORNE_SEC}초 미니 에어본 · BRAKE 방어 불가(관통)`,
+    ultPractice: `Z는 ${ULTIMATES.bull.name}! ${BULL_ULT_SEC}초 동안 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}%로 돌진하고, 부딪히면 상대를 튕겨내. 끝나면 대지 분쇄 폭발로 마무리해. BRAKE로 막을 수 없어!`,
     traitTitle: "뿔 돌진",
     traitDetail: `15초 타이어 -${TIRE_WEAR_PER_15S_BY_CHAR.bull}% · 벽 충돌 타이어 -${BULL_WALL_TIRE_DAMAGE}% · 카트 충돌 감속 없음 · 카트 충돌 타이어 ${BULL_KART_TIRE_DAMAGE}% · 카트 충돌 시 ${BULL_KART_CHARGE_SEC}초간 +${Math.round((BULL_KART_CHARGE_MUL - 1) * 100)}% 가속 (쿨타임 ${BULL_KART_CHARGE_COOLDOWN_SEC}초)`,
   },

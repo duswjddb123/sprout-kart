@@ -103,9 +103,14 @@ import {
   BULL_SQUASH_HEIGHT_KM,
   BULL_SQUASH_IN_SEC,
   BULL_SQUASH_OUT_SEC,
-  BULL_SQUASH_STUN_SEC,
   BULL_CEREMONY_SEC,
   BULL_CRUSH_SHAKE_SEC,
+  BULL_CAST_SHAKE_SEC,
+  BULL_FINISH_SHAKE_SEC,
+  BULL_FINISH_SLAM_AT,
+  BULL_FINISH_SEC,
+  BULL_FINISH_AIRBORNE_SEC,
+  BULL_FINISH_RADIUS_M,
   BULL_AI_HUNT_MIN_M,
   BULL_AI_HUNT_MAX_M,
   TANUKI_AIRBORNE_SEC,
@@ -273,6 +278,12 @@ import {
   applyMeteorAirborne,
   meteorAirborneLift,
   meteorAirborneProgress,
+  applyBullStampedeHit,
+  applyBullFinishAirborne,
+  bullAirborneLift,
+  bullAirborneProgress,
+  bullFinishActive,
+  startBullFinish,
   applyTornadoAirborne,
   applyTornadoKnockback,
   releaseTornadoPull,
@@ -286,7 +297,6 @@ import {
   tickUltimateTimers,
   ultimateActive,
   ultimateInvuln,
-  applySquashStun,
   bullCrushImmune,
   squashLocked,
   clearSquashState,
@@ -883,6 +893,8 @@ class Game {
   private readonly confuseViews: HamsterConfuseView[] = [];
   private bullHornVfx!: BullHornVfx;
   private readonly bullMantleAge = new Map<string, number>();
+  private readonly bullUltWas = new Map<string, boolean>();
+  private bullCamAge = -1;
   private tanukiStorms: TanukiTornado[] = [];
   private tanukiSteals: TanukiStealFx[] = [];
   private readonly tanukiHitCircles: TornadoHitCircle[] = [];
@@ -2213,7 +2225,10 @@ class Game {
           if (netPose.bullUlt) {
             racer.body.ultimateTimer = Math.max(racer.body.ultimateTimer, 0.12);
             racer.body.ultimateSpeedMul = getUltimate("bull").speedMul;
+            this.bullUltWas.set(racer.body.id, true);
           } else if (this.isNetDriven(racer.body)) {
+            if (this.bullUltWas.get(racer.body.id)) startBullFinish(racer.body);
+            this.bullUltWas.set(racer.body.id, false);
             racer.body.ultimateTimer = 0;
             racer.body.ultimateSpeedMul = 1;
           }
@@ -2267,6 +2282,7 @@ class Game {
       if (racer.visual.id !== racer.body.characterId) this.rebuildVisual(racer);
       const raised = racer.body.isPlayer ? lift : 0;
       const hop = racer.body.airTime > 0 ? Math.sin((1 - racer.body.airTime / JUMP.airTime) * Math.PI) * 1.35 : 0;
+      const finishHop = bullFinishActive(racer.body) ? Math.sin(Math.min(1, racer.body.bullFinishAge / BULL_FINISH_SEC) * Math.PI) * 0.62 : 0;
       const cheer = this.state === "FINISH" && racer.body.isPlayer && this.ceremonyLeft > 0 ? Math.abs(Math.sin(this.time * 9)) * 0.28 : 0;
       const spinSources =
         (racer.body.meteorSpinTimer > 0 ? 1 : 0) |
@@ -2295,7 +2311,9 @@ class Game {
       }
       const impactSide = racer.hitImpactSide ?? 1;
       const meteorAir = racer.body.meteorAirborne && racer.body.airborneTimer > 0;
-      const stormLift = finiteOrZero(meteorAir ? meteorAirborneLift(racer.body) : racer.body.airborneTimer > 0 ? racer.body.airborneHeight : 0);
+      const bullAir = racer.body.bullAirborne && racer.body.airborneTimer > 0;
+      const safeAir = meteorAir || bullAir;
+      const stormLift = finiteOrZero(meteorAir ? meteorAirborneLift(racer.body) : bullAir ? bullAirborneLift(racer.body) : racer.body.airborneTimer > 0 ? racer.body.airborneHeight : 0);
       const stormUp = this.stormLiftAxis(racer.body);
       if (racer.body.airborneLanded) {
         racer.body.airborneLanded = false;
@@ -2306,7 +2324,7 @@ class Game {
       const surfaceLift = racer.body.flying || racer.body.airTime > 0 || onLoop ? 0 : ROAD_SURFACE_LIFT;
       let pose = racer.body.isPlayer ? this.chasePose() : { x: racer.body.x, y: racer.body.y, z: racer.body.z, yaw: racer.body.yaw, pitch: racer.body.pitch };
       if (!finitePose(pose) || !Number.isFinite(pose.pitch)) pose = this.safeKartPose(racer);
-      const targetY = pose.y + raised + hop + surfaceLift - racer.landDip;
+      const targetY = pose.y + raised + hop + finishHop + surfaceLift - racer.landDip;
       const rollDeg = racer.body.mode === "DRIFTING" ? VISUAL_ROLL_DRIFT_DEG : VISUAL_ROLL_STEER_DEG;
       const targetPitch = pose.pitch - racer.willy;
       const targetRoll =
@@ -2338,7 +2356,7 @@ class Game {
         const upX = loopFrame?.nx ?? racer.body.loopUpX;
         const upY = loopFrame?.ny ?? racer.body.loopUpY;
         const upZ = loopFrame?.nz ?? racer.body.loopUpZ;
-        const lift = 0.04 + hitHop + racer.body.impactHop * 0.85 + cheer + squashLift + stormLift;
+        const lift = 0.04 + hitHop + finishHop + racer.body.impactHop * 0.85 + cheer + squashLift + stormLift;
         racer.visual.root.position.set(
           pose.x + upX * lift,
           pose.y + upY * lift,
@@ -2365,21 +2383,21 @@ class Game {
       if (!parked) {
         if (onLoop) this.applyLoopKartPose(racer, racer.visRoll);
         else {
-          const airAge = racer.body.airborneTimer > 0 && !meteorAir ? racer.body.airborneAge : 0;
-          const meteorU = meteorAirborneProgress(racer.body);
+          const airAge = racer.body.airborneTimer > 0 && !safeAir ? racer.body.airborneAge : 0;
+          const meteorU = meteorAir ? meteorAirborneProgress(racer.body) : bullAir ? bullAirborneProgress(racer.body) : 0;
           const meteorArc = Math.sin(meteorU * Math.PI);
-          const meteorSpin = meteorAir ? Math.PI * 2 * (meteorU * meteorU * (3 - 2 * meteorU)) * impactSide : hitYaw;
+          const meteorSpin = safeAir ? Math.PI * 2 * (meteorU * meteorU * (3 - 2 * meteorU)) * impactSide : hitYaw;
           racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + meteorSpin;
-          const tumblePitch = meteorAir ? -(0.5 + Math.sin(meteorU * Math.PI * 3) * 0.12) * meteorArc : airAge > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0;
-          const tumbleRoll = meteorAir ? Math.sin(meteorU * Math.PI * 2) * 0.45 * meteorArc : airAge > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0;
+          const tumblePitch = safeAir ? -(0.5 + Math.sin(meteorU * Math.PI * 3) * 0.12) * meteorArc : airAge > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0;
+          const tumbleRoll = safeAir ? Math.sin(meteorU * Math.PI * 2) * 0.45 * meteorArc : airAge > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0;
           const pitchLimit = groundedVisual ? 0.95 : 0.72;
           racer.visual.root.rotation.x = Math.max(-pitchLimit, Math.min(pitchLimit, racer.visPitch + tumblePitch - impactSquash * 0.16));
           racer.visual.root.rotation.z = Math.max(-0.72, Math.min(0.72, racer.visRoll + tumbleRoll + impactSquash * 0.24 * impactSide));
         }
         if (racer.body.loopLocked && (racer.body.airborneTimer > 0 || racer.body.stormStunTimer > 0)) {
           const airAge = racer.body.airborneAge;
-          if (meteorAir) {
-            const u = meteorAirborneProgress(racer.body);
+          if (safeAir) {
+            const u = meteorAir ? meteorAirborneProgress(racer.body) : bullAirborneProgress(racer.body);
             const arc = Math.sin(u * Math.PI);
             this.loopTumbleE.set(-0.5 * arc, Math.PI * 2 * (u * u * (3 - 2 * u)) * impactSide, Math.sin(u * Math.PI * 2) * 0.45 * arc);
           } else {
@@ -2438,7 +2456,7 @@ class Game {
       this.itemVfx.syncKart({
         id: racer.body.id,
         x: racer.body.x,
-        y: racer.visY + hitHop + (meteorAir ? stormLift : 0),
+        y: racer.visY + hitHop + (safeAir ? stormLift : 0),
         z: racer.body.z,
         yaw: racer.body.yaw,
         clovers: racer.body.isPlayer ? this.clovers : racer.body.cloverCount,
@@ -2713,7 +2731,7 @@ class Game {
     if (this.pitChaseHold > 0) this.pitChaseHold = Math.max(0, this.pitChaseHold - dt);
     this.guardLookTarget(pose);
     if (!pitting && !rear) {
-      this.lookY = pose.y + CAM_LOOK_LIFT + meteorAirborneLift(body) * 0.3;
+      this.lookY = pose.y + CAM_LOOK_LIFT + this.safeAirLift(body) * 0.3;
       this.lookTarget.set(pose.x, this.lookY, pose.z);
       this.lookTarget.addScaledVector(this.forward, CAM_LOOK_FORWARD);
     }
@@ -2792,7 +2810,15 @@ class Game {
       if (t < 0.05) this.fov += 9;
       if (t >= 0.62) this.hamsterGiantCamAge = -1;
     }
-    if (ultimateActive(body) || this.bearCamAge >= 0 || this.hamsterGiantCamAge >= 0 || expressing || punch) {
+    if (this.bullCamAge >= 0) {
+      this.bullCamAge += dt;
+      const t = this.bullCamAge;
+      const bullPunch = t < 0.12 ? 7 : 7 * Math.max(0, 1 - (t - 0.12) / 0.38);
+      targetFov += bullPunch;
+      if (t < 0.04) this.fov += 7;
+      if (t >= 0.52) this.bullCamAge = -1;
+    }
+    if (ultimateActive(body) || this.bearCamAge >= 0 || this.hamsterGiantCamAge >= 0 || this.bullCamAge >= 0 || expressing || punch) {
       this.fov += (targetFov - this.fov) * (1 - Math.exp(-BOOST_FOV_LAMBDA * dt));
     } else {
       this.fov = cruiseFov;
@@ -2807,7 +2833,7 @@ class Game {
     this.camera.fov = horizontalFov(this.fov, this.camera.aspect);
     this.camera.updateProjectionMatrix();
     if (!pitting && !rear && this.state === "RACING" && this.camera.aspect < 1) {
-      this.framePortraitKart(pose.x, pose.y + meteorAirborneLift(body) * 0.55, pose.z, -this.forward.x, -this.forward.z);
+      this.framePortraitKart(pose.x, pose.y + this.safeAirLift(body) * 0.55, pose.z, -this.forward.x, -this.forward.z);
     }
   }
 
@@ -3031,8 +3057,8 @@ class Game {
         ultAura: this.state === "RACING" ? this.ultAura : 0,
         bearIceFlash: this.state === "RACING" ? this.bearIceFlash : 0,
         hamsterMeteorFlash: this.state === "RACING" ? this.hamsterMeteorFlash : 0,
-        reverseText: this.state === "RACING" && body.reverseControlTimer > 0 && !body.meteorAirborne ? `좌우 조작 반전! (${body.reverseControlTimer.toFixed(1)}s)` : "",
-        reverseVignette: this.state === "RACING" && body.reverseControlTimer > 0 && !body.meteorAirborne,
+        reverseText: this.state === "RACING" && body.reverseControlTimer > 0 && !body.meteorAirborne && !body.bullAirborne ? `좌우 조작 반전! (${body.reverseControlTimer.toFixed(1)}s)` : "",
+        reverseVignette: this.state === "RACING" && body.reverseControlTimer > 0 && !body.meteorAirborne && !body.bullAirborne,
         stormStunText: this.state === "RACING" && body.stormStunTimer > 0 ? "폭풍 기절! (1.0s)" : "",
         rearView: this.rearViewActive(),
         rearCamEnabled: this.rearViewAllowed(),
@@ -3363,6 +3389,8 @@ class Game {
     this.hamsterMeteorVfx.reset();
     this.bullHornVfx.reset();
     this.bullMantleAge.clear();
+    this.bullUltWas.clear();
+    this.bullCamAge = -1;
     this.tanukiStorms = [];
     this.tanukiSteals = [];
     this.tanukiTornadoVfx.reset();
@@ -3824,6 +3852,8 @@ class Game {
     this.bearSlabVfx.reset();
     this.bullHornVfx.reset();
     this.bullMantleAge.clear();
+    this.bullUltWas.clear();
+    this.bullCamAge = -1;
     this.tanukiStorms = [];
     this.tanukiSteals = [];
     this.tanukiTornadoVfx.reset();
@@ -4385,8 +4415,13 @@ class Game {
     if (cast.character === "hamster") this.startHamsterBarrage(cast.id);
     if (cast.character === "bull") {
       this.bullMantleAge.set(cast.id, 0);
+      this.bullUltWas.set(cast.id, true);
       this.skillDebuffs = this.skillDebuffs.filter((item) => item.id !== cast.id);
       if (cast.id === this.player().body.id) this.leafUntil = 0;
+      this.bullHornVfx.castFlash(cast.x, cast.y, cast.z);
+      const player = this.player().body;
+      this.camShake.trigger(0.55, BULL_CAST_SHAKE_SEC, { x: cast.x, z: cast.z }, { x: player.x, z: player.z });
+      if (localPlayer) this.bullCamAge = 0;
       // SFX_HOOK: ult_bull_start
     }
     if (cast.character === "tanuki") this.startTanukiUltimate(cast);
@@ -4439,7 +4474,7 @@ class Game {
           else this.ultAiReadyAt = this.time + 0.45;
         }
       }
-      if (!ultimateActive(body)) {
+      if (!ultimateActive(body) && !bullFinishActive(body)) {
         this.bullMantleAge.delete(body.id);
         body.bullHuntLane = null;
         continue;
@@ -4451,7 +4486,9 @@ class Game {
       if (body.characterId === "bull") {
         const age = (this.bullMantleAge.get(body.id) ?? 0) + dt;
         this.bullMantleAge.set(body.id, age);
-        this.aimBullHunt(body);
+        if (ultimateActive(body)) this.aimBullHunt(body);
+        else body.bullHuntLane = null;
+        this.tickBullFinish(body);
       } else if (body.bullHuntLane !== null) body.bullHuntLane = null;
     }
   }
@@ -4746,6 +4783,8 @@ class Game {
     this.hamsterMeteorVfx.reset();
     this.bullHornVfx.reset();
     this.bullMantleAge.clear();
+    this.bullUltWas.clear();
+    this.bullCamAge = -1;
     this.tanukiStorms = [];
     this.tanukiSteals = [];
     this.tanukiTornadoVfx.reset();
@@ -5147,8 +5186,9 @@ class Game {
 
   private resolveBullCrush(): void {
     if (this.state !== "RACING") return;
+    for (const finisher of this.racers) this.tickBullFinish(finisher.body);
     for (const bull of this.racers) {
-      if (!ultimateInvuln(bull.body) || bull.body.asleep || bull.body.finished) continue;
+      if (!ultimateActive(bull.body) || bull.body.characterId !== "bull" || bull.body.asleep || bull.body.finished) continue;
       for (const rival of this.racers) {
         if (rival.body.id === bull.body.id || rival.body.asleep || rival.body.finished) continue;
         const dist = Math.hypot(rival.body.x - bull.body.x, rival.body.z - bull.body.z);
@@ -5164,27 +5204,61 @@ class Game {
         bull.body.ceremonyTimer = BULL_CEREMONY_SEC;
         this.bullHornVfx.crushBurst(mx, rival.body.y, mz);
         const player = this.player().body;
-        this.camShake.trigger(0.62, BULL_CRUSH_SHAKE_SEC, { x: mx, z: mz }, { x: player.x, z: player.z });
+        this.camShake.trigger(0.72, BULL_CRUSH_SHAKE_SEC, { x: mx, z: mz }, { x: player.x, z: player.z });
         // SFX_HOOK: ult_bull_crush_hit
-        // SFX_HOOK: ult_bull_ceremony
-        if (!this.isNetDriven(rival.body)) applySquashStun(rival.body);
-        else {
-          rival.body.squashStunTimer = BULL_SQUASH_STUN_SEC;
-          rival.body.squashAge = 0;
+        if (!this.isNetDriven(rival.body)) {
+          applyBullStampedeHit(rival.body, rival.body.x - bull.body.x, rival.body.z - bull.body.z, bull.body.mass);
         }
+        this.startHitSpin(rival);
         this.playSkillImpact(rival, "bull");
         if (bull.body.isPlayer) {
-          this.skillHitText = "💥 압착! CRUSH!";
+          this.skillHitText = "🔥 폭주 충돌! RAM!";
           this.skillHitUntil = this.time + 1.1;
           this.skillHitSeq += 1;
         }
         if (rival.body.isPlayer) {
           this.flashHitVignette(rival.body);
-          this.skillHitText = "💫 찌그러짐! 2.0초";
-          this.skillHitUntil = this.time + 1.4;
+          this.skillHitText = "💥 튕겨남!";
+          this.skillHitUntil = this.time + 1.2;
           this.skillHitSeq += 1;
         }
       }
+    }
+  }
+
+  private tickBullFinish(body: KartBody): void {
+    if (!bullFinishActive(body)) return;
+    if (body.bullFinishAge < BULL_FINISH_SLAM_AT || body.bullFinishFired) return;
+    body.bullFinishFired = true;
+    this.bullHornVfx.finishBurst(body.x, body.y, body.z, body.yaw);
+    const player = this.player().body;
+    this.camShake.trigger(body.isPlayer ? 1.35 : 0.95, BULL_FINISH_SHAKE_SEC, { x: body.x, z: body.z }, { x: player.x, z: player.z });
+    if (body.isPlayer) this.bullCamAge = 0;
+    for (const rival of this.racers) {
+      if (rival.body.id === body.id || rival.body.asleep || rival.body.finished) continue;
+      const dx = rival.body.x - body.x;
+      const dz = rival.body.z - body.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > BULL_FINISH_RADIUS_M) continue;
+      if (Math.abs(rival.body.y - body.y) >= 4.2 && !rival.body.loopLocked && !body.loopLocked) continue;
+      if (bullCrushImmune(rival.body)) {
+        this.bullHornVfx.clashBurst(rival.body.x, rival.body.y, rival.body.z);
+        continue;
+      }
+      if (!this.isNetDriven(rival.body)) applyBullFinishAirborne(rival.body, dx, dz);
+      this.startHitSpin(rival);
+      this.playSkillImpact(rival, "bull");
+      if (rival.body.isPlayer) {
+        this.flashHitVignette(rival.body);
+        this.skillHitText = "🌋 대지 분쇄!";
+        this.skillHitUntil = this.time + 1.2;
+        this.skillHitSeq += 1;
+      }
+    }
+    if (body.isPlayer) {
+      this.skillHitText = "🌋 대지 분쇄 폭발!";
+      this.skillHitUntil = this.time + 1.1;
+      this.skillHitSeq += 1;
     }
   }
 
@@ -5193,16 +5267,17 @@ class Game {
     for (const racer of this.racers) {
       if (!ultimateInvuln(racer.body) || racer.body.asleep || !racer.visual.root.visible) continue;
       const age = this.bullMantleAge.get(racer.body.id) ?? Math.max(0, getUltimate("bull").duration - racer.body.ultimateTimer);
+      const finishHop = bullFinishActive(racer.body) ? Math.sin(Math.min(1, racer.body.bullFinishAge / BULL_FINISH_SEC) * Math.PI) * 0.55 : 0;
       const slot = this.mantleViews[mantleN] ?? (this.mantleViews[mantleN] = {
         id: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z, yaw: racer.body.yaw, age, remain: racer.body.ultimateTimer, ceremony: racer.body.ceremonyTimer,
       });
       slot.id = racer.body.id;
       slot.x = racer.body.x;
-      slot.y = racer.body.y;
+      slot.y = racer.body.y + finishHop;
       slot.z = racer.body.z;
       slot.yaw = racer.body.yaw;
       slot.age = age;
-      slot.remain = racer.body.ultimateTimer;
+      slot.remain = Math.max(racer.body.ultimateTimer, racer.body.bullFinishTimer);
       slot.ceremony = racer.body.ceremonyTimer;
       mantleN += 1;
     }
@@ -6752,6 +6827,7 @@ class Game {
       airborne: body.airborneTimer > 0 ? q2(body.airborneTimer) : undefined,
       airborneH: body.airborneHeight > 0 ? q2(body.airborneHeight) : undefined,
       meteorAir: body.meteorAirborne ? true : undefined,
+      bullAir: body.bullAirborne ? true : undefined,
       stormStun: body.stormStunTimer > 0 ? q2(body.stormStunTimer) : undefined,
       ceremony: body.ceremonyTimer > 0 ? q2(body.ceremonyTimer) : undefined,
       squashStun: body.squashStunTimer > 0 ? q2(body.squashStunTimer) : undefined,
@@ -6969,7 +7045,8 @@ class Game {
     const stunStarted = nextStun > 0 && body.stormStunTimer <= 0;
     body.airborneTimer = nextAir;
     body.meteorAirborne = nextAir > 0 && pose.meteorAir === true;
-    body.airborneAge = nextAir > 0 ? Math.max(0, TANUKI_AIRBORNE_SEC - nextAir) : 0;
+    body.bullAirborne = nextAir > 0 && pose.bullAir === true && !body.meteorAirborne;
+    body.airborneAge = nextAir > 0 ? Math.max(0, (body.bullAirborne ? BULL_FINISH_AIRBORNE_SEC : TANUKI_AIRBORNE_SEC) - nextAir) : 0;
     body.airborneHeight = nextAir > 0 && typeof pose.airborneH === "number" ? Math.max(0, pose.airborneH) : 0;
     body.stormStunTimer = nextStun;
     if (nextAir <= 0 && nextStun <= 0) body.airborneLanded = false;
@@ -7316,6 +7393,12 @@ class Game {
     return mesh;
   }
 
+  private safeAirLift(body: KartBody): number {
+    if (body.meteorAirborne) return meteorAirborneLift(body);
+    if (body.bullAirborne) return bullAirborneLift(body);
+    return 0;
+  }
+
   private stormLiftAxis(body: KartBody): { x: number; y: number; z: number } {
     if (body.loopLocked) return finite3(body.loopUpX, body.loopUpY, body.loopUpZ) ? { x: body.loopUpX, y: body.loopUpY, z: body.loopUpZ } : { x: 0, y: 1, z: 0 };
     const frame = frameAt(this.runtime, body.s);
@@ -7400,7 +7483,7 @@ class Game {
 
   private syncBlob(racer: Racer): void {
     const ground = frameAt(this.runtime, racer.body.s);
-    const height = Math.max(0, racer.body.y - ground.y) + meteorAirborneLift(racer.body);
+    const height = Math.max(0, racer.body.y - ground.y) + this.safeAirLift(racer.body);
     const fade = Math.max(0.18, 1 - height / 4.2);
     racer.blob.visible = !racer.body.asleep && racer.body.x < 4000 && !racer.body.loopLocked;
     racer.blob.position.set(racer.body.x, ground.y + 0.05, racer.body.z);
@@ -7412,7 +7495,7 @@ class Game {
   private enforceChaseRig(pose: { x: number; y: number; z: number; pitch: number }, body: KartBody): void {
     this.camera.position.x = pose.x - this.forward.x * CHASE_CAM_DIST;
     this.camera.position.z = pose.z - this.forward.z * CHASE_CAM_DIST;
-    this.camera.position.y = this.chaseCamHeight(pose.y, pose.pitch) + meteorAirborneLift(body) * 0.55;
+    this.camera.position.y = this.chaseCamHeight(pose.y, pose.pitch) + this.safeAirLift(body) * 0.55;
     this.clampChaseCameraY(body);
   }
 

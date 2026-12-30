@@ -424,6 +424,7 @@ function readPose(msg, id) {
   if (finiteIn(msg.airborne, 0.01, 1.6)) pose.airborne = round2(msg.airborne);
   if (finiteIn(msg.airborneH, 0.01, 5)) pose.airborneH = round2(msg.airborneH);
   if (msg.meteorAir === true) pose.meteorAir = true;
+  if (msg.bullAir === true) pose.bullAir = true;
   if (finiteIn(msg.stormStun, 0.01, 1.1)) pose.stormStun = round2(msg.stormStun);
   return pose;
 }
