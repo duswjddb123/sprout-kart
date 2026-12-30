@@ -624,7 +624,7 @@ button, input { font-family: inherit; }
 }
 .item-sheet {
   position: absolute;
-  z-index: 80;
+  z-index: 120;
   left: 50%;
   right: auto;
   top: calc(10px + env(safe-area-inset-top));
@@ -644,6 +644,9 @@ button, input { font-family: inherit; }
   pointer-events: none;
   overflow: hidden;
 }
+.item-sheet.hidden {
+  pointer-events: none !important;
+}
 .item-kicker, .item-help { margin: 0; white-space: nowrap; }
 .item-kicker {
   flex: 0 0 auto;
@@ -659,8 +662,9 @@ button, input { font-family: inherit; }
   text-overflow: ellipsis;
   text-shadow: 0 1px 2px rgba(8, 15, 28, 0.85);
 }
-.item-row { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; flex: 1 1 100%; min-width: 0; width: 100%; }
-.item-card {
+.item-row { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; flex: 1 1 100%; min-width: 0; width: 100%; pointer-events: none; }
+.item-card,
+.reward-card {
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -675,13 +679,20 @@ button, input { font-family: inherit; }
   box-shadow: 0 2px 8px rgba(8, 15, 28, 0.22);
   cursor: pointer;
   color: #f8fbff;
-  pointer-events: auto;
+  pointer-events: auto !important;
   font: inherit;
   user-select: none;
   -webkit-user-select: none;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   border-left: 4px solid var(--reward, #2ECC71);
+}
+.item-card *,
+.reward-card * {
+  pointer-events: auto !important;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .item-icon { font-style: normal; font-size: 20px; line-height: 1; flex: 0 0 auto; }
 .item-copy { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; flex: 1 1 auto; }
@@ -3577,7 +3588,7 @@ body.tutorial-open .lobby {
   50% { transform: translateY(4px); }
 }
 body.tutorial-run [data-testid="restart"] { display: none !important; }
-body.tutorial-run .item-sheet { z-index: 80; }
+body.tutorial-run .item-sheet { z-index: 120; }
 body.tutorial-run .tut-run { z-index: 86; }
 body.tutorial-run .lobby-exit-modal { z-index: 88; }
 body.tutorial-intro .item-sheet,

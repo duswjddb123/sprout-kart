@@ -5866,6 +5866,7 @@ class Game {
   }
 
   private chooseItem(id: string): void {
+    if (!this.offerOpen) return;
     this.beginRoulette(id);
     this.itemVfx.burst(this.player().body.x, this.player().body.y, this.player().body.z, "cube");
     this.heldItem = id;

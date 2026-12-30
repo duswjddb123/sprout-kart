@@ -25,7 +25,7 @@ export function createItemPick(onPick: (id: string) => void): ItemPickController
   root.append(title, help, row);
 
   const buttons = [0, 1].map((index) => {
-    const button = el("button", "item-card");
+    const button = el("button", "item-card reward-card");
     button.type = "button";
     const icon = el("i", "item-icon");
     const copy = el("div", "item-copy");
@@ -39,32 +39,78 @@ export function createItemPick(onPick: (id: string) => void): ItemPickController
   });
 
   let current: [OfferCard, OfferCard] | null = null;
+  let shownKey = "";
+  let pickLocked = false;
+  let pointerPick = false;
+
+  const unlockSoon = (): void => {
+    window.setTimeout(() => {
+      pickLocked = false;
+      pointerPick = false;
+    }, 360);
+  };
+
+  const commitPick = (index: 0 | 1): void => {
+    const spec = current?.[index];
+    if (!spec || pickLocked) return;
+    pickLocked = true;
+    onPick(spec.id);
+    unlockSoon();
+  };
+
+  buttons.forEach((card, index) => {
+    const slot = index as 0 | 1;
+    const onPointerPick = (event: Event): void => {
+      event.preventDefault();
+      event.stopPropagation();
+      pointerPick = true;
+      commitPick(slot);
+    };
+    card.button.addEventListener("pointerdown", onPointerPick);
+    card.button.addEventListener("touchstart", onPointerPick, { passive: false });
+    card.button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (pointerPick || pickLocked) {
+        pointerPick = false;
+        pickLocked = false;
+        return;
+      }
+      commitPick(slot);
+    });
+  });
 
   return {
     root,
     show(choices, goal = 7) {
       current = choices;
+      const nextKey = `${goal}:${choices[0].id}:${choices[1].id}`;
       title.textContent = `클로버 ${goal}개`;
-      choices.forEach((spec, index) => {
-        const card = buttons[index];
-        if (!card) return;
-        card.icon.textContent = spec.icon ?? "🍀";
-        card.tag.textContent = spec.categoryTag ?? "";
-        card.name.textContent = spec.name;
-        card.detail.textContent = spec.detail;
-        card.button.style.setProperty("--reward", spec.accentColor ?? "#2ECC71");
-        card.button.dataset.testid = `item-${spec.id}`;
-        card.button.onclick = () => onPick(spec.id);
-      });
+      if (shownKey !== nextKey || root.classList.contains("hidden")) {
+        choices.forEach((spec, index) => {
+          const card = buttons[index];
+          if (!card) return;
+          card.icon.textContent = spec.icon ?? "🍀";
+          card.tag.textContent = spec.categoryTag ?? "";
+          card.name.textContent = spec.name;
+          card.detail.textContent = spec.detail;
+          card.button.style.setProperty("--reward", spec.accentColor ?? "#2ECC71");
+          card.button.dataset.testid = `item-${spec.id}`;
+        });
+        shownKey = nextKey;
+      }
       root.classList.remove("hidden");
     },
     close() {
       current = null;
+      shownKey = "";
+      pickLocked = false;
+      pointerPick = false;
       root.classList.add("hidden");
     },
     pickIndex(index) {
-      const spec = current?.[index];
-      if (spec) onPick(spec.id);
+      pointerPick = false;
+      commitPick(index);
     },
   };
 }
