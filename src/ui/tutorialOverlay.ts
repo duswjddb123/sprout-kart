@@ -208,28 +208,55 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   let introLeaving = false;
   let introLeaveTimer = 0;
 
+  const setIntroInteractive = (on: boolean): void => {
+    const value = on ? "auto" : "none";
+    dialog.style.pointerEvents = value;
+    hint.style.pointerEvents = value;
+    retry.style.pointerEvents = "auto";
+    skip.style.pointerEvents = "auto";
+    dialog.style.opacity = on ? "1" : "";
+    dialog.style.visibility = on ? "visible" : "";
+    hint.style.opacity = on ? "1" : "";
+    hint.style.visibility = on ? "visible" : "";
+    hint.disabled = false;
+    retry.disabled = false;
+    skip.disabled = false;
+    root.classList.toggle("is-intro", on);
+    document.body.classList.toggle("tutorial-intro", on);
+  };
+
   const clearIntroLeave = (): void => {
     if (introLeaveTimer) window.clearTimeout(introLeaveTimer);
     introLeaveTimer = 0;
     introLeaving = false;
-    dialog.classList.remove("is-leaving");
-    dialog.style.pointerEvents = "";
-    hint.style.pointerEvents = "";
+    dialog.classList.remove("is-leaving", "closing", "fade-out", "hidden");
+    hint.classList.remove("closing", "fade-out");
+    setIntroInteractive(false);
+  };
+
+  const restoreIntroUi = (): void => {
+    if (introLeaveTimer) window.clearTimeout(introLeaveTimer);
+    introLeaveTimer = 0;
+    introLeaving = false;
+    dialog.classList.remove("hidden", "is-leaving", "closing", "fade-out");
+    hint.classList.remove("hidden", "closing", "fade-out");
+    hintOpen = true;
+    setIntroInteractive(true);
   };
 
   const beginIntroLeave = (): void => {
     if (introLeaving) return;
     introLeaving = true;
     hintOpen = false;
-    dialog.style.pointerEvents = "none";
-    hint.style.pointerEvents = "none";
+    setIntroInteractive(false);
     dialog.classList.add("is-leaving");
     if (introLeaveTimer) window.clearTimeout(introLeaveTimer);
     introLeaveTimer = window.setTimeout(() => {
       introLeaveTimer = 0;
       introLeaving = false;
-      dialog.classList.remove("is-leaving");
+      dialog.classList.remove("is-leaving", "closing", "fade-out");
       dialog.classList.add("hidden");
+      setIntroInteractive(false);
     }, INTRO_EXIT_MS);
   };
 
@@ -284,31 +311,43 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
     for (const key of highlights) keys.append(el("span", "tut-run-key", PC_KEYS[key]));
   };
 
-  hint.addEventListener("click", (event) => {
+  const stopUiEvent = (event: Event): void => {
     event.preventDefault();
     event.stopPropagation();
-    beginIntroLeave();
-    advance?.();
-  });
-  skip.addEventListener("click", (event) => {
-    event.preventDefault();
+  };
+  const onRootPointer = (event: Event): void => {
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest("button")) return;
     event.stopPropagation();
-    skipHandler?.();
-  });
-  retry.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    retryHandler?.();
-  });
-  lobbyBtn.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    lobbyHandler?.();
-  });
-  retryCharBtn.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    retryCharHandler?.();
+  };
+  root.addEventListener("pointerdown", onRootPointer);
+  root.addEventListener("touchstart", onRootPointer, { passive: true });
+  root.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement | null;
+    const btn = target?.closest("button");
+    if (!btn || !root.contains(btn)) return;
+    stopUiEvent(event);
+    if (btn === hint) {
+      if (!hintOpen || introLeaving || hint.disabled) return;
+      beginIntroLeave();
+      advance?.();
+      return;
+    }
+    if (btn === skip) {
+      skipHandler?.();
+      return;
+    }
+    if (btn === retry) {
+      retryHandler?.();
+      return;
+    }
+    if (btn === lobbyBtn) {
+      lobbyHandler?.();
+      return;
+    }
+    if (btn === retryCharBtn) {
+      retryCharHandler?.();
+    }
   });
   const onKey = (event: KeyboardEvent): void => {
     if (root.classList.contains("hidden") || !hintOpen) return;
@@ -358,18 +397,19 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       meterFill.style.width = `${Math.round(ratio * 100)}%`;
       meterLabel.textContent = model.progressLabel ?? "";
       hint.textContent = model.hint || "실습 시작";
-      if (model.showHint && !introLeaving) {
-        dialog.classList.remove("hidden", "is-leaving");
-        hintOpen = true;
-        hint.classList.remove("hidden");
+      if (model.showHint) {
+        restoreIntroUi();
       } else if (introLeaving) {
         hintOpen = false;
         hint.classList.add("hidden");
         dialog.classList.add("is-leaving");
+        setIntroInteractive(false);
       } else {
         hintOpen = false;
         hint.classList.add("hidden");
         if (!dialog.classList.contains("is-leaving")) dialog.classList.remove("hidden");
+        setIntroInteractive(false);
+        dialog.style.pointerEvents = "none";
       }
       skip.classList.toggle("hidden", model.showSkip === false);
       retry.classList.toggle("hidden", model.showRetry === false);
@@ -426,7 +466,8 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       finale.classList.add("hidden");
       confetti.stop();
       hideRings();
-      document.body.classList.remove("tutorial-run");
+      document.body.classList.remove("tutorial-run", "tutorial-intro");
+      root.classList.remove("is-intro");
       lastHighlights = "";
       liveHighlights = [];
       hintOpen = false;
@@ -476,7 +517,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("orientationchange", onResize);
-      document.body.classList.remove("tutorial-run");
+      document.body.classList.remove("tutorial-run", "tutorial-intro");
       root.remove();
     },
   };

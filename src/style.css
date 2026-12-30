@@ -3301,7 +3301,7 @@ body.tutorial-open .lobby {
 .tut-run {
   position: absolute;
   inset: 0;
-  z-index: 64;
+  z-index: 86;
   pointer-events: none;
 }
 .tut-run.hidden { display: none; }
@@ -3325,6 +3325,11 @@ body.tutorial-open .lobby {
   overflow: hidden;
 }
 .tut-run-dialog.is-tappable { pointer-events: auto; cursor: pointer; }
+.tut-run.is-intro .tut-run-dialog {
+  pointer-events: auto;
+  opacity: 1;
+  visibility: visible;
+}
 .tut-run-dialog.hidden { display: none; }
 .tut-run-dialog.is-leaving {
   pointer-events: none;
@@ -3383,6 +3388,11 @@ body.tutorial-open .lobby {
   pointer-events: auto;
   cursor: pointer;
   touch-action: manipulation;
+}
+.tut-run.is-intro .tut-run-hint {
+  pointer-events: auto;
+  opacity: 1;
+  visibility: visible;
 }
 .tut-run-hint.hidden { display: none; }
 .tut-run-skip {
@@ -3529,7 +3539,16 @@ body.tutorial-open .lobby {
 }
 body.tutorial-run [data-testid="restart"] { display: none !important; }
 body.tutorial-run .item-sheet { z-index: 80; }
-body.tutorial-run .tut-run { z-index: 74; }
+body.tutorial-run .tut-run { z-index: 86; }
+body.tutorial-run .lobby-exit-modal { z-index: 88; }
+body.tutorial-intro .item-sheet,
+body.tutorial-intro .item-sheet .item-card,
+body.tutorial-intro .steer-pad,
+body.tutorial-intro .toast,
+body.tutorial-intro .pit-banner,
+body.tutorial-intro .hud-alert-stack {
+  pointer-events: none;
+}
 
 @media (orientation: portrait) {
   .tut-run-dialog {
@@ -3952,6 +3971,7 @@ body.tutorial-run .tut-run { z-index: 74; }
   min-height: 32px;
   padding: 4px 10px;
   pointer-events: auto;
+  touch-action: manipulation;
 }
 .tut-run-retry {
   border: 0;
