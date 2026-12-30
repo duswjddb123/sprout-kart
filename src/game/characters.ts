@@ -1073,6 +1073,7 @@ export function createCharacterKart(id: CharacterId): KartVisual {
 
 const CHARACTER_GLB_PATHS: Partial<Record<CharacterId, string>> = {
   bear: "assets/models/characters/sprout_bear.glb",
+  hamster: "assets/models/characters/sprout_hamster.glb",
   tanuki: "assets/models/characters/sprout_tanuki.glb",
 };
 const kartFitBox = new THREE.Box3();
