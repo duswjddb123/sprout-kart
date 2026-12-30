@@ -1071,19 +1071,24 @@ export function createCharacterKart(id: CharacterId): KartVisual {
   return visual;
 }
 
-const BEAR_GLB_PATH = "assets/models/characters/sprout_bear.glb";
+const CHARACTER_GLB_PATHS: Partial<Record<CharacterId, string>> = {
+  bear: "assets/models/characters/sprout_bear.glb",
+  tanuki: "assets/models/characters/sprout_tanuki.glb",
+};
 const kartFitBox = new THREE.Box3();
 const kartFitSize = new THREE.Vector3();
 const kartFitCenter = new THREE.Vector3();
 const kartFitPoint = new THREE.Vector3();
 
-function prepareBearGltf(): Promise<THREE.Object3D | null> {
-  const cached = glbCache.get("bear");
+function prepareCharacterGltf(id: CharacterId): Promise<THREE.Object3D | null> {
+  const path = CHARACTER_GLB_PATHS[id];
+  if (!path) return Promise.resolve(null);
+  const cached = glbCache.get(id);
   if (cached) return cached;
   const pending = new Promise<THREE.Object3D | null>((resolve) => {
     const loader = new GLTFLoader();
     loader.load(
-      `${import.meta.env.BASE_URL}${BEAR_GLB_PATH}`,
+      `${import.meta.env.BASE_URL}${path}`,
       (gltf) => {
         const model = gltf.scene;
         model.traverse((obj) => {
@@ -1113,7 +1118,7 @@ function prepareBearGltf(): Promise<THREE.Object3D | null> {
       () => resolve(null),
     );
   });
-  glbCache.set("bear", pending);
+  glbCache.set(id, pending);
   return pending;
 }
 
@@ -1129,7 +1134,7 @@ function measureKartFootprint(visual: KartVisual): { length: number; width: numb
   };
 }
 
-function bearNoseOnPositiveZ(model: THREE.Object3D): boolean {
+function kartNoseOnPositiveZ(model: THREE.Object3D): boolean {
   model.updateMatrixWorld(true);
   kartFitBox.setFromObject(model);
   const zCut = Math.max(0.2, kartFitBox.max.z * 0.72);
@@ -1158,7 +1163,7 @@ function bearNoseOnPositiveZ(model: THREE.Object3D): boolean {
   return plusY / plusN <= minusY / minusN;
 }
 
-function fitBearModel(model: THREE.Object3D, target: { length: number; width: number; minY: number }): boolean {
+function fitKartModel(model: THREE.Object3D, target: { length: number; width: number; minY: number }): boolean {
   model.position.set(0, 0, 0);
   model.rotation.set(0, 0, 0);
   model.scale.set(1, 1, 1);
@@ -1168,7 +1173,7 @@ function fitBearModel(model: THREE.Object3D, target: { length: number; width: nu
   kartFitBox.getSize(kartFitSize);
   if (kartFitSize.x > kartFitSize.z * 1.08) model.rotation.y = Math.PI / 2;
   model.updateMatrixWorld(true);
-  if (!bearNoseOnPositiveZ(model)) model.rotation.y += Math.PI;
+  if (!kartNoseOnPositiveZ(model)) model.rotation.y += Math.PI;
   model.updateMatrixWorld(true);
   kartFitBox.setFromObject(model);
   kartFitBox.getSize(kartFitSize);
@@ -1192,7 +1197,7 @@ function fitBearModel(model: THREE.Object3D, target: { length: number; width: nu
   return true;
 }
 
-function hideProceduralBearBody(visual: KartVisual): void {
+function hideProceduralKartBody(visual: KartVisual): void {
   const keep = new Set<THREE.Object3D>([
     visual.sparks,
     visual.smoke,
@@ -1219,14 +1224,14 @@ function hideProceduralBearBody(visual: KartVisual): void {
 }
 
 function mountExternalModel(visual: KartVisual): void {
-  if (visual.id !== "bear") return;
-  void prepareBearGltf().then((template) => {
+  if (!CHARACTER_GLB_PATHS[visual.id]) return;
+  void prepareCharacterGltf(visual.id).then((template) => {
     if (!template || !visual.root.parent || visual.guard.external) return;
     restoreKartVisual(visual);
     const target = measureKartFootprint(visual);
     const model = template.clone(true);
-    if (!fitBearModel(model, target)) return;
-    hideProceduralBearBody(visual);
+    if (!fitKartModel(model, target)) return;
+    hideProceduralKartBody(visual);
     model.visible = true;
     visual.tilt.add(model);
     visual.guard.external = model;
