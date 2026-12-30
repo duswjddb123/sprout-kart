@@ -20,7 +20,7 @@ import {
   TUTORIAL_TRACK_LENGTH,
   type TrackDef,
 } from "../../config/constants";
-import { positiveMod } from "../math";
+import { lerp, positiveMod, wrapAngle } from "../math";
 import { buildSampleGrid, gridFor } from "../sampleGrid";
 import { buildPitNetwork, pitGateOpen, verifyPitNetwork, type PitNetwork } from "../pitHub";
 import { planStairs, type BoostRamp, type StairSpec } from "../ramps";
@@ -38,6 +38,10 @@ export interface Frame {
   tz: number;
   nx: number;
   nz: number;
+  bank?: number;
+  ux?: number;
+  uy?: number;
+  uz?: number;
 }
 
 export type PitId = 1 | 2 | 3 | 4;
@@ -430,6 +434,34 @@ function outwardSide(curve: THREE.CatmullRomCurve3, length: number, t: number): 
 }
 
 
+function smoothstep(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * (3 - 2 * x);
+}
+
+function sampleBank(prev: Frame, next: Frame, span: number): number {
+  const yaw0 = Math.atan2(prev.tx, prev.tz);
+  const yaw1 = Math.atan2(next.tx, next.tz);
+  const kappa = wrapAngle(yaw1 - yaw0) / Math.max(span * 2, 0.4);
+  return Math.max(-0.22, Math.min(0.22, kappa * 4.2));
+}
+
+function surfaceUp(tx: number, ty: number, tz: number, nx: number, nz: number, bank: number): { ux: number; uy: number; uz: number } {
+  const pitch = Math.atan(ty);
+  const cp = Math.cos(pitch);
+  const sp = Math.sin(pitch);
+  let ux = -tx * sp;
+  let uy = cp;
+  let uz = -tz * sp;
+  const cb = Math.cos(bank);
+  const sb = Math.sin(bank);
+  const rx = ux * cb + nx * sb;
+  const ry = uy * cb;
+  const rz = uz * cb + nz * sb;
+  const len = Math.hypot(rx, ry, rz) || 1;
+  return { ux: rx / len, uy: ry / len, uz: rz / len };
+}
+
 function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
   const t2 = t * t;
   const t3 = t2 * t;
@@ -454,21 +486,35 @@ export function frameAt(track: TrackRuntime, s: number): Frame {
   const b = track.samples[(index + 1) % count];
   const next = track.samples[(index + 2) % count];
   const u = scaled - Math.floor(scaled);
+  const w = smoothstep(u);
   const x = catmullRom(prev.x, a.x, b.x, next.x, u);
-  const y = catmullRom(prev.y, a.y, b.y, next.y, u);
   const z = catmullRom(prev.z, a.z, b.z, next.z, u);
+  const yMesh = lerp(a.y, b.y, w);
+  const yCurve = catmullRom(prev.y, a.y, b.y, next.y, u);
+  const y = lerp(yMesh, yCurve, 0.28);
   const dx = catmullRomDeriv(prev.x, a.x, b.x, next.x, u);
-  const dy = catmullRomDeriv(prev.y, a.y, b.y, next.y, u);
   const dz = catmullRomDeriv(prev.z, a.z, b.z, next.z, u);
   const horiz = Math.hypot(dx, dz);
   const span = track.length / count;
-  let tx = horiz > 0.08 ? dx / horiz : a.tx;
-  let tz = horiz > 0.08 ? dz / horiz : a.tz;
+  let tx = lerp(a.tx, b.tx, w);
+  let tz = lerp(a.tz, b.tz, w);
+  const tanMag = Math.hypot(tx, tz);
+  if (tanMag > 0.08) {
+    tx /= tanMag;
+    tz /= tanMag;
+  } else if (horiz > 0.08) {
+    tx = dx / horiz;
+    tz = dz / horiz;
+  } else {
+    tx = a.tx;
+    tz = a.tz;
+  }
+  const ty = lerp(a.ty, b.ty, w);
+  const bank = lerp(sampleBank(prev, a, span), sampleBank(a, b, span), w);
   if (track.iceLoop) {
     const after = positiveMod(wrapped - track.iceLoop.railS1, track.length);
     if (after < 6) {
-      const w = after / 6;
-      const blend = w * w * (3 - 2 * w);
+      const blend = smoothstep(after / 6);
       const mx = track.iceLoop.tx + (tx - track.iceLoop.tx) * blend;
       const mz = track.iceLoop.tz + (tz - track.iceLoop.tz) * blend;
       const mag = Math.hypot(mx, mz) || 1;
@@ -476,16 +522,23 @@ export function frameAt(track: TrackRuntime, s: number): Frame {
       tz = mz / mag;
     }
   }
+  const nx = tz;
+  const nz = -tx;
+  const up = surfaceUp(tx, ty, tz, nx, nz, bank);
   return {
     s: wrapped,
     x,
     y,
     z,
     tx,
-    ty: dy / Math.max(span, 1e-4),
+    ty,
     tz,
-    nx: tz,
-    nz: -tx,
+    nx,
+    nz,
+    bank,
+    ux: up.ux,
+    uy: up.uy,
+    uz: up.uz,
   };
 }
 

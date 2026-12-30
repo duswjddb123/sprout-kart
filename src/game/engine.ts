@@ -11,6 +11,7 @@ import {
   CAM_UPHILL_LIFT,
   CAM_FOLLOW_K,
   CAM_LOOK_K,
+  CAM_LOOK_Y_K,
   BOOST_FOV_LAMBDA,
   CAM_BASE_FOV,
   DRIFT,
@@ -38,6 +39,7 @@ import {
   SUSPENSION_PITCH_LAMBDA,
   SUSPENSION_ROLL_LAMBDA,
   SUSPENSION_Y_LAMBDA,
+  CAM_Y_FOLLOW_K,
   SPEED_LINES_IMPACT_SEC,
   REAR_CAM_DIST,
   REAR_CAM_HEIGHT,
@@ -1035,7 +1037,11 @@ class Game {
   private techUntil = 0;
   private prevBoostFx = false;
   private cameraYaw = 0;
+  private cameraPitch = 0;
+  private cameraRoll = 0;
   private logicalHeadingYaw = 0;
+  private readonly poseEuler = new THREE.Euler(0, 0, 0, "YXZ");
+  private readonly poseQuat = new THREE.Quaternion();
   private readonly loopCamUp = new THREE.Vector3(0, 1, 0);
   private readonly loopKartQuat = new THREE.Quaternion();
   private readonly loopBasis = new THREE.Matrix4();
@@ -2337,21 +2343,22 @@ class Game {
       const targetY = pose.y + raised + hop + finishHop + surfaceLift - racer.landDip;
       const rollDeg = racer.body.mode === "DRIFTING" ? VISUAL_ROLL_DRIFT_DEG : VISUAL_ROLL_STEER_DEG;
       const targetPitch = pose.pitch - racer.willy;
+      const roadBank = onLoop ? 0 : (frameAt(this.runtime, racer.body.s).bank ?? 0);
       const targetRoll =
         racer.body.steerVisual * ((rollDeg * Math.PI) / 180) +
         (racer.body.impactRoll * Math.PI) / 180 +
-        racer.body.iceSlideYaw * 0.25;
+        racer.body.iceSlideYaw * 0.25 +
+        roadBank;
       racer.willy += (0 - racer.willy) * (1 - Math.exp(-7 * dt));
       racer.landDip += (0 - racer.landDip) * (1 - Math.exp(-9 * dt));
       if (racer.body.flying || racer.body.airTime > 0) racer.trickSpin += dt * Math.PI * 2 * 0.85;
       else racer.trickSpin += (0 - racer.trickSpin) * (1 - Math.exp(-10 * dt));
       const groundedVisual = !racer.body.flying && racer.body.airTime <= 0 && !onLoop;
       if (!finite3(racer.visY, racer.visPitch, racer.visRoll)) racer.visReady = false;
-      if (!racer.visReady || groundedVisual) {
+      if (!racer.visReady) {
         racer.visY = targetY;
         racer.visPitch = targetPitch;
-        if (!racer.visReady) racer.visRoll = targetRoll;
-        else racer.visRoll += (targetRoll - racer.visRoll) * (1 - Math.exp(-SUSPENSION_ROLL_LAMBDA * dt));
+        racer.visRoll = targetRoll;
         racer.visReady = true;
       } else {
         racer.visY += (targetY - racer.visY) * (1 - Math.exp(-SUSPENSION_Y_LAMBDA * dt));
@@ -2397,12 +2404,21 @@ class Game {
           const meteorU = meteorAir ? meteorAirborneProgress(racer.body) : bullAir ? bullAirborneProgress(racer.body) : 0;
           const meteorArc = Math.sin(meteorU * Math.PI);
           const meteorSpin = safeAir ? Math.PI * 2 * (meteorU * meteorU * (3 - 2 * meteorU)) * impactSide : hitYaw;
-          racer.visual.root.rotation.y = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + meteorSpin;
+          const yawNow = pose.yaw + (racer.body.flying || racer.body.airTime > 0 ? racer.trickSpin : 0) + meteorSpin;
           const tumblePitch = safeAir ? -(0.5 + Math.sin(meteorU * Math.PI * 3) * 0.12) * meteorArc : airAge > 0 ? Math.sin(airAge * 11.2) * 0.34 : 0;
           const tumbleRoll = safeAir ? Math.sin(meteorU * Math.PI * 2) * 0.45 * meteorArc : airAge > 0 ? Math.cos(airAge * 13.1) * 0.38 : 0;
           const pitchLimit = groundedVisual ? 0.95 : 0.72;
-          racer.visual.root.rotation.x = Math.max(-pitchLimit, Math.min(pitchLimit, racer.visPitch + tumblePitch - impactSquash * 0.16));
-          racer.visual.root.rotation.z = Math.max(-0.72, Math.min(0.72, racer.visRoll + tumbleRoll + impactSquash * 0.24 * impactSide));
+          const pitchNow = Math.max(-pitchLimit, Math.min(pitchLimit, racer.visPitch + tumblePitch - impactSquash * 0.16));
+          const rollNow = Math.max(-0.72, Math.min(0.72, racer.visRoll + tumbleRoll + impactSquash * 0.24 * impactSide));
+          if (safeAir || racer.body.flying || racer.body.airTime > 0) {
+            racer.visual.root.rotation.y = yawNow;
+            racer.visual.root.rotation.x = pitchNow;
+            racer.visual.root.rotation.z = rollNow;
+          } else {
+            this.poseEuler.set(pitchNow, yawNow, rollNow, "YXZ");
+            this.poseQuat.setFromEuler(this.poseEuler);
+            racer.visual.root.quaternion.slerp(this.poseQuat, 1 - Math.exp(-SUSPENSION_ROLL_LAMBDA * dt));
+          }
         }
         if (racer.body.loopLocked && (racer.body.airborneTimer > 0 || racer.body.stormStunTimer > 0)) {
           const airAge = racer.body.airborneAge;
@@ -2626,10 +2642,14 @@ class Game {
     return projectNear(this.runtime, x, z, body.s, body.y).frame.y;
   }
 
-  private clampChaseCameraY(body: KartBody): void {
+  private clampChaseCameraY(body: KartBody, dt = 1 / 60): void {
     const floor = this.cameraGroundY(this.camera.position.x, this.camera.position.z, body) + CAM_GROUND_CLEARANCE;
-    this.cameraY = Math.max(this.camera.position.y, floor);
-    this.camera.position.y = this.cameraY;
+    this.cameraY = this.camera.position.y;
+    if (this.cameraY < floor) {
+      const follow = 1 - Math.exp(-CAM_Y_FOLLOW_K * dt);
+      this.cameraY += (floor - this.cameraY) * Math.max(follow, 0.35);
+      this.camera.position.y = this.cameraY;
+    }
   }
 
   private updateCamera(dt: number): void {
@@ -2717,15 +2737,19 @@ class Game {
       this.lookY = this.look.y;
     } else {
       const back = CHASE_CAM_DIST;
-      const height = this.chaseCamHeight(pose.y, pose.pitch);
+      const height = this.chaseCamHeight(pose.y, this.cameraPitch);
       this.desired.set(pose.x, height, pose.z);
       this.desired.addScaledVector(this.forward, -back);
       this.look.set(pose.x, pose.y + CAM_LOOK_LIFT, pose.z);
       this.look.addScaledVector(this.forward, CAM_LOOK_FORWARD);
-      this.camera.position.copy(this.desired);
-      this.cameraY = this.desired.y;
-      this.lookY = this.look.y;
+      this.camera.position.x = this.desired.x;
+      this.camera.position.z = this.desired.z;
+      const yFollow = this.snapCam ? 1 : 1 - Math.exp(-CAM_Y_FOLLOW_K * dt);
+      this.camera.position.y += (this.desired.y - this.camera.position.y) * yFollow;
+      this.cameraY = this.camera.position.y;
+      this.lookY += ((this.look.y - this.lookY) * (this.snapCam ? 1 : 1 - Math.exp(-CAM_LOOK_Y_K * dt)));
       this.lookTarget.copy(this.look);
+      this.lookTarget.y = this.lookY;
     }
     if (pitting) {
       if (this.snapCam) {
@@ -2737,11 +2761,15 @@ class Game {
         this.lookTarget.lerp(this.look, 1 - Math.exp(-CAM_LOOK_K * dt));
       }
     }
-    if (!pitting && !rear) this.enforceChaseRig(pose, body);
+    const camFollow = 1 - Math.exp(-CAM_Y_FOLLOW_K * dt);
+    this.cameraPitch += (pose.pitch - this.cameraPitch) * camFollow;
+    this.cameraRoll += (this.player().visRoll * 0.42 - this.cameraRoll) * camFollow;
+    if (!pitting && !rear) this.enforceChaseRig(pose, body, dt);
     if (this.pitChaseHold > 0) this.pitChaseHold = Math.max(0, this.pitChaseHold - dt);
     this.guardLookTarget(pose);
     if (!pitting && !rear) {
-      this.lookY = pose.y + CAM_LOOK_LIFT + this.safeAirLift(body) * 0.3;
+      const wantLookY = pose.y + CAM_LOOK_LIFT + this.safeAirLift(body) * 0.3;
+      this.lookY += (wantLookY - this.lookY) * (1 - Math.exp(-CAM_LOOK_Y_K * dt));
       this.lookTarget.set(pose.x, this.lookY, pose.z);
       this.lookTarget.addScaledVector(this.forward, CAM_LOOK_FORWARD);
     }
@@ -2776,7 +2804,7 @@ class Game {
         this.camera.position.y += Math.cos(this.time * 83) * amp * 0.6;
       }
     }
-    if (!pitting && !rear) this.clampChaseCameraY(body);
+    if (!pitting && !rear) this.clampChaseCameraY(body, dt);
     const cam = this.camera.position;
     const aim = this.lookTarget;
     if (!finite3(cam.x, cam.y, cam.z) || !finite3(aim.x, aim.y, aim.z) || !finite3(this.forward.x, this.forward.y, this.forward.z)) {
@@ -2790,7 +2818,11 @@ class Game {
       this.lookY = aim.y;
       this.loopCamUp.set(0, 1, 0);
     }
-    this.camera.up.set(0, 1, 0);
+    this.camera.up.set(
+      this.left.x * Math.sin(this.cameraRoll),
+      Math.cos(this.cameraRoll),
+      this.left.z * Math.sin(this.cameraRoll),
+    );
     this.camera.lookAt(this.lookTarget);
     this.fadeOccluders();
     const expressing = isPitExpress(this.state);
@@ -7518,11 +7550,13 @@ class Game {
     material.opacity = 0.72 * fade;
   }
 
-  private enforceChaseRig(pose: { x: number; y: number; z: number; pitch: number }, body: KartBody): void {
+  private enforceChaseRig(pose: { x: number; y: number; z: number; pitch: number }, body: KartBody, dt: number): void {
     this.camera.position.x = pose.x - this.forward.x * CHASE_CAM_DIST;
     this.camera.position.z = pose.z - this.forward.z * CHASE_CAM_DIST;
-    this.camera.position.y = this.chaseCamHeight(pose.y, pose.pitch) + this.safeAirLift(body) * 0.55;
-    this.clampChaseCameraY(body);
+    const wantY = this.chaseCamHeight(pose.y, this.cameraPitch) + this.safeAirLift(body) * 0.55;
+    const follow = this.snapCam ? 1 : 1 - Math.exp(-CAM_Y_FOLLOW_K * dt);
+    this.camera.position.y += (wantY - this.camera.position.y) * follow;
+    this.clampChaseCameraY(body, dt);
   }
 
   private guardLookTarget(pose: { x: number; y: number; z: number }): void {

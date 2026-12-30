@@ -65,6 +65,7 @@ function seatOnMainRoad(body: KartBody, track: TrackRuntime, trackS: number, lat
   body.wallBounceNx = 0;
   body.wallBounceNz = 0;
   body.wallCooldown = 0;
+  body.wallPenaltyImmuneTimer = 0;
   body.wallCollisionCooldown = 0;
   body.bumpTimer = 0;
   body.scrape = 0;

@@ -18,6 +18,8 @@ import {
   giftPickupReach,
   SUSPENSION_PITCH_LAMBDA,
   SUSPENSION_Y_LAMBDA,
+  GROUND_FOLLOW_LAMBDA,
+  GROUND_FOLLOW_DOWN_LAMBDA,
   WALL_KNOCK_SEC,
   WALL_SAFE_INSET,
   UNSTUCK_HOLD_SEC,
@@ -39,6 +41,8 @@ import {
   STAIR_BOOST_MULT,
   WALL_COLLISION_COOLDOWN_SEC,
   WALL_PENALTY_COOLDOWN_SEC,
+  WALL_PENALTY_IMMUNE_SEC,
+  WALL_PUSH_IN_MARGIN,
   COLLISION_SLOW_IMMUNITY_SEC,
   WALL_BOUNCE_RETAIN,
   WALL_BOUNCE_MIN_KMH,
@@ -257,6 +261,7 @@ export interface KartBody {
   scrape: number;
   hitCooldown: number;
   wallCooldown: number;
+  wallPenaltyImmuneTimer: number;
   radius: number;
   halfLength: number;
   mass: number;
@@ -516,6 +521,7 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     scrape: 0,
     hitCooldown: 0,
     wallCooldown: 0,
+    wallPenaltyImmuneTimer: 0,
     radius: 0.92,
     halfLength: KART_BODY_LENGTH * 0.5,
     mass: 1,
@@ -746,6 +752,7 @@ export function resetRaceState(body: KartBody): void {
   body.scrape = 0;
   body.hitCooldown = 0;
   body.wallCooldown = 0;
+  body.wallPenaltyImmuneTimer = 0;
   body.bumpTimer = 0;
   body.airTime = 0;
   body.asleep = false;
@@ -1528,7 +1535,7 @@ export function applyCollisionPenalty(body: KartBody, source: "wall" | "vehicle"
     body.speedNotes.push({ kind: "slow", percent: slowPct });
   }
   if (source === "wall") {
-    if (body.wallCollisionCooldown > 0) return;
+    if (body.wallPenaltyImmuneTimer > 0 || body.wallCollisionCooldown > 0) return;
     body.wallCollisionCooldown = WALL_COLLISION_COOLDOWN_SEC;
     if (body.tireCoolTimer <= 0) loseCollisionTire(body, spec.wallTireDamage);
     return;
@@ -1669,6 +1676,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   body.boostCooldown = Math.max(0, body.boostCooldown - dt);
   body.hitCooldown = Math.max(0, body.hitCooldown - dt);
   body.wallCooldown = Math.max(0, body.wallCooldown - dt);
+  body.wallPenaltyImmuneTimer = Math.max(0, body.wallPenaltyImmuneTimer - dt);
   body.pitLock = Math.max(0, body.pitLock - dt);
   body.pitGrace = Math.max(0, body.pitGrace - dt);
   body.scrape = Math.max(0, body.scrape - dt);
@@ -2246,7 +2254,8 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
       iz = -projWall.frame.nz * side;
     }
   }
-  const freshHit = body.wallCooldown <= 0;
+  const penaltyImmune = body.wallPenaltyImmuneTimer > 0;
+  const freshHit = !penaltyImmune && body.wallCooldown <= 0;
   if (freshHit) {
     body.wallHit = true;
     body.wallCooldown = WALL_PENALTY_COOLDOWN_SEC;
@@ -2307,17 +2316,33 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
     body.iceSlideYaw *= 0.25;
   }
 
+  const reboundOut = -(body.wallReboundVx * ix + body.wallReboundVz * iz);
+  if (reboundOut > 0) {
+    body.wallReboundVx += ix * reboundOut;
+    body.wallReboundVz += iz * reboundOut;
+  }
+  const iceOut = -(body.iceVx * ix + body.iceVz * iz);
+  if (iceOut > 0) {
+    body.iceVx += ix * iceOut;
+    body.iceVz += iz * iceOut;
+    const iceMag = Math.hypot(body.iceVx, body.iceVz);
+    if (iceMag > 1e-4) {
+      body.iceVx /= iceMag;
+      body.iceVz /= iceMag;
+    } else {
+      body.iceVx = slideTx;
+      body.iceVz = slideTz;
+    }
+  }
+
   if (!body.flying && body.wallReboundCooldown <= 0) {
     body.wallReboundCooldown = 0.65;
-    const pushClear = WALL_BOUNCE_PUSH_OUT;
+    const pushClear = Math.max(WALL_BOUNCE_PUSH_OUT, WALL_PUSH_IN_MARGIN);
     body.x += ix * pushClear;
     body.z += iz * pushClear;
-    const reboundSpeed = clamp(Math.max(body.speed, 8) * (0.04 + 0.07 * Math.max(0, into)), 0.7, 2.1);
-    const rebX = ix * 0.62 + slideTx * 0.38;
-    const rebZ = iz * 0.62 + slideTz * 0.38;
-    const rebMag = Math.hypot(rebX, rebZ) || 1;
-    body.wallReboundVx = (rebX / rebMag) * reboundSpeed;
-    body.wallReboundVz = (rebZ / rebMag) * reboundSpeed;
+    const reboundSpeed = clamp(Math.max(body.speed, 8) * (0.03 + 0.05 * Math.max(0, into)), 0.45, 1.4);
+    body.wallReboundVx = ix * reboundSpeed * 0.55 + slideTx * reboundSpeed * 0.45;
+    body.wallReboundVz = iz * reboundSpeed * 0.55 + slideTz * reboundSpeed * 0.45;
     body.wallKnockTimer = Math.max(body.wallKnockTimer, WALL_KNOCK_SEC * 0.45);
     body.wallBounceTimer = WALL_KNOCK_SEC;
     body.wallBounceNx = ix;
@@ -2330,17 +2355,21 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
     if (body.mode === "DRIFTING" && into > 0.32) {
       releaseDriftCharge(body, false);
     }
-  } else if (!body.flying && into > 0.04) {
-    body.x += ix * 0.04;
-    body.z += iz * 0.04;
+  } else if (!body.flying) {
+    body.x += ix * 0.08;
+    body.z += iz * 0.08;
+    body.wallReboundVx += ix * 0.22;
+    body.wallReboundVz += iz * 0.22;
   }
+  pushKartInsideWall(body, track, ix, iz);
 
-  if (!freshHit || body.flying || body.wallCollisionCooldown > 0) return;
+  if (penaltyImmune || !freshHit || body.flying) return;
   if (pitExitBuffActive(body)) return;
   if (ultimateActive(body) && body.characterId === "bull") return;
   const wasSlowImmune = collisionSlowImmune(body);
   applyCollisionPenalty(body, "wall");
   body.wallCollisionCooldown = Math.max(body.wallCollisionCooldown, WALL_COLLISION_COOLDOWN_SEC);
+  if (body.wallPenaltyImmuneTimer <= 0) body.wallPenaltyImmuneTimer = WALL_PENALTY_IMMUNE_SEC;
   if (!wasSlowImmune) {
     const prevSpeed = body.speed;
     const minMps = WALL_BOUNCE_MIN_KMH / HUD_KMH_PER_MPS;
@@ -2358,6 +2387,23 @@ function handleWallContact(body: KartBody, nx: number, nz: number, track: TrackR
     }
     armCollisionSlowImmunity(body);
   }
+}
+
+function pushKartInsideWall(body: KartBody, track: TrackRuntime, ix: number, iz: number): void {
+  if (body.flying || body.inPitLane) return;
+  const proj = projectNear(track, body.x, body.z, body.s, body.y);
+  const half = track.def.roadHalfWidth;
+  const limit = half - body.radius - Math.max(PIT_WALL_MARGIN, WALL_SAFE_INSET) - WALL_PUSH_IN_MARGIN;
+  if (limit <= 0.4) return;
+  if (Math.abs(proj.lateral) <= limit) {
+    body.x += ix * 0.06;
+    body.z += iz * 0.06;
+    return;
+  }
+  const sign = proj.lateral > 0 ? 1 : -1;
+  const delta = sign * limit - proj.lateral;
+  body.x += proj.frame.nx * delta;
+  body.z += proj.frame.nz * delta;
 }
 
 export function driftChargeNeed(body: KartBody): number {
@@ -3311,7 +3357,15 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
       : proj.frame.y;
   const targetY = rampY ?? roadY;
   const grounded = !body.flying && body.airTime <= 0;
-  if (grounded) {
+  const skillAir = body.airborneTimer > 0;
+  if (grounded && !skillAir) {
+    const dy = targetY - body.y;
+    const lambda = dy < 0 ? GROUND_FOLLOW_DOWN_LAMBDA : GROUND_FOLLOW_LAMBDA;
+    const follow = 1 - Math.exp(-lambda * dt);
+    body.y += dy * follow;
+    if (body.y < targetY) body.y = targetY;
+    if (body.y > targetY + 0.1) body.y += (targetY + 0.1 - body.y) * follow;
+  } else if (grounded) {
     body.y = targetY;
   } else {
     const follow = 1 - Math.exp(-SUSPENSION_Y_LAMBDA * dt);
@@ -3320,21 +3374,22 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   const pitFloor = USE_BLACKHOLE_PIT_TUNNEL ? null : pitSurfaceY(track, body.x, body.z, body.s, body.y);
   if (pitFloor !== null && body.y < pitFloor) body.y = pitFloor;
   const roadPitch = Math.atan2(proj.frame.ty, Math.hypot(proj.frame.tx, proj.frame.tz) || 1);
+  const pitchFollow = 1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt);
   if (ramp) {
     if (track.def.id === "forest") {
-      body.pitch = grounded ? roadPitch : body.pitch + (roadPitch - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
+      body.pitch += (roadPitch - body.pitch) * pitchFollow;
     } else {
       const along = (body.x - ramp.x) * ramp.tx + (body.z - ramp.z) * ramp.tz + ramp.length * 0.5;
       const slope = along < ramp.length * 0.58 ? ramp.height / (ramp.length * 0.58) : -ramp.height / (ramp.length * 0.42);
       const rampPitch = Math.atan(slope);
-      body.pitch = grounded ? rampPitch : body.pitch + (rampPitch - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
+      body.pitch += (rampPitch - body.pitch) * pitchFollow;
     }
     const facing = Math.sin(body.yaw) * ramp.tx + Math.cos(body.yaw) * ramp.tz;
     if (!body.rampLatch && facing > 0.35 && body.stairBoostCooldown <= 0 && body.tornadoPullTimer <= 0 && body.tornadoKnockTimer <= 0) beginFlight(body, track);
     body.rampLatch = true;
   } else {
     body.rampLatch = false;
-    body.pitch = grounded ? roadPitch : body.pitch + (roadPitch - body.pitch) * (1 - Math.exp(-SUSPENSION_PITCH_LAMBDA * dt));
+    body.pitch += (roadPitch - body.pitch) * pitchFollow;
   }
   const maxPitch = grounded ? Math.PI * 0.42 : (MAX_TRACK_SLOPE_DEG * Math.PI) / 180 + 0.06;
   body.pitch = clamp(body.pitch, -maxPitch, maxPitch);
