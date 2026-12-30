@@ -1,4 +1,5 @@
 import type { CharacterId, TrackId } from "../config/constants";
+import { readStoredNickname, resolveNickname, sanitizeNickname } from "./nickname";
 
 export interface NetPose {
   id: string;
@@ -137,6 +138,7 @@ export interface NetPeerInfo {
   slotIndex?: number;
   phase?: "lobby" | "racing" | "finished";
   rematch?: boolean;
+  nickname?: string;
 }
 
 interface Handlers {
@@ -160,6 +162,7 @@ interface Handlers {
 export interface RaceNet {
   createRoom: () => void;
   joinRoom: (code: string) => void;
+  sendNick: (nickname: string) => void;
   sendTrack: (id: TrackId) => void;
   sendStart: (id: TrackId, roster: NetRosterSlot[], aiDifficulty?: string) => void;
   requestRaceSync: () => void;
@@ -217,6 +220,39 @@ function normalizeRoster(value: unknown): NetRosterSlot[] {
     });
   }
   return roster;
+}
+
+function readPeerCharacter(value: unknown): CharacterId {
+  return value === "hamster" || value === "bull" || value === "tanuki" ? value : "bear";
+}
+
+function normalizePeer(peer: Partial<NetPeerInfo> | null | undefined): NetPeerInfo | null {
+  if (!peer || typeof peer.id !== "string" || !peer.id) return null;
+  const slotIndex = Number.isInteger(peer.slotIndex) ? Number(peer.slotIndex) : 0;
+  return {
+    id: peer.id,
+    character: readPeerCharacter(peer.character),
+    host: Boolean(peer.host),
+    ready: Boolean(peer.ready),
+    slotIndex,
+    phase: peer.phase === "racing" || peer.phase === "finished" ? peer.phase : "lobby",
+    rematch: Boolean(peer.rematch),
+    nickname: resolveNickname(typeof peer.nickname === "string" ? peer.nickname : "", slotIndex),
+  };
+}
+
+function normalizePeers(value: unknown): NetPeerInfo[] {
+  if (!Array.isArray(value)) return [];
+  const list: NetPeerInfo[] = [];
+  for (const peer of value) {
+    const next = normalizePeer(peer as Partial<NetPeerInfo>);
+    if (next) list.push(next);
+  }
+  return list;
+}
+
+function currentNickname(): string {
+  return sanitizeNickname(readStoredNickname());
 }
 
 function readStartPayload(msg: { track?: TrackId; trackId?: TrackId; roomId?: string; roster?: unknown; seed?: number; startedAt?: number; aiDifficulty?: string }): { track: TrackId; roster: NetRosterSlot[]; aiDifficulty: string } | null {
@@ -280,11 +316,11 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
         send(JSON.parse(pending));
         pending = null;
       } else if (roomIntent?.kind === "join") {
-        send({ t: "join", code: roomIntent.code });
+        send({ t: "join", code: roomIntent.code, nickname: currentNickname() });
       } else if (lastRoomCode) {
-        send({ t: "join", code: lastRoomCode });
+        send({ t: "join", code: lastRoomCode, nickname: currentNickname() });
       } else if (roomIntent?.kind === "create") {
-        send({ t: "create" });
+        send({ t: "create", nickname: currentNickname() });
       }
     });
     active.addEventListener("close", () => fail(active));
@@ -310,7 +346,7 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
       return;
     }
     if (msg.t === "room_state") {
-      const peers = Array.isArray(msg.peers) ? msg.peers : [];
+      const peers = normalizePeers(msg.peers);
       const start = msg.startPayload && typeof msg.startPayload === "object" ? msg.startPayload : null;
       const track = msg.track === "village" || msg.track === "forest" || msg.track === "ice" || msg.track === "mine" ? msg.track : null;
       handlers.onRoomState?.({
@@ -342,32 +378,26 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
     if (msg.t === "peer") {
       handlers.onStatus("친구가 들어왔어요");
       if (typeof msg.id === "string") {
-        handlers.onPeer({
+        const peer = normalizePeer({
           id: msg.id,
-          character: msg.character === "hamster" || msg.character === "bull" || msg.character === "tanuki" ? msg.character : "bear",
+          character: readPeerCharacter(msg.character),
           host: Boolean(msg.host),
+          nickname: typeof (msg as { nickname?: string }).nickname === "string" ? (msg as { nickname?: string }).nickname : "",
         });
+        if (peer) handlers.onPeer(peer);
       }
       return;
     }
     if (msg.t === "peers" && Array.isArray(msg.peers)) {
-      handlers.onPeers(msg.peers.flatMap((peer) => {
-        if (!peer || typeof peer.id !== "string") return [];
-        const character = peer.character === "hamster" || peer.character === "bull" || peer.character === "tanuki" ? peer.character : "bear";
-        return [{
-          id: peer.id,
-          character,
-          host: Boolean(peer.host),
-          ready: Boolean(peer.ready),
-          slotIndex: Number.isInteger(peer.slotIndex) ? peer.slotIndex : 0,
-          phase: peer.phase === "racing" || peer.phase === "finished" ? peer.phase : "lobby",
-          rematch: Boolean(peer.rematch),
-        }];
-      }));
+      handlers.onPeers(normalizePeers(msg.peers));
       return;
     }
     if (msg.t === "char" && typeof msg.id === "string" && msg.character) {
-      handlers.onPeer({ id: msg.id, character: msg.character, host: Boolean(msg.host) });
+      handlers.onPeer({
+        id: msg.id,
+        character: readPeerCharacter(msg.character),
+        host: Boolean(msg.host),
+      });
       return;
     }
     if (msg.t === "track" && msg.track) handlers.onTrack(msg.track);
@@ -451,14 +481,15 @@ export function connectRaceNet(handlers: Handlers): RaceNet {
   return {
     createRoom: () => {
       roomIntent = { kind: "create" };
-      queue({ t: "create" });
+      queue({ t: "create", nickname: currentNickname() });
     },
     joinRoom: (code) => {
       const next = code.trim().toUpperCase();
       roomIntent = { kind: "join", code: next };
       lastRoomCode = next;
-      queue({ t: "join", code: next });
+      queue({ t: "join", code: next, nickname: currentNickname() });
     },
+    sendNick: (nickname) => send({ t: "nick", nickname: sanitizeNickname(nickname) }),
     sendTrack: (id) => send({ t: "track", track: id }),
     sendStart: (id, roster, aiDifficulty) => {
       const difficulty = aiDifficulty === "easy" || aiDifficulty === "hard" ? aiDifficulty : "normal";

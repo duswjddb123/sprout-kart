@@ -20,6 +20,8 @@ export interface OverheadKart {
   player: boolean;
   tag: string;
   tagColor: string;
+  showClover?: boolean;
+  tagKind?: "default" | "friend" | "ai";
 }
 
 interface Badge {
@@ -36,6 +38,8 @@ interface OverheadNode {
   note: HTMLElement;
   lastTag: string;
   lastTagColor: string;
+  lastTagKind: string;
+  lastShowClover: boolean | null;
   lastClover: number;
   lastGoal: number;
   lastOpacity: number;
@@ -104,6 +108,8 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
       note,
       lastTag: "",
       lastTagColor: "",
+      lastTagKind: "",
+      lastShowClover: null,
       lastClover: -1,
       lastGoal: -1,
       lastOpacity: -1,
@@ -221,30 +227,48 @@ export function createOverheadLayer(parent: HTMLElement): OverheadLayer {
           node.lastScale = scale;
           node.wrap.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -100%) scale(${scale})`;
         }
+        const tagKind = kart.tagKind ?? "default";
+        if (node.lastTagKind !== tagKind) {
+          node.lastTagKind = tagKind;
+          node.tag.classList.toggle("is-friend", tagKind === "friend");
+          node.tag.classList.toggle("is-ai", tagKind === "ai");
+          if (tagKind !== "default") {
+            node.tag.style.borderColor = "";
+            node.tag.style.color = "";
+            node.lastTagColor = "";
+          }
+        }
         if (node.lastTag !== kart.tag) {
           node.lastTag = kart.tag;
           node.tag.textContent = kart.tag;
         }
-        if (node.lastTagColor !== kart.tagColor) {
+        if (tagKind === "default" && node.lastTagColor !== kart.tagColor) {
           node.lastTagColor = kart.tagColor;
           node.tag.style.borderColor = kart.tagColor;
           node.tag.style.color = kart.tagColor;
         }
-        const goal = Math.max(1, kart.cloverGoal || 7);
-        if (node.lastClover !== kart.clovers || node.lastGoal !== goal) {
-          node.lastClover = kart.clovers;
-          node.lastGoal = goal;
-          let dots = "";
-          for (let i = 0; i < goal; i += 1) dots += i < kart.clovers ? "●" : "○";
-          node.clover.textContent = dots;
-          node.clover.classList.toggle("is-full", kart.clovers >= goal);
+        const showClover = kart.showClover !== false;
+        if (node.lastShowClover !== showClover) {
+          node.lastShowClover = showClover;
+          node.clover.classList.toggle("hidden", !showClover);
         }
-        const prev = lastClovers.get(kart.id) ?? kart.clovers;
-        if (kart.clovers > prev) {
-          node.clover.classList.remove("is-pop");
-          requestAnimationFrame(() => node.clover.classList.add("is-pop"));
+        if (showClover) {
+          const goal = Math.max(1, kart.cloverGoal || 7);
+          if (node.lastClover !== kart.clovers || node.lastGoal !== goal) {
+            node.lastClover = kart.clovers;
+            node.lastGoal = goal;
+            let dots = "";
+            for (let i = 0; i < goal; i += 1) dots += i < kart.clovers ? "●" : "○";
+            node.clover.textContent = dots;
+            node.clover.classList.toggle("is-full", kart.clovers >= goal);
+          }
+          const prev = lastClovers.get(kart.id) ?? kart.clovers;
+          if (kart.clovers > prev) {
+            node.clover.classList.remove("is-pop");
+            requestAnimationFrame(() => node.clover.classList.add("is-pop"));
+          }
+          lastClovers.set(kart.id, kart.clovers);
         }
-        lastClovers.set(kart.id, kart.clovers);
         const popup = badges.get(kart.id);
         if (!popup) {
           showNote(node, false);

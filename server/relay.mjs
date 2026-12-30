@@ -247,6 +247,42 @@ function readChar(value) {
   return typeof value === "string" && CHARACTERS.has(value) ? value : null;
 }
 
+const NICKNAME_MAX_LEN = 8;
+
+function isNicknameChar(ch) {
+  const code = ch.codePointAt(0) ?? 0;
+  if (code === 0x20) return true;
+  if (code >= 0x30 && code <= 0x39) return true;
+  if (code >= 0x41 && code <= 0x5a) return true;
+  if (code >= 0x61 && code <= 0x7a) return true;
+  if (code >= 0xac00 && code <= 0xd7a3) return true;
+  if (code >= 0x1100 && code <= 0x11ff) return true;
+  if (code >= 0x3130 && code <= 0x318f) return true;
+  if (code >= 0xa960 && code <= 0xa97f) return true;
+  if (code >= 0xd7b0 && code <= 0xd7ff) return true;
+  return false;
+}
+
+function defaultNickname(slotIndex) {
+  const slot = Number.isInteger(slotIndex) ? Math.max(0, Math.min(5, slotIndex)) : 0;
+  return `플레이어 ${slot + 1}`;
+}
+
+function readNickname(raw, slotIndex) {
+  if (typeof raw !== "string") return defaultNickname(slotIndex);
+  const trimmed = raw.trim();
+  let out = "";
+  let count = 0;
+  for (const ch of trimmed) {
+    if (!isNicknameChar(ch)) continue;
+    out += ch;
+    count += 1;
+    if (count >= NICKNAME_MAX_LEN) break;
+  }
+  const nick = out.trim();
+  return nick || defaultNickname(slotIndex);
+}
+
 function readAiId(value) {
   return typeof value === "string" && /^ai-[0-5]$/.test(value) ? value : null;
 }
@@ -337,6 +373,7 @@ function peerList(room) {
       slotIndex: Number.isInteger(peer.slotIndex) ? peer.slotIndex : 0,
       phase: peer.phase ?? "lobby",
       rematch: Boolean(peer.rematch),
+      nickname: readNickname(peer.nickname, Number.isInteger(peer.slotIndex) ? peer.slotIndex : 0),
     });
   }
   list.sort((a, b) => a.slotIndex - b.slotIndex);
@@ -461,7 +498,7 @@ function onMessage(socket, raw) {
       const id = `p${Math.random().toString(36).slice(2, 8)}`;
       const room = { members: new Set([socket]), hostId: id, racing: false, status: "lobby", track: "village", startPayload: null, ghosts: new Map() };
       rooms.set(code, room);
-      peers.set(socket, { id, code, character: "bear", ready: false, slotIndex: 0, windowStart: Date.now(), count: 1, strikes: 0 });
+      peers.set(socket, { id, code, character: "bear", ready: false, slotIndex: 0, nickname: readNickname(msg.nickname, 0), windowStart: Date.now(), count: 1, strikes: 0 });
       sendJson(socket, { t: "room", code, host: true, self: id });
       sendJson(socket, { t: "peers", peers: peerList(room) });
       sendJson(socket, roomStatePayload(room, code));
@@ -490,7 +527,7 @@ function onMessage(socket, raw) {
       const id = `p${Math.random().toString(36).slice(2, 8)}`;
       const slotIndex = nextSlot(room);
       room.members.add(socket);
-      peers.set(socket, { id, code, character: "bear", ready: false, slotIndex, windowStart: Date.now(), count: 1, strikes: 0 });
+      peers.set(socket, { id, code, character: "bear", ready: false, slotIndex, nickname: readNickname(msg.nickname, slotIndex), windowStart: Date.now(), count: 1, strikes: 0 });
       sendJson(socket, { t: "room", code, host: false, self: id });
       sendJson(socket, { t: "peers", peers: peerList(room) });
       sendJson(socket, roomStatePayload(room, code));
@@ -516,6 +553,12 @@ function onMessage(socket, raw) {
       if (!character) return;
       peer.character = character;
       broadcast(room, JSON.stringify({ t: "peers", peers: peerList(room) }));
+      return;
+    }
+    if (msg.t === "nick") {
+      peer.nickname = readNickname(msg.nickname, Number.isInteger(peer.slotIndex) ? peer.slotIndex : 0);
+      broadcastAll(room, JSON.stringify({ t: "peers", peers: peerList(room) }));
+      broadcastAll(room, JSON.stringify(roomStatePayload(room, peer.code)));
       return;
     }
     if (msg.t === "ready") {

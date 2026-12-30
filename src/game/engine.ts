@@ -232,6 +232,7 @@ import { createPitAnimalShow, type PitAnimalShow } from "./pitCrewAnimals";
 import { createPitSwapShow, type PitSwapShow } from "./pitSwapShow";
 import { lerpAngle, wrapAngle } from "./math";
 import { connectRaceNet, type NetPeerInfo, type NetPose, type NetRewardDrop, type NetRosterSlot, type NetSkillCast, type NetUltMeteor, type NetUltTanuki, type NetUltimateCast, type RaceNet } from "./net";
+import { readStoredNickname, resolveNickname } from "./nickname";
 import { createSkillVfx, type SkillAcornView, type SkillVfx } from "./skillVfx";
 import { CameraShake } from "./cameraShake";
 import { clampSlabCenterD, kartOnBearSlab, slabIsActive, slabIsLive, slabSpeedTarget, spawnBearSlab, type BearSlab } from "./bearSlab";
@@ -693,6 +694,16 @@ function racerLabel(characterId: CharacterId, slotIndex: number, ai: boolean, du
   return ai ? `${stats.name}${tag} (AI)` : `${stats.name}${tag}`;
 }
 
+function mergePeerInfo(prev: NetPeerInfo | undefined, next: NetPeerInfo): NetPeerInfo {
+  const slotIndex = Number.isInteger(next.slotIndex) ? next.slotIndex : prev?.slotIndex;
+  return {
+    ...prev,
+    ...next,
+    slotIndex,
+    nickname: resolveNickname(next.nickname ?? prev?.nickname, slotIndex ?? 0),
+  };
+}
+
 class Game {
   private readonly stage: HTMLDivElement;
   private readonly scene = new THREE.Scene();
@@ -795,6 +806,8 @@ class Game {
     player: boolean;
     tag: string;
     tagColor: string;
+    showClover: boolean;
+    tagKind: "default" | "friend" | "ai";
   }> = [];
   private readonly mantleViews: Array<{
     id: string;
@@ -1175,6 +1188,15 @@ class Game {
       onStart: () => this.startRace(),
       onCreateRoom: () => this.net?.createRoom(),
       onJoinRoom: (code) => this.net?.joinRoom(code),
+      onNickname: (nickname) => {
+        if (!this.roomCode) return;
+        this.net?.sendNick(nickname);
+        const self = this.lobbyPeers.get(this.netSelfId);
+        if (self) {
+          this.lobbyPeers.set(this.netSelfId, { ...self, nickname: resolveNickname(nickname, self.slotIndex ?? 0) });
+          this.refreshLobbyRoom();
+        }
+      },
       onReady: () => {
         if (!this.roomCode) return;
         this.localReady = !this.localReady;
@@ -2140,6 +2162,38 @@ class Game {
 
   private isLocalNetId(id: string): boolean {
     return id === LOCAL_KART_ID || (this.netSelfId !== "" && id === this.netSelfId);
+  }
+
+  private isMpAiKart(body: KartBody): boolean {
+    if (!this.roomCode) return !body.isPlayer;
+    return body.id.startsWith("ai-") || body.id.startsWith("kart-") || this.departedIds.has(body.id);
+  }
+
+  private mpHumanNickname(id: string, slotIndex: number): string {
+    const peer = this.lobbyPeers.get(id);
+    return resolveNickname(peer?.nickname, Number.isInteger(peer?.slotIndex) ? peer?.slotIndex ?? slotIndex : slotIndex);
+  }
+
+  private mpAiOrderLabel(kartId: string): string {
+    const ids = this.racers
+      .filter((racer) => !racer.body.asleep && this.isMpAiKart(racer.body))
+      .sort((a, b) => a.body.slotIndex - b.body.slotIndex || a.body.id.localeCompare(b.body.id))
+      .map((racer) => racer.body.id);
+    const index = ids.indexOf(kartId);
+    return `AI ${index >= 0 ? index + 1 : 1}`;
+  }
+
+  private mpRaceLabel(body: KartBody): string {
+    if (this.isMpAiKart(body)) return this.mpAiOrderLabel(body.id);
+    return this.mpHumanNickname(body.id, body.slotIndex);
+  }
+
+  private raceAlertName(id: string, characterId: CharacterId): string {
+    if (!this.roomCode) return getCharacter(characterId).name;
+    const racer = this.racers.find((item) => item.body.id === id);
+    if (racer) return this.mpRaceLabel(racer.body);
+    if (id.startsWith("ai-") || id.startsWith("kart-") || this.departedIds.has(id)) return this.mpAiOrderLabel(id);
+    return this.mpHumanNickname(id, 0);
   }
 
   private restoreRacerVisual(racer: Racer): void {
@@ -3535,7 +3589,7 @@ class Game {
       this.results.setRematchStatus("");
       return;
     }
-    const who = waiting.length === 1 ? (waiting[0].host ? "방장이" : `친구 ${waiting[0].id.slice(-4)}님이`) : `친구 ${waiting.length}명이`;
+    const who = waiting.length === 1 ? (waiting[0].host ? "방장이" : `${this.mpHumanNickname(waiting[0].id, waiting[0].slotIndex ?? 0)}님이`) : `친구 ${waiting.length}명이`;
     this.results.setRematchStatus(`${who} 방으로 복귀해 재경기를 기다리는 중이에요`);
   }
 
@@ -3792,6 +3846,8 @@ class Game {
         player: false,
         tag: "",
         tagColor: "",
+        showClover: true,
+        tagKind: "default",
       });
       const pitWarp = Boolean(racer.body.isPlayer && this.blackhole && isPitExpress(this.state));
       if (pitWarp) racer.visual.root.getWorldPosition(this.look);
@@ -3803,8 +3859,22 @@ class Game {
       slot.clovers = racer.body.isPlayer ? this.clovers : racer.body.cloverCount;
       slot.cloverGoal = getCloverRewardThreshold(racer.body.characterId);
       slot.player = racer.body.isPlayer;
-      slot.tag = dup.get(racer.body.characterId) ? `${shortName[racer.body.characterId]}#${racer.body.slotIndex + 1}` : `#${racer.body.slotIndex + 1}`;
-      slot.tagColor = slotPointColor(racer.body.slotIndex);
+      if (this.roomCode && !this.isLocalKart(racer.body) && this.isMpAiKart(racer.body)) {
+        slot.showClover = false;
+        slot.tag = this.mpAiOrderLabel(racer.body.id);
+        slot.tagColor = "#94A3B8";
+        slot.tagKind = "ai";
+      } else if (this.roomCode && !this.isLocalKart(racer.body)) {
+        slot.showClover = false;
+        slot.tag = this.mpHumanNickname(racer.body.id, racer.body.slotIndex);
+        slot.tagColor = "#F5D76E";
+        slot.tagKind = "friend";
+      } else {
+        slot.showClover = true;
+        slot.tag = dup.get(racer.body.characterId) ? `${shortName[racer.body.characterId]}#${racer.body.slotIndex + 1}` : `#${racer.body.slotIndex + 1}`;
+        slot.tagColor = slotPointColor(racer.body.slotIndex);
+        slot.tagKind = "default";
+      }
       n += 1;
     }
     this.overheadViews.length = n;
@@ -4063,7 +4133,7 @@ class Game {
     if (!localPlayer && (target?.id === playerBody.id || bullNearPlayer)) {
       this.rearWarnUntil = Math.max(this.rearWarnUntil, this.time + SKILL_CAST_WINDUP_SEC + 0.45);
       this.rearWarnIcon = "⚡";
-      this.pushToast(`⚠ ${getCharacter(cast.character).name} · ${spec.name} 시전!`);
+      this.pushToast(`⚠ ${this.raceAlertName(cast.id, cast.character)} · ${spec.name} 시전!`);
     }
     const fire = target && casterRacer ? this.skillAimAt(casterRacer.body, target) : this.skillFireFromCast(cast);
     if (cast.character === "bull") {
@@ -4155,7 +4225,7 @@ class Game {
 
   private showSkillHitBadge(hits: KartBody[], blocked: number, percent: number): void {
     if (hits.length >= 2) this.skillHitText = `명중! ${hits.length}명 타격!`;
-    else if (hits.length === 1) this.skillHitText = `명중! ${getCharacter(hits[0].characterId).name} -${percent}%`;
+    else if (hits.length === 1) this.skillHitText = `명중! ${this.raceAlertName(hits[0].id, hits[0].characterId)} -${percent}%`;
     else if (blocked > 0) this.skillHitText = "무적 방어됨!";
     else return;
     this.skillHitUntil = this.time + 1.2;
@@ -5712,7 +5782,7 @@ class Game {
       const estimate = this.raceTime + (remain * this.runtime.length) / pace;
       return {
         position: index + 1,
-        name: racerLabel(racer.body.characterId, racer.body.slotIndex, ai, dup.get(racer.body.characterId) === true),
+        name: this.roomCode ? this.mpRaceLabel(racer.body) : racerLabel(racer.body.characterId, racer.body.slotIndex, ai, dup.get(racer.body.characterId) === true),
         time: racer.body.finished ? formatTime(racer.body.finishTime) : `DNF · ${formatTime(estimate)}`,
         isPlayer: racer.body.isPlayer,
         accent: slotPointColor(racer.body.slotIndex),
@@ -6500,7 +6570,7 @@ class Game {
     for (const peer of list) {
       if (!peer.id) continue;
       seen.add(peer.id);
-      this.lobbyPeers.set(peer.id, peer);
+      this.lobbyPeers.set(peer.id, mergePeerInfo(this.lobbyPeers.get(peer.id), peer));
       if (peer.host) this.roomHostId = peer.id;
       if (peer.id === this.netSelfId) {
         this.roomHost = peer.host;
@@ -6532,6 +6602,7 @@ class Game {
         host: this.roomHost,
         ready: this.localReady,
         slotIndex: peers.length,
+        nickname: resolveNickname(readStoredNickname(), peers.length),
       });
     }
     this.lobby.setRoom({
@@ -6547,7 +6618,7 @@ class Game {
   private notePeer(peer: NetPeerInfo): void {
     if (!peer.id || peer.id === this.netSelfId) return;
     this.remoteHumans.set(peer.id, peer.character);
-    this.lobbyPeers.set(peer.id, peer);
+    this.lobbyPeers.set(peer.id, mergePeerInfo(this.lobbyPeers.get(peer.id), peer));
     if (peer.host) this.roomHostId = peer.id;
     this.refreshLobbyRoom();
   }
@@ -7621,7 +7692,7 @@ class Game {
       const ai = !racer.body.isPlayer && (!this.roomCode || racer.body.id.startsWith("ai-") || racer.body.id.startsWith("kart-") || this.departedIds.has(racer.body.id));
       const slot = this.rankView[index] ?? (this.rankView[index] = { place: 0, name: "", accent: "", me: false });
       slot.place = index + 1;
-      slot.name = racerLabel(racer.body.characterId, racer.body.slotIndex, ai, dup.get(racer.body.characterId) === true);
+      slot.name = this.roomCode ? this.mpRaceLabel(racer.body) : racerLabel(racer.body.characterId, racer.body.slotIndex, ai, dup.get(racer.body.characterId) === true);
       slot.accent = slotPointColor(racer.body.slotIndex);
       slot.me = racer.body.isPlayer;
     }

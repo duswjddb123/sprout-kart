@@ -1007,6 +1007,28 @@ button, input { font-family: inherit; }
   align-items: center;
 }
 .online-status { margin: 0; font-size: 13px; color: #3c2a22; }
+.nick-row {
+  display: flex;
+  gap: 6px;
+  grid-column: 1 / -1;
+  align-items: center;
+  min-width: 0;
+}
+.nick-label {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 800;
+  color: #3c2a22;
+}
+.nick-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  border-radius: 12px;
+  padding: 8px 10px;
+  min-height: 44px;
+  font: inherit;
+}
 .join-row { display: flex; gap: 6px; grid-column: 1 / -1; }
 .room-code {
   flex: 1;
@@ -1720,6 +1742,23 @@ button, input { font-family: inherit; }
   line-height: 1.25;
   letter-spacing: 0.02em;
   white-space: nowrap;
+}
+.kart-tag.is-friend {
+  padding: 1px 7px;
+  background: rgba(8, 12, 18, 0.86);
+  border-color: #f5d76e;
+  color: #fff8e7;
+  font-size: 11px;
+  font-weight: 800;
+  box-shadow: 0 0 0 1px rgba(245, 215, 110, 0.35);
+}
+.kart-tag.is-ai {
+  padding: 1px 7px;
+  background: rgba(51, 65, 85, 0.86);
+  border-color: #94a3b8;
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
 }
 .clover-head {
   padding: 1px 6px;

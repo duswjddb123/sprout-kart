@@ -4,6 +4,7 @@ import { fillPortrait } from "../game/characters";
 import type { RaceAudio } from "../game/audio";
 import { createAudioControls } from "./audioControls";
 import { el } from "./dom";
+import { readStoredNickname, resolveNickname, storeNickname } from "../game/nickname";
 
 export interface LobbyController {
   root: HTMLElement;
@@ -22,6 +23,7 @@ export function createLobby(handlers: {
   onStart: () => void;
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
+  onNickname: (nickname: string) => void;
   onReady: () => void;
   onGhostToggle: () => void;
   onAiDifficulty: (id: AiDifficultyId) => void;
@@ -108,7 +110,41 @@ export function createLobby(handlers: {
   const create = el("button", "room-btn", "친구 초대");
   create.type = "button";
   create.dataset.testid = "create-room";
-  create.addEventListener("click", () => handlers.onCreateRoom());
+  const nickRow = el("div", "nick-row");
+  const nickLabel = el("label", "nick-label", "닉네임");
+  nickLabel.setAttribute("for", "lobby-nickname");
+  const nickInput = el("input", "nick-input") as HTMLInputElement;
+  nickInput.id = "lobby-nickname";
+  nickInput.type = "text";
+  nickInput.placeholder = "최대 8자";
+  nickInput.autocomplete = "off";
+  nickInput.spellcheck = false;
+  nickInput.dataset.testid = "nickname";
+  nickInput.value = readStoredNickname();
+  let nickComposing = false;
+  const persistNickname = (notify: boolean): string => {
+    const nick = storeNickname(nickInput.value);
+    if (nickInput.value !== nick && !nickComposing) nickInput.value = nick;
+    if (notify) handlers.onNickname(nick);
+    return nick;
+  };
+  nickInput.addEventListener("compositionstart", () => {
+    nickComposing = true;
+  });
+  nickInput.addEventListener("compositionend", () => {
+    nickComposing = false;
+    persistNickname(true);
+  });
+  nickInput.addEventListener("input", () => {
+    if (nickComposing) return;
+    persistNickname(true);
+  });
+  nickInput.addEventListener("blur", () => persistNickname(true));
+  nickRow.append(nickLabel, nickInput);
+  create.addEventListener("click", () => {
+    persistNickname(false);
+    handlers.onCreateRoom();
+  });
   const joinRow = el("div", "join-row");
   const codeInput = el("input", "room-code") as HTMLInputElement;
   codeInput.placeholder = "방 코드";
@@ -117,10 +153,13 @@ export function createLobby(handlers: {
   const join = el("button", "room-btn", "참가");
   join.type = "button";
   join.dataset.testid = "join-room";
-  join.addEventListener("click", () => handlers.onJoinRoom(codeInput.value));
+  join.addEventListener("click", () => {
+    persistNickname(false);
+    handlers.onJoinRoom(codeInput.value);
+  });
   joinRow.append(codeInput, join);
   const onlineBar = el("div", "online-bar");
-  onlineBar.append(online, create, joinRow);
+  onlineBar.append(online, create, nickRow, joinRow);
   const roomPanel = el("div", "room-panel hidden");
   roomPanel.dataset.testid = "room-panel";
   const roomHead = el("div", "room-head");
@@ -352,7 +391,8 @@ export function createLobby(handlers: {
         const stats = getCharacter(peer.character);
         const icon = el("div", "portrait room-slot-icon");
         fillPortrait(icon, peer.character);
-        const name = el("strong", undefined, peer.id === room.selfId ? "나" : `친구 ${peer.id.slice(-4)}`);
+        const nick = resolveNickname(peer.nickname, Number.isInteger(peer.slotIndex) ? peer.slotIndex ?? i : i);
+        const name = el("strong", undefined, peer.id === room.selfId ? `${nick} · 나` : nick);
         const status = peer.phase === "racing"
           ? " · 레이스 중"
           : peer.phase === "finished"
