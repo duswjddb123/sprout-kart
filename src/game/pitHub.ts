@@ -546,6 +546,7 @@ function portalShader(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
+    toneMapped: false,
     side: THREE.DoubleSide,
     uniforms: {
       uTime: { value: 0 },

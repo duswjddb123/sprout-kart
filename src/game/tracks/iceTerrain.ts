@@ -154,7 +154,7 @@ export function createIceMaterial(kind: "terrain" | "rock" = "rock"): THREE.Mesh
   return new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: kind === "terrain" ? 0.62 : 0.38,
+    roughness: kind === "terrain" ? 0.78 : 0.62,
     metalness: kind === "terrain" ? 0.02 : 0.06,
     emissive: 0x1d4f7c,
     emissiveIntensity: kind === "terrain" ? 0.1 : 0.16,

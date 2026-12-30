@@ -187,6 +187,14 @@ import { createRewardVfx, type RewardVfx } from "../vfx/rewardVfx";
 import { createImpacts, createSkids, createSpeedLines, type ImpactField, type SkidField, type SpeedLines } from "./fx";
 import { createDrivingVfx, type DrivingVfx, type DrivingVfxKart } from "../vfx/drivingVfx";
 import { applyVfxNoise, getSparkTexture, updateVfxNoiseTime } from "../utils/vfxNoise";
+import {
+  applyHdriToScene,
+  clearHdriFromScene,
+  disposeHdriHandle,
+  hdriPresetFor,
+  loadHdriHandle,
+  type HdriHandle,
+} from "../utils/hdriLoader";
 import { createItemVfx, type ItemVfx } from "../vfx/itemVfx";
 import { blobShadowTexture } from "../visuals/trackTextures";
 import {
@@ -676,6 +684,11 @@ class Game {
   private readonly sun: THREE.DirectionalLight;
   private readonly hemi: THREE.HemisphereLight;
   private readonly ambient: THREE.AmbientLight;
+  private fallbackEnv: THREE.Texture | null = null;
+  private hdriHandle: HdriHandle | null = null;
+  private hdriLoadGen = 0;
+  private hdriLoadingTrack: TrackId | null = null;
+  private readonly hdriSunDir = new THREE.Vector3(16, 28, 8).normalize();
   private readonly audio: RaceAudio;
   private readonly lobby;
   private readonly hud;
@@ -1054,7 +1067,7 @@ class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = !mobileGpu;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = mobileGpu;
     this.stage.append(this.renderer.domElement);
     this.speedLines = createSpeedLines(this.stage);
@@ -1074,7 +1087,8 @@ class Game {
     this.pitSwap = createPitSwapShow();
     this.scene.add(this.animalView.object, this.pitAnimals.object, this.pitSwap.object);
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.fallbackEnv = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = this.fallbackEnv;
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(CAMERA.fov, 16 / 9, 0.1, mobileCameraFar());
@@ -1098,6 +1112,7 @@ class Game {
     this.sun.shadow.camera.far = 140;
     this.rim = new THREE.DirectionalLight(0xc5e4ff, 0.5);
     this.scene.add(this.hemi, this.ambient, this.sun, this.sun.target, this.rim, this.rim.target);
+    this.protectUnlitVisibility(this.scene);
     if (lowPower) {
       this.composer = null;
       this.bloom = null;
@@ -1258,7 +1273,10 @@ class Game {
     for (const racer of this.racers) disposeKartVisual(racer.visual);
     this.ghostKart?.dispose();
     this.composer?.dispose();
-    this.scene.environment?.dispose();
+    this.releaseHdri();
+    this.fallbackEnv?.dispose();
+    this.fallbackEnv = null;
+    this.scene.environment = null;
     this.renderer.dispose();
     this.stage.remove();
   }
@@ -2505,7 +2523,12 @@ class Game {
     this.syncRewardVfx();
     this.updateLamps();
     const player = this.player();
-    this.sun.position.set(player.body.x + 16, player.body.y + 28, player.body.z + 8);
+    const sunReach = 52;
+    this.sun.position.set(
+      player.body.x + this.hdriSunDir.x * sunReach,
+      player.body.y + Math.max(18, this.hdriSunDir.y * sunReach),
+      player.body.z + this.hdriSunDir.z * sunReach,
+    );
     this.sun.target.position.set(player.body.x, player.body.y + 0.6, player.body.z);
     this.sun.target.updateMatrixWorld();
     if (this.renderer.shadowMap.enabled && !this.renderer.shadowMap.autoUpdate) {
@@ -4679,14 +4702,18 @@ class Game {
       dim = Math.max(0, 1 - (this.skillSkyAge - this.skillSkyHold) / SKILL_VFX.skyRestore);
     }
     const storm = 1 - dim * 0.58;
-    this.hemi.intensity = this.lastAtmo.hemiIntensity * storm;
-    this.ambient.intensity = this.lastAtmo.ambientIntensity * storm;
-    this.sun.intensity = this.lastAtmo.sunIntensity * storm;
-    this.renderer.toneMappingExposure = this.lastAtmo.exposure * (1 - dim * 0.18);
+    const hdri = this.hdriHandle?.preset;
+    this.hemi.intensity = (hdri ? hdri.hemiIntensity : this.lastAtmo.hemiIntensity) * storm;
+    this.ambient.intensity = (hdri ? hdri.ambientIntensity : this.lastAtmo.ambientIntensity) * storm;
+    this.sun.intensity = (hdri ? hdri.sunIntensity : this.lastAtmo.sunIntensity) * storm;
+    this.renderer.toneMappingExposure = (hdri ? hdri.toneMappingExposure : this.lastAtmo.exposure) * (1 - dim * 0.18);
     this.hemi.color.setHex(this.lastAtmo.hemiSky).lerp(_stormHemi, dim);
     this.hemi.groundColor.setHex(this.lastAtmo.hemiGround).lerp(_stormGround, dim);
     this.ambient.color.setHex(this.lastAtmo.ambient).lerp(_stormAmbient, dim);
-    if (this.scene.background instanceof THREE.Color) {
+    if (this.hdriHandle && this.scene.background === this.hdriHandle.source) {
+      this.scene.backgroundIntensity = this.hdriHandle.preset.backgroundIntensity * (1 - dim * 0.28);
+      this.scene.environmentIntensity = this.hdriHandle.preset.envMapIntensity * (1 - dim * 0.22);
+    } else if (this.scene.background instanceof THREE.Color) {
       this.scene.background.setHex(this.lastAtmo.background).lerp(_stormBg, dim);
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
@@ -6136,6 +6163,8 @@ class Game {
       this.scene.add(crew.group);
     }
     this.applyAtmosphere(this.view.atmosphere);
+    this.protectUnlitVisibility(this.view.object);
+    this.syncKartShadows();
     this.currentBuiltTrackId = this.trackId;
     this.drivingVfx.reset();
     this.itemVfx.reset();
@@ -6166,7 +6195,6 @@ class Game {
 
   private applyAtmosphere(atmo: TrackView["atmosphere"]): void {
     this.lastAtmo = atmo;
-    this.scene.background = this.atmoBg.setHex(atmo.fog);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.setHex(atmo.fog);
       this.scene.fog.density = atmo.fogDensity * (isMobileGpu() ? 1.45 : 1);
@@ -6175,13 +6203,128 @@ class Game {
     }
     this.hemi.color.setHex(atmo.hemiSky);
     this.hemi.groundColor.setHex(atmo.hemiGround);
-    this.hemi.intensity = atmo.hemiIntensity;
     this.ambient.color.setHex(atmo.ambient);
-    this.ambient.intensity = atmo.ambientIntensity;
     this.sun.color.setHex(atmo.sun);
-    this.sun.intensity = atmo.sunIntensity;
-    this.renderer.toneMappingExposure = atmo.exposure;
     this.rim.intensity = atmo.sky === "nebula" ? 0.72 : 0.58;
+    if (this.hdriHandle && this.hdriHandle.trackId === this.trackId && !this.pitLookActive) {
+      this.applyHdriLook(0);
+    } else {
+      this.scene.background = this.atmoBg.setHex(atmo.fog);
+      this.hemi.intensity = atmo.hemiIntensity;
+      this.ambient.intensity = atmo.ambientIntensity;
+      this.sun.intensity = atmo.sunIntensity;
+      this.renderer.toneMappingExposure = atmo.exposure;
+      this.hdriSunDir.set(16, 28, 8).normalize();
+      if (this.view) this.view.sky.object.visible = true;
+    }
+    this.syncHdriForTrack(this.trackId);
+  }
+
+  private applyHdriLook(dim: number): void {
+    const handle = this.hdriHandle;
+    if (!handle) return;
+    applyHdriToScene(this.scene, handle, dim);
+    this.hemi.intensity = handle.preset.hemiIntensity;
+    this.ambient.intensity = handle.preset.ambientIntensity;
+    this.sun.intensity = handle.preset.sunIntensity;
+    this.renderer.toneMappingExposure = handle.preset.toneMappingExposure;
+    this.rim.intensity = handle.preset.mode === "night" ? 0.34 : 0.28;
+    this.hdriSunDir.copy(handle.sunDir);
+    if (this.view) this.view.sky.object.visible = false;
+  }
+
+  private releaseHdri(): void {
+    this.hdriLoadGen += 1;
+    this.hdriLoadingTrack = null;
+    if (this.scene.background === this.hdriHandle?.source) {
+      this.scene.background = this.atmoBg;
+    }
+    if (this.scene.environment === this.hdriHandle?.envMap) {
+      this.scene.environment = this.fallbackEnv;
+    }
+    disposeHdriHandle(this.hdriHandle);
+    this.hdriHandle = null;
+    clearHdriFromScene(this.scene, this.fallbackEnv);
+    this.hdriSunDir.set(16, 28, 8).normalize();
+    if (this.view) this.view.sky.object.visible = true;
+  }
+
+  private syncHdriForTrack(trackId: TrackId): void {
+    const preset = hdriPresetFor(trackId);
+    if (!preset) {
+      this.releaseHdri();
+      return;
+    }
+    if (this.hdriHandle?.trackId === preset.trackId) {
+      if (!this.pitLookActive) this.applyHdriLook(0);
+      return;
+    }
+    if (this.hdriLoadingTrack === preset.trackId) return;
+    this.releaseHdri();
+    this.hdriLoadingTrack = preset.trackId;
+    const gen = this.hdriLoadGen;
+    void loadHdriHandle(this.renderer, trackId).then((handle) => {
+      if (gen !== this.hdriLoadGen) {
+        disposeHdriHandle(handle);
+        return;
+      }
+      this.hdriLoadingTrack = null;
+      if (!handle) {
+        if (this.lastAtmo) {
+          this.scene.background = this.atmoBg.setHex(this.lastAtmo.fog);
+          this.hemi.intensity = this.lastAtmo.hemiIntensity;
+          this.ambient.intensity = this.lastAtmo.ambientIntensity;
+          this.sun.intensity = this.lastAtmo.sunIntensity;
+          this.renderer.toneMappingExposure = this.lastAtmo.exposure;
+        }
+        clearHdriFromScene(this.scene, this.fallbackEnv);
+        if (this.view) this.view.sky.object.visible = true;
+        return;
+      }
+      this.hdriHandle = handle;
+      if (!this.pitLookActive && this.lastAtmo) this.applyHdriLook(0);
+    });
+  }
+
+  private protectUnlitVisibility(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      const material = mesh.material;
+      if (!material) return;
+      const list = Array.isArray(material) ? material : [material];
+      for (const entry of list) {
+        const basic = entry as THREE.MeshBasicMaterial;
+        if (basic.isMeshBasicMaterial && (basic.blending === THREE.AdditiveBlending || basic.transparent || basic.fog === false)) {
+          basic.toneMapped = false;
+        }
+        const shader = entry as THREE.ShaderMaterial;
+        if (shader.isShaderMaterial && shader.blending === THREE.AdditiveBlending) shader.toneMapped = false;
+        const std = entry as THREE.MeshStandardMaterial;
+        if (std.isMeshStandardMaterial && std.emissiveIntensity >= 0.8) std.toneMapped = false;
+      }
+    });
+  }
+
+  private syncKartShadows(): void {
+    const cast = !isMobileGpu();
+    for (const racer of this.racers) {
+      racer.visual.root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        if (mesh.userData.externalKart || mesh.parent === racer.visual.tilt || mesh.parent === racer.visual.root) {
+          mesh.castShadow = cast;
+        }
+      });
+      racer.visual.tilt.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        if (mesh === racer.visual.shock || mesh === racer.visual.halo || mesh === racer.visual.gliderL || mesh === racer.visual.gliderR) {
+          mesh.castShadow = false;
+          return;
+        }
+        mesh.castShadow = cast;
+      });
+    }
   }
 
   private isRemoteBody(body: KartBody): boolean {
@@ -6303,6 +6446,7 @@ class Game {
     this.paint(visual);
     racer = { body, visual, visY: 0, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() };
     this.racers.push(racer);
+    this.syncKartShadows();
     return racer;
   }
 
@@ -6738,7 +6882,9 @@ class Game {
     this.camera.updateProjectionMatrix();
     this.renderer.shadowMap.enabled = !mobile;
     this.renderer.shadowMap.autoUpdate = mobile;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.sun.castShadow = !mobile;
+    this.syncKartShadows();
     for (const racer of this.racers) {
       racer.visual.boostLight.visible = !lowPower && racer.body.isPlayer;
       racer.visual.headLight.visible = !lowPower && racer.body.isPlayer;
@@ -6788,6 +6934,7 @@ class Game {
       body.kartChargeCooldown = typeof pose.kartChargeCd === "number" ? Math.max(0, pose.kartChargeCd) : 0;
       racer = { body, visual, visY: pose.y, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() };
       this.racers.push(racer);
+      this.syncKartShadows();
       const slot = this.pendingRoster.find((item) => item.id === pose.id);
       if (slot) {
         body.slotIndex = slot.slotIndex;
@@ -6884,6 +7031,7 @@ class Game {
     disposeKartVisual(previous);
     this.paint(created);
     restoreKartVisual(created);
+    this.syncKartShadows();
   }
 
   private paint(visual: KartVisual): void {

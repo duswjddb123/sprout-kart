@@ -1,4 +1,4 @@
-import { isLowPowerGpu, textureAnisotropy } from "./thermal";
+import { isLowPowerGpu, isMobileGpu, textureAnisotropy } from "./thermal";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { getCharacter, type CharacterId, type DriveMode } from "../config/constants";
@@ -201,7 +201,7 @@ function satin(_store: Bag, color: number, roughness = 0.72, metalness = 0.04): 
     color,
     roughness,
     metalness,
-    envMapIntensity: 0.28,
+    envMapIntensity: 0.52,
     transparent: false,
     opacity: 1,
     depthWrite: true,
@@ -747,7 +747,7 @@ function finishRig(
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
-    mesh.castShadow = false;
+    mesh.castShadow = !isMobileGpu();
     mesh.receiveShadow = false;
     if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
   });
@@ -1094,7 +1094,7 @@ function prepareCharacterGltf(id: CharacterId): Promise<THREE.Object3D | null> {
         model.traverse((obj) => {
           const mesh = obj as THREE.Mesh;
           if (!mesh.isMesh) return;
-          mesh.castShadow = false;
+          mesh.castShadow = !isMobileGpu();
           mesh.receiveShadow = false;
           const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           for (const material of materials) {
