@@ -121,12 +121,12 @@ export function stepMissionCard(
 export function skillResultCopy(id: CharacterId): { title: string; detail: string } {
   const skill = getUniqueSkill(id);
   const detail = id === "bear"
-    ? `상대 자동 락온 얼음 창 · ${skill.slowSec}초 감속`
+    ? `전방 서리 결정탄 · 착탄 광역 · ${skill.slowSec}초 감속`
     : id === "hamster"
-      ? `양옆 도토리 · 상대 자동 락온 · 감속`
+      ? `부채꼴 도토리 3연 폭격 · 착탄 스플래시 · 감속`
       : id === "bull"
-        ? `반경 ${skill.radius ?? skill.range}m 충격파 · 락온 적중 · 밀침`
-        : `상대 자동 락온 회오리 · 감속`;
+        ? `앞뒤·좌우 5카트미터 충격파 · 넉백 · 돌진 가속`
+        : `관통 회오리 컷터 · 감속 · 순풍 가속`;
   return { title: `[A 스킬 발동!] ${skill.name}`, detail };
 }
 

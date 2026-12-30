@@ -2459,12 +2459,17 @@ export function applySkillSlow(body: KartBody, factor: number, time: number): bo
 
 export function applyHamsterAcornHit(body: KartBody, awayX: number, awayZ: number): boolean {
   if (skillImmune(body)) return false;
-  body.skillAcornHits = Math.min(2, body.skillAcornHits + 1);
-  body.skillAcornWindow = 1.5;
-  if (body.skillAcornHits >= 2) applySkillSlow(body, 0.82, 1.5);
-  else applySkillSlow(body, 0.88, 0.8);
-  applyKnockbackImpulse(body, awayX, awayZ);
-  body.impactHop = Math.max(body.impactHop, 0.78);
+  const repeat = body.skillAcornHits > 0 && body.skillSlowTimer > 0;
+  body.skillAcornHits = Math.min(3, body.skillAcornHits + 1);
+  body.skillAcornWindow = 1.8;
+  if (repeat) {
+    body.skillSlowFactor = Math.min(body.skillSlowFactor, 0.64);
+    body.speedNotes.push({ kind: "slow", percent: Math.round((1 - body.skillSlowFactor) * 100) });
+  } else {
+    applySkillSlow(body, 0.7, 1.8);
+    applyKnockbackImpulse(body, awayX, awayZ);
+    body.impactHop = Math.max(body.impactHop, 0.78);
+  }
   return true;
 }
 

@@ -1082,8 +1082,23 @@ export const SKILL_SIDE_Y = 0.65;
 export const SKILL_SIDE_FORWARD = 0.55;
 export const SKILL_TWIN_FLARE_SEC = 0.2;
 export const SKILL_MUZZLE_SEC = 0.22;
-export const SKILL_A_RANGE_KM = 7;
+export const SKILL_A_RANGE_KM = 9;
 export const SKILL_A_RANGE_M = SKILL_A_RANGE_KM * KART_METER;
+export const BULL_A_HALF_KM = 5;
+export const BULL_A_HALF_M = BULL_A_HALF_KM * KART_METER;
+export const BEAR_A_SPLASH_KM = 3.5;
+export const BEAR_A_SPLASH_M = kartMeters(BEAR_A_SPLASH_KM);
+export const HAMSTER_A_SPLASH_KM = 2.5;
+export const HAMSTER_A_SPLASH_M = kartMeters(HAMSTER_A_SPLASH_KM);
+export const TANUKI_A_WIDTH_KM = 3.5;
+export const TANUKI_A_WIDTH_M = kartMeters(TANUKI_A_WIDTH_KM);
+export const BULL_A_BOOST_SEC = 1.2;
+export const BULL_A_BOOST_MUL = 1.15;
+export const TANUKI_A_BOOST_SEC = 2;
+export const TANUKI_A_BOOST_MUL = 1.2;
+export const TANUKI_A_DRIFT_CHARGE_BONUS = 0.28;
+export const BEAR_A_TIRE_COOL_RATIO = 0.08;
+export const HAMSTER_A_REPEAT_SLOW = 0.64;
 export const UNIQUE_SKILL_AI_CHECK_MIN_SEC = 0.35;
 export const UNIQUE_SKILL_AI_CHECK_MAX_SEC = 0.7;
 export const UNIQUE_SKILL_AI_CHANCE = AI_SKILL_FIRE_CHANCE;
@@ -1112,51 +1127,54 @@ export interface UniqueSkillSpec {
 export const UNIQUE_SKILLS: Record<CharacterId, UniqueSkillSpec> = {
   bear: {
     id: "bear",
-    name: "서리 곰 포효",
-    cooldown: 14,
+    name: "서리 결정 연쇄 빙결탄",
+    cooldown: 13,
     theme: "#38D9FF",
     video: "bear.mp4",
     range: SKILL_A_RANGE_M,
-    slowFactor: 0.82,
-    slowSec: 1.5,
+    slowFactor: 0.7,
+    slowSec: 2.5,
+    radius: BEAR_A_SPLASH_M,
   },
   hamster: {
     id: "hamster",
-    name: "황금 도토리 3연탄",
-    cooldown: 13,
+    name: "황금 도토리 3연 폭격탄",
+    cooldown: 12,
     theme: "#FFD84D",
     video: "hamster.mp4",
     range: SKILL_A_RANGE_M,
-    slowFactor: 0.88,
-    slowSec: 0.8,
-    extraSlowFactor: 0.82,
-    extraSlowSec: 1.5,
+    slowFactor: 0.7,
+    slowSec: 1.8,
+    extraSlowFactor: HAMSTER_A_REPEAT_SLOW,
+    extraSlowSec: 1.8,
     shots: 3,
-    shotGap: 0.18,
+    shotGap: 0.12,
+    radius: HAMSTER_A_SPLASH_M,
   },
   bull: {
     id: "bull",
-    name: "화염 뿔 충격파",
-    cooldown: 15,
+    name: "대지 강타 충격파",
+    cooldown: 14,
     theme: "#FF4D2E",
     video: "bull.mp4",
-    range: 12,
-    radius: 12,
-    slowFactor: 0.85,
-    slowSec: 1.4,
-    shoveMul: 1.2,
+    range: BULL_A_HALF_M,
+    radius: BULL_A_HALF_M,
+    slowFactor: 0.75,
+    slowSec: 1.5,
+    shoveMul: 1.65,
   },
   tanuki: {
     id: "tanuki",
-    name: "에메랄드 잎사귀 회오리",
-    cooldown: 17,
+    name: "에메랄드 회오리 컷터",
+    cooldown: 11,
     theme: "#22E58B",
     video: "raccoon.mp4",
     range: SKILL_A_RANGE_M,
-    slowFactor: 0.85,
-    slowSec: 1.3,
+    slowFactor: 0.78,
+    slowSec: 1.8,
     flySec: 0.8,
     leafSec: 2,
+    radius: TANUKI_A_WIDTH_M,
   },
 };
 
@@ -1370,8 +1388,8 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
     id: "bear",
     role: "밸런스 · 올라운더 · 지형 장악",
     skillTitle: UNIQUE_SKILLS.bear.name,
-    skillDetail: `쿨 ${UNIQUE_SKILLS.bear.cooldown}초 · 상대 카트 자동 락온 푸른 얼음 창 · ${UNIQUE_SKILLS.bear.slowSec}초 속도 -${Math.round((1 - UNIQUE_SKILLS.bear.slowFactor) * 100)}% · 브레이크 방어 가능 · 타이어 피해 0%`,
-    skillPractice: `A는 ${UNIQUE_SKILLS.bear.name}! 가까운 상대를 자동으로 쫓아가. 브레이크를 밟지 않으면 맞고, 막으면 방어돼.`,
+    skillDetail: `쿨 ${UNIQUE_SKILLS.bear.cooldown}초 · 전방 서리 결정탄 · 착탄 반경 ${BEAR_A_SPLASH_KM} 카트미터 · ${UNIQUE_SKILLS.bear.slowSec}초 속도 -${Math.round((1 - UNIQUE_SKILLS.bear.slowFactor) * 100)}% · 시전자 타이어 냉각 · 브레이크 방어 가능 · 타이어 피해 0%`,
+    skillPractice: `A는 ${UNIQUE_SKILLS.bear.name}! 전방으로 서리 결정탄을 쏘고, 맞거나 떨어지면 주변이 얼어. 브레이크를 밟지 않으면 맞고, 막으면 방어돼.`,
     ultTitle: ULTIMATES.bear.name,
     ultDetail: `전방 ${BEAR_SLAB_WIDTH_KM}×${BEAR_SLAB_LENGTH_KM} 카트미터 빙하 장판 · 활성 ${BEAR_SLAB_ACTIVE_SEC}초 · 시전자 +${Math.round((BEAR_SLAB_OWNER_MUL - 1) * 100)}% · 다른 카트 -${Math.round((1 - BEAR_SLAB_RIVAL_MUL) * 100)}% · BRAKE 방어 불가(관통)`,
     ultPractice: `Z는 ${ULTIMATES.bear.name}! 전방 ${BEAR_SLAB_WIDTH_KM}×${BEAR_SLAB_LENGTH_KM} 카트미터 빙하 장판이 깔리고, 장판 위 너는 +${Math.round((BEAR_SLAB_OWNER_MUL - 1) * 100)}%, 다른 카트는 -${Math.round((1 - BEAR_SLAB_RIVAL_MUL) * 100)}%야. BRAKE로 막을 수 없어!`,
@@ -1382,8 +1400,8 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
     id: "hamster",
     role: "최고속 · 최단 쿨 화력",
     skillTitle: UNIQUE_SKILLS.hamster.name,
-    skillDetail: `쿨 ${UNIQUE_SKILLS.hamster.cooldown}초 · 양옆 2발 · 상대 카트 자동 락온 · 발당 ${UNIQUE_SKILLS.hamster.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.hamster.slowFactor) * 100)}% · 브레이크 방어 가능 · 타이어 피해 0%`,
-    skillPractice: `A는 ${UNIQUE_SKILLS.hamster.name}! 양옆 도토리가 가까운 상대를 쫓아가. 브레이크를 밟지 않으면 맞고, 막으면 방어돼.`,
+    skillDetail: `쿨 ${UNIQUE_SKILLS.hamster.cooldown}초 · 부채꼴 3연 폭격 · 착탄 반경 ${HAMSTER_A_SPLASH_KM} 카트미터 · ${UNIQUE_SKILLS.hamster.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.hamster.slowFactor) * 100)}% · 중복 피격은 추가 감속만 · 브레이크 방어 가능 · 타이어 피해 0%`,
+    skillPractice: `A는 ${UNIQUE_SKILLS.hamster.name}! 황금 도토리 3발이 부채꼴로 날아가 터져. 브레이크를 밟지 않으면 맞고, 막으면 방어돼.`,
     ultTitle: ULTIMATES.hamster.name,
     ultDetail: `${HAMSTER_ULT_SEC}초 · 유성 ${HAMSTER_METEOR_COUNT}발 · 폭 ${HAMSTER_METEOR_WIDTH_KM}×전후 ${HAMSTER_METEOR_SPAN_KM} 카트미터 · 적중 ${HAMSTER_METEOR_SLOW_SEC}초 -${Math.round((1 - HAMSTER_METEOR_SLOW) * 100)}% · BRAKE 방어 불가(관통)`,
     ultPractice: `Z는 ${ULTIMATES.hamster.name}! ${HAMSTER_ULT_SEC}초 동안 유성 ${HAMSTER_METEOR_COUNT}발이 떨어져. 맞으면 ${HAMSTER_METEOR_SLOW_SEC}초 -${Math.round((1 - HAMSTER_METEOR_SLOW) * 100)}%이고 BRAKE로 막을 수 없어!`,
@@ -1394,8 +1412,8 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
     id: "bull",
     role: "돌파형 · 근접 몸싸움",
     skillTitle: UNIQUE_SKILLS.bull.name,
-    skillDetail: `쿨 ${UNIQUE_SKILLS.bull.cooldown}초 · 반경 ${UNIQUE_SKILLS.bull.radius ?? UNIQUE_SKILLS.bull.range}m 충격파 · 락온 상대는 거리와 관계없이 적중 · ${UNIQUE_SKILLS.bull.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.bull.slowFactor) * 100)}% · 밀침 ×${UNIQUE_SKILLS.bull.shoveMul ?? 1.2} · 브레이크 방어 가능 · 타이어 피해 0%`,
-    skillPractice: `A는 ${UNIQUE_SKILLS.bull.name}! 충격파가 가까운 상대를 자동으로 맞춰. 브레이크를 밟지 않으면 맞고, 막으면 방어돼.`,
+    skillDetail: `쿨 ${UNIQUE_SKILLS.bull.cooldown}초 · 트랙 로컬 앞뒤·좌우 ±${BULL_A_HALF_KM} 카트미터 · ${UNIQUE_SKILLS.bull.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.bull.slowFactor) * 100)}% · 강력 넉백·스핀 · 시전자 ${BULL_A_BOOST_SEC}초 +${Math.round((BULL_A_BOOST_MUL - 1) * 100)}% · 브레이크 방어 가능 · 타이어 피해 0%`,
+    skillPractice: `A는 ${UNIQUE_SKILLS.bull.name}! 앞뒤·양옆 ${BULL_A_HALF_KM} 카트미터 안의 상대를 밀어내고, 너는 잠깐 돌진해. 브레이크를 밟지 않으면 맞고, 막으면 방어돼.`,
     ultTitle: ULTIMATES.bull.name,
     ultDetail: `${BULL_ULT_SEC}초 화염 돌진 · 속도 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}% · 타이어·충돌 손실 면역 · 충돌 시 좌우 넉백·스핀 · 종료 시 반경 ${BULL_FINISH_RADIUS_KM} 카트미터 대지 분쇄 · ${BULL_FINISH_AIRBORNE_SEC}초 미니 에어본 · BRAKE 방어 불가(관통)`,
     ultPractice: `Z는 ${ULTIMATES.bull.name}! ${BULL_ULT_SEC}초 동안 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}%로 돌진하고, 부딪히면 상대를 튕겨내. 끝나면 대지 분쇄 폭발로 마무리해. BRAKE로 막을 수 없어!`,
@@ -1406,8 +1424,8 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
     id: "tanuki",
     role: "민첩 · 수집 · 기교",
     skillTitle: UNIQUE_SKILLS.tanuki.name,
-    skillDetail: `쿨 ${UNIQUE_SKILLS.tanuki.cooldown}초 · 상대 카트 자동 락온 미니 토네이도 · ${UNIQUE_SKILLS.tanuki.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.tanuki.slowFactor) * 100)}% · 잎사귀 ${UNIQUE_SKILLS.tanuki.leafSec ?? 2}초 · 브레이크 방어 가능 · 타이어 피해 0%`,
-    skillPractice: `A는 ${UNIQUE_SKILLS.tanuki.name}! 초록 회오리가 가까운 상대를 쫓아가. 브레이크를 밟지 않으면 맞고, 막으면 방어돼.`,
+    skillDetail: `쿨 ${UNIQUE_SKILLS.tanuki.cooldown}초 · 폭 ${TANUKI_A_WIDTH_KM} 카트미터 관통 회오리 · ${UNIQUE_SKILLS.tanuki.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.tanuki.slowFactor) * 100)}% · 시전자 ${TANUKI_A_BOOST_SEC}초 +${Math.round((TANUKI_A_BOOST_MUL - 1) * 100)}% · 브레이크 방어 가능 · 타이어 피해 0%`,
+    skillPractice: `A는 ${UNIQUE_SKILLS.tanuki.name}! 바람 칼날 회오리가 앞을 관통하고, 너는 순풍으로 가속해. 브레이크를 밟지 않으면 맞고, 막으면 방어돼.`,
     ultTitle: ULTIMATES.tanuki.name,
     ultDetail: `${TANUKI_ULT_SEC}초 · 자석 태풍 ${TANUKI_TORNADO_WIDTH_KM}×${TANUKI_TORNADO_LENGTH_KM} 카트미터 · ±${TANUKI_TORNADO_SPAN_KM} KM 후진 스윕 · BRAKE 방어 불가(관통)`,
     ultPractice: `Z는 ${ULTIMATES.tanuki.name}! ${TANUKI_TORNADO_WIDTH_KM}×${TANUKI_TORNADO_LENGTH_KM} 카트미터 태풍이 트랙 중앙을 쓸어. BRAKE로 막을 수 없어!`,

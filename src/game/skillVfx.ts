@@ -1,6 +1,6 @@
 import { isLowPowerGpu } from "./thermal";
 import * as THREE from "three";
-import { BRAKE_GUARD_SPARK_SEC, KART_BODY_WIDTH, SKILL_MUZZLE_SEC, SKILL_SIDE_FORWARD, SKILL_SIDE_OUTSET, SKILL_SIDE_Y, SKILL_VFX, ULTIMATE_VFX, getUltimate, getUniqueSkill, type CharacterId } from "../config/constants";
+import { BRAKE_GUARD_SPARK_SEC, BULL_A_HALF_M, KART_BODY_WIDTH, SKILL_MUZZLE_SEC, SKILL_SIDE_FORWARD, SKILL_SIDE_OUTSET, SKILL_SIDE_Y, SKILL_VFX, ULTIMATE_VFX, getUltimate, getUniqueSkill, type CharacterId } from "../config/constants";
 import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "../vfx/alphaMaps";
 import { applyEmissiveNoise, applyVfxNoise, getSparkTexture, type VfxNoiseMode } from "../utils/vfxNoise";
 import { applyCharacterNoise, characterNoiseOf, styleCharacterVfx } from "../vfx/characterVfx";
@@ -561,7 +561,7 @@ function makeAttackShot(kind: CharacterId): AttackShot {
   root.visible = false;
   if (kind === "bear") {
     // 3.6m Giant HDR Blue Ice Spear + Blinding White Core + Frost Ground Wave + Spiral Cold Lightning
-    const spear = new THREE.Mesh(new THREE.ConeGeometry(0.58, 3.6, 14), additiveMat(hdrColor("#52e0ff", 2.5), 0.94, true));
+    const spear = new THREE.Mesh(new THREE.ConeGeometry(0.72, 4.2, 14), additiveMat(hdrColor("#52e0ff", 2.5), 0.94, true));
     spear.rotation.x = Math.PI / 2;
     spear.position.z = 0.35;
     const innerCore = new THREE.Mesh(new THREE.ConeGeometry(0.28, 3.2, 12), additiveMat(hdrColor("#ffffff", 3.4), 0.98, true));
@@ -638,10 +638,17 @@ function makeAttackShot(kind: CharacterId): AttackShot {
       stream.position.set(side * 1.85, 0.62, 0.2);
       wings.add(wing, stream);
     }
-    root.add(dome, ringA, ringB, horns, debris, flashCore, arcs, wings);
+    const square = new THREE.Mesh(
+      new THREE.RingGeometry(0.92, 1.02, 4),
+      additiveMat(hdrColor("#ff7a2a", 3.0), 0.92, false, "radial"),
+    );
+    square.rotation.x = -Math.PI / 2;
+    square.rotation.z = Math.PI / 4;
+    square.position.y = 0.08;
+    root.add(dome, ringA, ringB, horns, debris, flashCore, arcs, wings, square);
   } else if (kind === "tanuki") {
     // Vivid 3.5m 3D Emerald Mini-Tornado + Bright White-Mint Inner Vortex + 6 Large 4-Leaf Clovers + Helical Wind Arcs
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.85, 3.5, 16, 1, true), additiveMat(hdrColor("#18f295", 2.4), 0.78, false, "vortex"));
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(2.15, 3.8, 16, 1, true), additiveMat(hdrColor("#18f295", 2.4), 0.78, false, "vortex"));
     cone.position.y = 1.75;
     const bands = new THREE.Group();
     for (let i = 0; i < 4; i += 1) {
@@ -665,7 +672,7 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     root.add(cone, bands, leaves, innerCone, arcs, trail);
   } else {
     // Large 3D Golden Acorn (Brown Cap + HDR Gold Body + White Core + Crossed Plasma Rings + 3 Crackling Orange Lightning Tails)
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.68, 16, 12), additiveMat(hdrColor("#ffb800", 2.6), 0.96));
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.82, 16, 12), additiveMat(hdrColor("#ffb800", 2.6), 0.96));
     body.scale.set(1, 1.16, 1);
     const cap = new THREE.Mesh(
       new THREE.SphereGeometry(0.62, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
@@ -1297,7 +1304,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         fx.root.position.set(shot.x, shot.y, shot.z);
         fx.root.rotation.y = Math.atan2(shot.dx, shot.dz);
         if (shot.kind === "bull") {
-          const radius = Math.max(1.2, Math.min(12.5, shot.radius));
+          const radius = Math.max(1.2, Math.min(BULL_A_HALF_M, shot.radius));
           fx.root.children[0].scale.setScalar(radius);
           fx.root.children[1].scale.setScalar(radius);
           fx.root.children[2].scale.setScalar(radius * 0.98);
@@ -1334,6 +1341,11 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
             attr.needsUpdate = true;
             (line.material as THREE.LineBasicMaterial).opacity = 0.95 * fade;
           });
+          const square = fx.root.children[8] as THREE.Mesh | undefined;
+          if (square) {
+            square.scale.setScalar(radius * 1.12);
+            (square.material as THREE.MeshBasicMaterial).opacity = 0.9 * fade;
+          }
           const wings = fx.root.children[7] as THREE.Group | undefined;
           if (wings) {
             wings.visible = shot.age < 0.5;
