@@ -1392,7 +1392,7 @@ class Game {
     const countingDown = this.state === "RACING" && this.countdown > 0;
     const goBanner = this.state === "RACING" && this.countdown <= 0 && this.goTimer < RACE.goBanner;
     if (countingDown || goBanner || isPitCutscene(this.state)) this.audio.setBgmDuck(true, 0.15);
-    else if (!ultimateActive(this.player().body)) this.audio.setBgmDuck(false);
+    else this.audio.setBgmDuck(false);
     this.updateHud();
     if (this.state === "FINISH" && this.ceremonyLeft <= 0 && !this.resultsShown) this.showResults();
     if (this.bloom) this.bloom.strength = isPitLocked(this.state) ? 0 : 0.28;
@@ -2162,6 +2162,24 @@ class Game {
 
   private isLocalNetId(id: string): boolean {
     return id === LOCAL_KART_ID || (this.netSelfId !== "" && id === this.netSelfId);
+  }
+
+  private isLocalCaster(id: string): boolean {
+    return this.isLocalNetId(id) || id === this.player().body.id;
+  }
+
+  private noteCombatSfx(casterId: string, target: KartBody): void {
+    const player = this.player().body;
+    const casterLocal = this.isLocalCaster(casterId);
+    const targetLocal = this.isLocalKart(target);
+    if (targetLocal && !casterLocal) {
+      this.audio.playLocalDamaged(player.characterId);
+      return;
+    }
+    if (!casterLocal || targetLocal) return;
+    const dist = Math.hypot(player.x - target.x, player.z - target.z);
+    this.audio.playHitConfirm();
+    this.audio.playEnemyDamaged(target.characterId, dist);
   }
 
   private isMpAiKart(body: KartBody): boolean {
@@ -4066,6 +4084,7 @@ class Game {
       dx: fire.dx,
       dz: fire.dz,
     }, caster.isPlayer);
+    if (caster.isPlayer) this.audio.playLocalCast(caster.characterId);
     if (this.roomCode && (caster.isPlayer || this.hostDrives(caster.id))) {
       const netTarget = target ? (target.isPlayer ? this.netSelfId : target.id) : "";
       this.net?.sendSkillCast({
@@ -4219,6 +4238,7 @@ class Game {
     if (kind === "bear") this.skillDebuffs.push({ id: target.id, kind: "ice", until: this.time + time });
     if (kind === "tanuki") this.skillDebuffs.push({ id: target.id, kind: "leaf", until: this.time + time });
     if (localPlayer || ownerId === this.player().body.id) this.showSkillHitBadge([target], 0, Math.round((1 - factor) * 100));
+    this.noteCombatSfx(ownerId, target);
     const owner = this.racers.find((racer) => racer.body.id === ownerId)?.body;
     if (owner) this.chargeSkillHit(owner);
   }
@@ -4398,6 +4418,7 @@ class Game {
     const casterRacer = this.racers.find((racer) => racer.body.id === owner.id);
     if (casterRacer) casterRacer.willy = Math.max(casterRacer.willy, (WILLY_PITCH_DEG * 1.45 * Math.PI) / 180);
     if (launch.buff) this.grantSkillCasterBuff(owner, launch.kind);
+    if (this.isLocalKart(owner)) this.audio.playLocalProj(owner.characterId);
     if (launch.kind === "bull") {
       this.spawnSkillBolt(
         { id: owner.id, x: owner.x, y: owner.y, z: owner.z, yaw: owner.yaw },
@@ -4565,13 +4586,15 @@ class Game {
       this.ultAuraOwner = cast.id;
       this.ultAura = 0;
       this.ultCastAge = 0;
-      this.audio.setBgmDuck(true);
+      this.audio.playLocalUlt(cast.character);
+      this.audio.playLocalUltProj(cast.character);
       this.audio.playSfx("ult_cast");
       if (cast.character === "bear") {
         this.bearCamAge = 0;
         this.bearIceFlash = 0.35;
         this.audio.playSfx("ult_bear_thunder");
       }
+      this.audio.duckUltBgm();
       // SFX_HOOK: ult_aura_start
     }
     void spec;
@@ -4782,6 +4805,7 @@ class Game {
           if (ownerLocal) this.showSkillHitBadge([racer.body], 0, racer.body.skillAcornHits >= 2 ? 36 : 30);
           const ownerBody = this.racers.find((item) => item.body.id === bolt.ownerId)?.body;
           if (ownerBody) this.chargeSkillHit(ownerBody);
+          this.noteCombatSfx(bolt.ownerId, racer.body);
         }
         continue;
       }
@@ -5180,6 +5204,7 @@ class Game {
       this.triggerHit(racer, false);
       this.audio.tanukiStunSpin();
       this.playSkillImpact(racer, "tanuki");
+      this.noteCombatSfx(event.casterId, body);
       if (body.isPlayer) {
         this.flashHitVignette(body);
         this.skillHitText = "폭풍 기절! (1.0s)";
@@ -5222,6 +5247,7 @@ class Game {
         applyTanukiPull(this.runtime, storm, body);
         if (!applyTornadoAirborne(body)) continue;
         this.playSkillImpact(racer, "tanuki");
+        this.noteCombatSfx(storm.ownerId, body);
         if (body.isPlayer) {
           this.flashHitVignette(body);
           this.skillHitText = "🌪️ 공중 부양! (1.5s)";
@@ -5339,6 +5365,7 @@ class Game {
         }
         this.startHitSpin(rival);
         this.playSkillImpact(rival, "bull");
+        this.noteCombatSfx(bull.body.id, rival.body);
         if (bull.body.isPlayer) {
           this.skillHitText = "🔥 폭주 충돌! RAM!";
           this.skillHitUntil = this.time + 1.1;
@@ -5508,6 +5535,7 @@ class Game {
             this.audio.hamsterConfuseHit();
             this.flashHitVignette(racer.body);
             this.playSkillImpact(racer, "hamster");
+            this.noteCombatSfx(meteor.ownerId, racer.body);
             if (racer.body.isPlayer && meteor.kind === "small") this.pushToast("유성 피격! -50%");
           }
         }
@@ -5538,6 +5566,7 @@ class Game {
       this.audio.hamsterConfuseHit();
       this.flashHitVignette(body);
       this.playSkillImpact(racer, "hamster");
+      this.noteCombatSfx(casterId, body);
       if (body.isPlayer) {
         this.camShake.trigger(1.85, 0.9);
         if (lifted) this.pushToast("유성 폭발! 에어본 1.5초");
@@ -5604,6 +5633,8 @@ class Game {
       if (body.slabSlowing && !wasSlowed) {
         this.flashHitVignette(body);
         this.playSkillImpact(racer, "bear");
+        const slab = this.bearSlabs.find((item) => item.ownerId !== body.id && kartOnBearSlab(this.runtime, item, body));
+        if (slab) this.noteCombatSfx(slab.ownerId, body);
       }
       if (body.characterId !== "bear" || !ultimateActive(body)) body.bearSlabLane = null;
     }
@@ -5829,6 +5860,7 @@ class Game {
           racer.body.cloverCount = this.clovers;
           this.cloverGot += 1;
           this.audio.clover(this.clovers);
+          this.audio.playLocalClover();
           this.spendCloverRewards(racer, true);
           continue;
         }
@@ -5840,7 +5872,10 @@ class Game {
         if (this.tryGoldShieldBlock(racer.body)) continue;
         this.itemVfx.roseBurst(racer.body.x, racer.body.y, racer.body.z);
         this.triggerHit(racer, false);
-        if (racer.body.isPlayer) this.audio.roseHit();
+        if (racer.body.isPlayer) {
+          this.audio.roseHit();
+          this.audio.playLocalRose();
+        }
         if (racer.body.isPlayer) {
           const before = this.clovers;
           this.clovers = Math.max(0, this.clovers - PICKUP.roseLoss);

@@ -16,6 +16,7 @@ export interface AudioManager {
   getSettings: () => BgmSettings;
   setDuck: (on: boolean, ratio?: number) => void;
   duckFor: (durationSec: number) => void;
+  duckUlt: () => void;
   playSfx: (key: string) => void;
   onChange: (handler: ((settings: BgmSettings) => void) | null) => void;
   resolvedMap: () => Record<string, string>;
@@ -226,7 +227,7 @@ export function createAudioManager(): AudioManager {
     }, wait + 16);
   };
 
-  const beginDuck = (ratio = DUCK_RATIO): void => {
+  const beginDuck = (ratio = DUCK_RATIO, attackSec = BGM_DUCK_ATTACK_SEC): void => {
     duckRatio = clamp01(ratio);
     const already = ducked;
     ducked = true;
@@ -238,7 +239,7 @@ export function createAudioManager(): AudioManager {
       applyMasterNow();
       return;
     }
-    rampMaster(settings.volume * duckRatio, BGM_DUCK_ATTACK_SEC);
+    rampMaster(settings.volume * duckRatio, attackSec);
   };
 
   const fadeDeck = (index: number, from: number, to: number, ms: number, token: number): Promise<void> => {
@@ -428,6 +429,18 @@ export function createAudioManager(): AudioManager {
       const hold = Math.max(0.04, durationSec);
       duckUntilMs = Math.max(duckUntilMs, nowMs() + hold * 1000);
       beginDuck(DUCK_RATIO);
+      scheduleRelease();
+    },
+    duckUlt() {
+      duckUntilMs = Math.max(duckUntilMs, nowMs() + 1650);
+      duckRatio = 0.4;
+      ducked = true;
+      if (settings.muted || hidden) {
+        applyMasterNow();
+        scheduleRelease();
+        return;
+      }
+      rampMaster(settings.volume * 0.4, 0.1);
       scheduleRelease();
     },
     playSfx(_key: string) {

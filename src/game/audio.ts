@@ -2,7 +2,8 @@ import { createAudioManager, type AudioManager, type BgmScene } from "../audio/a
 import { BGM_DUCK_RATIO } from "../audio/mix";
 import { createSfxBank, type CountdownStep, type PitSfxKind, type SfxBank } from "../audio/sfxBank";
 import { createSoundEngine, type SoundEngine, type SoundSettings } from "../audio/soundEngine";
-import type { TrackId } from "../config/constants";
+import type { CharacterId, TrackId } from "../config/constants";
+import { createKartSfxManager, type KartSfxManager } from "../utils/sfxManager";
 
 export type { SoundSettings };
 export type { CountdownStep, PitSfxKind };
@@ -59,6 +60,16 @@ export interface RaceAudio {
   setBgmMuted(muted: boolean): void;
   setBgmDuck(on: boolean, ratio?: number): void;
   playSfx(key: string): void;
+  playLocalCast(characterId: CharacterId): void;
+  playLocalUlt(characterId: CharacterId): void;
+  playLocalProj(characterId: CharacterId): void;
+  playLocalUltProj(characterId: CharacterId): void;
+  playLocalDamaged(characterId: CharacterId): void;
+  playLocalClover(): void;
+  playLocalRose(): void;
+  playHitConfirm(): void;
+  playEnemyDamaged(characterId: CharacterId, distanceM: number): void;
+  duckUltBgm(): void;
   playPitBlackhole(kind: PitSfxKind): void;
   stopPitBlackhole(fadeSec?: number): void;
   stopTransientSfx(fadeSec?: number): void;
@@ -75,6 +86,7 @@ export function createAudio(): RaceAudio {
   let engine: SoundEngine | null = null;
   let bgm: AudioManager | null = null;
   let sfx: SfxBank | null = null;
+  let kartSfx: KartSfxManager | null = null;
   try {
     bgm = createAudioManager();
   } catch {
@@ -97,12 +109,19 @@ export function createAudio(): RaceAudio {
   } catch {
     sfx = null;
   }
+  try {
+    kartSfx = createKartSfxManager({ muted: initialMuted, volume: initialSfx });
+  } catch {
+    kartSfx = null;
+  }
   const bank = sfx;
+  const voices = kartSfx;
   return {
     unlock() {
       safe?.unlock();
       music?.unlock();
       bank?.unlock();
+      voices?.unlock();
     },
     startRace(trackId = "village") {
       bank?.stopAll(0.06);
@@ -266,6 +285,7 @@ export function createAudio(): RaceAudio {
       safe?.setMuted(muted);
       music?.setMuted(muted);
       bank?.setMuted(muted);
+      voices?.setMuted(muted);
     },
     setBgmVolume(volume) {
       safe?.setBgmVolume(volume);
@@ -274,6 +294,7 @@ export function createAudio(): RaceAudio {
     setSfxVolume(volume) {
       safe?.setSfxVolume(volume);
       bank?.setSfxVolume(volume);
+      voices?.setVolume(volume);
     },
     getSettings() {
       const base = safe?.getSettings() ?? { muted: false, bgmVolume: 0.4, sfxVolume: 0.7 };
@@ -290,9 +311,40 @@ export function createAudio(): RaceAudio {
     setBgmMuted(muted) {
       music?.setMuted(muted);
       bank?.setMuted(muted || Boolean(safe?.getSettings().muted));
+      voices?.setMuted(muted || Boolean(safe?.getSettings().muted));
     },
     setBgmDuck(on, ratio) {
       music?.setDuck(on, ratio);
+    },
+    playLocalCast(characterId) {
+      voices?.playLocalCast(characterId);
+    },
+    playLocalUlt(characterId) {
+      voices?.playLocalUlt(characterId);
+    },
+    playLocalProj(characterId) {
+      voices?.playLocalProj(characterId);
+    },
+    playLocalUltProj(characterId) {
+      voices?.playLocalUltProj(characterId);
+    },
+    playLocalDamaged(characterId) {
+      voices?.playLocalDamaged(characterId);
+    },
+    playLocalClover() {
+      voices?.playLocalClover();
+    },
+    playLocalRose() {
+      voices?.playLocalRose();
+    },
+    playHitConfirm() {
+      voices?.playHitConfirm();
+    },
+    playEnemyDamaged(characterId, distanceM) {
+      voices?.playEnemyDamaged(characterId, distanceM);
+    },
+    duckUltBgm() {
+      music?.duckUlt();
     },
     playSfx(key) {
       if (key === "pit_tunnel" || key === "pit_blackhole" || key === "pit_blackhole_enter") {
@@ -336,6 +388,7 @@ export function createAudio(): RaceAudio {
       music?.onChange(handler);
     },
     dispose() {
+      voices?.dispose();
       bank?.dispose();
       safe?.dispose();
       music?.dispose();
