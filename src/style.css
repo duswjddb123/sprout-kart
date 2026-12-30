@@ -4633,3 +4633,111 @@ body.tutorial-run .tut-run-actions {
     max-width: 300px;
   }
 }
+
+@media (orientation: portrait) {
+  body.tutorial-run {
+    --tut-port-top: calc(var(--hud-top) + var(--hud-tool) + 8px + var(--hud-side-h) + 8px);
+    --tut-port-row-h: 70px;
+    --tut-port-gap: 8px;
+  }
+  body.tutorial-run .tut-run-dialog {
+    top: var(--tut-port-top);
+    left: var(--hud-left-x);
+    right: auto;
+    transform: none;
+    width: min(62vw, calc(100vw - var(--hud-left-x) - 112px - var(--hud-right-x)));
+    max-width: 62vw;
+    max-height: var(--tut-port-row-h);
+    gap: 5px;
+    padding: 3px 6px 3px 5px;
+    border-radius: 12px;
+    box-shadow: 0 3px 0 rgba(143, 211, 244, 0.55);
+    align-items: center;
+    overflow: visible;
+  }
+  body.tutorial-run .tut-run-dialog.is-leaving {
+    animation-name: tut-dialog-out-portrait;
+  }
+  body.tutorial-run .tut-run-badge {
+    width: 22px;
+    height: 22px;
+    border-radius: 8px;
+    font-size: 13px;
+  }
+  body.tutorial-run .tut-run-copy {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto;
+    column-gap: 6px;
+    align-items: center;
+  }
+  body.tutorial-run .tut-run-step {
+    grid-column: 1;
+    font-size: 9px;
+    line-height: 1.1;
+  }
+  body.tutorial-run .tut-run-title {
+    grid-column: 1;
+    font-size: 12px;
+    line-height: 1.15;
+  }
+  body.tutorial-run .tut-run-line {
+    grid-column: 1 / -1;
+    font-size: 10px;
+    line-height: 1.2;
+    -webkit-line-clamp: 1;
+  }
+  body.tutorial-run .tut-run-warn {
+    grid-column: 1 / -1;
+    margin: 1px 0 0;
+    font-size: 10px;
+    line-height: 1.15;
+  }
+  body.tutorial-run .tut-run-meter {
+    grid-column: 1 / -1;
+    margin-top: 2px;
+    height: 8px;
+  }
+  body.tutorial-run .tut-run-meter-label { font-size: 8px; }
+  body.tutorial-run .tut-run-hint {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    margin-top: 0;
+    min-height: 28px;
+    padding: 3px 8px;
+    border-radius: 9px;
+    font-size: 11px;
+    box-shadow: 0 2px 0 #155ea8;
+    pointer-events: auto;
+    touch-action: manipulation;
+  }
+  body.tutorial-run .hud .hud-alert-stack,
+  body.tutorial-run .hud.is-countdown .hud-alert-stack,
+  body.tutorial-run .hud.is-ult-banner .hud-alert-stack {
+    top: calc(var(--tut-port-top) + var(--tut-port-row-h) + 6px);
+    left: var(--hud-left-x);
+    transform: none;
+    width: min(62vw, calc(100vw - var(--hud-left-x) - 112px - var(--hud-right-x)));
+    max-width: 62vw;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  body.tutorial-run .hud .hud-alert-stack > * {
+    font-size: 11px;
+    padding: 2px 8px;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  body.tutorial-run .hud .start-lights,
+  body.tutorial-run .hud .countdown {
+    top: calc(var(--tut-port-top) + var(--tut-port-row-h) + 28px);
+  }
+  body.tutorial-run .hud .countdown { font-size: 44px; }
+}
+
+@keyframes tut-dialog-out-portrait {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(-10px); opacity: 0; }
+}
