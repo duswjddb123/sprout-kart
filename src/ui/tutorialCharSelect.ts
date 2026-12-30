@@ -7,8 +7,11 @@ export interface TutorialCharSelect {
   root: HTMLElement;
   show: () => void;
   hide: () => void;
+  dismiss: () => void;
   dispose: () => void;
 }
+
+const CHAR_SELECT_EXIT_MS = 400;
 
 export function createTutorialCharSelect(
   parent: HTMLElement,
@@ -36,7 +39,10 @@ export function createTutorialCharSelect(
     meta.append(el("em", undefined, characterPracticeBlurb(character.id)));
     const start = el("span", "tut-char-start", "실습 시작");
     button.append(portrait, meta, start);
-    button.addEventListener("click", () => handlers.onPick(character.id));
+    button.addEventListener("click", () => {
+      dismiss();
+      handlers.onPick(character.id);
+    });
     grid.append(button);
   }
   card.append(head, grid);
@@ -45,15 +51,38 @@ export function createTutorialCharSelect(
 
   cancel.addEventListener("click", () => handlers.onCancel());
 
+  let exitTimer = 0;
+  const clearExit = (): void => {
+    if (exitTimer) window.clearTimeout(exitTimer);
+    exitTimer = 0;
+    root.classList.remove("is-leaving");
+    root.style.pointerEvents = "";
+  };
+  const hideNow = (): void => {
+    clearExit();
+    root.classList.add("hidden");
+  };
+  const dismiss = (): void => {
+    if (root.classList.contains("hidden") || root.classList.contains("is-leaving")) return;
+    root.style.pointerEvents = "none";
+    root.classList.add("is-leaving");
+    exitTimer = window.setTimeout(() => {
+      hideNow();
+    }, CHAR_SELECT_EXIT_MS);
+  };
+
   return {
     root,
     show() {
+      hideNow();
       root.classList.remove("hidden");
     },
     hide() {
-      root.classList.add("hidden");
+      hideNow();
     },
+    dismiss,
     dispose() {
+      clearExit();
       root.remove();
     },
   };

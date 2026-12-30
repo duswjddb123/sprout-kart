@@ -73,6 +73,7 @@ const PC_KEYS: Record<TutorialHighlight, string> = {
 };
 
 const RING_POOL = 8;
+const INTRO_EXIT_MS = 400;
 
 function isTouchUi(): boolean {
   return window.matchMedia("(pointer: coarse)").matches;
@@ -204,6 +205,33 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   let lastHighlights = "";
   let liveHighlights: TutorialHighlight[] = [];
   let hintOpen = false;
+  let introLeaving = false;
+  let introLeaveTimer = 0;
+
+  const clearIntroLeave = (): void => {
+    if (introLeaveTimer) window.clearTimeout(introLeaveTimer);
+    introLeaveTimer = 0;
+    introLeaving = false;
+    dialog.classList.remove("is-leaving");
+    dialog.style.pointerEvents = "";
+    hint.style.pointerEvents = "";
+  };
+
+  const beginIntroLeave = (): void => {
+    if (introLeaving) return;
+    introLeaving = true;
+    hintOpen = false;
+    dialog.style.pointerEvents = "none";
+    hint.style.pointerEvents = "none";
+    dialog.classList.add("is-leaving");
+    if (introLeaveTimer) window.clearTimeout(introLeaveTimer);
+    introLeaveTimer = window.setTimeout(() => {
+      introLeaveTimer = 0;
+      introLeaving = false;
+      dialog.classList.remove("is-leaving");
+      dialog.classList.add("hidden");
+    }, INTRO_EXIT_MS);
+  };
 
   const clearTimers = (): void => {
     if (bannerTimer) window.clearTimeout(bannerTimer);
@@ -259,6 +287,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   hint.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
+    beginIntroLeave();
     advance?.();
   });
   skip.addEventListener("click", (event) => {
@@ -286,6 +315,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
     if (event.code !== "Space" && event.code !== "Enter") return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    beginIntroLeave();
     advance?.();
   };
   window.addEventListener("keydown", onKey, true);
@@ -328,8 +358,19 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       meterFill.style.width = `${Math.round(ratio * 100)}%`;
       meterLabel.textContent = model.progressLabel ?? "";
       hint.textContent = model.hint || "실습 시작";
-      hintOpen = model.showHint;
-      hint.classList.toggle("hidden", !model.showHint);
+      if (model.showHint && !introLeaving) {
+        dialog.classList.remove("hidden", "is-leaving");
+        hintOpen = true;
+        hint.classList.remove("hidden");
+      } else if (introLeaving) {
+        hintOpen = false;
+        hint.classList.add("hidden");
+        dialog.classList.add("is-leaving");
+      } else {
+        hintOpen = false;
+        hint.classList.add("hidden");
+        if (!dialog.classList.contains("is-leaving")) dialog.classList.remove("hidden");
+      }
       skip.classList.toggle("hidden", model.showSkip === false);
       retry.classList.toggle("hidden", model.showRetry === false);
       liveHighlights = model.highlights;
@@ -375,6 +416,8 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
     },
     hideAll() {
       clearTimers();
+      clearIntroLeave();
+      dialog.classList.remove("hidden");
       root.classList.add("hidden");
       banner.classList.add("hidden");
       result.classList.add("hidden");
@@ -428,6 +471,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
     },
     dispose() {
       clearTimers();
+      clearIntroLeave();
       confetti.dispose();
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", onResize);

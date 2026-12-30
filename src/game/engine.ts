@@ -6514,7 +6514,7 @@ class Game {
 
   private launchSoloTutorial(id: CharacterId): void {
     if (this.roomCode) return;
-    this.tutorialCharSelect?.hide();
+    this.tutorialCharSelect?.dismiss();
     this.playerId = id;
     if (this.trackId !== "tutorial") this.raceTrackId = this.trackId;
     this.trackId = "tutorial";
