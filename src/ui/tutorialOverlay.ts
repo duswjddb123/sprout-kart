@@ -511,6 +511,10 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       }
       skip.classList.toggle("hidden", model.showSkip === false);
       retry.classList.toggle("hidden", model.showRetry === false);
+      retry.style.pointerEvents = "auto";
+      skip.style.pointerEvents = "auto";
+      retry.disabled = false;
+      skip.disabled = false;
       liveHighlights = model.highlights;
       const shown = activeHighlights();
       const stamp = shown.join(",");

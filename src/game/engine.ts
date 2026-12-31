@@ -29,6 +29,7 @@ import {
   ROSE_SPLASH_SEC,
   CLOVER_AWAKEN_SEC,
   SHIELD_BADGE_SEC,
+  SHIELD_MAX_CHARGES,
   HOMING_A_MIN_M,
   HOMING_A_MAX_M,
   HOMING_A_APPROACH_SEC,
@@ -252,7 +253,7 @@ import { createTutorialCharSelect, type TutorialCharSelect } from "../ui/tutoria
 import { createTutorialPrompt, shouldShowTutorialPrompt, type TutorialPrompt } from "../ui/tutorialPrompt";
 import { setTutorialSfxHandler } from "../ui/tutorialSfx";
 import { createTutorialProps, dummyHomePose, placeDummyOnTrack, type TutorialPropSystem } from "./tutorialProps";
-import { createRollingHazards, type RollingHazardField } from "./rollingHazards";
+import { createRollingHazards, createTutorialHazardDrill, type RollingHazardField, type TutorialHazardDrill } from "./rollingHazards";
 import { createCodexModal, type CodexModal } from "../ui/codexModal";
 import { buildPitCrews, disposePitCrews, updatePitCrews, type CrewService, type PitCrew } from "./pit";
 import {
@@ -1022,8 +1023,13 @@ class Game {
   private tutorialProps: TutorialPropSystem | null = null;
   private tutorialCodex: CodexModal | null = null;
   private tutorialDummyHit = false;
+  private tutorialHazardHit = false;
+  private tutorialShieldBlock = false;
+  private tutorialPlayerSkillHit = false;
+  private dummyBehind = false;
   private dummyHomeS = 0;
   private dummyHomeLat = 0;
+  private tutorialHazards: TutorialHazardDrill | null = null;
   private tutorialLapOpen = false;
   private tutorialCloverOpen = false;
   private tutorialRewardShown = false;
@@ -2702,6 +2708,8 @@ class Game {
     this.tutorialProps?.updateDummy(dummyRacer?.body ?? null, dummyRacer?.body.cloverCount ?? 0, this.time);
     this.pickups?.update(this.time, dt, this.camera.position.x, this.camera.position.z);
     this.hazards?.update(this.raceTime, dt, this.time);
+    this.tutorialHazards?.update(dt, this.time);
+    this.resolveTutorialHazards();
     this.syncRewardVfx();
     this.updateLamps();
     const player = this.player();
@@ -4284,6 +4292,7 @@ class Game {
       this.skillHitText = gained > 0 ? "방어 성공! +20% ⚡" : "방어 성공!";
       this.skillHitUntil = this.time + SHIELD_BADGE_SEC;
       this.skillHitSeq += 1;
+      if (this.isSoloTutorial()) this.tutorialShieldBlock = true;
       return;
     }
     if (ownerId === this.player().body.id) {
@@ -4309,6 +4318,7 @@ class Game {
       return;
     }
     if (target.tutorialDummy) this.tutorialDummyHit = true;
+    if (target.isPlayer && this.isSoloTutorial()) this.tutorialPlayerSkillHit = true;
     if (this.skillBlocked(target)) {
       this.skillVfx.playHit({ kind: "block", targetId: target.id, x: target.x, y: target.y, z: target.z });
       if (localPlayer) this.showSkillHitBadge([], 1, Math.round((1 - factor) * 100));
@@ -6593,6 +6603,8 @@ class Game {
       this.scene.add(this.tutorialGuides.object);
       this.tutorialProps = createTutorialProps(runtime);
       this.scene.add(this.tutorialProps.object);
+      this.tutorialHazards = createTutorialHazardDrill(runtime);
+      this.scene.add(this.tutorialHazards.object);
     }
     for (const crew of this.crews) {
       crew.group.visible = false;
@@ -6614,12 +6626,14 @@ class Game {
     this.hazards?.object.removeFromParent();
     this.tutorialGuides?.object.removeFromParent();
     this.tutorialProps?.object.removeFromParent();
+    this.tutorialHazards?.object.removeFromParent();
     for (const crew of this.crews) crew.group.removeFromParent();
     this.view?.dispose();
     this.pickups?.dispose();
     this.hazards?.dispose();
     this.tutorialGuides?.dispose();
     this.tutorialProps?.dispose();
+    this.tutorialHazards?.dispose();
     disposePitCrews(this.crews);
     this.view = null;
     this.pitHubInterior = null;
@@ -6627,6 +6641,7 @@ class Game {
     this.hazards = null;
     this.tutorialGuides = null;
     this.tutorialProps = null;
+    this.tutorialHazards = null;
     this.crews = [];
     this.currentBuiltTrackId = null;
     this.renderer.renderLists.dispose();
@@ -7679,7 +7694,7 @@ class Game {
         this.tutorialDroneShotSeq += 1;
         this.tutorialProps?.lockAndFire();
       },
-      spawnDummies: () => this.spawnTutorialDummy(),
+      spawnDummies: (behind) => this.spawnTutorialDummy(behind === true),
       dummySkillHit: () => this.tutorialDummyHit,
       hideDummies: () => this.hideTutorialDummy(),
       resetLapRun: () => this.resetTutorialLapRun(),
@@ -7695,6 +7710,30 @@ class Game {
       ultActive: () => ultimateActive(this.player().body),
       kartCharging: () => this.player().body.kartChargeTimer > 0,
       dummyAlive: () => this.racers.some((racer) => racer.body.tutorialDummy && !racer.body.asleep),
+      startHazardDrill: () => {
+        this.tutorialHazardHit = false;
+        this.tutorialHazards?.spawnAhead(this.player().body.s);
+      },
+      hazardHit: () => this.tutorialHazardHit,
+      hazardPassed: () => this.tutorialHazards?.passed(this.player().body.s) === true,
+      clearHazardDrill: () => {
+        this.tutorialHazardHit = false;
+        this.tutorialHazards?.clear();
+      },
+      fireDummySkill: () => this.fireTutorialDummySkill(),
+      refillShield: () => {
+        this.player().body.shieldCharges = SHIELD_MAX_CHARGES;
+      },
+      shieldCharges: () => this.player().body.shieldCharges,
+      shieldBlocked: () => this.tutorialShieldBlock,
+      playerSkillHit: () => this.tutorialPlayerSkillHit,
+      incomingWarn: () => this.incomingWarnOn,
+      resetCombatFlags: () => {
+        this.tutorialDummyHit = false;
+        this.tutorialShieldBlock = false;
+        this.tutorialPlayerSkillHit = false;
+        this.tutorialHazardHit = false;
+      },
     });
   }
 
@@ -7740,10 +7779,11 @@ class Game {
     this.snapCam = true;
   }
 
-  private spawnTutorialDummy(): void {
+  private spawnTutorialDummy(behind = false): void {
     const player = this.player().body;
     const dummy = this.racers.find((racer) => !racer.body.isPlayer && !this.isRemoteBody(racer.body));
     if (!dummy) return;
+    this.dummyBehind = behind;
     dummy.body.tutorialDummy = true;
     dummy.body.asleep = false;
     dummy.body.finished = false;
@@ -7752,12 +7792,37 @@ class Game {
     dummy.body.isPlayer = false;
     dummy.visual.root.visible = true;
     dummy.blob.visible = true;
-    const home = dummyHomePose(this.runtime, player, player.characterId === "hamster", player.characterId === "bull" ? 10 : 16);
+    if (dummy.body.characterId !== "hamster") {
+      dummy.body.characterId = "hamster";
+      this.rebuildVisual(dummy);
+    }
+    const home = dummyHomePose(this.runtime, player, behind, behind ? 18 : player.characterId === "bull" ? 10 : 16);
     this.dummyHomeS = home.s;
     this.dummyHomeLat = home.lat;
     placeDummyOnTrack(dummy.body, this.runtime, home.s, home.lat);
     this.tutorialDummyHit = false;
+    this.skillCd.set(dummy.body.id, 0);
     clearSquashState(dummy.body);
+  }
+
+  private fireTutorialDummySkill(): boolean {
+    const dummy = this.racers.find((racer) => racer.body.tutorialDummy && !racer.body.asleep);
+    if (!dummy) return false;
+    this.goTimer = Math.max(this.goTimer, UNIQUE_SKILL_START_DELAY_SEC);
+    this.skillCd.set(dummy.body.id, 0);
+    return this.tryCastUniqueSkill(dummy.body);
+  }
+
+  private resolveTutorialHazards(): void {
+    if (!this.tutorialHazards?.live() || this.tutorialHold || this.state !== "RACING") return;
+    const body = this.player().body;
+    if (!this.tutorialHazards.collide(body.x, body.y, body.z, body.radius)) return;
+    this.tutorialHazardHit = true;
+    this.startHitSpin(this.player());
+    body.speed *= HAZARD_SLOW_FACTOR;
+    body.hazardSlowTimer = Math.max(body.hazardSlowTimer, HAZARD_SLOW_SEC);
+    this.audio.wallHit();
+    this.pushToast("장애물! 2초 뒤 다시 도전!");
   }
 
   private hideTutorialDummy(): void {
@@ -7779,7 +7844,7 @@ class Game {
     if (this.tanukiStorms.length > 0 || body.tornadoKnockTimer > 0 || body.stormStunTimer > 0) return;
     const player = this.player().body;
     if (Math.abs(loopDelta(player.s, body.s, this.runtime.length)) > 34) {
-      const home = dummyHomePose(this.runtime, player, player.characterId === "hamster", player.characterId === "bull" ? 10 : 16);
+      const home = dummyHomePose(this.runtime, player, this.dummyBehind, this.dummyBehind ? 18 : player.characterId === "bull" ? 10 : 16);
       this.dummyHomeS = home.s;
       this.dummyHomeLat = home.lat;
     }
@@ -7799,6 +7864,7 @@ class Game {
     this.tutorialCodex?.close();
     this.tutorialProps?.showDrone(false);
     this.tutorialProps?.resetShot();
+    this.tutorialHazards?.clear();
     this.hideTutorialDummy();
     this.controls?.reset();
   }

@@ -365,3 +365,121 @@ export function createRollingHazards(track: TrackRuntime): RollingHazardField | 
     },
   };
 }
+
+export interface TutorialHazardDrill {
+  object: THREE.Group;
+  spawnAhead: (playerS: number) => void;
+  update: (dt: number, clock: number) => void;
+  collide: (x: number, y: number, z: number, radius: number) => boolean;
+  passed: (playerS: number) => boolean;
+  live: () => boolean;
+  clear: () => void;
+  dispose: () => void;
+}
+
+export function createTutorialHazardDrill(track: TrackRuntime): TutorialHazardDrill {
+  const theme = THEMES.village;
+  const shared = buildShared(theme);
+  const object = new THREE.Group();
+  object.name = "tutorialHazardDrill";
+  const slots: { s: number; lateral: number; root: THREE.Group; spinner: THREE.Group; ring: THREE.Mesh; sparks: THREE.Mesh[] }[] = [];
+  const laterals = [-2.8, 2.8, 0];
+  const gaps = [34, 48, 62];
+  let running = false;
+  let hit = false;
+
+  for (let i = 0; i < 3; i += 1) {
+    const root = new THREE.Group();
+    const spinner = cloneBody(shared.body);
+    const ring = new THREE.Mesh(shared.ringGeo, shared.ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    const sparks: THREE.Mesh[] = [];
+    for (let s = 0; s < 4; s += 1) sparks.push(new THREE.Mesh(shared.sparkGeo, shared.sparkMat));
+    root.add(ring, spinner, ...sparks);
+    disableShadows(root);
+    root.visible = false;
+    object.add(root);
+    slots.push({ s: 0, lateral: laterals[i] ?? 0, root, spinner, ring, sparks });
+  }
+
+  const place = (slot: (typeof slots)[number], clock: number): void => {
+    const frame = frameAt(track, slot.s);
+    const ux = frame.ux ?? 0;
+    const uy = frame.uy ?? 1;
+    const uz = frame.uz ?? 0;
+    const lift = theme.radius;
+    slot.root.position.set(
+      frame.x + frame.nx * slot.lateral + ux * (lift + ROAD_SURFACE_LIFT),
+      frame.y + uy * (lift + ROAD_SURFACE_LIFT),
+      frame.z + frame.nz * slot.lateral + uz * (lift + ROAD_SURFACE_LIFT),
+    );
+    _fwd.set(-frame.tx, -frame.ty, -frame.tz).normalize();
+    _up.set(ux, uy, uz).normalize();
+    _right.crossVectors(_up, _fwd).normalize();
+    _up.crossVectors(_fwd, _right).normalize();
+    _basis.makeBasis(_right, _up, _fwd);
+    _quat.setFromRotationMatrix(_basis);
+    slot.root.quaternion.copy(_quat);
+    slot.spinner.rotation.x = -(theme.speed * Math.max(0, clock)) / Math.max(0.4, theme.radius);
+    slot.ring.position.set(0, -lift + 0.06, 0);
+    slot.sparks.forEach((spark, index) => {
+      const ang = clock * 7 + index * 1.7;
+      spark.position.set(Math.cos(ang) * theme.radius * 0.85, -lift * 0.35 + Math.abs(Math.sin(ang * 1.4)) * 0.45, Math.sin(ang) * theme.radius * 0.55);
+    });
+    slot.root.visible = running;
+  };
+
+  return {
+    object,
+    spawnAhead(playerS) {
+      running = true;
+      hit = false;
+      slots.forEach((slot, index) => {
+        slot.s = positiveMod(playerS + (gaps[index] ?? 34), track.length);
+        slot.root.visible = true;
+        slot.root.scale.setScalar(1);
+      });
+    },
+    update(dt, clock) {
+      if (!running) {
+        for (const slot of slots) slot.root.visible = false;
+        return;
+      }
+      for (const slot of slots) {
+        slot.s = positiveMod(slot.s - theme.speed * dt, track.length);
+        place(slot, clock);
+      }
+    },
+    collide(x, y, z, radius) {
+      if (!running || hit) return false;
+      for (const slot of slots) {
+        const dx = x - slot.root.position.x;
+        const dz = z - slot.root.position.z;
+        const dy = y - (slot.root.position.y - theme.radius);
+        const reach = radius + Math.max(theme.radius, 1.62) * 0.92;
+        if (dx * dx + dz * dz > reach * reach) continue;
+        if (Math.abs(dy) > theme.radius + 1.6) continue;
+        hit = true;
+        running = false;
+        for (const item of slots) item.root.visible = false;
+        return true;
+      }
+      return false;
+    },
+    passed(playerS) {
+      if (!running) return false;
+      return slots.every((slot) => loopDelta(playerS, slot.s, track.length) > 8);
+    },
+    live: () => running,
+    clear() {
+      running = false;
+      hit = false;
+      for (const slot of slots) slot.root.visible = false;
+    },
+    dispose() {
+      object.removeFromParent();
+      for (const geo of shared.geos) geo.dispose();
+      for (const material of shared.mats) material.dispose();
+    },
+  };
+}
