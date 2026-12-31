@@ -789,6 +789,7 @@ class Game {
   private incomingWarnRatio = 1;
   private incomingWarnIcon = "❄";
   private incomingWarnHot = false;
+  private localShieldOn = false;
   private readonly debuffViews: Array<{ id: string; kind: "ice" | "leaf"; x: number; y: number; z: number }> = [];
   private readonly guardViews: Array<{ id: string; x: number; y: number; z: number; yaw: number }> = [];
   private readonly ultViews: Array<{ id: string; characterId: CharacterId; x: number; y: number; z: number; yaw: number }> = [];
@@ -1555,6 +1556,11 @@ class Game {
         continue;
       }
       stepKart(racer.body, input, this.runtime, dt);
+      if (racer.body.isPlayer) {
+        const shieldOn = shieldActive(racer.body);
+        if (shieldOn && !this.localShieldOn) this.audio.playShieldDeploy();
+        this.localShieldOn = shieldOn;
+      }
       if (racer.body.tornadoWallImpact) this.playTornadoWallImpact(racer);
       if (racer.body.tutorialDummy) this.holdTutorialDummy(racer.body);
       if (!racer.body.isPlayer && !racer.body.tutorialDummy) this.tryAiPitStopThrottled(racer.body);
@@ -2240,6 +2246,7 @@ class Game {
     const casterLocal = this.isLocalCaster(casterId);
     const targetLocal = this.isLocalKart(target);
     if (targetLocal && !casterLocal) {
+      this.audio.stopIncomingWarn();
       this.audio.playLocalDamaged(player.characterId);
       return;
     }
@@ -4048,6 +4055,8 @@ class Game {
     this.skillHitUntil = 0;
     this.skillDebuffs = [];
     this.incomingWarnOn = false;
+    this.audio.stopIncomingWarn();
+    this.localShieldOn = false;
     this.hamsterBarrages = [];
     this.hamsterMeteors = [];
     this.hamsterMeteorVfx.reset();
@@ -4292,6 +4301,8 @@ class Game {
       this.skillHitText = gained > 0 ? "방어 성공! +20% ⚡" : "방어 성공!";
       this.skillHitUntil = this.time + SHIELD_BADGE_SEC;
       this.skillHitSeq += 1;
+      this.audio.stopIncomingWarn();
+      this.audio.playShieldBlock();
       if (this.isSoloTutorial()) this.tutorialShieldBlock = true;
       return;
     }
@@ -4309,6 +4320,7 @@ class Game {
       this.skillHitText = "필살기 관통!";
       this.skillHitUntil = this.time + SHIELD_BADGE_SEC;
       this.skillHitSeq += 1;
+      this.audio.stopIncomingWarn();
     }
   }
 
@@ -4318,6 +4330,7 @@ class Game {
       return;
     }
     if (target.tutorialDummy) this.tutorialDummyHit = true;
+    if (target.isPlayer) this.audio.stopIncomingWarn();
     if (target.isPlayer && this.isSoloTutorial()) this.tutorialPlayerSkillHit = true;
     if (this.skillBlocked(target)) {
       this.skillVfx.playHit({ kind: "block", targetId: target.id, x: target.x, y: target.y, z: target.z });
@@ -4922,6 +4935,7 @@ class Game {
     this.incomingWarnRatio = warnWindow ? Math.max(0, Math.min(1, bestEta / HOMING_A_WARN_SEC)) : 1;
     this.incomingWarnHot = warnWindow && bestEta <= 0.38;
     this.incomingWarnIcon = icon;
+    this.audio.tickIncomingWarn(this.incomingWarnOn, 1 - this.incomingWarnRatio);
   }
 
   private resolveSkillBoltHits(bolt: {

@@ -18,18 +18,29 @@ export interface KartSfxManager {
   playLocalRose: () => void;
   playHitConfirm: () => void;
   playEnemyDamaged: (characterId: CharacterId, distanceM: number) => void;
+  playWarningBeep: (rate?: number, gain?: number) => void;
+  tickIncomingWarn: (active: boolean, urgency: number) => void;
+  stopIncomingWarn: () => void;
+  playShieldDeploy: () => void;
+  playShieldBlock: () => void;
   dispose: () => void;
 }
 
 const HIT_MIN_DIST_M = 10;
 const HIT_MAX_DIST_M = 70;
 const THROTTLE_SEC = 0.1;
+const WARN_SHIELD_THROTTLE_SEC = 0.08;
 const CLOVER_COMBO_SEC = 1.5;
 const CLOVER_RATES = [1, 1.08, 1.16, 1.24, 1.32, 1.35] as const;
 const ULT_PROJ_DELAY_SEC = 0.2;
 const SILENCE = 0.0001;
+const WARN_BEEP_SLOW_SEC = 0.32;
+const WARN_BEEP_FAST_SEC = 0.16;
+const WARN_BEEP_RATE_MIN = 1;
+const WARN_BEEP_RATE_MAX = 1.18;
+const TRIM_STEMS = new Set(["sfx_warning_beep", "sfx_shield_block"]);
 
-const SHARED_FILES = ["sfx_hit_confirm", "sfx_clover_pickup", "sfx_rose_step"] as const;
+const SHARED_FILES = ["sfx_hit_confirm", "sfx_clover_pickup", "sfx_rose_step", "sfx_warning_beep", "sfx_shield_block"] as const;
 const CHAR_KEYS: readonly SfxCharKey[] = ["bear", "hamster", "raccoon", "bull"];
 const CHAR_SUFFIXES = ["vo_cast", "vo_damaged", "vo_ult", "sfx_proj", "sfx_ult_proj"] as const;
 
@@ -86,6 +97,31 @@ function allStems(): string[] {
   return stems;
 }
 
+function trimSilence(audio: AudioContext, buffer: AudioBuffer): AudioBuffer {
+  const threshold = 0.012;
+  const pad = Math.max(1, Math.floor(buffer.sampleRate * 0.008));
+  let start = buffer.length;
+  let end = 0;
+  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+    const data = buffer.getChannelData(channel);
+    for (let i = 0; i < data.length; i += 1) {
+      if (Math.abs(data[i] ?? 0) < threshold) continue;
+      if (i < start) start = i;
+      if (i > end) end = i;
+    }
+  }
+  if (start >= end) return buffer;
+  start = Math.max(0, start - pad);
+  end = Math.min(buffer.length - 1, end + pad);
+  if (start === 0 && end === buffer.length - 1) return buffer;
+  const length = end - start + 1;
+  const trimmed = audio.createBuffer(buffer.numberOfChannels, length, buffer.sampleRate);
+  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+    trimmed.copyToChannel(buffer.getChannelData(channel).subarray(start, end + 1), channel);
+  }
+  return trimmed;
+}
+
 export function createKartSfxManager(initial?: { muted?: boolean; volume?: number }): KartSfxManager {
   const Ctor = audioContextCtor();
   let ctx: AudioContext | null = null;
@@ -100,6 +136,8 @@ export function createKartSfxManager(initial?: { muted?: boolean; volume?: numbe
   const lastPlayAt = new Map<string, number>();
   let cloverCombo = 0;
   let cloverLastAt = -Infinity;
+  let warnActive = false;
+  let warnNextAt = 0;
   const ultProjTimers = new Set<number>();
   const pending: { stem: string; gain: number; rate: number; throttleKey: string; throttle: boolean }[] = [];
 
@@ -152,12 +190,83 @@ export function createKartSfxManager(initial?: { muted?: boolean; volume?: numbe
     unlock();
   };
 
-  const throttled = (key: string): boolean => {
+  const throttled = (key: string, windowSec = THROTTLE_SEC): boolean => {
     const now = performance.now() / 1000;
     const prev = lastPlayAt.get(key) ?? -Infinity;
-    if (now - prev < THROTTLE_SEC) return true;
+    if (now - prev < windowSec) return true;
     lastPlayAt.set(key, now);
     return false;
+  };
+
+  const playFallback = (kind: "warn" | "shield", gain: number, rate: number): void => {
+    if (disposed || muted || gain <= SILENCE) return;
+    const audio = ensureGraph();
+    if (!audio || !master) return;
+    if (audio.state !== "running") {
+      if (unlocked) void audio.resume().catch(() => undefined);
+      return;
+    }
+    try {
+      const now = audio.currentTime;
+      const out = audio.createGain();
+      out.connect(master);
+      if (kind === "warn") {
+        const osc = audio.createOscillator();
+        const env = audio.createGain();
+        osc.type = "square";
+        osc.frequency.value = 1480 * rate;
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.exponentialRampToValueAtTime(Math.max(0.0002, clamp01(gain) * 0.22), now + 0.008);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
+        osc.connect(env);
+        env.connect(out);
+        osc.start(now);
+        osc.stop(now + 0.08);
+        osc.onended = () => {
+          try {
+            osc.disconnect();
+            env.disconnect();
+            out.disconnect();
+          } catch {
+            /* already disconnected */
+          }
+        };
+        return;
+      }
+      const freqs = [880, 1320, 1760];
+      for (const freq of freqs) {
+        const osc = audio.createOscillator();
+        const env = audio.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq * rate;
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.exponentialRampToValueAtTime(Math.max(0.0002, clamp01(gain) * 0.18), now + 0.01);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+        osc.connect(env);
+        env.connect(out);
+        osc.start(now);
+        osc.stop(now + 0.22);
+      }
+      window.setTimeout(() => {
+        try {
+          out.disconnect();
+        } catch {
+          /* already disconnected */
+        }
+      }, 260);
+    } catch {
+      /* 폴백 재생 실패는 건너뛴다 */
+    }
+  };
+
+  const playClipOrFallback = (stem: string, kind: "warn" | "shield", gain: number, rate: number, throttleKey: string): void => {
+    if (disposed || muted || gain <= SILENCE) return;
+    if (throttled(throttleKey, WARN_SHIELD_THROTTLE_SEC)) return;
+    if (buffers.has(stem)) {
+      playStem(stem, gain, rate, throttleKey, false);
+      return;
+    }
+    playFallback(kind, gain, rate);
   };
 
   const flushPending = (): void => {
@@ -221,7 +330,8 @@ export function createKartSfxManager(initial?: { muted?: boolean; volume?: numbe
             }
             return;
           }
-          const buffer = await decodeBuffer(audio, data);
+          const decoded = await decodeBuffer(audio, data);
+          const buffer = TRIM_STEMS.has(stem) ? trimSilence(audio, decoded) : decoded;
           if (!disposed) {
             buffers.set(stem, buffer);
             flushPending();
@@ -302,9 +412,41 @@ export function createKartSfxManager(initial?: { muted?: boolean; volume?: numbe
       if (gain <= 0) return;
       playStem(`${sfxCharKey(characterId)}_vo_damaged`, gain, 1, "enemy_vo_damaged");
     },
+    playWarningBeep(rate = 1, gain = 1) {
+      playClipOrFallback("sfx_warning_beep", "warn", gain, rate, "sfx_warning_beep");
+    },
+    tickIncomingWarn(active, urgency) {
+      if (!active) {
+        warnActive = false;
+        warnNextAt = 0;
+        return;
+      }
+      const now = performance.now() / 1000;
+      const u = clamp01(urgency);
+      const interval = WARN_BEEP_SLOW_SEC + (WARN_BEEP_FAST_SEC - WARN_BEEP_SLOW_SEC) * u;
+      const rate = WARN_BEEP_RATE_MIN + (WARN_BEEP_RATE_MAX - WARN_BEEP_RATE_MIN) * u;
+      if (!warnActive) {
+        warnActive = true;
+        warnNextAt = now;
+      }
+      if (now + 1e-4 < warnNextAt) return;
+      warnNextAt = now + interval;
+      this.playWarningBeep(rate, 0.9);
+    },
+    stopIncomingWarn() {
+      warnActive = false;
+      warnNextAt = 0;
+    },
+    playShieldDeploy() {
+      playClipOrFallback("sfx_shield_block", "shield", 0.65, 0.85, "sfx_shield_deploy");
+    },
+    playShieldBlock() {
+      playClipOrFallback("sfx_shield_block", "shield", 1, 1.15, "sfx_shield_block");
+    },
     dispose() {
       disposed = true;
       pending.length = 0;
+      warnActive = false;
       for (const timer of ultProjTimers) window.clearTimeout(timer);
       ultProjTimers.clear();
       if (typeof window !== "undefined") {

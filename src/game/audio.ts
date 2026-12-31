@@ -71,6 +71,10 @@ export interface RaceAudio {
   playLocalRose(): void;
   playHitConfirm(): void;
   playEnemyDamaged(characterId: CharacterId, distanceM: number): void;
+  tickIncomingWarn(active: boolean, urgency: number): void;
+  stopIncomingWarn(): void;
+  playShieldDeploy(): void;
+  playShieldBlock(): void;
   duckUltBgm(): void;
   playPitBlackhole(kind: PitSfxKind): void;
   stopPitBlackhole(fadeSec?: number): void;
@@ -350,6 +354,18 @@ export function createAudio(): RaceAudio {
     },
     playEnemyDamaged(characterId, distanceM) {
       voices?.playEnemyDamaged(characterId, distanceM);
+    },
+    tickIncomingWarn(active, urgency) {
+      voices?.tickIncomingWarn(active, urgency);
+    },
+    stopIncomingWarn() {
+      voices?.stopIncomingWarn();
+    },
+    playShieldDeploy() {
+      voices?.playShieldDeploy();
+    },
+    playShieldBlock() {
+      voices?.playShieldBlock();
     },
     duckUltBgm() {
       music?.duckUlt();
