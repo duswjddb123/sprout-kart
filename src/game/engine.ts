@@ -102,9 +102,6 @@ import {
   ULTIMATE_VFX,
   BEAR_SLAB_DEPLOY_SEC,
   BEAR_SLAB_ACTIVE_SEC,
-  BULL_SQUASH_HEIGHT_KM,
-  BULL_SQUASH_IN_SEC,
-  BULL_SQUASH_OUT_SEC,
   BULL_CEREMONY_SEC,
   BULL_CRUSH_SHAKE_SEC,
   BULL_CAST_SHAKE_SEC,
@@ -124,7 +121,6 @@ import {
   HAMSTER_METEOR_GIANT_FLASH_SEC,
   HAMSTER_METEOR_GIANT_SHAKE_SEC,
   HAMSTER_METEOR_SKY_HOLD,
-  KART_METER_M,
   SKILL_A_RANGE_M,
   BULL_A_HALF_M,
   BEAR_A_SPLASH_M,
@@ -196,8 +192,6 @@ import {
   restoreKartVisual,
   updateKartVisual,
   bullCeremonyRaise,
-  squashGroundLift,
-  squashScaleY,
   type KartFeel,
   type KartVisual,
 } from "./characters";
@@ -294,8 +288,9 @@ import {
   applyMeteorAirborne,
   meteorAirborneLift,
   meteorAirborneProgress,
-  applyBullStampedeHit,
-  applyBullFinishAirborne,
+  applyBullFinishWallKnock,
+  applySquashStun,
+  squashHoverLift,
   bullAirborneLift,
   bullAirborneProgress,
   bullFinishActive,
@@ -2332,6 +2327,7 @@ class Game {
         if (racer.body.squashStunTimer > 0) {
           racer.body.squashLockX = netPose.x;
           racer.body.squashLockZ = netPose.z;
+          racer.body.squashLockY = Number.isFinite(netPose.y) ? netPose.y - squashHoverLift(racer.body) : racer.body.y;
           racer.body.speed = 0;
         }
         if (typeof netPose.s === "number" && Number.isFinite(netPose.s)) racer.body.s = netPose.s;
@@ -2441,7 +2437,7 @@ class Game {
       }
       const rawSquash = this.kartSquashScale(racer);
       const squashY = Number.isFinite(rawSquash) && rawSquash > 0 ? Math.max(0.12, rawSquash) : 1;
-      const squashLift = finiteOrZero(squashGroundLift(racer.visual, squashY));
+      const squashLift = 0;
       if (!parked && onLoop) {
         const loopFrame = iceLoopFrameAt(this.runtime, racer.body.s);
         const upX = loopFrame?.nx ?? racer.body.loopUpX;
@@ -4580,6 +4576,10 @@ class Game {
       // SFX_HOOK: ult_bull_start
     }
     if (cast.character === "tanuki") this.startTanukiUltimate(cast);
+    const listener = this.player().body;
+    const ultDist = localPlayer ? 0 : Math.hypot(listener.x - cast.x, listener.z - cast.z);
+    this.audio.playUlt(cast.character, ultDist);
+    this.audio.playUltProj(cast.character, ultDist);
     if (localPlayer) {
       this.skillSkyAge = 0;
       this.skillSkyHold = cast.character === "bear" ? 0.8 : cast.character === "hamster" ? HAMSTER_METEOR_SKY_HOLD : SKILL_VFX.skyHold;
@@ -4589,8 +4589,6 @@ class Game {
       this.ultAuraOwner = cast.id;
       this.ultAura = 0;
       this.ultCastAge = 0;
-      this.audio.playLocalUlt(cast.character);
-      this.audio.playLocalUltProj(cast.character);
       this.audio.playSfx("ult_cast");
       if (cast.character === "bear") {
         this.bearCamAge = 0;
@@ -5285,27 +5283,8 @@ class Game {
     this.tanukiTornadoVfx.sync(this.runtime, this.tanukiStorms, this.tanukiSteals, pulls, dt);
   }
 
-  private easeOutQuad(t: number): number {
-    const u = Math.max(0, Math.min(1, t));
-    return 1 - (1 - u) * (1 - u);
-  }
-
-  private easeOutElastic(t: number): number {
-    const u = Math.max(0, Math.min(1, t));
-    if (u === 0 || u === 1) return u;
-    return Math.pow(2, -10 * u) * Math.sin((u * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1;
-  }
-
   private kartSquashScale(racer: { body: KartBody; visual: KartVisual }): number {
-    const target = squashScaleY(racer.visual, BULL_SQUASH_HEIGHT_KM * KART_METER_M);
-    if (racer.body.squashStunTimer > 0) {
-      const u = this.easeOutQuad(racer.body.squashAge / Math.max(0.01, BULL_SQUASH_IN_SEC));
-      return 1 + (target - 1) * u;
-    }
-    if (racer.body.squashRecover > 0) {
-      const u = this.easeOutElastic(1 - racer.body.squashRecover / Math.max(0.01, BULL_SQUASH_OUT_SEC));
-      return target + (1 - target) * u;
-    }
+    void racer;
     return 1;
   }
 
@@ -5350,7 +5329,7 @@ class Game {
         if (rival.body.id === bull.body.id || rival.body.asleep || rival.body.finished) continue;
         const dist = Math.hypot(rival.body.x - bull.body.x, rival.body.z - bull.body.z);
         if (dist > bull.body.radius + rival.body.radius + 0.08) continue;
-        if (bull.body.bullHitVictims.has(rival.body.id)) continue;
+        if (bull.body.bullHitVictims.has(rival.body.id) || rival.body.squashStunTimer > 0 || rival.body.squashRecover > 0) continue;
         bull.body.bullHitVictims.add(rival.body.id);
         const mx = (bull.body.x + rival.body.x) * 0.5;
         const mz = (bull.body.z + rival.body.z) * 0.5;
@@ -5364,7 +5343,7 @@ class Game {
         this.camShake.trigger(0.72, BULL_CRUSH_SHAKE_SEC, { x: mx, z: mz }, { x: player.x, z: player.z });
         // SFX_HOOK: ult_bull_crush_hit
         if (!this.isNetDriven(rival.body)) {
-          applyBullStampedeHit(rival.body, rival.body.x - bull.body.x, rival.body.z - bull.body.z, bull.body.mass);
+          applySquashStun(rival.body);
         }
         this.startHitSpin(rival);
         this.playSkillImpact(rival, "bull");
@@ -5403,7 +5382,7 @@ class Game {
         this.bullHornVfx.clashBurst(rival.body.x, rival.body.y, rival.body.z);
         continue;
       }
-      if (!this.isNetDriven(rival.body)) applyBullFinishAirborne(rival.body, dx, dz);
+      if (!this.isNetDriven(rival.body)) applyBullFinishWallKnock(rival.body, this.runtime);
       this.startHitSpin(rival);
       this.playSkillImpact(rival, "bull");
       if (rival.body.isPlayer) {
@@ -7080,6 +7059,7 @@ class Game {
 
   private stickKartToRoad(body: KartBody, pose: NetPose): void {
     if (body.asleep || body.flying || body.airTime > 0 || body.loopLocked || inIceLoopRail(this.runtime, body.s)) return;
+    if (body.squashStunTimer > 0 || body.squashRecover > 0) return;
     const poseProj = projectNear(this.runtime, pose.x, pose.z, body.s, pose.y, Math.sin(pose.yaw), Math.cos(pose.yaw));
     const posePit = pitSurfaceY(this.runtime, pose.x, pose.z, poseProj.s, pose.y);
     const poseRamp = rampSurfaceY(this.runtime, pose.x, pose.z, 0.55);

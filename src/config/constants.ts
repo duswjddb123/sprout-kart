@@ -1297,16 +1297,18 @@ export const HAMSTER_FINAL_BLAST_MARK_SEC = 0.9;
 export const BULL_ULT_SEC = 3.5;
 export const BULL_ULT_SPEED_MUL = 1.28;
 export const BULL_FINISH_SEC = 0.3;
-export const BULL_FINISH_SLAM_AT = 0.18;
-export const BULL_FINISH_RADIUS_KM = 6.5;
+export const BULL_FINISH_SLAM_AT = 0;
+export const BULL_FINISH_RADIUS_KM = 3;
 export const BULL_FINISH_RADIUS_M = kartMeters(BULL_FINISH_RADIUS_KM);
 export const BULL_FINISH_AIRBORNE_SEC = 0.8;
 export const BULL_FINISH_AIRBORNE_HEIGHT = 1.8;
 export const BULL_STAMPEDE_KNOCK_MUL = 1.55;
 export const BULL_FINISH_KNOCK_MUL = 1.35;
+export const BULL_FINISH_WALL_PUSH_M = kartMeters(2.6);
 export const BULL_SQUASH_HEIGHT_KM = 0.3;
+export const BULL_SQUASH_LIFT_M = kartMeters(BULL_SQUASH_HEIGHT_KM);
 export const BULL_SQUASH_IN_SEC = 0.1;
-export const BULL_SQUASH_STUN_SEC = 2;
+export const BULL_SQUASH_STUN_SEC = 1.5;
 export const BULL_SQUASH_OUT_SEC = 0.22;
 export const BULL_CEREMONY_SEC = 0.85;
 export const BULL_MANTLE_RISE_SEC = 0.18;
@@ -1422,8 +1424,8 @@ export const CHAMPION_GUIDE: readonly ChampionGuide[] = [
     skillDetail: `쿨 ${UNIQUE_SKILLS.bull.cooldown}초 · 트랙 로컬 앞뒤·좌우 ±${BULL_A_HALF_KM} 카트미터 · ${UNIQUE_SKILLS.bull.slowSec}초 -${Math.round((1 - UNIQUE_SKILLS.bull.slowFactor) * 100)}% · 강력 넉백·스핀 · 시전자 ${BULL_A_BOOST_SEC}초 +${Math.round((BULL_A_BOOST_MUL - 1) * 100)}% · 브레이크 방어 가능 · 타이어 피해 0%`,
     skillPractice: `A는 ${UNIQUE_SKILLS.bull.name}! 앞뒤·양옆 ${BULL_A_HALF_KM} 카트미터 안의 상대를 밀어내고, 너는 잠깐 돌진해. 브레이크를 밟지 않으면 맞고, 막으면 방어돼.`,
     ultTitle: ULTIMATES.bull.name,
-    ultDetail: `${BULL_ULT_SEC}초 화염 돌진 · 속도 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}% · 타이어·충돌 손실 면역 · 충돌 시 좌우 넉백·스핀 · 종료 시 반경 ${BULL_FINISH_RADIUS_KM} 카트미터 대지 분쇄 · ${BULL_FINISH_AIRBORNE_SEC}초 미니 에어본 · BRAKE 방어 불가(관통)`,
-    ultPractice: `Z는 ${ULTIMATES.bull.name}! ${BULL_ULT_SEC}초 동안 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}%로 돌진하고, 부딪히면 상대를 튕겨내. 끝나면 대지 분쇄 폭발로 마무리해. BRAKE로 막을 수 없어!`,
+    ultDetail: `${BULL_ULT_SEC}초 화염 돌진 · 속도 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}% · 타이어·충돌 손실 면역 · 충돌 시 ${BULL_SQUASH_STUN_SEC}초 부양·정지 · 종료 시 반경 ${BULL_FINISH_RADIUS_KM} 카트미터 폭발로 외벽 넉백·스핀 · BRAKE 방어 불가(관통)`,
+    ultPractice: `Z는 ${ULTIMATES.bull.name}! ${BULL_ULT_SEC}초 동안 +${Math.round((BULL_ULT_SPEED_MUL - 1) * 100)}%로 돌진하고, 부딪히면 상대를 ${BULL_SQUASH_STUN_SEC}초 띄워 멈춰. 끝나면 폭발로 주변 카트를 바깥 벽 쪽으로 날려. BRAKE로 막을 수 없어!`,
     traitTitle: "뿔 돌진",
     traitDetail: `15초 타이어 -${TIRE_WEAR_PER_15S_BY_CHAR.bull}% · 벽 충돌 타이어 -${BULL_WALL_TIRE_DAMAGE}% · 카트 충돌 감속 없음 · 카트 충돌 타이어 ${BULL_KART_TIRE_DAMAGE}% · 카트 충돌 시 ${BULL_KART_CHARGE_SEC}초간 +${Math.round((BULL_KART_CHARGE_MUL - 1) * 100)}% 가속 (쿨타임 ${BULL_KART_CHARGE_COOLDOWN_SEC}초)`,
   },

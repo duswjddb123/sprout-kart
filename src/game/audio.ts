@@ -62,8 +62,10 @@ export interface RaceAudio {
   playSfx(key: string): void;
   playLocalCast(characterId: CharacterId): void;
   playLocalUlt(characterId: CharacterId): void;
+  playUlt(characterId: CharacterId, distanceM: number): void;
   playLocalProj(characterId: CharacterId): void;
   playLocalUltProj(characterId: CharacterId): void;
+  playUltProj(characterId: CharacterId, distanceM: number): void;
   playLocalDamaged(characterId: CharacterId): void;
   playLocalClover(): void;
   playLocalRose(): void;
@@ -322,11 +324,17 @@ export function createAudio(): RaceAudio {
     playLocalUlt(characterId) {
       voices?.playLocalUlt(characterId);
     },
+    playUlt(characterId, distanceM) {
+      voices?.playUlt(characterId, distanceM);
+    },
     playLocalProj(characterId) {
       voices?.playLocalProj(characterId);
     },
     playLocalUltProj(characterId) {
       voices?.playLocalUltProj(characterId);
+    },
+    playUltProj(characterId, distanceM) {
+      voices?.playUltProj(characterId, distanceM);
     },
     playLocalDamaged(characterId) {
       voices?.playLocalDamaged(characterId);

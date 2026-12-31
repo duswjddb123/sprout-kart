@@ -115,8 +115,10 @@ import {
   CLOVER_TIRE_COOL_CRUISE,
   CLOVER_HYPER_MUL,
   BEAR_SLAB_BLEND_SEC,
+  BULL_SQUASH_LIFT_M,
   BULL_SQUASH_OUT_SEC,
   BULL_SQUASH_STUN_SEC,
+  BULL_FINISH_WALL_PUSH_M,
   BEAR_SLAB_MIN_KMH,
   HAMSTER_METEOR_GIANT_SLOW,
   HAMSTER_METEOR_GIANT_SLOW_SEC,
@@ -401,6 +403,7 @@ export interface KartBody {
   squashAge: number;
   squashRecover: number;
   squashLockX: number;
+  squashLockY: number;
   squashLockZ: number;
   ceremonyTimer: number;
   bullHitVictims: Set<string>;
@@ -661,6 +664,7 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     squashAge: 0,
     squashRecover: 0,
     squashLockX: 0,
+    squashLockY: 0,
     squashLockZ: 0,
     ceremonyTimer: 0,
     bullHitVictims: new Set(),
@@ -1349,19 +1353,28 @@ export function squashLocked(body: KartBody): boolean {
   return body.squashStunTimer > 0;
 }
 
+export function squashHoverLift(body: KartBody): number {
+  if (body.squashStunTimer > 0) return BULL_SQUASH_LIFT_M;
+  if (body.squashRecover > 0) return BULL_SQUASH_LIFT_M * (body.squashRecover / Math.max(0.01, BULL_SQUASH_OUT_SEC));
+  return 0;
+}
+
 export function clearSquashState(body: KartBody): void {
   body.squashStunTimer = 0;
   body.squashAge = 0;
   body.squashRecover = 0;
   body.squashLockX = body.x;
+  body.squashLockY = body.y;
   body.squashLockZ = body.z;
 }
 
-export function applySquashStun(body: KartBody): void {
+export function applySquashStun(body: KartBody): boolean {
+  if (body.squashStunTimer > 0 || body.squashRecover > 0) return false;
   body.squashStunTimer = BULL_SQUASH_STUN_SEC;
   body.squashAge = 0;
   body.squashRecover = 0;
   body.squashLockX = body.x;
+  body.squashLockY = body.y;
   body.squashLockZ = body.z;
   body.speed = 0;
   body.mode = "NORMAL";
@@ -1375,6 +1388,30 @@ export function applySquashStun(body: KartBody): void {
   body.wallReboundVz = 0;
   body.unstuckHold = 0;
   body.unstuckOverlap = 0;
+  return true;
+}
+
+export function applySquashHover(body: KartBody, track: TrackRuntime): void {
+  const lift = squashHoverLift(body);
+  if (body.squashStunTimer <= 0 && body.squashRecover <= 0) return;
+  if (body.loopLocked || inIceLoopRail(track, body.s)) {
+    const placed = iceLoopWorldPoint(track, body.s, body.loopLat, ICE_LOOP_SURFACE_LIFT + ICE_LOOP_KART_LIFT);
+    if (placed) {
+      body.x = placed.x + placed.frame.nx * lift;
+      body.y = placed.y + placed.frame.ny * lift;
+      body.z = placed.z + placed.frame.nz * lift;
+      return;
+    }
+  }
+  const roadY = Number.isFinite(body.squashLockY) ? body.squashLockY : body.y;
+  body.x = body.squashStunTimer > 0 ? body.squashLockX : body.x;
+  body.z = body.squashStunTimer > 0 ? body.squashLockZ : body.z;
+  body.y = roadY + lift;
+  if (!Number.isFinite(body.x) || !Number.isFinite(body.y) || !Number.isFinite(body.z)) {
+    body.x = body.squashLockX;
+    body.y = roadY;
+    body.z = body.squashLockZ;
+  }
 }
 
 export function tickSquashTimers(body: KartBody, dt: number): void {
@@ -1385,13 +1422,18 @@ export function tickSquashTimers(body: KartBody, dt: number): void {
     body.speed = 0;
     body.x = body.squashLockX;
     body.z = body.squashLockZ;
+    body.y = body.squashLockY + BULL_SQUASH_LIFT_M;
     if (body.squashStunTimer <= 0) body.squashRecover = BULL_SQUASH_OUT_SEC;
     return;
   }
   if (body.squashRecover > 0) {
     body.squashAge += dt;
     body.squashRecover = Math.max(0, body.squashRecover - dt);
-    if (body.squashRecover <= 0) body.squashAge = 0;
+    body.y = body.squashLockY + squashHoverLift(body);
+    if (body.squashRecover <= 0) {
+      body.squashAge = 0;
+      body.y = body.squashLockY;
+    }
   }
 }
 
@@ -1924,14 +1966,19 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
         steer: typeof input.steer === "number" ? -input.steer : input.steer,
       }
     : input;
+  if (squashLocked(body) && (body.loopLocked || inIceLoopRail(track, body.s))) {
+    applySquashHover(body, track);
+    body.speed = 0;
+    syncCruiseFromTires(body);
+    return;
+  }
   if (applyIceLoopRail(body, loopInput, track, dt)) {
     if (loopTornado && body.loopLocked) stepTornadoLoop(body, track, dt, loopLatBefore);
     const frame = frameAt(track, body.s);
     advanceProgress(body, track, loopPrevS, body.s, frame.tx, frame.tz, dt);
-    if (squashLocked(body)) {
-      body.x = body.squashLockX;
-      body.z = body.squashLockZ;
-      body.speed = 0;
+    if (squashLocked(body) || body.squashRecover > 0) {
+      applySquashHover(body, track);
+      body.speed = squashLocked(body) ? 0 : body.speed;
     }
     syncCruiseFromTires(body);
     return;
@@ -2108,10 +2155,9 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     body.landBoostTimer = LAND_BOOST_SEC;
     body.speedNotes.push({ kind: "fast", percent: 15, note: "+15%↑" });
   }
-  if (squashLocked(body)) {
-    body.x = body.squashLockX;
-    body.z = body.squashLockZ;
-    body.speed = 0;
+  if (squashLocked(body) || body.squashRecover > 0) {
+    applySquashHover(body, track);
+    if (squashLocked(body)) body.speed = 0;
   }
   syncCruiseFromTires(body);
 }
@@ -2924,6 +2970,45 @@ export function applyBullFinishAirborne(body: KartBody, awayX: number, awayZ: nu
   return true;
 }
 
+export function applyBullFinishWallKnock(body: KartBody, track: TrackRuntime): boolean {
+  if (ultimateImmune(body) || body.stormStunTimer > 0 || body.pitExpressing) return false;
+  if (squashLocked(body) || body.squashRecover > 0) clearSquashState(body);
+  const proj = projectNear(track, body.x, body.z, body.s, body.y, Math.sin(body.yaw), Math.cos(body.yaw));
+  const side = proj.lateral >= 0 ? 1 : -1;
+  let ox = proj.frame.nx * side;
+  let oz = proj.frame.nz * side;
+  const len = Math.hypot(ox, oz);
+  if (!Number.isFinite(len) || len < 1e-4) {
+    ox = Math.cos(body.yaw);
+    oz = -Math.sin(body.yaw);
+  } else {
+    ox /= len;
+    oz /= len;
+  }
+  body.x += ox * BULL_FINISH_WALL_PUSH_M;
+  body.z += oz * BULL_FINISH_WALL_PUSH_M;
+  body.speed = Math.max(body.speed, 8);
+  body.spinTimer = Math.max(body.spinTimer, 0.72);
+  body.impactRoll = side >= 0 ? -28 : 28;
+  body.impactHop = Math.max(body.impactHop, 0.42);
+  body.bumpTimer = Math.max(body.bumpTimer, 0.22);
+  body.mode = "NORMAL";
+  body.driftTimer = 0;
+  body.driftChargeTime = 0;
+  if (!Number.isFinite(body.x) || !Number.isFinite(body.z) || !Number.isFinite(body.y)) {
+    body.x = proj.frame.x;
+    body.y = proj.frame.y;
+    body.z = proj.frame.z;
+  }
+  resolveKartWalls([body], track);
+  if (!Number.isFinite(body.x) || !Number.isFinite(body.y) || !Number.isFinite(body.z)) {
+    body.x = proj.frame.x;
+    body.y = proj.frame.y;
+    body.z = proj.frame.z;
+  }
+  return true;
+}
+
 export function applyMeteorAirborne(body: KartBody): boolean {
   if (ultimateImmune(body) || body.stormStunTimer > 0 || body.pitExpressing) return false;
   body.meteorAirborne = true;
@@ -3374,7 +3459,10 @@ function collideTrack(body: KartBody, track: TrackRuntime, dt: number): { nx: nu
   const targetY = rampY ?? roadY;
   const grounded = !body.flying && body.airTime <= 0;
   const skillAir = body.airborneTimer > 0;
-  if (grounded && !skillAir) {
+  const squashAir = squashLocked(body) || body.squashRecover > 0;
+  if (squashAir) {
+    applySquashHover(body, track);
+  } else if (grounded && !skillAir) {
     const dy = targetY - body.y;
     const lambda = dy < 0 ? GROUND_FOLLOW_DOWN_LAMBDA : GROUND_FOLLOW_LAMBDA;
     const follow = 1 - Math.exp(-lambda * dt);

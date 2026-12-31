@@ -9,8 +9,10 @@ export interface KartSfxManager {
   setVolume: (volume: number) => void;
   playLocalCast: (characterId: CharacterId) => void;
   playLocalUlt: (characterId: CharacterId) => void;
+  playUlt: (characterId: CharacterId, distanceM: number) => void;
   playLocalProj: (characterId: CharacterId) => void;
   playLocalUltProj: (characterId: CharacterId) => void;
+  playUltProj: (characterId: CharacterId, distanceM: number) => void;
   playLocalDamaged: (characterId: CharacterId) => void;
   playLocalClover: () => void;
   playLocalRose: () => void;
@@ -98,7 +100,7 @@ export function createKartSfxManager(initial?: { muted?: boolean; volume?: numbe
   const lastPlayAt = new Map<string, number>();
   let cloverCombo = 0;
   let cloverLastAt = -Infinity;
-  let ultProjTimer = 0;
+  const ultProjTimers = new Set<number>();
   const pending: { stem: string; gain: number; rate: number; throttleKey: string; throttle: boolean }[] = [];
 
   const ensureGraph = (): AudioContext | null => {
@@ -259,16 +261,26 @@ export function createKartSfxManager(initial?: { muted?: boolean; volume?: numbe
     playLocalUlt(characterId) {
       playStem(`${sfxCharKey(characterId)}_vo_ult`, 1);
     },
+    playUlt(characterId, distanceM) {
+      const gain = enemyDamagedVolume(distanceM);
+      if (gain <= 0) return;
+      playStem(`${sfxCharKey(characterId)}_vo_ult`, gain, 1, `${sfxCharKey(characterId)}_vo_ult`);
+    },
     playLocalProj(characterId) {
       playStem(`${sfxCharKey(characterId)}_sfx_proj`, 1);
     },
     playLocalUltProj(characterId) {
-      if (ultProjTimer) window.clearTimeout(ultProjTimer);
+      this.playUltProj(characterId, 0);
+    },
+    playUltProj(characterId, distanceM) {
+      const gain = enemyDamagedVolume(distanceM);
+      if (gain <= 0) return;
       const key = sfxCharKey(characterId);
-      ultProjTimer = window.setTimeout(() => {
-        ultProjTimer = 0;
-        playStem(`${key}_sfx_ult_proj`, 1);
+      const timer = window.setTimeout(() => {
+        ultProjTimers.delete(timer);
+        playStem(`${key}_sfx_ult_proj`, gain, 1, `${key}_sfx_ult_proj`);
       }, ULT_PROJ_DELAY_SEC * 1000);
+      ultProjTimers.add(timer);
     },
     playLocalDamaged(characterId) {
       playStem(`${sfxCharKey(characterId)}_vo_damaged`, 1, 1, "local_vo_damaged");
@@ -293,8 +305,8 @@ export function createKartSfxManager(initial?: { muted?: boolean; volume?: numbe
     dispose() {
       disposed = true;
       pending.length = 0;
-      if (ultProjTimer) window.clearTimeout(ultProjTimer);
-      ultProjTimer = 0;
+      for (const timer of ultProjTimers) window.clearTimeout(timer);
+      ultProjTimers.clear();
       if (typeof window !== "undefined") {
         window.removeEventListener("pointerdown", onGesture);
         window.removeEventListener("touchstart", onGesture);
