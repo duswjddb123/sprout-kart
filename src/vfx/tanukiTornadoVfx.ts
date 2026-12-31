@@ -23,6 +23,7 @@ import {
   tornadoWorld,
   type TanukiTornado,
 } from "../game/tanukiTornado";
+import { isLowPowerGpu } from "../game/thermal";
 import { inTunnel, type TrackRuntime } from "../game/tracks/trackData";
 import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "./alphaMaps";
 
@@ -270,13 +271,17 @@ function spinFunnel(funnel: FunnelView, age: number, spinMul: number, scale: num
   funnel.funnelC.rotation.y = spin * 1.62;
   funnel.core.rotation.y = -spin * 1.9;
   funnel.root.scale.set(scale, heightScale, scale);
+  const lite = isLowPowerGpu();
+  funnel.funnelC.visible = !lite;
   (funnel.funnelA.material as THREE.MeshBasicMaterial).opacity = 0.56;
   (funnel.funnelB.material as THREE.MeshBasicMaterial).opacity = 0.5;
-  (funnel.funnelC.material as THREE.MeshBasicMaterial).opacity = 0.45;
+  (funnel.funnelC.material as THREE.MeshBasicMaterial).opacity = lite ? 0 : 0.45;
   (funnel.core.material as THREE.MeshBasicMaterial).opacity = coreOn ? 0.34 + pulse * 0.48 : 0.12;
   (funnel.core.material as THREE.MeshBasicMaterial).color.setHex(LIME).multiplyScalar(1.1 + pulse * 0.9);
   for (let i = 0; i < funnel.dust.length; i += 1) {
     const puff = funnel.dust[i];
+    puff.visible = !lite && i < 3;
+    if (!puff.visible) continue;
     const t = age * 2.4 + i;
     puff.position.set(Math.cos(t) * 0.85, 0.22 + Math.sin(t * 1.7) * 0.08, Math.sin(t) * 0.85);
     puff.scale.setScalar(0.9 + Math.sin(t * 2) * 0.12);

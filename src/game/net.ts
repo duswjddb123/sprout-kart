@@ -8,6 +8,7 @@ export interface NetPose {
   y: number;
   z: number;
   yaw: number;
+  s?: number;
   speed: number;
   lap: number;
   finished: boolean;

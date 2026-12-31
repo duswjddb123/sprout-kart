@@ -8,6 +8,7 @@ import {
   KART_METER_M,
 } from "../config/constants";
 import { CIRCLE_ALPHA_MAP } from "./alphaMaps";
+import { isLowPowerGpu } from "../game/thermal";
 
 const CRIMSON = CHARACTER_VFX.bull.base;
 const LAVA = CHARACTER_VFX.bull.core;
@@ -411,12 +412,15 @@ export function createBullHornVfx(scene: THREE.Scene): BullHornVfx {
         (fx.visor.material as THREE.MeshStandardMaterial).opacity = 0.92 * fade;
         (fx.visor.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.72 + Math.sin(view.age * 9) * 0.22 + (view.ceremony > 0 ? 0.45 : 0);
         fx.ring.scale.setScalar((0.4 + 0.7 * riseE) * (1 + Math.sin(view.age * 7) * 0.04));
+        const lite = isLowPowerGpu();
+        fx.ringInner.visible = !lite;
+        fx.wave.visible = !lite;
         fx.ringInner.rotation.z += dt * 3.4;
         fx.wave.position.y = 0.28 + ((view.age * 1.6) % 1.1);
         fx.wave.scale.setScalar(0.85 + ((view.age * 1.6) % 1.1) * 0.35);
-        (fx.wave.material as THREE.MeshBasicMaterial).opacity = 0.5 * fade * (1 - ((view.age * 1.6) % 1.1) * 0.55);
+        (fx.wave.material as THREE.MeshBasicMaterial).opacity = lite ? 0 : 0.5 * fade * (1 - ((view.age * 1.6) % 1.1) * 0.55);
         (fx.ring.material as THREE.MeshBasicMaterial).opacity = 0.88 * fade;
-        (fx.ringInner.material as THREE.MeshBasicMaterial).opacity = 0.8 * fade;
+        (fx.ringInner.material as THREE.MeshBasicMaterial).opacity = lite ? 0 : 0.8 * fade;
         for (let i = 0; i < TRAIL_COUNT; i += 1) {
           const t = (view.age * 3.2 + i * 0.13) % 1;
           const side = i % 2 === 0 ? -1 : 1;
@@ -533,12 +537,15 @@ export function createBullHornVfx(scene: THREE.Scene): BullHornVfx {
         finish.life = Math.max(0, finish.life - dt);
         const u = 1 - finish.life / Math.max(0.01, finish.maxLife);
         const radius = 0.55 + u * BULL_FINISH_RADIUS_M;
+        const liteFinish = isLowPowerGpu();
+        finish.ringInner.visible = !liteFinish;
+        finish.crack.visible = !liteFinish;
         finish.ring.scale.setScalar(radius);
         finish.ringInner.scale.setScalar(radius * 0.72);
         finish.crack.scale.setScalar(radius * 0.92);
         (finish.ring.material as THREE.MeshBasicMaterial).opacity = 0.96 * (1 - u);
-        (finish.ringInner.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - u);
-        (finish.crack.material as THREE.MeshBasicMaterial).opacity = 0.58 * (1 - u * 0.85);
+        (finish.ringInner.material as THREE.MeshBasicMaterial).opacity = liteFinish ? 0 : 0.9 * (1 - u);
+        (finish.crack.material as THREE.MeshBasicMaterial).opacity = liteFinish ? 0 : 0.58 * (1 - u * 0.85);
         characterNoiseOf(finish.ring.material as THREE.Material)?.setDissolve(u * 0.95);
         characterNoiseOf(finish.crack.material as THREE.Material)?.setDissolve(u);
         for (let i = 0; i < 16; i += 1) {

@@ -1,4 +1,4 @@
-import { isLowPowerGpu, isMobileGpu, textureAnisotropy } from "./thermal";
+import { isLowPowerGpu, textureAnisotropy } from "./thermal";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { getCharacter, type CharacterId, type DriveMode } from "../config/constants";
@@ -747,7 +747,7 @@ function finishRig(
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
-    mesh.castShadow = !isMobileGpu();
+    mesh.castShadow = false;
     mesh.receiveShadow = false;
     if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
   });
@@ -1095,7 +1095,7 @@ function prepareCharacterGltf(id: CharacterId): Promise<THREE.Object3D | null> {
         model.traverse((obj) => {
           const mesh = obj as THREE.Mesh;
           if (!mesh.isMesh) return;
-          mesh.castShadow = !isMobileGpu();
+          mesh.castShadow = false;
           mesh.receiveShadow = false;
           const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           for (const material of materials) {
@@ -1224,13 +1224,40 @@ function hideProceduralKartBody(visual: KartVisual): void {
   visual.steerWheel = null;
 }
 
+function cloneSharedKartModel(template: THREE.Object3D): THREE.Object3D {
+  const model = template.clone(true);
+  const source: THREE.Mesh[] = [];
+  const cloned: THREE.Mesh[] = [];
+  template.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh) source.push(mesh);
+  });
+  model.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    cloned.push(mesh);
+  });
+  for (let i = 0; i < cloned.length; i += 1) {
+    const from = source[i];
+    const to = cloned[i];
+    if (!from || !to) continue;
+    to.geometry = from.geometry;
+    to.material = from.material;
+    to.castShadow = false;
+    to.receiveShadow = false;
+    to.frustumCulled = false;
+  }
+  return model;
+}
+
 function mountExternalModel(visual: KartVisual): void {
   if (!CHARACTER_GLB_PATHS[visual.id]) return;
   void prepareCharacterGltf(visual.id).then((template) => {
-    if (!template || !visual.root.parent || visual.guard.external) return;
+    if (!template || visual.guard.external) return;
+    if (!visual.root.parent) visual.root.visible = true;
     restoreKartVisual(visual);
     const target = measureKartFootprint(visual);
-    const model = template.clone(true);
+    const model = cloneSharedKartModel(template);
     if (!fitKartModel(model, target)) return;
     hideProceduralKartBody(visual);
     model.visible = true;

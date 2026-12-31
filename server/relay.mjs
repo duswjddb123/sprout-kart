@@ -430,6 +430,7 @@ function readPose(msg, id) {
     finished: msg.finished,
     finishTime: round2(msg.finishTime),
   };
+  if (finiteIn(msg.s, -20, 20000)) pose.s = round2(msg.s);
   if (finiteIn(msg.clover, 0, 28) && Number.isInteger(msg.clover)) pose.clover = msg.clover;
   if (finiteIn(msg.tireHealth, 0, 100)) pose.tireHealth = round2(msg.tireHealth);
   if (finiteIn(msg.tireWearTimer, 0, 20)) pose.tireWearTimer = round2(msg.tireWearTimer);

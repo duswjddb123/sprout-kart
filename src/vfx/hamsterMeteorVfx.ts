@@ -16,6 +16,7 @@ import type { TrackRuntime } from "../game/tracks/trackData";
 import { iceLoopWorldPoint } from "../game/tracks/iceLoop";
 import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "./alphaMaps";
 import { applyCharacterNoise, CHARACTER_VFX, type CharacterVfxShape } from "./characterVfx";
+import { isLowPowerGpu } from "../game/thermal";
 
 const CONFUSE_POOL = 6;
 const CONFUSE_HIDE_M = 55;
@@ -196,6 +197,12 @@ function makeView(): MeteorView {
   after.rotation.x = Math.PI / 2;
 
   root.add(acorn, marker, magic, crater, shockA, shockB, fireball, after);
+  if (isLowPowerGpu()) {
+    plasma.visible = false;
+    coreRibbon.visible = false;
+    warnFill.visible = false;
+    shockB.visible = false;
+  }
   root.visible = false;
   disableShadows(root);
   return {
@@ -478,8 +485,14 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
           const camDist = camera.position.distanceTo(view.acorn.position);
           const fade = camDist < 7.5 ? Math.max(0.2, camDist / 7.5) : 1;
           (view.coreTrail.material as THREE.MeshBasicMaterial).opacity = 0.78 * fade;
-          (view.coreRibbon.material as THREE.MeshBasicMaterial).opacity = 0.62 * fade;
-          (view.plasma.material as THREE.MeshBasicMaterial).opacity = 0.55 * fade;
+          if (isLowPowerGpu()) {
+            view.coreRibbon.visible = false;
+            view.plasma.visible = false;
+            view.warnFill.visible = false;
+          } else {
+            (view.coreRibbon.material as THREE.MeshBasicMaterial).opacity = 0.62 * fade;
+            (view.plasma.material as THREE.MeshBasicMaterial).opacity = 0.55 * fade;
+          }
           (view.shock.material as THREE.MeshBasicMaterial).opacity = 0.34 * fade;
           view.core.scale.setScalar(0.92 + Math.sin(meteor.age * 18) * 0.08);
 
@@ -525,7 +538,7 @@ export function createHamsterMeteorVfx(scene: THREE.Scene): HamsterMeteorVfx {
         const craterLive = craterAge >= 0 && craterAge < craterLife;
         view.crater.visible = craterLive;
         view.shockA.visible = craterLive && craterAge < 0.42;
-        view.shockB.visible = meteor.kind === "giant" && craterLive && craterAge < 0.55;
+        view.shockB.visible = !isLowPowerGpu() && meteor.kind === "giant" && craterLive && craterAge < 0.55;
         const fireLife = meteor.kind === "giant" ? HAMSTER_METEOR_GIANT_FIREBALL_SEC : 0.28;
         view.fireball.visible = craterLive && craterAge < fireLife;
         if (craterLive) {

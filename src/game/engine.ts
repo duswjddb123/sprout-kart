@@ -172,6 +172,9 @@ import {
   DPR_ADAPTIVE_FRAME_MS,
   DPR_ADAPTIVE_HOLD_SEC,
   MOBILE_DPR_FLOOR,
+  NET_POSE_HZ,
+  NET_EXTRAPOLATE_MAX_SEC,
+  NET_INTERP_DELAY_SEC,
   SPEED_BADGE_REPEAT_COOLDOWN_SEC,
   type CharacterId,
   type GameState,
@@ -763,7 +766,7 @@ class Game {
   private poseBadge: { percent: number; kind: "fast" | "slow"; seq: number } | null = null;
   private readonly remoteBadgeSeq = new Map<string, number>();
   private readonly netTargets = new Map<string, NetPose>();
-  private readonly netMotion = new Map<string, { pose: NetPose; vx: number; vy: number; vz: number; vyaw: number; receivedAt: number }>();
+  private readonly netMotion = new Map<string, { pose: NetPose; prevPose?: NetPose; prevAt?: number; vx: number; vy: number; vz: number; vyaw: number; receivedAt: number }>();
   private readonly aiAuxAt = new Map<string, number>();
   private adaptiveDpr = 0;
   private bumpToastAt = 0;
@@ -1095,7 +1098,6 @@ class Game {
     });
     root.append(this.stage);
 
-    const mobileGpu = isMobileGpu();
     const lowPower = isLowPowerGpu();
     this.renderer = new THREE.WebGLRenderer({
       antialias: !lowPower,
@@ -1107,9 +1109,9 @@ class Game {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    this.renderer.shadowMap.enabled = !mobileGpu;
+    this.renderer.shadowMap.enabled = !lowPower;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.shadowMap.autoUpdate = mobileGpu;
+    this.renderer.shadowMap.autoUpdate = false;
     this.stage.append(this.renderer.domElement);
     this.speedLines = createSpeedLines(this.stage);
     this.skids = createSkids(this.scene);
@@ -1139,7 +1141,7 @@ class Game {
     this.hemi = new THREE.HemisphereLight(0x9fd8ff, 0xf2c48a, 0.95);
     this.ambient = new THREE.AmbientLight(0xfff0dc, 0.2);
     this.sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
-    this.sun.castShadow = !mobileGpu;
+    this.sun.castShadow = !lowPower;
     const shadowRes = isIntegratedGpu() ? PC_IGPU_SHADOW_MAP : PC_SHADOW_MAP;
     this.sun.shadow.mapSize.set(shadowRes, shadowRes);
     this.sun.shadow.bias = -0.00025;
@@ -2332,8 +2334,8 @@ class Game {
           racer.body.squashLockZ = netPose.z;
           racer.body.speed = 0;
         }
-        racer.visual.root.visible = !netPose.inPit;
-        racer.blob.visible = !netPose.inPit;
+        if (typeof netPose.s === "number" && Number.isFinite(netPose.s)) racer.body.s = netPose.s;
+        this.restoreRemoteKartPresence(racer, netPose);
         if (typeof netPose.clover === "number") racer.body.cloverCount = netPose.clover;
         if (typeof netPose.tireHealth === "number") {
           racer.body.tireHealth = Math.max(0, Math.min(100, netPose.tireHealth));
@@ -2521,6 +2523,7 @@ class Game {
         root.position.set(0, 0, 0);
         root.rotation.set(0, 0, 0);
       }
+      if (!local) this.restoreRemoteKartPresence(racer, netPose);
       const fxActive = spinSources !== 0 || racer.hitSpin > 0 || (racer.hitImpact ?? 0) > 0 || squashY !== 1 || racer.body.flying || racer.body.airTime > 0;
       if (racer.visualFxActive && !fxActive) this.restoreRacerVisual(racer);
       racer.visualFxActive = fxActive;
@@ -2647,9 +2650,9 @@ class Game {
     );
     this.sun.target.position.set(player.body.x, player.body.y + 0.6, player.body.z);
     this.sun.target.updateMatrixWorld();
-    if (this.renderer.shadowMap.enabled && !this.renderer.shadowMap.autoUpdate) {
+    if (this.renderer.shadowMap.enabled) {
       this.shadowTick += 1;
-      this.renderer.shadowMap.needsUpdate = this.shadowTick % (isIntegratedGpu() ? 3 : 2) === 0;
+      this.renderer.shadowMap.needsUpdate = this.shadowTick % 2 === 0;
     }
     this.rim.position.set(player.body.x - 12, player.body.y + 7, player.body.z - 14);
     this.rim.target.position.set(player.body.x, player.body.y + 0.8, player.body.z);
@@ -5934,8 +5937,7 @@ class Game {
         racer.visual.tilt.visible = true;
         continue;
       }
-      racer.visual.root.visible = !hide && !racer.body.asleep;
-      if (racer.visual.root.visible) racer.visual.tilt.visible = true;
+      this.restoreRemoteKartPresence(racer, this.netTargets.get(racer.body.id));
     }
   }
 
@@ -6545,23 +6547,13 @@ class Game {
   }
 
   private syncKartShadows(): void {
-    const cast = !isMobileGpu();
     for (const racer of this.racers) {
       racer.visual.root.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (!mesh.isMesh) return;
-        if (mesh.userData.externalKart || mesh.parent === racer.visual.tilt || mesh.parent === racer.visual.root) {
-          mesh.castShadow = cast;
-        }
-      });
-      racer.visual.tilt.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        if (mesh === racer.visual.shock || mesh === racer.visual.halo || mesh === racer.visual.gliderL || mesh === racer.visual.gliderR) {
-          mesh.castShadow = false;
-          return;
-        }
-        mesh.castShadow = cast;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        mesh.frustumCulled = false;
       });
     }
   }
@@ -6932,7 +6924,7 @@ class Game {
   private sendPose(dt: number): void {
     if (!this.roomCode || this.state === "MENU") return;
     this.poseAcc += dt;
-    if (this.poseAcc < 1 / 18) return;
+    if (this.poseAcc < 1 / NET_POSE_HZ) return;
     this.poseAcc = 0;
     const body = this.player().body;
     const lane = this.runtime.pitLanes.find((item) => item.id === (body.activePitId || this.activePit));
@@ -6966,6 +6958,7 @@ class Game {
       y: q2(Math.max(-500, Math.min(500, y))),
       z: q2(Math.max(-20000, Math.min(20000, z))),
       yaw: q3(Math.max(-1000, Math.min(1000, body.yaw))),
+      s: q2(body.s),
       speed: q2(Math.max(-50, Math.min(400, body.speed))),
       lap: body.lapsCompleted,
       finished: body.finished,
@@ -7019,7 +7012,63 @@ class Game {
       vyaw = wrapAngle(pose.yaw - prev.pose.yaw) / span;
     }
     if (!finite3(vx, vy, vz) || !Number.isFinite(vyaw)) vx = vy = vz = vyaw = 0;
-    this.netMotion.set(pose.id, { pose, vx, vy, vz, vyaw, receivedAt: now });
+    this.netMotion.set(pose.id, { pose, prevPose: prev?.pose, prevAt: prev?.receivedAt, vx, vy, vz, vyaw, receivedAt: now });
+  }
+
+  private sanitizeRemotePose(pose: NetPose, racer?: Racer): NetPose | null {
+    const last = this.netMotion.get(pose.id)?.pose;
+    if (!finitePose(pose) || !Number.isFinite(pose.speed) || (pose.s !== undefined && !Number.isFinite(pose.s))) {
+      if (last && finitePose(last)) {
+        return { ...pose, x: last.x, y: last.y, z: last.z, yaw: last.yaw, s: last.s, speed: Number.isFinite(pose.speed) ? pose.speed : last.speed };
+      }
+      if (racer?.safePose) {
+        const saved = racer.safePose;
+        return { ...pose, x: saved.x, y: saved.y, z: saved.z, yaw: saved.yaw, s: saved.s, speed: Number.isFinite(pose.speed) ? pose.speed : 0 };
+      }
+      return null;
+    }
+    const hintS = Number.isFinite(pose.s) ? pose.s : racer?.body.s;
+    const proj = projectNear(this.runtime, pose.x, pose.z, hintS, pose.y, Math.sin(pose.yaw), Math.cos(pose.yaw));
+    const pitY = pitSurfaceY(this.runtime, pose.x, pose.z, proj.s, pose.y);
+    const half = this.runtime.def.roadHalfWidth;
+    const offTrack =
+      Math.abs(pose.x) > 4000 ||
+      Math.abs(pose.z) > 4000 ||
+      pose.y < -40 ||
+      pose.y > 80 ||
+      (pitY === null && !pose.inPit && Math.abs(proj.lateral) > half + 16);
+    if (!offTrack) return { ...pose, s: Number.isFinite(proj.s) ? proj.s : pose.s };
+    if (last && finitePose(last)) return { ...pose, x: last.x, y: last.y, z: last.z, yaw: last.yaw, s: last.s };
+    if (racer?.safePose) {
+      const saved = racer.safePose;
+      return { ...pose, x: saved.x, y: saved.y, z: saved.z, yaw: saved.yaw, s: saved.s };
+    }
+    const frame = frameAt(this.runtime, Number.isFinite(hintS) ? (hintS as number) : proj.s);
+    return { ...pose, x: frame.x, y: frame.y, z: frame.z, yaw: Math.atan2(frame.tx, frame.tz), s: frame.s };
+  }
+
+  private restoreRemoteKartPresence(racer: Racer, netPose?: NetPose): void {
+    if (this.isLocalKart(racer.body)) return;
+    const root = racer.visual.root;
+    const cinemaHide = isPitLocked(this.state);
+    const motion = netPose ? this.netMotion.get(netPose.id) : undefined;
+    const poseAge = motion ? (performance.now() - motion.receivedAt) / 1000 : 99;
+    const pitHide = Boolean(netPose?.inPit) && poseAge < 0.55;
+    const show = !racer.body.asleep && !cinemaHide && !pitHide && racer.body.x < 4000;
+    root.visible = show;
+    racer.visual.tilt.visible = true;
+    if (racer.visual.guard.external) racer.visual.guard.external.visible = true;
+    racer.blob.visible = show && !racer.body.loopLocked;
+    root.frustumCulled = false;
+    racer.visual.tilt.frustumCulled = false;
+    if (!finite3(root.scale.x, root.scale.y, root.scale.z) || root.scale.x <= 0.05 || root.scale.y <= 0.05 || root.scale.z <= 0.05) {
+      root.scale.set(1, 1, 1);
+    }
+    root.traverse((obj) => {
+      obj.frustumCulled = false;
+    });
+    if (root.parent !== this.scene) this.scene.add(root);
+    if (racer.blob.parent !== this.scene) this.scene.add(racer.blob);
   }
 
   private stickKartToRoad(body: KartBody, pose: NetPose): void {
@@ -7039,11 +7088,40 @@ class Game {
   private blendRemotePose(body: KartBody, pose: NetPose, dt: number): void {
     if (this.isLocalKart(body) || !finitePose(pose)) return;
     const motion = this.netMotion.get(pose.id);
-    const age = motion ? Math.min(0.12, Math.max(0, (performance.now() - motion.receivedAt) / 1000)) : 0;
-    const tx = pose.x + finiteOrZero(motion?.vx ?? 0) * age;
-    const ty = pose.y + finiteOrZero(motion?.vy ?? 0) * age;
-    const tz = pose.z + finiteOrZero(motion?.vz ?? 0) * age;
-    const tyaw = pose.yaw + finiteOrZero(motion?.vyaw ?? 0) * age;
+    const now = performance.now();
+    let tx = pose.x;
+    let ty = pose.y;
+    let tz = pose.z;
+    let tyaw = pose.yaw;
+    if (motion?.prevPose && motion.prevAt && finitePose(motion.prevPose)) {
+      const spanMs = Math.max(16, motion.receivedAt - motion.prevAt);
+      const renderAt = now - NET_INTERP_DELAY_SEC * 1000;
+      if (renderAt <= motion.receivedAt) {
+        const u = Math.max(0, Math.min(1, (renderAt - motion.prevAt) / spanMs));
+        tx = motion.prevPose.x + (pose.x - motion.prevPose.x) * u;
+        ty = motion.prevPose.y + (pose.y - motion.prevPose.y) * u;
+        tz = motion.prevPose.z + (pose.z - motion.prevPose.z) * u;
+        tyaw = lerpAngle(motion.prevPose.yaw, pose.yaw, u);
+      } else {
+        const age = Math.min(NET_EXTRAPOLATE_MAX_SEC, Math.max(0, (now - motion.receivedAt) / 1000));
+        tx = pose.x + finiteOrZero(motion.vx) * age;
+        ty = pose.y + finiteOrZero(motion.vy) * age;
+        tz = pose.z + finiteOrZero(motion.vz) * age;
+        tyaw = pose.yaw + finiteOrZero(motion.vyaw) * age;
+      }
+    } else if (motion) {
+      const age = Math.min(NET_EXTRAPOLATE_MAX_SEC, Math.max(0, (now - motion.receivedAt) / 1000));
+      tx = pose.x + finiteOrZero(motion.vx) * age;
+      ty = pose.y + finiteOrZero(motion.vy) * age;
+      tz = pose.z + finiteOrZero(motion.vz) * age;
+      tyaw = pose.yaw + finiteOrZero(motion.vyaw) * age;
+    }
+    if (!finite3(tx, ty, tz) || !Number.isFinite(tyaw)) {
+      tx = pose.x;
+      ty = pose.y;
+      tz = pose.z;
+      tyaw = pose.yaw;
+    }
     const dist = Math.hypot(tx - body.x, ty - body.y, tz - body.z);
     if (!Number.isFinite(dist) || !Number.isFinite(body.yaw) || dist > 18) {
       body.x = pose.x;
@@ -7115,16 +7193,15 @@ class Game {
   }
 
   private applyThermalProfile(): void {
-    const mobile = isMobileGpu();
     const lowPower = isLowPowerGpu();
     this.drivingVfx.setLite(lowPower, this.heatSave);
     this.itemVfx.setLite(lowPower, this.heatSave);
     this.camera.far = mobileCameraFar();
     this.camera.updateProjectionMatrix();
-    this.renderer.shadowMap.enabled = !mobile;
-    this.renderer.shadowMap.autoUpdate = mobile;
+    this.renderer.shadowMap.enabled = !lowPower;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.sun.castShadow = !mobile;
+    this.sun.castShadow = !lowPower;
     this.syncKartShadows();
     for (const racer of this.racers) {
       racer.visual.boostLight.visible = !lowPower && racer.body.isPlayer;
@@ -7139,9 +7216,12 @@ class Game {
 
   private applyPose(pose: NetPose): void {
     if (!pose.id || this.isLocalNetId(pose.id)) return;
-    if (!finitePose(pose) || !Number.isFinite(pose.speed) || !Number.isFinite(pose.lap) || !Number.isFinite(pose.finishTime)) return;
-    if (pose.character !== "bear" && pose.character !== "hamster" && pose.character !== "bull" && pose.character !== "tanuki") return;
     const owner = this.racers.find((item) => item.body.id === pose.id);
+    const clean = this.sanitizeRemotePose(pose, owner);
+    if (!clean) return;
+    pose = clean;
+    if (!Number.isFinite(pose.speed) || !Number.isFinite(pose.lap) || !Number.isFinite(pose.finishTime)) return;
+    if (pose.character !== "bear" && pose.character !== "hamster" && pose.character !== "bull" && pose.character !== "tanuki") return;
     if (owner && this.isLocalKart(owner.body)) return;
     if (this.roomHost && (pose.id.startsWith("ai-") || this.departedIds.has(pose.id))) return;
     if (!pose.id.startsWith("ai-") && !this.departedIds.has(pose.id)) this.remoteHumans.set(pose.id, pose.character);
@@ -7159,6 +7239,7 @@ class Game {
       body.y = pose.y;
       body.z = pose.z;
       body.yaw = pose.yaw;
+      if (typeof pose.s === "number" && Number.isFinite(pose.s)) body.s = pose.s;
       if (typeof pose.tireHealth === "number") {
         body.tireHealth = Math.max(0, Math.min(100, pose.tireHealth));
         refreshTireWear(body, false, this.runtime);
@@ -7274,6 +7355,7 @@ class Game {
     this.paint(created);
     restoreKartVisual(created);
     this.syncKartShadows();
+    if (!this.isLocalKart(racer.body)) this.restoreRemoteKartPresence(racer, this.netTargets.get(racer.body.id));
   }
 
   private paint(visual: KartVisual): void {
