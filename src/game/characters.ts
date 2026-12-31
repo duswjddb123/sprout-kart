@@ -1076,17 +1076,21 @@ const CHARACTER_GLB_PATHS: Partial<Record<CharacterId, string>> = {
   hamster: "assets/models/characters/sprout_hamster.glb",
   tanuki: "assets/models/characters/sprout_tanuki.glb",
 };
+const SPECTATOR_GLB_PATHS: Partial<Record<CharacterId, string>> = {
+  ...CHARACTER_GLB_PATHS,
+  bull: "assets/models/characters/sprout_bull.glb",
+};
 const kartFitBox = new THREE.Box3();
 const kartFitSize = new THREE.Vector3();
 const kartFitCenter = new THREE.Vector3();
 const kartFitPoint = new THREE.Vector3();
 
 export function loadCharacterGltfTemplate(id: CharacterId): Promise<THREE.Object3D | null> {
-  return prepareCharacterGltf(id);
+  return prepareCharacterGltf(id, true);
 }
 
-function prepareCharacterGltf(id: CharacterId): Promise<THREE.Object3D | null> {
-  const path = CHARACTER_GLB_PATHS[id];
+function prepareCharacterGltf(id: CharacterId, spectator = false): Promise<THREE.Object3D | null> {
+  const path = spectator ? SPECTATOR_GLB_PATHS[id] : CHARACTER_GLB_PATHS[id];
   if (!path) return Promise.resolve(null);
   const cached = glbCache.get(id);
   if (cached) return cached;
@@ -1256,7 +1260,7 @@ function cloneSharedKartModel(template: THREE.Object3D): THREE.Object3D {
 
 function mountExternalModel(visual: KartVisual): void {
   if (!CHARACTER_GLB_PATHS[visual.id]) return;
-  void prepareCharacterGltf(visual.id).then((template) => {
+  void prepareCharacterGltf(visual.id, false).then((template) => {
     if (!template || visual.guard.external) return;
     if (!visual.root.parent) visual.root.visible = true;
     restoreKartVisual(visual);

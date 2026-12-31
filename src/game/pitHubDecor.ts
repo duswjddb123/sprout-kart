@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { ROAD_SURFACE_LIFT } from "../config/constants";
+import { ROAD_SURFACE_LIFT, type CharacterId } from "../config/constants";
 import { loadCharacterGltfTemplate } from "./characters";
 import type { PitHub } from "./pitHub";
 
@@ -11,12 +11,13 @@ const CONCRETE_DARK = 0x64748b;
 const METAL = 0xcbd5e1;
 const YELLOW = 0xfacc15;
 const SEAT_COLORS = [GREEN, WHITE, RED];
-const SPECTATOR_IDS = [
-  "bear", "hamster", "tanuki", "bear", "hamster",
-  "tanuki", "bear", "hamster", "tanuki", "bear",
-  "hamster", "tanuki", "bear", "hamster", "tanuki",
-  "bear", "hamster", "bear", "hamster", "tanuki",
-] as const;
+const SPECTATOR_IDS: CharacterId[] = [
+  "bear", "hamster", "tanuki", "bull", "bear",
+  "hamster", "tanuki", "bull", "bear", "hamster",
+  "tanuki", "bull", "bear", "hamster", "tanuki",
+  "bull", "bear", "hamster", "tanuki", "bull",
+];
+const SPECTATOR_FALLBACK_IDS: CharacterId[] = ["bear", "hamster", "tanuki"];
 
 interface Spectator {
   root: THREE.Group;
@@ -363,6 +364,25 @@ function buildGarageDressing(hub: PitHub, group: THREE.Group): void {
   }
 }
 
+async function loadSpectatorTemplate(id: CharacterId): Promise<THREE.Object3D | null> {
+  try {
+    const primary = await loadCharacterGltfTemplate(id);
+    if (primary) return primary;
+  } catch {
+    // Keep pit entry going if a spectator model fails to load.
+  }
+  for (const fallback of SPECTATOR_FALLBACK_IDS) {
+    if (fallback === id) continue;
+    try {
+      const template = await loadCharacterGltfTemplate(fallback);
+      if (template) return template;
+    } catch {
+      // Try the next existing character model.
+    }
+  }
+  return null;
+}
+
 function mountSpectators(group: THREE.Group, seats: { x: number; y: number; z: number; yaw: number }[]): Spectator[] {
   const spectators: Spectator[] = [];
   seats.forEach((seat, index) => {
@@ -380,7 +400,7 @@ function mountSpectators(group: THREE.Group, seats: { x: number; y: number; z: n
       sway: sit ? 0.08 : 0.14,
     });
     const id = SPECTATOR_IDS[index];
-    void loadCharacterGltfTemplate(id).then((template) => {
+    void loadSpectatorTemplate(id).then((template) => {
       if (!template || root.children.length > 0) return;
       const model = cloneSpectatorModel(template);
       fitSpectator(model, sit);
