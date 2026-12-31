@@ -6453,7 +6453,8 @@ class Game {
     this.ambient.color.setHex(atmo.ambient);
     this.sun.color.setHex(atmo.sun);
     this.rim.intensity = atmo.sky === "nebula" ? 0.72 : 0.58;
-    if (this.hdriHandle && this.hdriHandle.trackId === this.trackId && !this.pitLookActive) {
+    const hdriPreset = hdriPresetFor(this.trackId);
+    if (this.hdriHandle && hdriPreset && this.hdriHandle.trackId === hdriPreset.trackId && !this.pitLookActive) {
       this.applyHdriLook(0);
     } else {
       this.scene.background = this.atmoBg.setHex(atmo.fog);

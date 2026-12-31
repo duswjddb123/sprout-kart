@@ -13,7 +13,12 @@ export type TutorialHighlight =
   | "skill"
   | "ult"
   | "rear"
-  | "accel";
+  | "accel"
+  | "reward"
+  | "pitTire"
+  | "pitSwap"
+  | "pitChar"
+  | "finale";
 
 export interface TutorialOverlayModel {
   visible: boolean;
@@ -58,6 +63,11 @@ const HIGHLIGHT_TARGETS: Record<TutorialHighlight, string[]> = {
   ult: ["btn-ultimate"],
   rear: ["btn-rear"],
   accel: ["btn-accel"],
+  reward: [],
+  pitTire: ["pit-tire"],
+  pitSwap: ["pit-swap"],
+  pitChar: [],
+  finale: ["tutorial-finale-retry-char", "tutorial-finale-lobby"],
 };
 
 const PC_KEYS: Record<TutorialHighlight, string> = {
@@ -70,18 +80,53 @@ const PC_KEYS: Record<TutorialHighlight, string> = {
   ult: "Z 필살기",
   rear: "후방  C / R",
   accel: "ACCEL  W / ↑",
+  reward: "보상 카드  1 / 2",
+  pitTire: "타이어 교체",
+  pitSwap: "캐릭터 교체",
+  pitChar: "캐릭터 선택",
+  finale: "로비로 나가기",
 };
 
-const RING_POOL = 8;
+const RING_POOL = 12;
 const INTRO_EXIT_MS = 400;
+const ARROW_SVG = `<svg viewBox="0 0 28 34" aria-hidden="true" focusable="false"><path d="M14 32 L3 16 H10 V2 H18 V16 H25 Z" fill="#22d3ee" fill-opacity="0.92" stroke="#facc15" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 
 function isTouchUi(): boolean {
   return window.matchMedia("(pointer: coarse)").matches;
 }
 
+function isShown(target: HTMLElement | null): target is HTMLElement {
+  if (!target || target.classList.contains("hidden") || target.closest(".hidden")) return false;
+  const box = target.getBoundingClientRect();
+  return box.width >= 8 && box.height >= 8;
+}
+
+function highlightNodes(key: TutorialHighlight): HTMLElement[] {
+  if (key === "reward") {
+    return [...document.querySelectorAll<HTMLElement>('[data-testid="item-pick"] .item-card')].filter((node) => isShown(node));
+  }
+  if (key === "pitChar") {
+    return [...document.querySelectorAll<HTMLElement>('[data-testid^="pit-"]')].filter((node) => {
+      const id = node.dataset.testid ?? "";
+      if (id === "pit-modal" || id === "pit-tire" || id === "pit-swap") return false;
+      if ((node as HTMLButtonElement).disabled) return false;
+      return isShown(node);
+    });
+  }
+  const nodes: HTMLElement[] = [];
+  for (const id of HIGHLIGHT_TARGETS[key]) {
+    const target = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    if (!isShown(target)) continue;
+    if ((target as HTMLButtonElement).disabled) continue;
+    nodes.push(target);
+  }
+  return nodes;
+}
+
 interface RingSlot {
   ring: HTMLElement;
   arrow: HTMLElement;
+  bob: HTMLElement;
 }
 
 export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
@@ -127,13 +172,17 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   const nice = el("div", "tut-run-nice hidden", "나이스!");
   nice.dataset.testid = "tutorial-run-nice";
   const keys = el("div", "tut-run-keys hidden");
-  const rings = el("div", "tut-run-rings");
+  const rings = el("div", "tut-run-rings hidden");
+  rings.setAttribute("aria-hidden", "true");
   const pool: RingSlot[] = [];
   for (let i = 0; i < RING_POOL; i += 1) {
     const ring = el("i", "tut-run-ring hidden");
-    const arrow = el("b", "tut-run-arrow hidden", "▼");
+    const arrow = el("b", "tut-run-arrow hidden");
+    const bob = el("i", "tut-run-arrow-bob");
+    bob.innerHTML = ARROW_SVG;
+    arrow.append(bob);
     rings.append(ring, arrow);
-    pool.push({ ring, arrow });
+    pool.push({ ring, arrow, bob });
   }
 
   const finale = el("div", "tut-finale hidden");
@@ -191,8 +240,8 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   }
   paintChamp();
 
-  root.append(dialog, actions, banner, result, nice, keys, rings, finale);
-  parent.append(root);
+  root.append(dialog, actions, banner, result, nice, keys, finale);
+  parent.append(root, rings);
   const confetti: TutorialConfetti = createTutorialConfetti(parent);
 
   let advance: (() => void) | null = null;
@@ -207,6 +256,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   let hintOpen = false;
   let introLeaving = false;
   let introLeaveTimer = 0;
+  let arrowRaf = 0;
 
   const setIntroInteractive = (on: boolean): void => {
     const value = on ? "auto" : "none";
@@ -268,37 +318,83 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
   };
 
   const hideRings = (): void => {
+    rings.classList.add("hidden");
     for (const slot of pool) {
       slot.ring.classList.add("hidden");
       slot.arrow.classList.add("hidden");
+      slot.arrow.style.transform = "";
     }
   };
 
+  const activeHighlights = (): TutorialHighlight[] => {
+    if (!finale.classList.contains("hidden")) return ["finale"];
+    return liveHighlights;
+  };
+
   const placeRings = (highlights: TutorialHighlight[]): void => {
-    hideRings();
-    if (!isTouchUi() || highlights.length === 0) return;
-    const seen = new Set<string>();
+    if (root.classList.contains("hidden") || highlights.length === 0) {
+      hideRings();
+      return;
+    }
+    const seen = new Set<HTMLElement>();
     let used = 0;
     for (const key of highlights) {
-      for (const id of HIGHLIGHT_TARGETS[key]) {
-        if (seen.has(id) || used >= pool.length) continue;
-        seen.add(id);
-        const target = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-        if (!target || target.classList.contains("hidden")) continue;
+      for (const target of highlightNodes(key)) {
+        if (seen.has(target) || used >= pool.length) continue;
+        seen.add(target);
         const box = target.getBoundingClientRect();
-        if (box.width < 8 || box.height < 8) continue;
         const slot = pool[used];
         used += 1;
         slot.ring.classList.remove("hidden");
         slot.arrow.classList.remove("hidden");
-        slot.ring.style.left = `${box.left - 7}px`;
-        slot.ring.style.top = `${box.top - 7}px`;
-        slot.ring.style.width = `${box.width + 14}px`;
-        slot.ring.style.height = `${box.height + 14}px`;
-        slot.arrow.style.left = `${box.left + box.width * 0.5 - 8}px`;
-        slot.arrow.style.top = `${Math.max(8, box.top - 22)}px`;
+        slot.ring.style.left = `${box.left - 6}px`;
+        slot.ring.style.top = `${box.top - 6}px`;
+        slot.ring.style.width = `${box.width + 12}px`;
+        slot.ring.style.height = `${box.height + 12}px`;
+        const arrowW = 28;
+        const arrowH = 34;
+        const spaceAbove = box.top;
+        const spaceRight = window.innerWidth - box.right;
+        if (spaceAbove >= arrowH + 10) {
+          slot.arrow.style.left = `${box.left + box.width * 0.5 - arrowW * 0.5}px`;
+          slot.arrow.style.top = `${Math.max(6, box.top - arrowH - 4)}px`;
+          slot.arrow.style.transform = "";
+        } else if (spaceRight >= arrowW + 10) {
+          slot.arrow.style.left = `${box.right + 6}px`;
+          slot.arrow.style.top = `${box.top + box.height * 0.5 - arrowH * 0.5}px`;
+          slot.arrow.style.transform = "rotate(-90deg)";
+        } else {
+          slot.arrow.style.left = `${Math.max(6, box.left - arrowW - 6)}px`;
+          slot.arrow.style.top = `${box.top + box.height * 0.5 - arrowH * 0.5}px`;
+          slot.arrow.style.transform = "rotate(90deg)";
+        }
       }
     }
+    for (let i = used; i < pool.length; i += 1) {
+      pool[i].ring.classList.add("hidden");
+      pool[i].arrow.classList.add("hidden");
+      pool[i].arrow.style.transform = "";
+    }
+    rings.classList.toggle("hidden", used === 0);
+  };
+
+  const stopArrowLoop = (): void => {
+    if (arrowRaf) window.cancelAnimationFrame(arrowRaf);
+    arrowRaf = 0;
+  };
+
+  const startArrowLoop = (): void => {
+    if (arrowRaf) return;
+    const tick = (): void => {
+      arrowRaf = 0;
+      if (root.classList.contains("hidden")) {
+        hideRings();
+        return;
+      }
+      placeRings(activeHighlights());
+      arrowRaf = window.requestAnimationFrame(tick);
+    };
+    arrowRaf = window.requestAnimationFrame(tick);
   };
 
   const renderKeys = (highlights: TutorialHighlight[]): void => {
@@ -376,10 +472,12 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
 
   const onResize = (): void => {
     if (root.classList.contains("hidden")) return;
-    placeRings(liveHighlights);
+    placeRings(activeHighlights());
   };
   window.addEventListener("resize", onResize);
   window.addEventListener("orientationchange", onResize);
+  window.visualViewport?.addEventListener("resize", onResize);
+  window.visualViewport?.addEventListener("scroll", onResize);
 
   return {
     root,
@@ -414,13 +512,19 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       skip.classList.toggle("hidden", model.showSkip === false);
       retry.classList.toggle("hidden", model.showRetry === false);
       liveHighlights = model.highlights;
-      const stamp = model.highlights.join(",");
+      const shown = activeHighlights();
+      const stamp = shown.join(",");
       if (stamp !== lastHighlights) {
         lastHighlights = stamp;
-        renderKeys(model.highlights);
+        renderKeys(shown);
       }
-      if (model.visible) placeRings(model.highlights);
-      else hideRings();
+      if (model.visible) {
+        placeRings(shown);
+        startArrowLoop();
+      } else {
+        stopArrowLoop();
+        hideRings();
+      }
     },
     showBanner(text) {
       playTutorialSfx("banner");
@@ -465,6 +569,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       keys.classList.add("hidden");
       finale.classList.add("hidden");
       confetti.stop();
+      stopArrowLoop();
       hideRings();
       document.body.classList.remove("tutorial-run", "tutorial-intro");
       root.classList.remove("is-intro");
@@ -492,6 +597,9 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
         bannerTimer = window.setTimeout(() => banner.classList.add("hidden"), 280);
       }, 1800);
       confetti.start();
+      liveHighlights = ["finale"];
+      placeRings(["finale"]);
+      startArrowLoop();
     },
     hideFinale() {
       finale.classList.add("hidden");
@@ -500,6 +608,7 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       confetti.stop();
       lobbyHandler = null;
       retryCharHandler = null;
+      hideRings();
     },
     onAdvance(handler) {
       advance = handler;
@@ -514,10 +623,14 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       clearTimers();
       clearIntroLeave();
       confetti.dispose();
+      stopArrowLoop();
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("orientationchange", onResize);
+      window.visualViewport?.removeEventListener("resize", onResize);
+      window.visualViewport?.removeEventListener("scroll", onResize);
       document.body.classList.remove("tutorial-run", "tutorial-intro");
+      rings.remove();
       root.remove();
     },
   };

@@ -17,7 +17,7 @@ import {
   type SurfaceSet,
 } from "../textures";
 import { buildLandmarks } from "../../visuals/landmarks";
-import { chevronBanner, guideAsphalt, guideBarrier, guideCurb, guideDirt, guideStone, guideWood, themeFromTrack, villageCobble, villageIndustrialAsphalt, villageIndustrialShoulder } from "../../visuals/trackTextures";
+import { chevronBanner, guideAsphalt, guideBarrier, guideCurb, guideDirt, guideStone, guideWood, themeFromTrack, villageIndustrialAsphalt, villageIndustrialShoulder } from "../../visuals/trackTextures";
 import { decorOutsideSlot, loadHdrEnvironment } from "../assetLoader";
 import { surfaceAt } from "./trackLayouts";
 import { buildDesertTheme, type DesertThemeView } from "./desertTheme";
@@ -985,7 +985,7 @@ const TITLES: Record<TrackRuntime["def"]["id"], { arch: string; balloons: number
   forest: { arch: "MIRAGE DESERT", balloons: [0xff9e3d, 0xffe066, 0xff6b6b, 0x3ec0d8, 0xfff1d0] },
   ice: { arch: "AURORA ICE COAST", balloons: [0x5ce1e6, 0xff66c4, 0xffffff, 0x9d4edd, 0x8fd0ff] },
   mine: { arch: "CRYSTAL MINE", balloons: [0x00e5ff, 0xffb300, 0xc084fc, 0xfff6ea, 0xff5d8f] },
-  tutorial: { arch: "SPROUT ACADEMY", balloons: [0xd94a38, 0xffd166, 0x38bdf8, 0xfff8eb, 0x56c858] },
+  tutorial: { arch: "SPROUT ACADEMY", balloons: [0xf59e0b, 0x3b82f6, 0xe5e7eb, 0x4b5563, 0x22d3ee] },
 };
 
 export function getTrackAtmosphere(id: TrackRuntime["def"]["id"]): Atmosphere {
@@ -1010,8 +1010,8 @@ const ATMOSPHERE: Record<TrackRuntime["def"]["id"], Atmosphere> = {
     hemiSky: 0x8fd4e0, hemiGround: 0x3a2a28, hemiIntensity: 1.16, ambient: 0xd5e4ea, ambientIntensity: 0.38, sun: 0xe8f2ff, sunIntensity: 1.94, exposure: 1.18,
   },
   tutorial: {
-    background: 0x62b8f0, fog: 0x9ad8f5, fogNear: 240, fogFar: 1480, fogDensity: 0.00056, sky: "meadow",
-    hemiSky: 0x9ed8ff, hemiGround: 0x5cae32, hemiIntensity: 1.12, ambient: 0xfff9ec, ambientIntensity: 0.34, sun: 0xfff2d2, sunIntensity: 2.34, exposure: 1.12,
+    background: 0x8fa8c8, fog: 0xa8bdd6, fogNear: 320, fogFar: 1720, fogDensity: 0.00036, sky: "city",
+    hemiSky: 0xd5e2f0, hemiGround: 0x4b5268, hemiIntensity: 0.74, ambient: 0xf4efe6, ambientIntensity: 0.18, sun: 0xffe0b4, sunIntensity: 1.78, exposure: 1.02,
   },
 };
 
@@ -1685,23 +1685,18 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const reach = courseReach(track);
   const look = visualTheme(id);
   const guide = themeFromTrack(id);
-  const industrial = id === "village";
+  const industrial = id === "village" || id === "tutorial";
   const surfaces = themeSurfaces(look, industrial);
   const curbMap = guideCurb(guide, industrial);
   const barrierMap = guideBarrier(guide, industrial);
   store.textures.push(curbMap, barrierMap);
   const tunnelSet = cachedSurface("tunnelEpoxy", tunnelEpoxy);
-  const villageTone = id === "tutorial";
   const stoneSet = industrial
     ? cachedSurface("villageIndustrialAsphalt", villageIndustrialAsphalt)
-    : villageTone
-      ? cachedSurface("villageCobble", villageCobble)
-      : cachedSurface("guideStone", guideStone);
+    : cachedSurface("guideStone", guideStone);
   const dirtSet = industrial
     ? cachedSurface("villageIndustrialAsphalt", villageIndustrialAsphalt)
-    : villageTone
-      ? cachedSurface("villageCobble", villageCobble)
-      : cachedSurface("guideDirt", guideDirt);
+    : cachedSurface("guideDirt", guideDirt);
   const woodSet = cachedSurface("guideWood", guideWood);
   const main = mat(store, surfaceMaterial(surfaces.main, surfaces.mainOpts));
   const alt = mat(store, surfaceMaterial(surfaces.alt, surfaces.altOpts));
@@ -1717,7 +1712,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   wood.polygonOffset = true;
   wood.polygonOffsetFactor = -1;
   wood.polygonOffsetUnits = -1;
-  void loadHdrEnvironment(`env/${id === "tutorial" ? "village" : id}-1k.hdr`);
+  void loadHdrEnvironment(`env/${id === "tutorial" || id === "village" ? "village" : id}-1k.hdr`);
   main.polygonOffset = true;
   main.polygonOffsetFactor = -1;
   main.polygonOffsetUnits = -1;
@@ -1804,7 +1799,7 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
   const garages = { update: (_time: number) => undefined };
   const gantry = buildMegaArch(store, root, track, theme.arch, theme.balloons);
   const world = buildWorld(store, root, track, look, reach, lite);
-  const villageTheme: VillageThemeView | null = id === "village" ? buildVillageTheme(store, root, track, world.groundHeightAt, lite) : null;
+  const villageTheme: VillageThemeView | null = id === "village" || id === "tutorial" ? buildVillageTheme(store, root, track, world.groundHeightAt, lite) : null;
   const desertTheme: DesertThemeView | null = id === "forest" ? buildDesertTheme(store, root, track, world.groundHeightAt, lite) : null;
   if (id === "forest") addStatic(() => buildDesertHighway(store, root, track));
   const mineTheme: MineThemeView | null = id === "mine" ? buildMineTheme(store, root, track, lite) : null;

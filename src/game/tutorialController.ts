@@ -96,6 +96,9 @@ const HL_STEER: TutorialHighlight[] = ["steer"];
 const HL_SKILL: TutorialHighlight[] = ["skill"];
 const HL_ULT: TutorialHighlight[] = ["ult"];
 const HL_BULL: TutorialHighlight[] = ["steer", "accel"];
+const HL_REWARD: TutorialHighlight[] = ["reward"];
+const HL_PIT: TutorialHighlight[] = ["pitTire", "pitSwap", "pitChar"];
+const HL_FINALE: TutorialHighlight[] = ["finale"];
 
 export function createTutorialController(host: TutorialControllerHost): TutorialLessonController {
   const zones = resolveTutorialZones(host.track.length);
@@ -158,10 +161,13 @@ export function createTutorialController(host: TutorialControllerHost): Tutorial
   };
 
   const highlights = (): TutorialHighlight[] => {
-    if (lesson === "done" || phase !== "active") return HL_NONE;
+    if (lesson === "done") return HL_FINALE;
+    if (phase !== "active") return HL_NONE;
     if (lesson === 1) return HL_ACCEL;
     if (lesson === 2 || lesson === 6) return HL_DRIFT;
-    if (lesson === 3 || lesson === 4 || lesson === 5) return HL_STEER;
+    if (lesson === 3 && host.offerOpen()) return HL_REWARD;
+    if (lesson === 3 || lesson === 4) return HL_STEER;
+    if (lesson === 5) return host.inPitFlow() ? HL_PIT : HL_STEER;
     if (lesson === 7 && step7 === "trait") return host.characterId() === "bull" ? HL_BULL : HL_STEER;
     if (lesson === 7 && step7 === "skill") return HL_SKILL;
     if (lesson === 7 && step7 === "ult") return HL_ULT;

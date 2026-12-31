@@ -99,6 +99,7 @@ export function hdriAssetUrl(file: string): string {
 }
 
 export function hdriPresetFor(trackId: string): HdriPreset | null {
+  if (trackId === "tutorial") return HDRI_PRESETS.village;
   if (trackId === "village" || trackId === "forest" || trackId === "ice" || trackId === "mine") {
     return HDRI_PRESETS[trackId];
   }

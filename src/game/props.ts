@@ -674,7 +674,7 @@ function buildOasisWorld(store: MeshStore, root: THREE.Object3D, track: TrackRun
 
 export function buildWorld(store: MeshStore, root: THREE.Object3D, track: TrackRuntime, theme: VisualTheme, reach: number, lite = false): WorldView {
   if (track.def.id === "ice") return buildIceWorld(store, root, track, reach, lite);
-  if (track.def.id === "village") {
+  if (track.def.id === "village" || track.def.id === "tutorial") {
     return { groundHeightAt: buildIndustrialTerrain(store, root, track, reach * 2.5, lite), update: () => undefined };
   }
   if (track.def.id === "forest") return buildOasisWorld(store, root, track, reach, lite);
