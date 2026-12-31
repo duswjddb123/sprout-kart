@@ -155,6 +155,9 @@ import {
   soloKartId,
   onlineAiId,
   START_PACK_SOFT_SEC,
+  HAZARD_SLOW_FACTOR,
+  HAZARD_SLOW_SEC,
+  HAZARD_TIRE_DAMAGE,
   CAM_LOOK_FORWARD,
   CAM_LOOK_LIFT,
   ROAD_SURFACE_LIFT,
@@ -249,6 +252,7 @@ import { createTutorialCharSelect, type TutorialCharSelect } from "../ui/tutoria
 import { createTutorialPrompt, shouldShowTutorialPrompt, type TutorialPrompt } from "../ui/tutorialPrompt";
 import { setTutorialSfxHandler } from "../ui/tutorialSfx";
 import { createTutorialProps, dummyHomePose, placeDummyOnTrack, type TutorialPropSystem } from "./tutorialProps";
+import { createRollingHazards, type RollingHazardField } from "./rollingHazards";
 import { createCodexModal, type CodexModal } from "../ui/codexModal";
 import { buildPitCrews, disposePitCrews, updatePitCrews, type CrewService, type PitCrew } from "./pit";
 import {
@@ -1007,6 +1011,7 @@ class Game {
   private pitAnimals: PitAnimalShow;
   private pitSwap: PitSwapShow;
   private pickups: PickupField | null = null;
+  private hazards: RollingHazardField | null = null;
   private tutorialGuides: TutorialGuideSystem | null = null;
   private tutorialOverlay: TutorialOverlay | null = null;
   private tutorialCharSelect: TutorialCharSelect | null = null;
@@ -1614,6 +1619,7 @@ class Game {
     );
     this.tickCloverRewards(dt);
     this.gatherGifts();
+    this.resolveRollingHazards();
     this.noteCloverGraceFx();
     this.tickUniqueSkills(dt);
     this.tickUltimates(dt);
@@ -2695,6 +2701,7 @@ class Game {
     const dummyRacer = this.racers.find((racer) => racer.body.tutorialDummy && !racer.body.asleep);
     this.tutorialProps?.updateDummy(dummyRacer?.body ?? null, dummyRacer?.body.cloverCount ?? 0, this.time);
     this.pickups?.update(this.time, dt, this.camera.position.x, this.camera.position.z);
+    this.hazards?.update(this.raceTime, dt, this.time);
     this.syncRewardVfx();
     this.updateLamps();
     const player = this.player();
@@ -3448,6 +3455,7 @@ class Game {
     this.pendingOffers = 0;
     this.offerOpen = false;
     this.pickups?.reset();
+    this.hazards?.reset();
     this.clearCloverRewards();
     this.clearCloverGraceAll();
     this.lobby.show(false);
@@ -3697,6 +3705,7 @@ class Game {
     this.cloverGot = 0;
     this.pendingOffers = 0;
     this.pickups?.reset();
+    this.hazards?.reset();
     this.raceTime = 0;
     this.goTimer = 0;
     this.introLeft = 0;
@@ -5992,6 +6001,35 @@ class Game {
     this.updateHud();
   }
 
+  private resolveRollingHazards(): void {
+    if (!this.hazards || this.state !== "RACING" || this.countdown > 0) return;
+    if (this.raceTime < START_PACK_SOFT_SEC) return;
+    const racers = this.racers.filter((racer) => !racer.body.asleep && !racer.body.tutorialDummy && !racer.body.finished && racer.body.x < 4000);
+    const ordered = [...racers.filter((racer) => racer.body.isPlayer), ...racers.filter((racer) => !racer.body.isPlayer)];
+    for (const racer of ordered) {
+      const body = racer.body;
+      if (body.inPitLane || body.pitExpressing || body.pitStopping || body.pitPhase !== "none") continue;
+      if (pitExitBuffActive(body) || body.flying || body.airTime > 0) continue;
+      const hit = this.hazards.collide(body.id, body.x, body.y, body.z, body.radius);
+      if (!hit) continue;
+      this.hazards.breakSlot(hit.id);
+      this.itemVfx.burst(hit.x, hit.y, hit.z, "cube");
+      if (this.isNetDriven(body)) continue;
+      this.startHitSpin(racer);
+      body.speed *= HAZARD_SLOW_FACTOR;
+      body.hazardSlowTimer = Math.max(body.hazardSlowTimer, HAZARD_SLOW_SEC);
+      body.tireHealth = Math.max(0, body.tireHealth - HAZARD_TIRE_DAMAGE);
+      refreshTireWear(body, body.isPlayer, this.runtime);
+      body.x += hit.nx * 1.55;
+      body.z += hit.nz * 1.55;
+      body.speedNotes.push({ kind: "slow", percent: 35 });
+      if (body.isPlayer) {
+        this.audio.wallHit();
+        this.pushToast("장애물! 속도 -35% · 타이어 -8%");
+      }
+    }
+  }
+
   private gatherGifts(): void {
     if (!this.pickups || this.state !== "RACING") return;
     const racers = this.racers.filter((racer) => !racer.body.asleep && !racer.body.tutorialDummy && !racer.body.finished && racer.body.x < 4000 && !this.isNetDriven(racer.body));
@@ -6545,9 +6583,11 @@ class Game {
       this.pitHubInterior.userData.pitCheerBoost = false;
     }
     this.pickups = buildPickups(runtime);
+    this.hazards = createRollingHazards(runtime);
     this.crews = buildPitCrews(runtime);
     this.scene.add(this.view.object);
     this.scene.add(this.pickups.object);
+    if (this.hazards) this.scene.add(this.hazards.object);
     if (this.trackId === "tutorial") {
       this.tutorialGuides = createTutorialGuides(runtime);
       this.scene.add(this.tutorialGuides.object);
@@ -6571,17 +6611,20 @@ class Game {
   private releaseBuiltTrack(): void {
     this.view?.object.removeFromParent();
     this.pickups?.object.removeFromParent();
+    this.hazards?.object.removeFromParent();
     this.tutorialGuides?.object.removeFromParent();
     this.tutorialProps?.object.removeFromParent();
     for (const crew of this.crews) crew.group.removeFromParent();
     this.view?.dispose();
     this.pickups?.dispose();
+    this.hazards?.dispose();
     this.tutorialGuides?.dispose();
     this.tutorialProps?.dispose();
     disposePitCrews(this.crews);
     this.view = null;
     this.pitHubInterior = null;
     this.pickups = null;
+    this.hazards = null;
     this.tutorialGuides = null;
     this.tutorialProps = null;
     this.crews = [];

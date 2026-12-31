@@ -612,6 +612,17 @@ export const GRID_ROW_SPACING_M = kartMeters(2.6);
 export const GRID_LANE_OFFSET_M = 2.6;
 export const GRID_STAGGER_M = kartMeters(0.38);
 export const START_PACK_SOFT_SEC = 2;
+export const HAZARD_COUNT = 8;
+export const HAZARD_START_CLEAR_M = 40;
+export const HAZARD_PIT_CLEAR_M = 35;
+export const HAZARD_LANDING_CLEAR_M = 22;
+export const HAZARD_HIT_SPIN_SEC = 0.9;
+export const HAZARD_SLOW_FACTOR = 0.65;
+export const HAZARD_SLOW_SEC = 1.15;
+export const HAZARD_TIRE_DAMAGE = 8;
+export const HAZARD_IMMUNE_SEC = 1.5;
+export const HAZARD_RESPAWN_SEC = 2.4;
+export const HAZARD_FADE_SEC = 0.28;
 /** 선두 그리드가 출발선보다 앞에 서지 않도록 두는 간격. 후미 카트는 출발선 뒤. */
 export const GRID_FRONT_GAP_M = 6.2;
 export const SLOT_POINT_COLORS = [

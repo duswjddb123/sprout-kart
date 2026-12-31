@@ -42,6 +42,7 @@ import {
   WALL_COLLISION_COOLDOWN_SEC,
   WALL_PENALTY_COOLDOWN_SEC,
   WALL_PENALTY_IMMUNE_SEC,
+  HAZARD_SLOW_FACTOR,
   WALL_PUSH_IN_MARGIN,
   COLLISION_SLOW_IMMUNITY_SEC,
   WALL_BOUNCE_RETAIN,
@@ -324,6 +325,7 @@ export interface KartBody {
   bumperTimer: number;
   slowTimer: number;
   slowFactor: number;
+  hazardSlowTimer: number;
   skillSlowTimer: number;
   skillSlowFactor: number;
   meteorSlowTimer: number;
@@ -589,6 +591,7 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     bumperTimer: 0,
     slowTimer: 0,
     slowFactor: 1,
+    hazardSlowTimer: 0,
     skillSlowTimer: 0,
     skillSlowFactor: 1,
     meteorSlowTimer: 0,
@@ -778,6 +781,7 @@ export function resetRaceState(body: KartBody): void {
   body.bumperTimer = 0;
   body.slowTimer = 0;
   body.slowFactor = 1;
+  body.hazardSlowTimer = 0;
   body.skillSlowTimer = 0;
   body.skillSlowFactor = 1;
   clearMeteorDebuffs(body);
@@ -1696,6 +1700,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.bumperTimer > 0) body.bumperTimer = Math.max(0, body.bumperTimer - dt);
   if (body.slowTimer > 0) body.slowTimer = Math.max(0, body.slowTimer - dt);
   else body.slowFactor = 1;
+  if (body.hazardSlowTimer > 0) body.hazardSlowTimer = Math.max(0, body.hazardSlowTimer - dt);
   if (body.skillSlowTimer > 0) body.skillSlowTimer = Math.max(0, body.skillSlowTimer - dt);
   else body.skillSlowFactor = 1;
   tickMeteorDebuffs(body, dt);
@@ -1885,6 +1890,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   if (body.airborneTimer > 0) target *= body.meteorAirborne || body.bullAirborne ? 0.6 : 0.32;
   if (body.stormStunTimer > 0) target *= 0.08;
   if (!buffed && !ultSafe && body.wallBounceSlowTimer > 0) target *= WALL_BOUNCE_SLOW_MUL;
+  if (body.hazardSlowTimer > 0) target *= HAZARD_SLOW_FACTOR;
   if (body.bumpTimer > 0) {
     body.bumpTimer = Math.max(0, body.bumpTimer - dt);
     if (!buffed && !ultSafe && body.roseShield <= 0) target *= COLLISION.bumpSlow;
