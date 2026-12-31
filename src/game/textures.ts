@@ -606,5 +606,9 @@ export function roadArrowTexture(kind: "up" | "left" | "right", fill: string): T
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.ClampToEdgeWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
+  // alignRoadDecal seats the plane with local +Y opposite the driving tangent so the
+  // face points up. Default CanvasTexture flipY maps the arrow tip onto that +Y, which
+  // aims every floor arrow backward. Keep left/right and flip only V.
+  texture.flipY = false;
   return texture;
 }

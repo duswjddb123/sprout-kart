@@ -754,6 +754,7 @@ export function resetRaceState(body: KartBody): void {
   body.wallCooldown = 0;
   body.wallPenaltyImmuneTimer = 0;
   body.bumpTimer = 0;
+  body.kartHit = false;
   body.airTime = 0;
   body.asleep = false;
   body.roseTimer = 0;
@@ -827,6 +828,7 @@ export function resetRaceState(body: KartBody): void {
   body.impactRoll = 0;
   body.impactWobble = 0;
   body.impactStrength = 0;
+  body.steerVisual = 0;
   body.ultimateGauge = 0;
   body.ultimateTimer = 0;
   body.ultimateMaxTimer = 0;
@@ -2132,6 +2134,16 @@ function kartPitGhost(body: KartBody): boolean {
   return body.inPitLane || body.pitExpressing || body.pitStopping || body.pitPhase !== "none";
 }
 
+function kartWorldCollisionReady(body: KartBody): boolean {
+  if (body.asleep || kartPitGhost(body)) return false;
+  if (!Number.isFinite(body.x) || !Number.isFinite(body.y) || !Number.isFinite(body.z)) return false;
+  // Hidden / parked karts are stored far off the course.
+  if (Math.abs(body.x) > 4000 || Math.abs(body.z) > 4000) return false;
+  // createKartBody leaves unused bodies at the origin; every race start sits far from (0,0,0).
+  if (body.x === 0 && body.y === 0 && body.z === 0) return false;
+  return true;
+}
+
 export function resolveKartCollisions(
   karts: KartBody[],
   isKinematic: (body: KartBody) => boolean = () => false,
@@ -2142,14 +2154,16 @@ export function resolveKartCollisions(
     for (let j = i + 1; j < karts.length; j += 1) {
       const a = karts[i];
       const b = karts[j];
-      if (a.asleep || b.asleep) continue;
-      if (kartPitGhost(a) || kartPitGhost(b)) continue;
+      if (!kartWorldCollisionReady(a) || !kartWorldCollisionReady(b)) continue;
       if (Math.abs(a.y - b.y) >= KART_COLLISION_Y_GAP) continue;
       let dx = b.x - a.x;
+      const dy = b.y - a.y;
       let dz = b.z - a.z;
+      // World-space 3D distance only. Lap wrap of `s` must not invent a hit.
+      const dist3 = Math.hypot(dx, dy, dz);
       let dist = Math.hypot(dx, dz);
       const minDist = a.radius + b.radius;
-      if (dist >= minDist) continue;
+      if (!Number.isFinite(dist3) || dist3 >= minDist || dist >= minDist) continue;
       if (dist < 1e-4) {
         dx = 1;
         dz = 0;
@@ -2161,8 +2175,10 @@ export function resolveKartCollisions(
         (ultimateInvuln(a) && a.bullHitVictims.has(b.id)) ||
         (ultimateInvuln(b) && b.bullHitVictims.has(a.id));
       if (crushPass) continue;
+      // Start grace: ignore pack overlap so GO + start-line wrap cannot bump or shake.
+      if (softStart) continue;
       const ghost = a.unstuckImmune > 0 || b.unstuckImmune > 0;
-      const overlap = (minDist - dist) * (ghost || softStart ? 0.42 : COLLISION.separationBias);
+      const overlap = (minDist - dist) * (ghost ? 0.42 : COLLISION.separationBias);
       const kinA = isKinematic(a);
       const kinB = isKinematic(b);
       const guardA = a.bumperTimer > 0;
@@ -2178,7 +2194,7 @@ export function resolveKartCollisions(
       a.z -= nz * overlap * (invA / inv);
       b.x += nx * overlap * (invB / inv);
       b.z += nz * overlap * (invB / inv);
-      if (ghost || softStart) continue;
+      if (ghost) continue;
       if (a.tornadoPullTimer > 0 && b.tornadoPullTimer > 0) continue;
       if ((a.kartCollisionCooldowns.get(b.id) ?? 0) > 0 || (b.kartCollisionCooldowns.get(a.id) ?? 0) > 0) continue;
       const slowA = !kinA && !guardA && !kartCollisionSlowImmune(a);

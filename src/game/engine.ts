@@ -1572,7 +1572,7 @@ class Game {
     else if (this.state === "RACING") this.tryPitEntry();
     const pack = this.packBodies;
     const locked = (body: KartBody) => ((pitting || expressing) && body.isPlayer) || body.asleep || this.isNetDriven(body) || Boolean(this.netTargets.get(body.id)?.inPit) || body.inPitLane || body.pitExpressing || body.pitStopping;
-    const softStart = this.state === "RACING" && this.countdown <= 0 && this.raceTime < START_PACK_SOFT_SEC;
+    const softStart = this.state === "RACING" && (this.countdown > 0 || this.raceTime < START_PACK_SOFT_SEC);
     for (let pass = 0; pass < 3; pass += 1) {
       resolveKartCollisions(pack, locked, { softStart });
       resolveKartWalls(pack, this.runtime, locked);

@@ -599,7 +599,7 @@ export const LOCAL_KART_ID = "local";
 export const GRID_ROW_SPACING_M = kartMeters(2.6);
 export const GRID_LANE_OFFSET_M = 2.6;
 export const GRID_STAGGER_M = kartMeters(0.38);
-export const START_PACK_SOFT_SEC = 1;
+export const START_PACK_SOFT_SEC = 2;
 /** 선두 그리드가 출발선보다 앞에 서지 않도록 두는 간격. 후미 카트는 출발선 뒤. */
 export const GRID_FRONT_GAP_M = 6.2;
 export const SLOT_POINT_COLORS = [

@@ -850,6 +850,7 @@ function addTunnelAndDeck(store: Store, root: THREE.Group, track: TrackRuntime):
       ctx.fillText("교차 구간 ↑", 48, 42);
     }
     const texture = new THREE.CanvasTexture(canvas);
+    texture.flipY = false;
     store.textures.push(texture);
     const arrow = new THREE.Mesh(geo(store, new THREE.PlaneGeometry(8, 2)), mat(store, new THREE.MeshBasicMaterial({ map: texture, transparent: false, opacity: 1, depthWrite: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
     layTrackArrow(track, arrow, frame, frame.x, frame.z, 0.05);
@@ -1048,6 +1049,7 @@ function alignRoadDecal(mesh: THREE.Object3D, frame: Frame, x: number, z: number
   const basis = desertRoadBasis(frame);
   const right = alignRight.set(basis.nx, basis.ny, basis.nz);
   const up = alignUp.set(basis.ux, basis.uy, basis.uz);
+  // Local +Y follows -tangent so local +Z stays road-up. Floor arrows compensate in UV (flipY).
   const back = alignForward.set(-basis.tx, -basis.ty, -basis.tz);
   mesh.quaternion.setFromRotationMatrix(alignBasis.makeBasis(right, back, up));
   mesh.position.set(
