@@ -75,7 +75,7 @@ const PC_KEYS: Record<TutorialHighlight, string> = {
   left: "◀ A",
   right: "▶ D",
   drift: "DRIFT  Shift / Space",
-  brake: "BRAKE  S",
+  brake: "방어막  S",
   skill: "A 스킬  Q / E",
   ult: "Z 필살기",
   rear: "후방  C / R",

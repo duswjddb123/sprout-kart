@@ -26,6 +26,8 @@ export interface NetPose {
   inPit?: boolean;
   pitExitBuff?: boolean;
   brakeGuard?: boolean;
+  shieldActive?: boolean;
+  homingTargetId?: string;
   bullUlt?: boolean;
   ceremony?: number;
   squashStun?: number;

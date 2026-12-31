@@ -94,6 +94,10 @@ export interface HudModel {
   rearView: boolean;
   rearCamEnabled: boolean;
   bgmMuted: boolean;
+  incomingWarn: boolean;
+  incomingWarnRatio: number;
+  incomingWarnIcon: string;
+  incomingWarnHot: boolean;
 }
 
 export interface MapPin {
@@ -441,6 +445,17 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
   rearBtn.addEventListener("pointercancel", releaseRearPointer);
   rearBtn.addEventListener("lostpointercapture", releaseRearPointer);
   window.addEventListener("blur", releaseRearHold);
+  const incomingWarn = el("div", "incoming-warn hidden");
+  incomingWarn.dataset.testid = "incoming-warn";
+  incomingWarn.setAttribute("aria-hidden", "true");
+  const incomingBurst = el("i", "incoming-warn-burst");
+  const incomingIcon = el("strong", "incoming-warn-icon", "❄");
+  const incomingCopy = el("div", "incoming-warn-copy");
+  incomingCopy.append(el("b", undefined, "공격 접근!"), el("span", "incoming-warn-sub", "방어막으로 막기"));
+  const incomingBar = el("span", "incoming-warn-bar");
+  const incomingFill = el("i");
+  incomingBar.append(incomingFill);
+  incomingWarn.append(incomingBurst, incomingIcon, incomingCopy, incomingBar);
   const leafOverlay = el("div", "leaf-overlay hidden");
   leafOverlay.dataset.testid = "leaf-overlay";
   for (let i = 0; i < 6; i += 1) leafOverlay.append(el("i", `leaf leaf-${i}`));
@@ -470,6 +485,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
     countdown,
     wrongWay,
     lobbyConfirm,
+    incomingWarn,
     veil,
     roseVignette,
     reverseVignette,
@@ -664,7 +680,7 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         lastSkillHitSeq = model.skillHitSeq;
         skillHit.textContent = model.skillHitText;
         skillHit.classList.remove("hidden", "is-pop");
-        skillHit.classList.toggle("is-guard", model.skillHitText.includes("GUARD"));
+        skillHit.classList.toggle("is-guard", model.skillHitText.includes("방어 성공") || model.skillHitText.includes("GUARD"));
         void skillHit.offsetWidth;
         skillHit.classList.add("is-pop");
       } else if (model.skillHitText.length === 0 && skillHit.textContent !== "") {
@@ -739,6 +755,13 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         stormStunBadge.textContent = model.stormStunText;
       }
       stormStunBadge.classList.toggle("hidden", !stormStunOn);
+      const warnOn = model.visible && !model.hideDriveHud && model.incomingWarn;
+      incomingWarn.classList.toggle("hidden", !warnOn);
+      incomingWarn.classList.toggle("is-hot", warnOn && model.incomingWarnHot);
+      if (warnOn) {
+        if (incomingIcon.textContent !== model.incomingWarnIcon) incomingIcon.textContent = model.incomingWarnIcon;
+        incomingFill.style.transform = `scaleX(${Math.max(0, Math.min(1, model.incomingWarnRatio)).toFixed(3)})`;
+      }
       let alertShown = 0;
       for (const alert of alerts) {
         const shown = !alert.classList.contains("hidden");

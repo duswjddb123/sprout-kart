@@ -58,6 +58,8 @@ import {
   BRAKE_RAMP_SEC,
   BRAKE_REMAIN_RATIO,
   BRAKE_MIN_KMH,
+  SHIELD_DURATION_SEC,
+  SHIELD_MAX_CHARGES,
   TIRE_PERIODIC_INTERVAL_SEC,
   TIRE_SPEED_WEAR_SPAN,
   tireWearPer15s,
@@ -72,8 +74,6 @@ import {
   SWIPE_STEER_BOOL_MIN,
   AI_GUARD_RANGE_MIN_M,
   AI_GUARD_RANGE_MAX_M,
-  AI_GUARD_HOLD_MIN_SEC,
-  AI_GUARD_HOLD_MAX_SEC,
   AI_ROSE_LOOK_M,
   AI_CLOVER_LOOK_M,
   AI_TANUKI_CLOVER_LOOK_M,
@@ -172,6 +172,7 @@ export interface DriveInput {
   left: boolean;
   right: boolean;
   brake: boolean;
+  shield?: boolean;
   drift?: boolean;
   /** 아날로그 조향. +1 좌, -1 우. 없으면 left/right 디지털 입력을 쓴다. */
   steer?: number;
@@ -367,6 +368,10 @@ export interface KartBody {
   brakeHeld: boolean;
   brakeHoldTime: number;
   brakeEntrySpeed: number;
+  shieldCharges: number;
+  shieldTimer: number;
+  shieldHeld: boolean;
+  homingTargetId: string;
   guardChargeIds: Set<string>;
   aiSpeedMul: number;
   tutorialDummy: boolean;
@@ -628,6 +633,10 @@ export function createKartBody(id: string, characterId: CharacterId, isPlayer: b
     brakeHeld: false,
     brakeHoldTime: 0,
     brakeEntrySpeed: 0,
+    shieldCharges: SHIELD_MAX_CHARGES,
+    shieldTimer: 0,
+    shieldHeld: false,
+    homingTargetId: "",
     guardChargeIds: new Set(),
     aiSpeedMul: 1,
     tutorialDummy: false,
@@ -805,6 +814,10 @@ export function resetRaceState(body: KartBody): void {
   body.brakeHeld = false;
   body.brakeHoldTime = 0;
   body.brakeEntrySpeed = 0;
+  body.shieldCharges = SHIELD_MAX_CHARGES;
+  body.shieldTimer = 0;
+  body.shieldHeld = false;
+  body.homingTargetId = "";
   body.guardChargeIds.clear();
   body.slabSpeedMul = 1;
   body.slabSpeedTarget = 1;
@@ -1176,8 +1189,7 @@ export interface AiSense {
 }
 
 export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBody[] = [], sense: AiSense = {}): DriveInput {
-  if (body.finished || squashLocked(body)) return { left: false, right: false, brake: false, drift: false };
-  const dt = sense.dt ?? 1 / 60;
+  if (body.finished || squashLocked(body)) return { left: false, right: false, brake: false, shield: false, drift: false };
   const preset = aiDifficultyPreset();
   const look = (AI_LOOKAHEAD_MIN_M + Math.min(1, body.speed / 42) * (AI_LOOKAHEAD_MAX_M - AI_LOOKAHEAD_MIN_M)) * preset.lookaheadMul;
   const ahead = frameAt(track, body.s + look);
@@ -1284,11 +1296,10 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
     body.mode === "DRIFTING"
       ? body.driftChargeTime < DRIFT_CHARGE_SEC || (Math.abs(aim) > 0.12 && (left || right))
       : wantDrift && (left || right);
-  let brake = false;
-  if (body.aiGuardHold > 0) {
-    body.aiGuardHold = Math.max(0, body.aiGuardHold - dt);
-    brake = body.aiGuardHold > 0;
-  } else if (sense.threats) {
+  let shield = false;
+  if (body.shieldTimer > 0) {
+    shield = false;
+  } else if (sense.threats && body.shieldCharges > 0) {
     const range = AI_GUARD_RANGE_MIN_M + ((body.id.charCodeAt(0) + body.id.length) % 5) * ((AI_GUARD_RANGE_MAX_M - AI_GUARD_RANGE_MIN_M) / 4);
     let threatKey = "";
     for (const threat of sense.threats) {
@@ -1302,15 +1313,12 @@ export function aiDriveInput(body: KartBody, track: TrackRuntime, karts: KartBod
     if (threatKey && threatKey !== body.aiGuardKey) {
       body.aiGuardKey = threatKey;
       const chance = preset.guardChanceMin + Math.random() * (preset.guardChanceMax - preset.guardChanceMin);
-      if (Math.random() < chance) {
-        body.aiGuardHold = AI_GUARD_HOLD_MIN_SEC + Math.random() * (AI_GUARD_HOLD_MAX_SEC - AI_GUARD_HOLD_MIN_SEC);
-        brake = true;
-      }
+      if (Math.random() < chance) shield = true;
     } else if (!threatKey) {
       body.aiGuardKey = "";
     }
   }
-  return { left, right, brake, drift };
+  return { left, right, brake: false, shield, drift };
 }
 
 export function pitExitBuffActive(body: KartBody): boolean {
@@ -1661,22 +1669,20 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     if (next <= 0) body.kartCollisionCooldowns.delete(id);
     else body.kartCollisionCooldowns.set(id, next);
   }
-  if (body.startStunTimer > 0 || squashLocked(body) || body.airborneTimer > 0 || body.stormStunTimer > 0) input = { left: false, right: false, brake: false, drift: false };
-  body.isBrakeGuarding = Boolean(input.brake) && !squashLocked(body);
-  const brakingNow = body.isBrakeGuarding && body.mode !== "DRIFTING";
-  if (brakingNow) {
-    if (!body.brakeHeld) {
-      body.brakeHeld = true;
-      body.brakeHoldTime = 0;
-      body.brakeEntrySpeed = Math.max(0, body.speed);
-    } else {
-      body.brakeHoldTime += dt;
-    }
+  if (body.startStunTimer > 0 || squashLocked(body) || body.airborneTimer > 0 || body.stormStunTimer > 0) input = { left: false, right: false, brake: false, shield: false, drift: false };
+  const shieldPressed = Boolean(input.shield) && !squashLocked(body);
+  if (shieldPressed && !body.shieldHeld && body.shieldTimer <= 0 && body.shieldCharges > 0) {
+    body.shieldCharges = Math.max(0, body.shieldCharges - 1);
+    body.shieldTimer = SHIELD_DURATION_SEC;
   } else {
-    body.brakeHeld = false;
-    body.brakeHoldTime = 0;
-    body.brakeEntrySpeed = 0;
+    body.shieldTimer = Math.max(0, body.shieldTimer - dt);
   }
+  body.shieldHeld = shieldPressed;
+  body.isBrakeGuarding = body.shieldTimer > 0;
+  body.brakeHeld = false;
+  body.brakeHoldTime = 0;
+  body.brakeEntrySpeed = 0;
+  const brakingNow = false;
   body.wallBounceSlowTimer = Math.max(0, body.wallBounceSlowTimer - dt);
   if (body.roseTimer > 0) body.roseTimer = Math.max(0, body.roseTimer - dt);
   if (body.cloverGraceTimer > 0) body.cloverGraceTimer = Math.max(0, body.cloverGraceTimer - dt);
@@ -1896,7 +1902,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   const roseHit = !buffed && !ultSafe && body.roseTimer > 0 && body.roseShield <= 0;
   const skillHit = !buffed && !ultSafe && body.roseShield <= 0 && (body.slowTimer > 0 || body.skillSlowTimer > 0 || body.meteorSlowTimer > 0);
   const wallBounceSlow = !buffed && !ultSafe && body.wallBounceSlowTimer > 0;
-  const braking = input.brake && body.mode !== "DRIFTING";
+  const braking = false;
   if (
     !braking &&
     body.mode !== "DRIFTING" &&
@@ -1913,11 +1919,11 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
   ) {
     target = Math.max(target, cruiseFloorMps(body, track));
   }
-  if (body.slabSlowing && !input.brake) {
+  if (body.slabSlowing) {
     const slabFloor = BEAR_SLAB_MIN_KMH / HUD_KMH_PER_MPS;
     target = Math.max(target, slabFloor);
   }
-  if (body.meteorSlowTimer > 0 && !input.brake) {
+  if (body.meteorSlowTimer > 0) {
     const meteorFloor = HAMSTER_METEOR_MIN_KMH / HUD_KMH_PER_MPS;
     target = Math.max(target, meteorFloor);
   }
@@ -1936,7 +1942,7 @@ export function stepKart(body: KartBody, input: DriveInput, track: TrackRuntime,
     const diff = target - body.speed;
     body.speed = clamp(body.speed + clamp(diff, -rate * dt, rate * dt), 0, DRIVE_SPEED * 2.3);
   }
-  if (wallBounceSlow && !input.brake) {
+  if (wallBounceSlow) {
     const bounceFloor = WALL_BOUNCE_MIN_KMH / HUD_KMH_PER_MPS;
     if (body.speed < bounceFloor) body.speed = bounceFloor;
   }
@@ -2537,8 +2543,19 @@ export function shoveKart(body: KartBody, awayX: number, awayZ: number): boolean
   return true;
 }
 
+export function shieldActive(body: KartBody): boolean {
+  return body.shieldTimer > 0;
+}
+
 export function brakeGuarding(body: KartBody): boolean {
-  return body.isBrakeGuarding;
+  return shieldActive(body);
+}
+
+export function breakShield(body: KartBody): boolean {
+  if (body.shieldTimer <= 0) return false;
+  body.shieldTimer = 0;
+  body.isBrakeGuarding = false;
+  return true;
 }
 
 function skillImmune(body: KartBody): boolean {

@@ -1,11 +1,11 @@
-import { REAR_CAM_HOLD_KEY, SWIPE_STEER_BOOL_MIN, SWIPE_STEER_DEADZONE_PX, SWIPE_STEER_MAX_PX } from "../config/constants";
+import { REAR_CAM_HOLD_KEY, SHIELD_MAX_CHARGES, SWIPE_STEER_BOOL_MIN, SWIPE_STEER_DEADZONE_PX, SWIPE_STEER_MAX_PX } from "../config/constants";
 import type { DriveInput } from "../game/physics";
 import { el } from "./dom";
 
 interface HoldState {
   left: boolean;
   right: boolean;
-  brake: boolean;
+  shield: boolean;
   drift: boolean;
 }
 
@@ -18,6 +18,7 @@ export interface ControlsController {
   setVisible: (on: boolean) => void;
   setEnabled: (on: boolean) => void;
   setCountdown: (on: boolean, holdSec: number) => void;
+  setShield: (charges: number, active: boolean) => void;
   reset: () => void;
   dispose: () => void;
 }
@@ -45,15 +46,16 @@ export function createControls(parent: HTMLElement): ControlsController {
   rail.append(knob);
   steer.append(rail, hint);
   const drift = el("button", "ctrl-btn drift-btn", "DRIFT");
-  const brake = el("button", "ctrl-btn brake-btn", "BRAKE");
+  const shield = el("button", "ctrl-btn brake-btn shield-btn", "방어막");
+  const shieldCount = el("em", "shield-count", `${SHIELD_MAX_CHARGES}/${SHIELD_MAX_CHARGES}`);
   drift.type = "button";
-  brake.type = "button";
+  shield.type = "button";
   drift.dataset.testid = "btn-drift";
-  brake.dataset.testid = "btn-brake";
+  shield.dataset.testid = "btn-brake";
   drift.setAttribute("aria-label", "드리프트");
-  brake.setAttribute("aria-label", "브레이크");
+  shield.setAttribute("aria-label", "방어막");
   drift.append(el("small", undefined, "Shift"));
-  brake.append(el("small", undefined, "S"));
+  shield.append(shieldCount, el("small", undefined, "S"));
   const accel = el("button", "ctrl-btn accel-btn", "ACCEL");
   accel.type = "button";
   accel.dataset.testid = "btn-accel";
@@ -68,21 +70,23 @@ export function createControls(parent: HTMLElement): ControlsController {
   rear.dataset.testid = "btn-rear";
   rear.setAttribute("aria-label", "후방 카메라");
   const brakeStack = el("div", "brake-stack");
-  brakeStack.append(drift, brake, accel);
+  brakeStack.append(drift, shield, accel);
   const actionCluster = el("div", "action-cluster");
   actionCluster.dataset.testid = "action-cluster";
   actionCluster.append(gauge, brakeStack);
   root.append(steer, actionCluster, rear);
   parent.append(root);
 
-  const key: HoldState = { left: false, right: false, brake: false, drift: false };
-  const ptr: HoldState = { left: false, right: false, brake: false, drift: false };
+  const key: HoldState = { left: false, right: false, shield: false, drift: false };
+  const ptr: HoldState = { left: false, right: false, shield: false, drift: false };
   let accelKey = false;
   let accelPtr = false;
   let rearKey = false;
   let swipePointerId: number | null = null;
   let swipeStartX = 0;
   let swipeSteer = 0;
+  let shieldCharges = SHIELD_MAX_CHARGES;
+  let shieldLive = false;
   const rearPointers = new Set<number>();
 
   const paintSwipe = (value: number): void => {
@@ -100,6 +104,17 @@ export function createControls(parent: HTMLElement): ControlsController {
     swipePointerId = null;
     swipeStartX = 0;
     paintSwipe(0);
+  };
+
+  const shieldReady = (): boolean => shieldCharges > 0 && !shield.disabled;
+
+  const paintShield = (): void => {
+    shieldCount.textContent = `${Math.max(0, shieldCharges)}/${SHIELD_MAX_CHARGES}`;
+    const empty = shieldCharges <= 0;
+    shield.disabled = empty;
+    shield.classList.toggle("is-empty", empty);
+    shield.classList.toggle("is-active", shieldLive);
+    shield.setAttribute("aria-disabled", empty ? "true" : "false");
   };
 
   const onSwipeDown = (event: PointerEvent): void => {
@@ -139,6 +154,7 @@ export function createControls(parent: HTMLElement): ControlsController {
     const held = new Set<number>();
     const down = (event: PointerEvent): void => {
       event.preventDefault();
+      if (button.disabled) return;
       try {
         button.setPointerCapture(event.pointerId);
       } catch {
@@ -167,8 +183,8 @@ export function createControls(parent: HTMLElement): ControlsController {
   bindHold(drift, (down) => {
     ptr.drift = down;
   });
-  bindHold(brake, (down) => {
-    ptr.brake = down;
+  bindHold(shield, (down) => {
+    ptr.shield = down && shieldReady();
   });
   bindHold(accel, (down) => {
     accelPtr = down;
@@ -204,10 +220,11 @@ export function createControls(parent: HTMLElement): ControlsController {
       key.drift = down;
       handled = true;
       drift.classList.toggle("is-down", down || ptr.drift);
-    } else if (event.code === "ArrowDown" || event.code === "KeyS") {
-      key.brake = down;
+    } else if (event.code === "KeyS") {
+      key.shield = down && (down ? shieldReady() || shieldLive : false);
+      if (!down) key.shield = false;
       handled = true;
-      brake.classList.toggle("is-down", down || ptr.brake);
+      shield.classList.toggle("is-down", (down && shieldReady()) || ptr.shield);
     } else if (event.code === "KeyC" || event.code === `Key${REAR_CAM_HOLD_KEY.toUpperCase()}` || event.code === "KeyR") {
       rearKey = down;
       handled = true;
@@ -224,27 +241,27 @@ export function createControls(parent: HTMLElement): ControlsController {
   const releasePointers = (): void => {
     ptr.left = false;
     ptr.right = false;
-    ptr.brake = false;
+    ptr.shield = false;
     ptr.drift = false;
     accelPtr = false;
     rearPointers.clear();
     releaseSwipe();
     drift.classList.toggle("is-down", key.drift);
-    brake.classList.toggle("is-down", key.brake);
+    shield.classList.toggle("is-down", key.shield);
     accel.classList.toggle("is-down", accelKey);
     rear.classList.toggle("is-down", rearKey);
   };
   const onBlur = (): void => {
     key.left = false;
     key.right = false;
-    key.brake = false;
+    key.shield = false;
     key.drift = false;
     accelKey = false;
     rearKey = false;
     releasePointers();
     rear.classList.remove("is-down");
     drift.classList.remove("is-down");
-    brake.classList.remove("is-down");
+    shield.classList.remove("is-down");
     accel.classList.remove("is-down");
   };
   window.addEventListener("keydown", onDown);
@@ -282,14 +299,18 @@ export function createControls(parent: HTMLElement): ControlsController {
   let lastVisible: boolean | null = null;
   let lastEnabled: boolean | null = null;
 
+  paintShield();
+
   return {
     root,
     getInput: () => {
       const steerValue = currentSteer();
+      const shieldHeld = (key.shield || ptr.shield) && shieldCharges > 0;
       return {
         left: steerValue > SWIPE_STEER_BOOL_MIN,
         right: steerValue < -SWIPE_STEER_BOOL_MIN,
-        brake: key.brake || ptr.brake,
+        brake: false,
+        shield: shieldHeld,
         drift: key.drift || ptr.drift,
         steer: steerValue,
       };
@@ -303,7 +324,7 @@ export function createControls(parent: HTMLElement): ControlsController {
       if (on !== lastCountdownOn) {
         lastCountdownOn = on;
         drift.classList.toggle("hidden", on);
-        brake.classList.toggle("hidden", on);
+        shield.classList.toggle("hidden", on);
         rear.classList.toggle("hidden", on);
         accel.classList.toggle("hidden", !on);
         gauge.classList.toggle("hidden", !on);
@@ -329,6 +350,15 @@ export function createControls(parent: HTMLElement): ControlsController {
       if (on === lastEnabled) return;
       lastEnabled = on;
       root.classList.toggle("is-disabled", !on);
+    },
+    setShield(charges, active) {
+      shieldCharges = Math.max(0, Math.min(SHIELD_MAX_CHARGES, Math.round(charges)));
+      shieldLive = active;
+      if (shieldCharges <= 0) {
+        key.shield = false;
+        ptr.shield = false;
+      }
+      paintShield();
     },
     reset() {
       onBlur();

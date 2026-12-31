@@ -446,6 +446,10 @@ function readPose(msg, id) {
   if (msg.inPit === true) pose.inPit = true;
   if (msg.pitExitBuff === true) pose.pitExitBuff = true;
   if (msg.brakeGuard === true) pose.brakeGuard = true;
+  if (msg.shieldActive === true) pose.shieldActive = true;
+  if (typeof msg.homingTargetId === "string" && msg.homingTargetId.length > 0 && msg.homingTargetId.length <= 32) {
+    pose.homingTargetId = msg.homingTargetId;
+  }
   if (msg.bullUlt === true) pose.bullUlt = true;
   if (msg.goldShield === true) pose.goldShield = true;
   if (msg.cloverMagnet === true) pose.cloverMagnet = true;

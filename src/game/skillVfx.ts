@@ -36,6 +36,7 @@ export interface SkillProjectileView {
   dz: number;
   age: number;
   radius: number;
+  approach?: number;
 }
 
 export interface SkillAttackCast {
@@ -817,6 +818,15 @@ function makeHitBurst(kind: CharacterId | "block" | "spark" | "guard"): HitBurst
     const mesh = obj as THREE.Mesh;
     if (mesh.isMesh) mesh.frustumCulled = false;
   });
+  if (kind === "bear" || kind === "hamster" || kind === "tanuki" || kind === "bull") {
+    const flash = new THREE.Mesh(
+      new THREE.SphereGeometry(1.15, 14, 10),
+      additiveMat(hdrColor(color, 3.4), 0.92),
+    );
+    flash.userData.flashSphere = true;
+    flash.position.y = 0.7;
+    root.add(flash);
+  }
   disableShadows(root);
   if (kind === "spark") applyCharacterNoise((root.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial, "bear", { shape: "spark" });
   else if (kind !== "block" && kind !== "guard") styleCharacterVfx(root, kind);
@@ -903,6 +913,8 @@ export interface SkillVfx {
   syncDebuffs: (items: SkillDebuffView[]) => void;
   syncUltFx: (items: UltFxView[]) => void;
   syncBrakeGuards: (items: { id: string; x: number; y: number; z: number; yaw: number }[]) => void;
+  syncLockMarks: (items: { id: string; x: number; y: number; z: number }[]) => void;
+  syncIncomingWarn: (item: { x: number; y: number; z: number; hot: boolean; ratio: number } | null) => void;
   syncMeteors: (shots: SkillAcornView[]) => void;
   syncTelegraphs: (items: SkillTelegraphView[]) => void;
   update: (dt: number, camera: THREE.Camera, poseOf: (id: string) => SkillCastPose | null) => void;
@@ -918,6 +930,29 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
   const meteors = new Map<string, AcornFx>();
   const ultFx = new Map<string, THREE.Group>();
   const brakeShields = new Map<string, THREE.Group>();
+  const lockMarks = new Map<string, THREE.Group>();
+  const incomingRing = new THREE.Group();
+  incomingRing.visible = false;
+  const incomingOuter = new THREE.Mesh(
+    new THREE.TorusGeometry(1.72, 0.07, 8, 28),
+    new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }),
+  );
+  incomingOuter.rotation.x = Math.PI / 2;
+  const incomingInner = new THREE.Mesh(
+    new THREE.TorusGeometry(1.18, 0.05, 8, 24),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.88, depthWrite: false, blending: THREE.AdditiveBlending }),
+  );
+  incomingInner.rotation.x = Math.PI / 2;
+  incomingRing.add(incomingOuter, incomingInner);
+  incomingRing.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh) {
+      mesh.frustumCulled = false;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+    }
+  });
+  scene.add(incomingRing);
   const telegraphs = new Map<string, TelegraphFx>();
   const shots: AttackShot[] = [];
   const hits: HitBurst[] = [];
@@ -1373,7 +1408,10 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           if (fx.root.children[6]) fx.root.children[6].rotation.z -= 0.22;
           if (fx.root.children[3]) {
             const trail = fx.root.children[3] as THREE.Mesh;
-            trail.scale.set(1.15, 1.25 + Math.min(0.8, shot.age * 1.4), 1);
+            const glow = 1 + (shot.approach ?? 0) * 1.35;
+            trail.scale.set(1.15 * glow, 1.25 + Math.min(0.8, shot.age * 1.4) + (shot.approach ?? 0) * 1.6, 1);
+            const trailMat = trail.material as THREE.MeshBasicMaterial;
+            if (trailMat) trailMat.opacity = 0.55 + (shot.approach ?? 0) * 0.4;
           }
         } else if (shot.kind === "tanuki") {
           fx.root.rotation.y += shot.age * 9.5;
@@ -1393,8 +1431,11 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           });
           if (fx.root.children[5]) {
             const trail = fx.root.children[5] as THREE.Mesh;
+            const glow = 1 + (shot.approach ?? 0) * 1.35;
             trail.rotation.z = shot.age * 6;
-            trail.scale.set(1.1, 1.2 + Math.min(0.7, shot.age * 1.6), 1);
+            trail.scale.set(1.1 * glow, 1.2 + Math.min(0.7, shot.age * 1.6) + (shot.approach ?? 0) * 1.5, 1);
+            const trailMat = trail.material as THREE.MeshBasicMaterial;
+            if (trailMat) trailMat.opacity = 0.55 + (shot.approach ?? 0) * 0.4;
           }
         } else {
           fx.root.position.y = shot.y + 0.12;
@@ -1406,7 +1447,10 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           });
           if (fx.root.children[4]) {
             const trail = fx.root.children[4] as THREE.Mesh;
-            trail.scale.set(1.2, 1.35 + Math.min(0.9, shot.age * 1.8), 1);
+            const glow = 1 + (shot.approach ?? 0) * 1.4;
+            trail.scale.set(1.2 * glow, 1.35 + Math.min(0.9, shot.age * 1.8) + (shot.approach ?? 0) * 1.7, 1);
+            const trailMat = trail.material as THREE.MeshBasicMaterial;
+            if (trailMat) trailMat.opacity = 0.58 + (shot.approach ?? 0) * 0.38;
           }
         }
       }
@@ -1615,40 +1659,103 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         if (!group) {
           group = new THREE.Group();
           const hex = new THREE.Mesh(
-            new THREE.CylinderGeometry(1.42, 1.42, 1.55, 6, 1, true),
+            new THREE.CylinderGeometry(1.48, 1.48, 1.72, 6, 1, true),
             new THREE.MeshBasicMaterial({
-              color: 0x4fd2ff,
+              color: 0x67e8f9,
               transparent: true,
-              opacity: 0.18,
+              opacity: 0.22,
               side: THREE.DoubleSide,
               depthWrite: false,
             }),
           );
-          hex.position.y = 0.78;
+          hex.position.y = 0.86;
           (hex.material as THREE.MeshBasicMaterial).map = CIRCLE_ALPHA_MAP;
           (hex.material as THREE.MeshBasicMaterial).blending = THREE.AdditiveBlending;
           applyVfxNoise(hex.material as THREE.MeshBasicMaterial, "vortex", { speed: 1.2 });
+          const dome = new THREE.Mesh(
+            new THREE.SphereGeometry(1.52, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
+            new THREE.MeshBasicMaterial({
+              color: 0xfacc15,
+              transparent: true,
+              opacity: 0.16,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+            }),
+          );
+          dome.position.y = 0.18;
           const ring = new THREE.Mesh(
-            new THREE.TorusGeometry(1.38, 0.045, 8, 28),
+            new THREE.TorusGeometry(1.42, 0.05, 8, 6),
             applyVfxNoise(new THREE.MeshBasicMaterial({
-              color: 0x9be7ff,
+              color: 0xfde68a,
               map: CIRCLE_ALPHA_MAP,
               transparent: true,
-              opacity: 0.55,
+              opacity: 0.62,
               depthWrite: false,
               blending: THREE.AdditiveBlending,
             }), "vortex"),
           );
           ring.rotation.x = Math.PI / 2;
           ring.position.y = 0.12;
-          group.add(hex, ring);
+          group.add(hex, dome, ring);
           scene.add(group);
           brakeShields.set(item.id, group);
         }
         group.visible = true;
         group.position.set(item.x, item.y, item.z);
-        group.rotation.y = item.yaw;
+        group.rotation.y = item.yaw + performance.now() * 0.0018;
       }
+    },
+    syncLockMarks(items) {
+      markLive(items);
+      for (const [id, group] of lockMarks) {
+        if (live.has(id)) continue;
+        group.visible = false;
+      }
+      for (const item of items) {
+        let group = lockMarks.get(item.id);
+        if (!group) {
+          group = new THREE.Group();
+          const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(0.42, 0.035, 8, 18),
+            new THREE.MeshBasicMaterial({ color: 0xff4d4d, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }),
+          );
+          ring.rotation.x = Math.PI / 2;
+          const pip = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.16, 0),
+            new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }),
+          );
+          pip.position.y = 0.28;
+          group.add(ring, pip);
+          group.traverse((obj) => {
+            const mesh = obj as THREE.Mesh;
+            if (mesh.isMesh) {
+              mesh.frustumCulled = false;
+              mesh.castShadow = false;
+              mesh.receiveShadow = false;
+            }
+          });
+          scene.add(group);
+          lockMarks.set(item.id, group);
+        }
+        group.visible = true;
+        group.position.set(item.x, item.y + 2.15, item.z);
+        group.rotation.y += 0.12;
+      }
+    },
+    syncIncomingWarn(item) {
+      if (!item) {
+        incomingRing.visible = false;
+        return;
+      }
+      incomingRing.visible = true;
+      incomingRing.position.set(item.x, item.y + 0.08, item.z);
+      const pulse = 0.82 + Math.sin(performance.now() * (item.hot ? 0.028 : 0.016)) * 0.18;
+      const tighten = 1.18 - (1 - item.ratio) * 0.28;
+      incomingOuter.scale.setScalar(tighten * pulse);
+      incomingInner.scale.setScalar((0.92 - (1 - item.ratio) * 0.22) * pulse);
+      (incomingOuter.material as THREE.MeshBasicMaterial).opacity = item.hot ? 0.98 : 0.78;
+      (incomingInner.material as THREE.MeshBasicMaterial).color.set(item.hot ? 0xff3b3b : 0xfacc15);
     },
     syncUltFx(items) {
       markLive(items);
@@ -1793,6 +1900,15 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
             const ringMesh = child as THREE.Mesh;
             if (ringMesh.material && "opacity" in ringMesh.material) {
               (ringMesh.material as THREE.MeshBasicMaterial).opacity = 0.95 * (1 - u);
+            }
+            return;
+          }
+          if (child.userData.flashSphere) {
+            child.position.set(0, 0.72, 0);
+            child.scale.setScalar(0.45 + u * 2.8);
+            const sphere = child as THREE.Mesh;
+            if (sphere.material && "opacity" in sphere.material) {
+              (sphere.material as THREE.MeshBasicMaterial).opacity = 0.95 * (1 - u);
             }
             return;
           }
@@ -1999,6 +2115,8 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       this.syncMeteors([]);
       this.syncUltFx([]);
       this.syncBrakeGuards([]);
+      this.syncLockMarks([]);
+      this.syncIncomingWarn(null);
       this.syncTelegraphs([]);
     },
     dispose() {
@@ -2030,6 +2148,10 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       ultFx.clear();
       for (const group of brakeShields.values()) releaseFx(group);
       brakeShields.clear();
+      for (const group of lockMarks.values()) releaseFx(group);
+      lockMarks.clear();
+      incomingRing.removeFromParent();
+      releaseFx(incomingRing);
       for (const fx of telegraphs.values()) {
         releaseFx(fx.casterRoot);
         releaseFx(fx.targetRoot);

@@ -73,7 +73,7 @@ export function characterPracticeBlurb(id: CharacterId): string {
 }
 
 export function finaleRaceNoteLines(): string[] {
-  return ["6명 레이스", "캐릭터 중복 OK", "피트 정비", "가드 +20%"];
+  return ["6명 레이스", "캐릭터 중복 OK", "피트 정비", "방어막 +20%"];
 }
 
 export function championFinaleTags(id: CharacterId): { trait: string; skill: string; ult: string } {

@@ -28,7 +28,13 @@ import {
   ROSE_VIGNETTE_SEC,
   ROSE_SPLASH_SEC,
   CLOVER_AWAKEN_SEC,
-  BRAKE_GUARD_BADGE_SEC,
+  SHIELD_BADGE_SEC,
+  HOMING_A_MIN_M,
+  HOMING_A_MAX_M,
+  HOMING_A_APPROACH_SEC,
+  HOMING_A_WARN_SEC,
+  HOMING_A_HIT_RADIUS_M,
+  BULL_A_WARN_SEC,
   REAR_WARN_SEC,
   REAR_WARN_START_GRACE_SEC,
   INTRO_CAM_SEC,
@@ -121,11 +127,7 @@ import {
   HAMSTER_METEOR_GIANT_FLASH_SEC,
   HAMSTER_METEOR_GIANT_SHAKE_SEC,
   HAMSTER_METEOR_SKY_HOLD,
-  SKILL_A_RANGE_M,
   BULL_A_HALF_M,
-  BEAR_A_SPLASH_M,
-  HAMSTER_A_SPLASH_M,
-  TANUKI_A_WIDTH_M,
   BULL_A_BOOST_SEC,
   BULL_A_BOOST_MUL,
   TANUKI_A_BOOST_SEC,
@@ -283,7 +285,6 @@ import {
   applyHamsterAcornHit,
   applySkillShove,
   applySkillSlow,
-  skillProjectileHitsWall,
   applyUltMeteorHit,
   applyMeteorAirborne,
   meteorAirborneLift,
@@ -322,6 +323,8 @@ import {
   healTirePercent,
   pitExitBuffActive,
   brakeGuarding,
+  shieldActive,
+  breakShield,
   judgeStartPedal,
   placeKart,
   startGridLateral,
@@ -775,7 +778,12 @@ class Game {
   private readonly renderPace: FramePace = { t: 0 };
   private lastMapAt = 0;
   private readonly packBodies: KartBody[] = [];
-  private readonly projectileViews: Array<{ id: string; kind: CharacterId; x: number; y: number; z: number; dx: number; dz: number; age: number; radius: number }> = [];
+  private readonly projectileViews: Array<{ id: string; kind: CharacterId; x: number; y: number; z: number; dx: number; dz: number; age: number; radius: number; approach?: number }> = [];
+  private readonly casterLockViews: Array<{ id: string; x: number; y: number; z: number }> = [];
+  private incomingWarnOn = false;
+  private incomingWarnRatio = 1;
+  private incomingWarnIcon = "❄";
+  private incomingWarnHot = false;
   private readonly debuffViews: Array<{ id: string; kind: "ice" | "leaf"; x: number; y: number; z: number }> = [];
   private readonly guardViews: Array<{ id: string; x: number; y: number; z: number; yaw: number }> = [];
   private readonly ultViews: Array<{ id: string; characterId: CharacterId; x: number; y: number; z: number; yaw: number }> = [];
@@ -877,6 +885,11 @@ class Game {
     radius: number;
     side: number;
     hit: Set<string>;
+    s: number;
+    d: number;
+    homing: boolean;
+    eta: number;
+    approach: number;
   }[] = [];
   private skillLaunches: { ownerId: string; kind: CharacterId; targetId: string; wait: number; dx: number; dz: number; spread?: number; buff?: boolean }[] = [];
   private skillTelegraphs: {
@@ -1368,6 +1381,8 @@ class Game {
     this.skillVfx.syncDebuffs(this.debuffViews);
     this.fillGuardViews();
     this.skillVfx.syncBrakeGuards(this.guardViews);
+    this.skillVfx.syncLockMarks(this.lockMarkViews());
+    this.skillVfx.syncIncomingWarn(this.incomingWarnView());
     this.fillUltViews();
     this.skillVfx.syncUltFx(this.ultViews);
     this.skillVfx.syncMeteors(EMPTY_SHOTS);
@@ -1513,7 +1528,7 @@ class Game {
       clearStepFlags(racer.body);
       if (racer.body.asleep || this.isNetDriven(racer.body)) continue;
       if (racer.body.isPlayer && (pitting || expressing)) {
-        racer.body.isBrakeGuarding = false;
+        racer.body.isBrakeGuarding = shieldActive(racer.body);
         continue;
       }
       const input = racer.body.isPlayer
@@ -1523,6 +1538,11 @@ class Game {
           : aiDriveInput(racer.body, this.runtime, packBodies, sharedAiSense);
       if (racer.body.isPlayer && this.state === "RACING") this.tryPitEntry();
       if (racer.body.isPlayer && this.state !== "RACING") continue;
+      if (racer.body.isPlayer && this.tutorialHold) {
+        racer.body.speed = 0;
+        racer.body.shieldHeld = false;
+        continue;
+      }
       stepKart(racer.body, input, this.runtime, dt);
       if (racer.body.tornadoWallImpact) this.playTornadoWallImpact(racer);
       if (racer.body.tutorialDummy) this.holdTutorialDummy(racer.body);
@@ -1735,7 +1755,7 @@ class Game {
     for (let i = 0; i < shots.length; i += 1) {
       const shot = shots[i];
       const slot = this.projectileViews[i] ?? (this.projectileViews[i] = {
-        id: shot.id, kind: shot.kind, x: shot.x, y: shot.y, z: shot.z, dx: shot.dx, dz: shot.dz, age: shot.age, radius: shot.radius,
+        id: shot.id, kind: shot.kind, x: shot.x, y: shot.y, z: shot.z, dx: shot.dx, dz: shot.dz, age: shot.age, radius: shot.radius, approach: shot.approach,
       });
       slot.id = shot.id;
       slot.kind = shot.kind;
@@ -1746,6 +1766,7 @@ class Game {
       slot.dz = shot.dz;
       slot.age = shot.age;
       slot.radius = shot.radius;
+      slot.approach = shot.approach;
     }
     this.projectileViews.length = shots.length;
   }
@@ -1789,6 +1810,43 @@ class Game {
       n += 1;
     }
     this.guardViews.length = n;
+  }
+
+  private kartInPit(body: KartBody): boolean {
+    return body.pitPhase !== "none" || body.inPitLane || body.pitExpressing || body.pitStopping;
+  }
+
+  private lockMarkViews(): Array<{ id: string; x: number; y: number; z: number }> {
+    const player = this.player().body;
+    let n = 0;
+    const push = (id: string, x: number, y: number, z: number): void => {
+      const slot = this.casterLockViews[n] ?? (this.casterLockViews[n] = { id, x, y, z });
+      slot.id = id;
+      slot.x = x;
+      slot.y = y;
+      slot.z = z;
+      n += 1;
+    };
+    for (const item of this.skillTelegraphs) {
+      if (item.ownerId !== player.id || !item.targetId) continue;
+      const target = this.resolveSkillTarget(item.targetId);
+      if (!target || target.asleep) continue;
+      push(`lock-${target.id}`, target.x, target.y, target.z);
+    }
+    for (const bolt of this.skillBolts) {
+      if (bolt.ownerId !== player.id || !bolt.homing || !bolt.targetId || bolt.maxDist <= 0) continue;
+      const target = this.resolveSkillTarget(bolt.targetId);
+      if (!target || target.asleep) continue;
+      push(`lock-${target.id}`, target.x, target.y, target.z);
+    }
+    this.casterLockViews.length = n;
+    return this.casterLockViews;
+  }
+
+  private incomingWarnView(): { x: number; y: number; z: number; hot: boolean; ratio: number } | null {
+    if (!this.incomingWarnOn) return null;
+    const body = this.player().body;
+    return { x: body.x, y: body.y, z: body.z, hot: this.incomingWarnHot, ratio: this.incomingWarnRatio };
   }
 
   private fillUltViews(): void {
@@ -2305,7 +2363,9 @@ class Game {
         racer.body.finished = Boolean(netPose.finished);
         racer.body.finishTime = netPose.finishTime;
         racer.body.pitExitBuffTimer = netPose.pitExitBuff ? Math.max(racer.body.pitExitBuffTimer, 0.2) : 0;
-        racer.body.isBrakeGuarding = Boolean(netPose.brakeGuard);
+        racer.body.isBrakeGuarding = Boolean(netPose.shieldActive || netPose.brakeGuard);
+        racer.body.shieldTimer = racer.body.isBrakeGuarding ? Math.max(racer.body.shieldTimer, 0.18) : 0;
+        racer.body.homingTargetId = typeof netPose.homingTargetId === "string" ? netPose.homingTargetId : "";
         if (racer.body.characterId === "bull") {
           if (netPose.bullUlt) {
             racer.body.ultimateTimer = Math.max(racer.body.ultimateTimer, 0.12);
@@ -3176,8 +3236,13 @@ class Game {
         rearView: this.rearViewActive(),
         rearCamEnabled: this.rearViewAllowed(),
         bgmMuted: this.audio.getSettings().muted,
+        incomingWarn: this.state === "RACING" && this.incomingWarnOn,
+        incomingWarnRatio: this.incomingWarnRatio,
+        incomingWarnIcon: this.incomingWarnIcon,
+        incomingWarnHot: this.incomingWarnHot,
       });
     }
+    this.controls.setShield(body.shieldCharges, shieldActive(body));
     this.scanRearDanger();
     const counting = this.state === "RACING" && this.countdown > 0;
     this.controls.setCountdown(counting && SHOW_START_PEDAL_GUIDE, this.startPedalHoldSec);
@@ -3965,6 +4030,7 @@ class Game {
     this.skillHitText = "";
     this.skillHitUntil = 0;
     this.skillDebuffs = [];
+    this.incomingWarnOn = false;
     this.hamsterBarrages = [];
     this.hamsterMeteors = [];
     this.hamsterMeteorVfx.reset();
@@ -4020,27 +4086,33 @@ class Game {
   }
 
   private findSkillTarget(caster: KartBody): KartBody | null {
+    if (caster.characterId === "bull") {
+      let best: KartBody | null = null;
+      let bestDist = Infinity;
+      for (const racer of this.racers) {
+        const body = racer.body;
+        if (body.id === caster.id || body.asleep || body.finished || body.x >= 4000 || this.kartInPit(body)) continue;
+        const dist = Math.hypot(body.x - caster.x, body.z - caster.z);
+        if (dist < bestDist) {
+          best = body;
+          bestDist = dist;
+        }
+      }
+      return best;
+    }
     let best: KartBody | null = null;
-    let bestDist = Infinity;
-    let front: KartBody | null = null;
-    let frontDist = Infinity;
-    const fx = Math.sin(caster.yaw);
-    const fz = Math.cos(caster.yaw);
+    let bestAhead = Infinity;
     for (const racer of this.racers) {
       const body = racer.body;
-      if (body.id === caster.id || body.asleep || body.finished || body.x >= 4000) continue;
-      const dist = Math.hypot(body.x - caster.x, body.z - caster.z);
-      if (dist < bestDist) {
+      if (body.id === caster.id || body.asleep || body.finished || body.x >= 4000 || this.kartInPit(body)) continue;
+      const ahead = loopDelta(body.s, caster.s, this.runtime.length);
+      if (ahead < HOMING_A_MIN_M || ahead > HOMING_A_MAX_M) continue;
+      if (ahead < bestAhead) {
         best = body;
-        bestDist = dist;
-      }
-      const ahead = (body.x - caster.x) * fx + (body.z - caster.z) * fz;
-      if (ahead > 0.4 && dist < frontDist) {
-        front = body;
-        frontDist = dist;
+        bestAhead = ahead;
       }
     }
-    return front ?? best;
+    return best;
   }
 
   private trackLocalOffset(originS: number, originLat: number, x: number, z: number, y: number, hintS: number): { longitudinal: number; lateral: number } {
@@ -4072,6 +4144,7 @@ class Game {
     this.ultHitCharge.set(caster.id, 0);
     if (caster.isPlayer) this.skillBurstSeq += 1;
     const fire = target ? this.skillAimAt(caster, target) : this.skillFireDir(caster);
+    caster.homingTargetId = caster.characterId === "bull" ? "" : (target?.id ?? "");
     this.resolveSkillCast({
       id: caster.id,
       character: caster.characterId,
@@ -4144,7 +4217,7 @@ class Game {
       characterId: cast.character,
       targetId: target?.id ?? "",
       age: 0,
-      duration: SKILL_CAST_WINDUP_SEC,
+      duration: cast.character === "bull" ? BULL_A_WARN_SEC : SKILL_CAST_WINDUP_SEC,
     });
     const playerBody = this.player().body;
     const bullNearPlayer = cast.character === "bull" && Math.hypot(playerBody.x - cast.x, playerBody.z - cast.z) <= (spec.radius ?? BULL_A_HALF_M) + 4;
@@ -4154,32 +4227,24 @@ class Game {
       this.pushToast(`⚠ ${this.raceAlertName(cast.id, cast.character)} · ${spec.name} 시전!`);
     }
     const fire = target && casterRacer ? this.skillAimAt(casterRacer.body, target) : this.skillFireFromCast(cast);
+    if (casterRacer) casterRacer.body.homingTargetId = cast.character === "bull" ? "" : (target?.id ?? "");
     if (cast.character === "bull") {
-      this.skillLaunches.push({ ownerId: cast.id, kind: "bull", targetId: "", wait: SKILL_CAST_WINDUP_SEC, dx: fire.dx, dz: fire.dz, buff: true });
+      this.skillLaunches.push({ ownerId: cast.id, kind: "bull", targetId: "", wait: BULL_A_WARN_SEC, dx: fire.dx, dz: fire.dz, buff: true });
       return;
     }
-    if (cast.character === "hamster") {
-      const gap = spec.shotGap ?? 0.12;
-      this.skillLaunches.push({ ownerId: cast.id, kind: "hamster", targetId: target?.id ?? "", wait: SKILL_CAST_WINDUP_SEC, dx: fire.dx, dz: fire.dz, spread: 0, buff: true });
-      this.skillLaunches.push({ ownerId: cast.id, kind: "hamster", targetId: target?.id ?? "", wait: SKILL_CAST_WINDUP_SEC + gap, dx: fire.dx, dz: fire.dz, spread: -0.22 });
-      this.skillLaunches.push({ ownerId: cast.id, kind: "hamster", targetId: target?.id ?? "", wait: SKILL_CAST_WINDUP_SEC + gap * 2, dx: fire.dx, dz: fire.dz, spread: 0.22 });
-      return;
-    }
-    if (cast.character === "bear" || cast.character === "tanuki") {
-      this.skillLaunches.push({
-        ownerId: cast.id,
-        kind: cast.character,
-        targetId: target?.id ?? "",
-        wait: SKILL_CAST_WINDUP_SEC,
-        dx: fire.dx,
-        dz: fire.dz,
-        buff: true,
-      });
-    }
+    this.skillLaunches.push({
+      ownerId: cast.id,
+      kind: cast.character,
+      targetId: target?.id ?? "",
+      wait: SKILL_CAST_WINDUP_SEC,
+      dx: fire.dx,
+      dz: fire.dz,
+      buff: true,
+    });
   }
 
   private skillBlocked(body: KartBody): boolean {
-    return body.roseShield > 0 || pitExitBuffActive(body) || brakeGuarding(body) || ultimateInvuln(body) || squashLocked(body);
+    return body.roseShield > 0 || pitExitBuffActive(body) || shieldActive(body) || ultimateInvuln(body) || squashLocked(body);
   }
 
   private ultimateBlocked(body: KartBody): boolean {
@@ -4207,20 +4272,30 @@ class Game {
     this.skillVfx.playHit({ kind: "guard", targetId: target.id, x: target.x, y: target.y, z: target.z });
     const gained = this.grantGuardCharge(target, shotId);
     if (target.isPlayer) {
-      this.skillHitText = gained > 0 ? "🛡️ GUARD! +20% ⚡" : "🛡️ GUARD! 스킬 방어";
-      this.skillHitUntil = this.time + BRAKE_GUARD_BADGE_SEC;
+      this.skillHitText = gained > 0 ? "방어 성공! +20% ⚡" : "방어 성공!";
+      this.skillHitUntil = this.time + SHIELD_BADGE_SEC;
       this.skillHitSeq += 1;
       return;
     }
     if (ownerId === this.player().body.id) {
       this.skillHitText = "방어됨!";
-      this.skillHitUntil = this.time + BRAKE_GUARD_BADGE_SEC;
+      this.skillHitUntil = this.time + SHIELD_BADGE_SEC;
+      this.skillHitSeq += 1;
+    }
+  }
+
+  private noteUltPierce(target: KartBody): void {
+    if (!breakShield(target)) return;
+    this.skillVfx.playHit({ kind: "spark", tint: target.characterId, targetId: target.id, x: target.x, y: target.y, z: target.z });
+    if (target.isPlayer) {
+      this.skillHitText = "필살기 관통!";
+      this.skillHitUntil = this.time + SHIELD_BADGE_SEC;
       this.skillHitSeq += 1;
     }
   }
 
   private applySkillHit(ownerId: string, localPlayer: boolean, target: KartBody, kind: CharacterId, factor: number, time: number, shotId: string): void {
-    if (brakeGuarding(target)) {
+    if (shieldActive(target)) {
       this.noteBrakeGuard(target, ownerId, shotId);
       return;
     }
@@ -4337,12 +4412,6 @@ class Game {
     };
   }
 
-  private stickSkillBoltToTrack(bolt: { x: number; y: number; z: number; dx: number; dz: number; ownerId: string }): void {
-    const owner = this.racers.find((racer) => racer.body.id === bolt.ownerId)?.body;
-    const proj = projectNear(this.runtime, bolt.x, bolt.z, owner?.s ?? 0, bolt.y, bolt.dx, bolt.dz);
-    bolt.y = proj.frame.y + SKILL_SIDE_Y;
-  }
-
   private spawnSkillBolt(
     cast: { id: string; x: number; y: number; z: number; yaw: number },
     kind: CharacterId,
@@ -4365,6 +4434,7 @@ class Game {
     const ndx = dx / mag;
     const ndz = dz / mag;
     this.skillSeq += 1;
+    const proj = projectNear(this.runtime, x, z, owner?.s ?? 0, y, ndx, ndz);
     this.skillBolts.push({
       id: `bolt-${this.skillSeq}`,
       volleyId: volleyId || `volley-${this.skillSeq}`,
@@ -4383,6 +4453,11 @@ class Game {
       radius,
       side,
       hit: hit ?? new Set(),
+      s: proj.s,
+      d: proj.lateral,
+      homing: kind !== "bull",
+      eta: 99,
+      approach: 0,
     });
   }
 
@@ -4431,22 +4506,23 @@ class Game {
       );
       return;
     }
-    const spread = launch.spread ?? 0;
-    const baseDx = launch.dx;
-    const baseDz = launch.dz;
-    const dx = baseDx * Math.cos(spread) - baseDz * Math.sin(spread);
-    const dz = baseDx * Math.sin(spread) + baseDz * Math.cos(spread);
-    const speed = launch.kind === "tanuki" ? 34 : launch.kind === "bear" ? owner.speed + 56 : owner.speed + 52;
-    const radius = launch.kind === "tanuki" ? TANUKI_A_WIDTH_M * 0.5 : launch.kind === "bear" ? 1.35 : 1.05;
+    const liveTarget = this.resolveSkillTarget(launch.targetId);
+    const locked = liveTarget && !liveTarget.asleep && !this.kartInPit(liveTarget) ? liveTarget : null;
+    const fire = locked ? this.skillAimAt(owner, locked) : { dx: launch.dx, dz: launch.dz };
+    const dist = locked ? Math.max(HOMING_A_MIN_M, loopDelta(locked.s, owner.s, this.runtime.length)) : HOMING_A_MAX_M;
+    const cruise = launch.kind === "tanuki" ? 46 : launch.kind === "bear" ? 52 : 50;
+    const flight = Math.max(HOMING_A_APPROACH_SEC, dist / cruise);
+    const speed = Math.max(cruise, dist / flight);
+    owner.homingTargetId = locked?.id ?? "";
     this.spawnSkillBolt(
       { id: owner.id, x: owner.x, y: owner.y, z: owner.z, yaw: owner.yaw },
       launch.kind,
-      launch.kind === "bear" ? launch.targetId : "",
-      dx,
-      dz,
+      locked?.id ?? "",
+      fire.dx,
+      fire.dz,
       speed,
-      SKILL_A_RANGE_M,
-      radius,
+      HOMING_A_MAX_M + 12,
+      HOMING_A_HIT_RADIUS_M,
     );
   }
 
@@ -4687,62 +4763,146 @@ class Game {
         if (bolt.age >= 0.5) bolt.maxDist = 0;
         continue;
       }
-      if (bolt.kind === "bear" && bolt.targetId) this.homeSkillBolt(bolt, 0.18);
-      const step = bolt.speed * dt;
-      bolt.x += bolt.dx * step;
-      bolt.z += bolt.dz * step;
-      bolt.traveled += step;
-      this.stickSkillBoltToTrack(bolt);
+      this.advanceHomingBolt(bolt, dt);
       const struck = this.resolveSkillBoltHits(bolt);
-      if (bolt.kind === "tanuki") {
-        if (skillProjectileHitsWall(this.runtime, bolt.x, bolt.y, bolt.z) || bolt.traveled >= bolt.maxDist) {
-          this.skillVfx.playHit({ kind: "spark", tint: bolt.kind, targetId: "", x: bolt.x, y: bolt.y, z: bolt.z });
-          bolt.maxDist = 0;
-        }
-        continue;
-      }
-      if (struck || skillProjectileHitsWall(this.runtime, bolt.x, bolt.y, bolt.z) || bolt.traveled >= bolt.maxDist) {
-        this.explodeSkillSplash(bolt);
+      if (struck || bolt.traveled >= bolt.maxDist || bolt.age > 4.2) {
+        if (!struck) this.skillVfx.playHit({ kind: "spark", tint: bolt.kind, targetId: "", x: bolt.x, y: bolt.y, z: bolt.z });
         bolt.maxDist = 0;
       }
     }
     this.skillBolts = this.skillBolts.filter((bolt) => bolt.maxDist > 0);
+    this.refreshHomingLocks();
+    this.tickIncomingWarn();
   }
 
-  private homeSkillBolt(bolt: { targetId: string; ownerId: string; x: number; z: number; dx: number; dz: number }, blend = 1): void {
-    const target = this.resolveSkillTarget(bolt.targetId);
-    if (!target || target.asleep || target.finished || target.id === bolt.ownerId) return;
-    const dx = target.x - bolt.x;
-    const dz = target.z - bolt.z;
-    const mag = Math.hypot(dx, dz);
-    if (mag < 0.001) return;
-    const hx = dx / mag;
-    const hz = dz / mag;
-    const nx = bolt.dx + (hx - bolt.dx) * blend;
-    const nz = bolt.dz + (hz - bolt.dz) * blend;
-    const nmag = Math.hypot(nx, nz) || 1;
-    bolt.dx = nx / nmag;
-    bolt.dz = nz / nmag;
-  }
-
-  private explodeSkillSplash(bolt: {
-    id: string;
-    volleyId: string;
+  private advanceHomingBolt(bolt: {
     kind: CharacterId;
     ownerId: string;
+    targetId: string;
     x: number;
     y: number;
     z: number;
     dx: number;
     dz: number;
-    radius: number;
-    hit: Set<string>;
+    speed: number;
+    traveled: number;
     maxDist: number;
-  }): void {
-    if (bolt.kind !== "bear" && bolt.kind !== "hamster") return;
-    this.skillVfx.playHit({ kind: "spark", tint: bolt.kind, targetId: "", x: bolt.x, y: bolt.y, z: bolt.z });
-    const splash = bolt.kind === "bear" ? BEAR_A_SPLASH_M : HAMSTER_A_SPLASH_M;
-    this.resolveSkillBoltHits({ ...bolt, radius: splash }, false, true);
+    s: number;
+    d: number;
+    homing: boolean;
+    eta: number;
+    approach: number;
+  }, dt: number): void {
+    const target = bolt.targetId ? this.resolveSkillTarget(bolt.targetId) : null;
+    const live = Boolean(target && !target.asleep && !target.finished && !this.kartInPit(target) && target.id !== bolt.ownerId);
+    const length = this.runtime.length;
+    let goalS = bolt.s + bolt.speed * dt;
+    let goalD = bolt.d;
+    if (live && target) {
+      const ahead = loopDelta(target.s, bolt.s, length);
+      const dist = Math.hypot(target.x - bolt.x, target.z - bolt.z);
+      bolt.eta = dist / Math.max(8, bolt.speed);
+      const approaching = bolt.eta <= HOMING_A_APPROACH_SEC || ahead <= bolt.speed * HOMING_A_APPROACH_SEC;
+      bolt.approach = approaching ? Math.min(1, 1 - Math.max(0, bolt.eta) / HOMING_A_APPROACH_SEC) : 0;
+      const closeMul = approaching ? 1.18 + bolt.approach * 0.72 : 1;
+      const step = bolt.speed * closeMul * dt;
+      if (ahead > 0.15) goalS = bolt.s + Math.min(ahead, step);
+      else goalS = bolt.s + step;
+      const targetProj = projectNear(this.runtime, target.x, target.z, target.s, target.y);
+      const blend = approaching ? 0.22 + bolt.approach * 0.5 : 0.14;
+      goalD = bolt.d + (targetProj.lateral - bolt.d) * blend;
+      bolt.traveled += step;
+    } else {
+      bolt.eta = 99;
+      bolt.approach = 0;
+      const step = bolt.speed * dt;
+      goalS = bolt.s + step;
+      bolt.traveled += step;
+    }
+    bolt.s = ((goalS % length) + length) % length;
+    bolt.d = goalD;
+    const frame = frameAt(this.runtime, bolt.s);
+    bolt.x = frame.x + frame.nx * bolt.d;
+    bolt.y = frame.y + SKILL_SIDE_Y;
+    bolt.z = frame.z + frame.nz * bolt.d;
+    const tLen = Math.hypot(frame.tx, frame.tz) || 1;
+    bolt.dx = frame.tx / tLen;
+    bolt.dz = frame.tz / tLen;
+  }
+
+  private refreshHomingLocks(): void {
+    for (const racer of this.racers) {
+      if (this.isNetDriven(racer.body)) continue;
+      const flying = this.skillBolts.find((bolt) => bolt.ownerId === racer.body.id && bolt.homing && bolt.maxDist > 0);
+      const waiting = this.skillTelegraphs.find((item) => item.ownerId === racer.body.id && item.targetId);
+      const launching = this.skillLaunches.find((item) => item.ownerId === racer.body.id && item.targetId);
+      racer.body.homingTargetId = flying?.targetId || waiting?.targetId || launching?.targetId || "";
+    }
+  }
+
+  private tickIncomingWarn(): void {
+    const player = this.player().body;
+    let bestEta = 99;
+    let icon = "❄";
+    const iconOf = (kind: CharacterId): string => (kind === "bear" ? "❄" : kind === "hamster" ? "🌰" : kind === "tanuki" ? "🍀" : "🌋");
+    for (const bolt of this.skillBolts) {
+      if (bolt.maxDist <= 0 || bolt.ownerId === player.id) continue;
+      if (bolt.kind === "bull") continue;
+      if (bolt.targetId !== player.id && bolt.targetId !== this.netSelfId) continue;
+      if (bolt.eta < bestEta) {
+        bestEta = bolt.eta;
+        icon = iconOf(bolt.kind);
+      }
+    }
+    for (const launch of this.skillLaunches) {
+      if (launch.ownerId === player.id) continue;
+      if (launch.kind === "bull") {
+        const owner = this.racers.find((racer) => racer.body.id === launch.ownerId)?.body;
+        if (!owner) continue;
+        if (Math.hypot(player.x - owner.x, player.z - owner.z) > BULL_A_HALF_M + 1.5) continue;
+        const eta = Math.max(0.02, launch.wait);
+        if (eta < bestEta) {
+          bestEta = eta;
+          icon = "🌋";
+        }
+        continue;
+      }
+      if (launch.targetId !== player.id && launch.targetId !== this.netSelfId) continue;
+      const owner = this.racers.find((racer) => racer.body.id === launch.ownerId)?.body;
+      const dist = owner ? Math.max(HOMING_A_MIN_M, loopDelta(player.s, owner.s, this.runtime.length)) : HOMING_A_MAX_M;
+      const eta = launch.wait + dist / 50;
+      if (eta < bestEta) {
+        bestEta = eta;
+        icon = iconOf(launch.kind);
+      }
+    }
+    for (const telegraph of this.skillTelegraphs) {
+      if (telegraph.ownerId === player.id) continue;
+      if (telegraph.characterId === "bull") {
+        const owner = this.racers.find((racer) => racer.body.id === telegraph.ownerId)?.body;
+        if (!owner) continue;
+        if (Math.hypot(player.x - owner.x, player.z - owner.z) > BULL_A_HALF_M + 1.5) continue;
+        const eta = Math.max(0.02, telegraph.duration - telegraph.age);
+        if (eta < bestEta) {
+          bestEta = eta;
+          icon = "🌋";
+        }
+        continue;
+      }
+      if (telegraph.targetId !== player.id && telegraph.targetId !== this.netSelfId) continue;
+      const owner = this.racers.find((racer) => racer.body.id === telegraph.ownerId)?.body;
+      const dist = owner ? Math.max(HOMING_A_MIN_M, loopDelta(player.s, owner.s, this.runtime.length)) : HOMING_A_MAX_M;
+      const eta = Math.max(0, telegraph.duration - telegraph.age) + dist / 50;
+      if (eta < bestEta) {
+        bestEta = eta;
+        icon = iconOf(telegraph.characterId);
+      }
+    }
+    const warnWindow = bestEta <= HOMING_A_WARN_SEC && bestEta < 90;
+    this.incomingWarnOn = this.state === "RACING" && warnWindow && !player.finished;
+    this.incomingWarnRatio = warnWindow ? Math.max(0, Math.min(1, bestEta / HOMING_A_WARN_SEC)) : 1;
+    this.incomingWarnHot = warnWindow && bestEta <= 0.38;
+    this.incomingWarnIcon = icon;
   }
 
   private resolveSkillBoltHits(bolt: {
@@ -4759,7 +4919,7 @@ class Game {
     radius: number;
     hit: Set<string>;
     maxDist: number;
-  }, forceLocked = false, splash = false): boolean {
+  }): boolean {
     if (bolt.maxDist <= 0) return false;
     const ownerLocal = bolt.ownerId === this.player().body.id;
     const spec = getUniqueSkill(bolt.kind);
@@ -4773,17 +4933,19 @@ class Game {
       let inRange = false;
       if (bolt.kind === "bull") {
         inRange = Math.abs(local.longitudinal) <= BULL_A_HALF_M && Math.abs(local.lateral) <= BULL_A_HALF_M;
-      } else if (splash || bolt.kind === "bear" || bolt.kind === "hamster") {
-        const radius = splash ? bolt.radius : bolt.kind === "bear" ? 1.6 : 1.25;
-        inRange = Math.hypot(local.longitudinal, local.lateral) <= radius;
-      } else if (bolt.kind === "tanuki") {
-        inRange = Math.abs(local.lateral) <= TANUKI_A_WIDTH_M * 0.5 && Math.abs(local.longitudinal) <= 2.4;
+      } else {
+        const locked = Boolean(bolt.targetId) && (racer.body.id === bolt.targetId || (bolt.targetId === this.netSelfId && racer.body.isPlayer));
+        const radius = locked ? HOMING_A_HIT_RADIUS_M : Math.max(bolt.radius, 1.15);
+        inRange = locked
+          ? Math.hypot(racer.body.x - bolt.x, racer.body.z - bolt.z) <= radius + racer.body.radius
+          : Math.hypot(local.longitudinal, local.lateral) <= radius;
+        if (!locked && bolt.targetId) inRange = false;
       }
-      if (!inRange && !forceLocked) continue;
+      if (!inRange) continue;
       bolt.hit.add(racer.body.id);
       struck = true;
       const remoteGhost = this.isNetDriven(racer.body);
-      if (brakeGuarding(racer.body)) {
+      if (shieldActive(racer.body)) {
         this.noteBrakeGuard(racer.body, bolt.ownerId, `${castId}-${racer.body.id}`);
         continue;
       }
@@ -4824,7 +4986,7 @@ class Game {
         applySkillShove(racer.body, frame.nx * side, frame.nz * side, 1.15);
       }
       this.applySkillHit(bolt.ownerId, ownerLocal, racer.body, bolt.kind, spec.slowFactor, spec.slowSec, `${castId}-${racer.body.id}`);
-      if (bolt.kind === "tanuki" && racer.body.isPlayer && !brakeGuarding(racer.body) && !this.skillBlocked(racer.body)) {
+      if (bolt.kind === "tanuki" && racer.body.isPlayer && !shieldActive(racer.body) && !this.skillBlocked(racer.body)) {
         this.leafUntil = this.time + (spec.leafSec ?? 2);
       }
     }
@@ -5195,6 +5357,7 @@ class Game {
       if (body.id === event.casterId || body.asleep || body.finished || this.isNetDriven(body)) continue;
       if (body.pitPhase !== "none" || body.inPitLane) continue;
       if (!kartInExplode(this.runtime, event, body)) continue;
+      this.noteUltPierce(body);
       if (this.ultimateBlocked(body)) {
         releaseTornadoPull(body);
         this.skillVfx.playHit({ kind: "block", targetId: body.id, x: body.x, y: body.y, z: body.z });
@@ -5237,6 +5400,7 @@ class Game {
           continue;
         }
         if (!storm.captured.has(body.id) && !kartInTornado(this.runtime, storm, body)) continue;
+        this.noteUltPierce(body);
         if (this.ultimateBlocked(body)) {
           if (storm.captured.delete(body.id)) releaseTornadoPull(body);
           if (!storm.pullNoted.has(`block:${body.id}`)) {
@@ -5333,6 +5497,7 @@ class Game {
         bull.body.bullHitVictims.add(rival.body.id);
         const mx = (bull.body.x + rival.body.x) * 0.5;
         const mz = (bull.body.z + rival.body.z) * 0.5;
+        this.noteUltPierce(rival.body);
         if (bullCrushImmune(rival.body)) {
           this.bullHornVfx.clashBurst(mx, rival.body.y, mz);
           continue;
@@ -5378,6 +5543,7 @@ class Game {
       const dist = Math.hypot(dx, dz);
       if (dist > BULL_FINISH_RADIUS_M) continue;
       if (Math.abs(rival.body.y - body.y) >= 4.2 && !rival.body.loopLocked && !body.loopLocked) continue;
+      this.noteUltPierce(rival.body);
       if (bullCrushImmune(rival.body)) {
         this.bullHornVfx.clashBurst(rival.body.x, rival.body.y, rival.body.z);
         continue;
@@ -5508,6 +5674,7 @@ class Game {
         }
         for (const racer of this.racers) {
           if (this.isNetDriven(racer.body) || !kartHitByMeteor(this.runtime, meteor, racer.body)) continue;
+          this.noteUltPierce(racer.body);
           if (this.ultimateBlocked(racer.body)) {
             this.skillVfx.playHit({ kind: "block", targetId: racer.body.id, x: racer.body.x, y: racer.body.y, z: racer.body.z });
             continue;
@@ -5537,6 +5704,7 @@ class Game {
       if (this.isNetDriven(body) || body.inPitLane || body.pitPhase !== "none") continue;
       if (!kartInFinalBlast(this.runtime, meteor, body)) continue;
       meteor.blastVictims.add(body.id);
+      this.noteUltPierce(body);
       if (this.ultimateBlocked(body)) {
         this.skillVfx.playHit({ kind: "block", targetId: body.id, x: body.x, y: body.y, z: body.z });
         continue;
@@ -5608,6 +5776,8 @@ class Game {
   private applyBearSlabSpeeds(): void {
     for (const racer of this.racers) {
       const body = racer.body;
+      const onRivalSlab = this.bearSlabs.some((slab) => slab.ownerId !== body.id && kartOnBearSlab(this.runtime, slab, body) && slabIsActive(slab));
+      if (onRivalSlab) this.noteUltPierce(body);
       const immune = pitExitBuffActive(body) || ultimateInvuln(body);
       body.slabSpeedTarget = slabSpeedTarget(this.runtime, this.bearSlabs, body, immune);
       const wasSlowed = body.slabSlowing;
@@ -6958,7 +7128,9 @@ class Game {
       kartChargeCd: body.kartChargeCooldown > 0 ? q2(body.kartChargeCooldown) : undefined,
       inPit: inPit ? true : undefined,
       pitExitBuff: pitExitBuffActive(body) ? true : undefined,
-      brakeGuard: brakeGuarding(body) ? true : undefined,
+      brakeGuard: shieldActive(body) ? true : undefined,
+      shieldActive: shieldActive(body) ? true : undefined,
+      homingTargetId: body.homingTargetId || undefined,
       bullUlt: ultimateInvuln(body) ? true : undefined,
       goldShield: body.goldShieldTimer > 0 && body.goldShieldCharges > 0 ? true : undefined,
       cloverMagnet: body.cloverMagnetTimer > 0 ? true : undefined,
@@ -7365,7 +7537,7 @@ class Game {
 
   private playerDriveInput() {
     const body = this.player().body;
-    if (this.tutorialHold) return { left: false, right: false, brake: true, drift: false };
+    if (this.tutorialHold) return { left: false, right: false, brake: false, shield: false, drift: false };
     if (this.autopilot.shouldOverride(this.isAutopilotDriveActive())) {
       return this.autopilot.driveInput(body, this.runtime);
     }

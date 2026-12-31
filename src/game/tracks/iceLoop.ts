@@ -614,7 +614,6 @@ export function applyIceLoopRail(body: KartBody, input: DriveInput, track: Track
   body.loopBoostLeft = ICE_LOOP_EXIT_BLEND_SEC;
   if (body.speed < floor) body.speed += (floor - body.speed) * (1 - Math.exp(-10 * dt));
   if (body.speed < floor) body.speed = floor;
-  if (input.brake) body.speed = Math.max(floor, Math.min(body.speed, floor + 5));
   const prevS = body.s;
   body.s = positiveMod(body.s + body.speed * dt, track.length);
   const placed = iceLoopWorldPoint(track, inIceLoopRail(track, body.s) ? body.s : track.iceLoop.railS1, body.loopLat, ICE_LOOP_SURFACE_LIFT + ICE_LOOP_KART_LIFT);
