@@ -5967,7 +5967,10 @@ class Game {
   private syncPitIsolationView(): void {
     const inPit = isPitLocked(this.state);
     const hub = this.runtime.pitHub;
-    if (this.pitHubInterior) this.pitHubInterior.visible = inPit;
+    if (this.pitHubInterior) {
+      this.pitHubInterior.visible = inPit;
+      this.pitHubInterior.userData.pitCheerBoost = inPit && this.state === "PIT_TIRE_ANIM";
+    }
     if (this.view) {
       const sky = this.view.sky.object;
       if (inPit && hub) sky.position.set(hub.center.x, 0, hub.center.z);
@@ -6388,7 +6391,10 @@ class Game {
     this.runtime = runtime;
     this.view = buildTrackView(runtime, isLowPowerGpu());
     this.pitHubInterior = this.view.object.getObjectByName("pitHubInterior") ?? null;
-    if (this.pitHubInterior) this.pitHubInterior.visible = false;
+    if (this.pitHubInterior) {
+      this.pitHubInterior.visible = false;
+      this.pitHubInterior.userData.pitCheerBoost = false;
+    }
     this.pickups = buildPickups(runtime);
     this.crews = buildPitCrews(runtime);
     this.scene.add(this.view.object);

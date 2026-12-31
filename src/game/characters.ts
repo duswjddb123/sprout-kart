@@ -1081,6 +1081,10 @@ const kartFitSize = new THREE.Vector3();
 const kartFitCenter = new THREE.Vector3();
 const kartFitPoint = new THREE.Vector3();
 
+export function loadCharacterGltfTemplate(id: CharacterId): Promise<THREE.Object3D | null> {
+  return prepareCharacterGltf(id);
+}
+
 function prepareCharacterGltf(id: CharacterId): Promise<THREE.Object3D | null> {
   const path = CHARACTER_GLB_PATHS[id];
   if (!path) return Promise.resolve(null);

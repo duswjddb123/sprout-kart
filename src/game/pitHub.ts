@@ -48,6 +48,7 @@ import {
   PIT_EXIT_FLASH_SEC,
 } from "../config/constants";
 import { pitSlate, surfaceMaterial } from "./textures";
+import { buildPitHubDecor, type PitHubDecor } from "./pitHubDecor";
 import { guideAsphalt } from "../visuals/trackTextures";
 import { positiveMod } from "./math";
 import { gridFor } from "./sampleGrid";
@@ -2393,30 +2394,37 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
   interior.add(plaza);
   const tower = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.8, 7.2, 10), new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5 }));
   tower.position.set(network.hub.center.x, network.hub.groundY + 3.6, network.hub.center.z);
-  tower.castShadow = true;
+  tower.castShadow = false;
   tower.material = (tower.material as THREE.MeshStandardMaterial).clone();
   (tower.material as THREE.MeshStandardMaterial).transparent = true;
   tower.userData.pitCinemaHide = true;
+  tower.visible = false;
   interior.add(tower);
-  occluders.push(tower);
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 10), gold);
   beacon.position.set(network.hub.center.x, network.hub.groundY + 7.5, network.hub.center.z);
   beacon.userData.pitCinemaHide = true;
+  beacon.visible = false;
   interior.add(beacon);
   const hubSign = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 2.1), new THREE.MeshStandardMaterial({ map: signTexture("CENTRAL PIT", "#ffe08a"), roughness: 0.4, side: THREE.DoubleSide }));
   hubSign.position.set(network.hub.center.x, network.hub.groundY + 6.2, network.hub.center.z + 1.9);
   hubSign.userData.pitCinemaHide = true;
+  hubSign.visible = false;
   interior.add(hubSign);
   for (let i = 0; i < 4; i += 1) {
     const angle = (i / 4) * Math.PI * 2 + 0.4;
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 4.2, 6), pillarMat);
     pole.position.set(network.hub.center.x + Math.cos(angle) * 3.2, network.hub.groundY + 2.1, network.hub.center.z + Math.sin(angle) * 3.2);
     pole.userData.pitCinemaHide = true;
+    pole.visible = false;
     const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.8), new THREE.MeshStandardMaterial({ color: i % 2 === 0 ? 0x39e0d0 : 0xffd56a, side: THREE.DoubleSide }));
     flag.position.set(pole.position.x + 0.7, network.hub.groundY + 3.7, pole.position.z);
     flag.userData.pitCinemaHide = true;
+    flag.visible = false;
     interior.add(pole, flag);
   }
+  const decor: PitHubDecor = buildPitHubDecor(network.hub);
+  interior.add(decor.group);
+  interior.userData.pitHubDecor = decor;
 
   for (const bay of network.hub.bays) {
     const pad = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.08, 11), new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.62 }));
@@ -2559,6 +2567,10 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
     object: root,
     occluders,
     update(time: number) {
+      if (interior.visible) {
+        const decorView = interior.userData.pitHubDecor as PitHubDecor | undefined;
+        decorView?.update(time, Boolean(interior.userData.pitCheerBoost));
+      }
       const pulse = 0.7 + Math.sin(time * 5) * 0.35;
       gold.emissiveIntensity = pulse;
       for (const bulb of gateBulbs) {
