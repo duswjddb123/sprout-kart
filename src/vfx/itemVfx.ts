@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { applyVfxNoise } from "../utils/vfxNoise";
 import { ITEM_LOCKON_SEC, ITEM_VFX_LITE_SCALE, VFX_HEATSAVE_SCALE } from "../config/constants";
 import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "./alphaMaps";
+import { sharedGeometry } from "../game/gpuResources";
 
 export type ItemBurstKind = "clover" | "rose" | "cube";
 
@@ -172,7 +173,7 @@ export function createItemVfx(scene: THREE.Scene): ItemVfx {
     if (existing) return existing;
     const group = new THREE.Group();
     const aura = new THREE.Mesh(
-      new THREE.SphereGeometry(0.55, 10, 8),
+      sharedGeometry("item:aura", () => new THREE.SphereGeometry(0.55, 10, 8)),
       applyVfxNoise(new THREE.MeshBasicMaterial({
         color: 0x5dff8a,
         transparent: true,
@@ -182,12 +183,12 @@ export function createItemVfx(scene: THREE.Scene): ItemVfx {
       }), "swirl"),
     );
     const emblem = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.18, 0),
+      sharedGeometry("item:emblem", () => new THREE.OctahedronGeometry(0.18, 0)),
       new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.92, depthWrite: false }),
     );
     emblem.position.set(0.55, 1.15, -0.15);
     const shield = new THREE.Mesh(
-      new THREE.SphereGeometry(1.15, 12, 10),
+      sharedGeometry("item:shield", () => new THREE.SphereGeometry(1.15, 12, 10)),
       applyVfxNoise(new THREE.MeshBasicMaterial({
         color: 0x7af0ff,
         transparent: true,
@@ -199,7 +200,7 @@ export function createItemVfx(scene: THREE.Scene): ItemVfx {
     );
     shield.position.y = 0.55;
     const lock = new THREE.Mesh(
-      new THREE.TorusGeometry(0.28, 0.035, 6, 16),
+      sharedGeometry("item:lock", () => new THREE.TorusGeometry(0.28, 0.035, 6, 16)),
       applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.9, depthWrite: false }), "vortex", { strength: 0.4 }),
     );
     lock.rotation.x = Math.PI / 2;
@@ -382,10 +383,10 @@ export function createItemVfx(scene: THREE.Scene): ItemVfx {
         scene.remove(crystal.mesh);
       }
       for (const attach of attaches.values()) {
-        attach.aura.geometry.dispose();
-        attach.emblem.geometry.dispose();
-        attach.shield.geometry.dispose();
-        attach.lock.geometry.dispose();
+        if (!attach.aura.geometry.userData.sharedGpu) attach.aura.geometry.dispose();
+        if (!attach.emblem.geometry.userData.sharedGpu) attach.emblem.geometry.dispose();
+        if (!attach.shield.geometry.userData.sharedGpu) attach.shield.geometry.dispose();
+        if (!attach.lock.geometry.userData.sharedGpu) attach.lock.geometry.dispose();
         (attach.aura.material as THREE.Material).dispose();
         (attach.emblem.material as THREE.Material).dispose();
         (attach.shield.material as THREE.Material).dispose();

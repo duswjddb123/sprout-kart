@@ -203,6 +203,22 @@ export async function loadHdriHandle(
   }
 }
 
+export function rebuildHdriEnv(renderer: THREE.WebGLRenderer, handle: HdriHandle): boolean {
+  try {
+    handle.renderTarget.dispose();
+    handle.source.needsUpdate = true;
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    const renderTarget = pmrem.fromEquirectangular(handle.source);
+    pmrem.dispose();
+    handle.renderTarget = renderTarget;
+    handle.envMap = renderTarget.texture;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function applyHdriToScene(scene: THREE.Scene, handle: HdriHandle, dim = 0): void {
   const preset = handle.preset;
   scene.environment = handle.envMap;

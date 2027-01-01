@@ -1,6 +1,9 @@
 import * as THREE from "three";
 import { ROAD_SURFACE_LIFT, type CharacterId } from "../config/constants";
 import { loadCharacterGltfTemplate } from "./characters";
+import { prepareGpuTexture } from "./gpuMemory";
+import { textureAnisotropy } from "./thermal";
+import { finishInstances, UNIT_BOX, UNIT_CYLINDER_8, writeInstance } from "./gpuResources";
 import type { PitHub } from "./pitHub";
 
 const GREEN = 0x22c55e;
@@ -30,7 +33,9 @@ interface Spectator {
 
 export interface PitHubDecor {
   group: THREE.Group;
+  ready: Promise<void>;
   update: (time: number, cheerBoost: boolean) => void;
+  dispose: () => void;
 }
 
 function canvasTex(draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void, w = 256, h = 256): THREE.CanvasTexture {
@@ -41,7 +46,8 @@ function canvasTex(draw: (ctx: CanvasRenderingContext2D, w: number, h: number) =
   if (ctx) draw(ctx, w, h);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 2;
+  texture.anisotropy = textureAnisotropy();
+  prepareGpuTexture(texture, "world");
   return texture;
 }
 
@@ -81,14 +87,38 @@ function stripeTex(color: string): THREE.CanvasTexture {
   }, 128, 64);
 }
 
+const materialCache = new Map<string, THREE.MeshStandardMaterial>();
+
 function mat(color: number, extras: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness: 0.48, metalness: 0.08, ...extras });
+  const key = `${color}:${extras.roughness ?? 0.48}:${extras.metalness ?? 0.08}:${extras.emissive ?? 0}:${extras.emissiveIntensity ?? 1}:${extras.map?.uuid ?? ""}`;
+  const hit = materialCache.get(key);
+  if (hit) return hit;
+  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.48, metalness: 0.08, ...extras });
+  material.userData.sharedGpu = true;
+  materialCache.set(key, material);
+  return material;
+}
+
+function instanceBoxes(
+  parent: THREE.Object3D,
+  material: THREE.Material,
+  items: { x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number; rx?: number }[],
+): THREE.InstancedMesh | null {
+  if (items.length === 0) return null;
+  const mesh = new THREE.InstancedMesh(UNIT_BOX, material, items.length);
+  items.forEach((item, index) => {
+    writeInstance(mesh, index, item, item.yaw, { x: item.sx, y: item.sy, z: item.sz }, item.rx ?? 0);
+  });
+  finishInstances(mesh);
+  parent.add(mesh);
+  return mesh;
 }
 
 function markVisual(obj: THREE.Object3D): void {
   obj.traverse((child) => {
     const mesh = child as THREE.Mesh;
-    child.frustumCulled = false;
+    const animated = Boolean(child.userData.pitBanner) || child.name === "pitSpectator";
+    child.frustumCulled = !animated;
     if (!mesh.isMesh) return;
     mesh.castShadow = false;
     mesh.receiveShadow = false;
@@ -99,31 +129,23 @@ function markVisual(obj: THREE.Object3D): void {
 function addMesh(parent: THREE.Object3D, mesh: THREE.Mesh): THREE.Mesh {
   mesh.castShadow = false;
   mesh.receiveShadow = false;
-  mesh.frustumCulled = false;
+  mesh.frustumCulled = true;
   mesh.userData.visualOnly = true;
   parent.add(mesh);
   return mesh;
 }
 
-function cloneSpectatorModel(template: THREE.Object3D): THREE.Object3D {
-  const model = template.clone(true);
-  const source: THREE.Mesh[] = [];
-  const cloned: THREE.Mesh[] = [];
+const spectatorMaterialCache = new Map<string, THREE.Material[]>();
+
+function spectatorMaterials(id: CharacterId, template: THREE.Object3D): THREE.Material[] {
+  const cached = spectatorMaterialCache.get(id);
+  if (cached) return cached;
+  const materials: THREE.Material[] = [];
   template.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
-    if (mesh.isMesh) source.push(mesh);
-  });
-  model.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (mesh.isMesh) cloned.push(mesh);
-  });
-  for (let i = 0; i < cloned.length; i += 1) {
-    const from = source[i];
-    const to = cloned[i];
-    if (!from || !to) continue;
-    to.geometry = from.geometry;
-    const srcMats = Array.isArray(from.material) ? from.material : [from.material];
-    const nextMats = srcMats.map((material) => {
+    if (!mesh.isMesh) return;
+    const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of srcMats) {
       const clonedMat = material.clone();
       const src = material as THREE.MeshStandardMaterial;
       const dst = clonedMat as THREE.MeshStandardMaterial;
@@ -139,12 +161,39 @@ function cloneSpectatorModel(template: THREE.Object3D): THREE.Object3D {
         );
       };
       clonedMat.customProgramCacheKey = () => "pit-spectator-cut";
-      return clonedMat;
-    });
+      clonedMat.userData.sharedGpu = true;
+      materials.push(clonedMat);
+    }
+  });
+  spectatorMaterialCache.set(id, materials);
+  return materials;
+}
+
+function cloneSpectatorModel(template: THREE.Object3D, id: CharacterId): THREE.Object3D {
+  const model = template.clone(true);
+  const source: THREE.Mesh[] = [];
+  const cloned: THREE.Mesh[] = [];
+  template.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh) source.push(mesh);
+  });
+  model.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh) cloned.push(mesh);
+  });
+  const sharedMats = spectatorMaterials(id, template);
+  let matIndex = 0;
+  for (let i = 0; i < cloned.length; i += 1) {
+    const from = source[i];
+    const to = cloned[i];
+    if (!from || !to) continue;
+    to.geometry = from.geometry;
+    const srcMats = Array.isArray(from.material) ? from.material : [from.material];
+    const nextMats = srcMats.map(() => sharedMats[matIndex++] ?? sharedMats[0]);
     to.material = Array.isArray(from.material) ? nextMats : nextMats[0];
     to.castShadow = false;
     to.receiveShadow = false;
-    to.frustumCulled = false;
+    to.frustumCulled = true;
   }
   return model;
 }
@@ -186,6 +235,10 @@ function buildGrandstand(hub: PitHub, group: THREE.Group): { seats: { x: number;
   const metal = mat(METAL, { metalness: 0.55, roughness: 0.28 });
   const rail = mat(0xe2e8f0, { metalness: 0.4, roughness: 0.32 });
   const seats: { x: number; y: number; z: number; yaw: number }[] = [];
+  const stepEven: { x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }[] = [];
+  const stepOdd: { x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }[] = [];
+  const seatBuckets = SEAT_COLORS.map(() => [] as { x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }[]);
+  const backBuckets = SEAT_COLORS.map(() => [] as { x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }[]);
 
   for (let row = 0; row < rows; row += 1) {
     const r0 = innerR + row * rowDepth;
@@ -196,70 +249,119 @@ function buildGrandstand(hub: PitHub, group: THREE.Group): { seats: { x: number;
       const a1 = arc0 + ((arc1 - arc0) * (i + 1)) / steps;
       const mid = (a0 + a1) * 0.5;
       const len = Math.abs(a1 - a0) * ((r0 + r1) * 0.5);
-      const step = addMesh(stand, new THREE.Mesh(new THREE.BoxGeometry(len + 0.04, rowRise, rowDepth), row % 2 === 0 ? concrete : concreteDark));
       const radius = (r0 + r1) * 0.5;
-      step.position.set(cx + Math.cos(mid) * radius, y + rowRise * 0.5, cz + Math.sin(mid) * radius);
-      step.rotation.y = -mid + Math.PI * 0.5;
+      const yaw = -mid + Math.PI * 0.5;
+      (row % 2 === 0 ? stepEven : stepOdd).push({
+        x: cx + Math.cos(mid) * radius,
+        y: y + rowRise * 0.5,
+        z: cz + Math.sin(mid) * radius,
+        yaw,
+        sx: len + 0.04,
+        sy: rowRise,
+        sz: rowDepth,
+      });
       if (row < 3 && i % 2 === 0) {
-        const seatColor = SEAT_COLORS[(row + i) % SEAT_COLORS.length];
-        const seat = addMesh(stand, new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.1, 0.4), mat(seatColor, { roughness: 0.42 })));
+        const seatIndex = (row + i) % SEAT_COLORS.length;
         const seatR = r0 + 0.38;
-        seat.position.set(cx + Math.cos(mid) * seatR, y + rowRise + 0.08, cz + Math.sin(mid) * seatR);
-        seat.rotation.y = -mid + Math.PI * 0.5;
-        const back = addMesh(stand, new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.38, 0.08), mat(seatColor, { roughness: 0.42 })));
-        back.position.set(cx + Math.cos(mid) * (seatR - 0.2), y + rowRise + 0.28, cz + Math.sin(mid) * (seatR - 0.2));
-        back.rotation.y = seat.rotation.y;
+        seatBuckets[seatIndex].push({
+          x: cx + Math.cos(mid) * seatR,
+          y: y + rowRise + 0.08,
+          z: cz + Math.sin(mid) * seatR,
+          yaw,
+          sx: 0.52,
+          sy: 0.1,
+          sz: 0.4,
+        });
+        backBuckets[seatIndex].push({
+          x: cx + Math.cos(mid) * (seatR - 0.2),
+          y: y + rowRise + 0.28,
+          z: cz + Math.sin(mid) * (seatR - 0.2),
+          yaw,
+          sx: 0.52,
+          sy: 0.38,
+          sz: 0.08,
+        });
       }
     }
   }
+  instanceBoxes(stand, concrete, stepEven);
+  instanceBoxes(stand, concreteDark, stepOdd);
+  SEAT_COLORS.forEach((seatColor, index) => {
+    const seatMat = mat(seatColor, { roughness: 0.42 });
+    instanceBoxes(stand, seatMat, seatBuckets[index]);
+    instanceBoxes(stand, seatMat, backBuckets[index]);
+  });
 
   const canopyR = innerR + rows * rowDepth + 0.35;
   const canopyY = gy + rows * rowRise + 2.35;
   const canopyColors = [GREEN, WHITE, RED, WHITE];
+  const canopyBuckets = canopyColors.map(() => [] as { x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number; rx?: number }[]);
   for (let i = 0; i < steps; i += 1) {
     const a0 = arc0 + ((arc1 - arc0) * i) / steps;
     const a1 = arc0 + ((arc1 - arc0) * (i + 1)) / steps;
     const mid = (a0 + a1) * 0.5;
     const len = Math.abs(a1 - a0) * canopyR;
-    const panel = addMesh(
-      stand,
-      new THREE.Mesh(
-        new THREE.BoxGeometry(len + 0.06, 0.1, 3.4),
-        mat(canopyColors[i % canopyColors.length], { roughness: 0.38, metalness: 0.12 }),
-      ),
-    );
-    panel.position.set(cx + Math.cos(mid) * (canopyR - 1.1), canopyY + Math.sin((i / steps) * Math.PI) * 0.35, cz + Math.sin(mid) * (canopyR - 1.1));
-    panel.rotation.y = -mid + Math.PI * 0.5;
-    panel.rotation.x = -0.18;
+    canopyBuckets[i % canopyColors.length].push({
+      x: cx + Math.cos(mid) * (canopyR - 1.1),
+      y: canopyY + Math.sin((i / steps) * Math.PI) * 0.35,
+      z: cz + Math.sin(mid) * (canopyR - 1.1),
+      yaw: -mid + Math.PI * 0.5,
+      sx: len + 0.06,
+      sy: 0.1,
+      sz: 3.4,
+      rx: -0.18,
+    });
   }
+  canopyColors.forEach((color, index) => {
+    instanceBoxes(stand, mat(color, { roughness: 0.38, metalness: 0.12 }), canopyBuckets[index]);
+  });
 
   const checker = checkerTex();
   for (const end of [arc0, arc1]) {
-    const trim = addMesh(stand, new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.55, 3.5), new THREE.MeshStandardMaterial({ map: checker, roughness: 0.4 })));
+    const trim = addMesh(stand, new THREE.Mesh(UNIT_BOX, new THREE.MeshStandardMaterial({ map: checker, roughness: 0.4 })));
+    trim.scale.set(0.28, 0.55, 3.5);
     trim.position.set(cx + Math.cos(end) * (canopyR - 1.1), canopyY + 0.1, cz + Math.sin(end) * (canopyR - 1.1));
     trim.rotation.y = -end + Math.PI * 0.5;
   }
 
+  const pillarMesh = new THREE.InstancedMesh(UNIT_CYLINDER_8, metal, 7);
+  const braceItems: { x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number; rx?: number }[] = [];
   for (let i = 0; i <= 6; i += 1) {
     const a = arc0 + ((arc1 - arc0) * i) / 6;
     const outer = innerR + rows * rowDepth + 0.15;
-    const pillar = addMesh(stand, new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 3.4, 8), metal));
-    pillar.position.set(cx + Math.cos(a) * outer, gy + 1.7, cz + Math.sin(a) * outer);
-    const brace = addMesh(stand, new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 2.4), metal));
-    brace.position.set(cx + Math.cos(a) * (outer - 1.0), gy + 3.15, cz + Math.sin(a) * (outer - 1.0));
-    brace.rotation.y = -a + Math.PI * 0.5;
-    brace.rotation.x = 0.35;
+    writeInstance(pillarMesh, i, { x: cx + Math.cos(a) * outer, y: gy + 1.7, z: cz + Math.sin(a) * outer }, 0, { x: 0.105, y: 3.4, z: 0.105 });
+    braceItems.push({
+      x: cx + Math.cos(a) * (outer - 1.0),
+      y: gy + 3.15,
+      z: cz + Math.sin(a) * (outer - 1.0),
+      yaw: -a + Math.PI * 0.5,
+      sx: 0.08,
+      sy: 0.08,
+      sz: 2.4,
+      rx: 0.35,
+    });
   }
+  finishInstances(pillarMesh);
+  stand.add(pillarMesh);
+  instanceBoxes(stand, metal, braceItems);
 
+  const railItems: { x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }[] = [];
   for (let i = 0; i < steps; i += 1) {
     const a0 = arc0 + ((arc1 - arc0) * i) / steps;
     const a1 = arc0 + ((arc1 - arc0) * (i + 1)) / steps;
     const mid = (a0 + a1) * 0.5;
     const len = Math.abs(a1 - a0) * (innerR + 0.2);
-    const bar = addMesh(stand, new THREE.Mesh(new THREE.BoxGeometry(len, 0.06, 0.06), rail));
-    bar.position.set(cx + Math.cos(mid) * (innerR + 0.12), gy + 1.05, cz + Math.sin(mid) * (innerR + 0.12));
-    bar.rotation.y = -mid + Math.PI * 0.5;
+    railItems.push({
+      x: cx + Math.cos(mid) * (innerR + 0.12),
+      y: gy + 1.05,
+      z: cz + Math.sin(mid) * (innerR + 0.12),
+      yaw: -mid + Math.PI * 0.5,
+      sx: len,
+      sy: 0.06,
+      sz: 0.06,
+    });
   }
+  instanceBoxes(stand, rail, railItems);
 
   const seatSlots = 20;
   for (let i = 0; i < seatSlots; i += 1) {
@@ -334,16 +436,37 @@ function buildGarageDressing(hub: PitHub, group: THREE.Group): void {
     checkPad.position.set(bay.x - bay.forwardX * 4.4, gy + 0.035, bay.z - bay.forwardZ * 4.4);
 
     for (const side of [-1, 1]) {
-      for (let n = 0; n < 3; n += 1) {
-        const tire = addMesh(group, new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.12, 8, 14), rubber));
-        tire.rotation.x = Math.PI / 2;
-        tire.position.set(bay.x + sx * side * 4.3, gy + 0.14 + n * 0.24, bay.z + sz * side * 4.3);
-      }
-      const box = addMesh(group, new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.15, 0.48), side < 0 ? cabinet : cabinetAlt));
+      const box = addMesh(group, new THREE.Mesh(UNIT_BOX, side < 0 ? cabinet : cabinetAlt));
+      box.scale.set(0.7, 1.15, 0.48);
       box.position.set(bay.x + sx * side * 4.35 - bay.forwardX * 2.2, gy + 0.58, bay.z + sz * side * 4.35 - bay.forwardZ * 2.2);
       box.rotation.y = yaw;
     }
   }
+
+  const tireGeo = new THREE.TorusGeometry(0.32, 0.12, 8, 14);
+  tireGeo.userData.sharedGpu = true;
+  const tireCount = hub.bays.length * 6;
+  const tires = new THREE.InstancedMesh(tireGeo, rubber, Math.max(1, tireCount));
+  let tireIndex = 0;
+  for (const bay of hub.bays) {
+    const sx = bay.forwardZ;
+    const sz = -bay.forwardX;
+    for (const side of [-1, 1]) {
+      for (let n = 0; n < 3; n += 1) {
+        writeInstance(
+          tires,
+          tireIndex,
+          { x: bay.x + sx * side * 4.3, y: gy + 0.14 + n * 0.24, z: bay.z + sz * side * 4.3 },
+          0,
+          { x: 1, y: 1, z: 1 },
+          Math.PI / 2,
+        );
+        tireIndex += 1;
+      }
+    }
+  }
+  finishInstances(tires);
+  group.add(tires);
 
   const bannerColors = ["#22c55e", "#ef4444", "#f8fafc", "#38bdf8"];
   for (let i = 0; i < 8; i += 1) {
@@ -383,10 +506,12 @@ async function loadSpectatorTemplate(id: CharacterId): Promise<THREE.Object3D | 
   return null;
 }
 
-function mountSpectators(group: THREE.Group, seats: { x: number; y: number; z: number; yaw: number }[]): Spectator[] {
+function mountSpectators(group: THREE.Group, seats: { x: number; y: number; z: number; yaw: number }[]): { spectators: Spectator[]; ready: Promise<void> } {
   const spectators: Spectator[] = [];
+  const pending: Promise<void>[] = [];
   seats.forEach((seat, index) => {
     const root = new THREE.Group();
+    root.name = "pitSpectator";
     root.position.set(seat.x, seat.y, seat.z);
     root.rotation.y = seat.yaw;
     group.add(root);
@@ -400,15 +525,15 @@ function mountSpectators(group: THREE.Group, seats: { x: number; y: number; z: n
       sway: sit ? 0.08 : 0.14,
     });
     const id = SPECTATOR_IDS[index];
-    void loadSpectatorTemplate(id).then((template) => {
-      if (!template || root.children.length > 0) return;
-      const model = cloneSpectatorModel(template);
+    pending.push(loadSpectatorTemplate(id).then((template) => {
+      if (!template || group.userData.disposed || root.children.length > 0) return;
+      const model = cloneSpectatorModel(template, id);
       fitSpectator(model, sit);
       root.add(model);
       markVisual(root);
-    });
+    }));
   });
-  return spectators;
+  return { spectators, ready: Promise.all(pending).then(() => undefined) };
 }
 
 export function buildPitHubDecor(hub: PitHub): PitHubDecor {
@@ -416,7 +541,7 @@ export function buildPitHubDecor(hub: PitHub): PitHubDecor {
   group.name = "pitHubDecor";
   const { seats } = buildGrandstand(hub, group);
   buildGarageDressing(hub, group);
-  const spectators = mountSpectators(group, seats);
+  const { spectators, ready } = mountSpectators(group, seats);
   const banners: THREE.Object3D[] = [];
   group.traverse((obj) => {
     if (obj.userData.pitBanner) banners.push(obj);
@@ -424,6 +549,10 @@ export function buildPitHubDecor(hub: PitHub): PitHubDecor {
   markVisual(group);
   return {
     group,
+    ready,
+    dispose() {
+      group.userData.disposed = true;
+    },
     update(time, cheerBoost) {
       const speed = cheerBoost ? 7.4 : 5.2;
       for (const fan of spectators) {

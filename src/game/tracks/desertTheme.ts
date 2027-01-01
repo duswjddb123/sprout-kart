@@ -1,4 +1,5 @@
 import { batchStaticMeshes } from "../staticBatch";
+import { isMobileGpu } from "../thermal";
 import * as THREE from "three";
 import { ROAD_SURFACE_LIFT } from "../../config/constants";
 import {
@@ -539,7 +540,20 @@ export function buildDesertTheme(
   return {
     object: group,
     update: (_time, camera) => {
-      if (camera) updateYBillboards(group, camera);
+      if (camera) {
+        updateYBillboards(group, camera);
+        if (isMobileGpu()) {
+          const maxDistSq = 190 * 190;
+          for (const child of group.children) {
+            if (!child.userData.visualOnly && child.children.length === 0) continue;
+            const dx = child.position.x - camera.position.x;
+            const dz = child.position.z - camera.position.z;
+            if (child.userData.yBillboard || child.children.some((part) => part.userData.yBillboard)) {
+              child.visible = dx * dx + dz * dz <= maxDistSq;
+            }
+          }
+        }
+      }
     },
     dispose: () => {
       alive.current = false;

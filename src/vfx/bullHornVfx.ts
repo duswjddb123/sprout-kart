@@ -133,8 +133,29 @@ function hornCurve(side: number): THREE.CatmullRomCurve3 {
   ]);
 }
 
+const HORN_BODY_L = new THREE.TubeGeometry(hornCurve(-1), isLowPowerGpu() ? 14 : 28, 0.18, 6, false);
+const HORN_BODY_R = new THREE.TubeGeometry(hornCurve(1), isLowPowerGpu() ? 14 : 28, 0.18, 6, false);
+const HORN_RIM_L = new THREE.TubeGeometry(hornCurve(-1), isLowPowerGpu() ? 12 : 28, 0.06, 6, false);
+const HORN_RIM_R = new THREE.TubeGeometry(hornCurve(1), isLowPowerGpu() ? 12 : 28, 0.06, 6, false);
+const BULL_VISOR_GEO = new THREE.SphereGeometry(0.62, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.48);
+const BULL_RING_GEO = new THREE.TorusGeometry(1.22, 0.055, 6, 18);
+const BULL_RING_INNER_GEO = new THREE.TorusGeometry(0.86, 0.035, 6, 16);
+const BULL_WAVE_GEO = new THREE.TorusGeometry(1.05, 0.028, 6, 16);
+const BULL_BURST_RING_GEO = new THREE.RingGeometry(0.22, 0.48, 16);
+const BULL_BURST_GOLD_GEO = new THREE.RingGeometry(0.12, 0.28, 14);
+const BULL_SHARD_GEO = new THREE.SphereGeometry(0.11, 6, 5);
+const BULL_FINISH_RING_GEO = new THREE.RingGeometry(0.42, 0.92, 20);
+const BULL_FINISH_INNER_GEO = new THREE.RingGeometry(0.18, 0.48, 16);
+const BULL_CRACK_GEO = new THREE.CircleGeometry(1, 16);
+const BULL_FINISH_SHARD_GEO = new THREE.SphereGeometry(0.16, 6, 5);
+const BULL_FLASH_CORE_GEO = new THREE.SphereGeometry(0.72, 8, 6);
+const BULL_FLASH_RING_GEO = new THREE.RingGeometry(0.28, 0.7, 16);
+for (const geo of [HORN_BODY_L, HORN_BODY_R, HORN_RIM_L, HORN_RIM_R, BULL_VISOR_GEO, BULL_RING_GEO, BULL_RING_INNER_GEO, BULL_WAVE_GEO, BULL_BURST_RING_GEO, BULL_BURST_GOLD_GEO, BULL_SHARD_GEO, BULL_FINISH_RING_GEO, BULL_FINISH_INNER_GEO, BULL_CRACK_GEO, BULL_FINISH_SHARD_GEO, BULL_FLASH_CORE_GEO, BULL_FLASH_RING_GEO]) {
+  geo.userData.sharedGpu = true;
+}
+
 function makeHorn(side: number, mat: THREE.Material, radius: number): THREE.Mesh {
-  const geo = new THREE.TubeGeometry(hornCurve(side), 28, radius, 8, false);
+  const geo = radius > 0.1 ? (side < 0 ? HORN_BODY_L : HORN_BODY_R) : (side < 0 ? HORN_RIM_L : HORN_RIM_R);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   return mesh;
@@ -180,24 +201,24 @@ function makeMantle(): MantleFx {
   rimL.scale.setScalar(1.04);
   rimR.scale.setScalar(1.04);
   horns.add(rimL, rimR);
-  const visor = new THREE.Mesh(new THREE.SphereGeometry(0.62, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.48), visorMat);
+  const visor = new THREE.Mesh(BULL_VISOR_GEO, visorMat);
   visor.scale.set(1.18, 0.42, 0.72);
   visor.position.set(0, 0.58, 0.86);
   visor.rotation.x = 0.72;
   const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(1.22, 0.055, 8, 28),
+    BULL_RING_GEO,
     applyCharacterNoise(new THREE.MeshBasicMaterial({ color: CRIMSON, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", { boost: 1.3 }),
   );
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.1;
   const ringInner = new THREE.Mesh(
-    new THREE.TorusGeometry(0.86, 0.035, 8, 24),
+    BULL_RING_INNER_GEO,
     applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.82, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", { core: true, boost: 1.3 }),
   );
   ringInner.rotation.x = Math.PI / 2;
   ringInner.position.y = 0.12;
   const wave = new THREE.Mesh(
-    new THREE.TorusGeometry(1.05, 0.028, 6, 26),
+    BULL_WAVE_GEO,
     applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", { core: true, boost: 1.3 }),
   );
   wave.rotation.x = Math.PI / 2;
@@ -229,17 +250,17 @@ const burstDummy = new THREE.Object3D();
 function makeBurst(): BurstFx {
   const root = new THREE.Group();
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.22, 0.48, 22),
+    BULL_BURST_RING_GEO,
     applyCharacterNoise(new THREE.MeshBasicMaterial({ color: CRIMSON, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "bull", { shape: "ring", boost: 1.3 }),
   );
   ring.rotation.x = -Math.PI / 2;
   const ringGold = new THREE.Mesh(
-    new THREE.RingGeometry(0.12, 0.28, 18),
+    BULL_BURST_GOLD_GEO,
     applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "bull", { shape: "ring", core: true, boost: 1.3 }),
   );
   ringGold.rotation.x = -Math.PI / 2;
   const shards = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.11, 8, 6),
+    BULL_SHARD_GEO,
     applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", { shape: "spark", core: true, boost: 1.3 }),
     10,
   );
@@ -295,23 +316,23 @@ function makeStars(): StarFx {
 function makeFinish(): FinishFx {
   const root = new THREE.Group();
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.42, 0.92, 36),
+    BULL_FINISH_RING_GEO,
     applyCharacterNoise(new THREE.MeshBasicMaterial({ color: CRIMSON, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.96, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "bull", { shape: "ring", boost: 1.45 }),
   );
   ring.rotation.x = -Math.PI / 2;
   const ringInner = new THREE.Mesh(
-    new THREE.RingGeometry(0.18, 0.48, 28),
+    BULL_FINISH_INNER_GEO,
     applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "bull", { shape: "ring", core: true, boost: 1.45 }),
   );
   ringInner.rotation.x = -Math.PI / 2;
   const crack = new THREE.Mesh(
-    new THREE.CircleGeometry(1, 28),
+    BULL_CRACK_GEO,
     applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "bull", { boost: 1.35 }),
   );
   crack.rotation.x = -Math.PI / 2;
   crack.position.y = 0.03;
   const shards = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.16, 8, 6),
+    BULL_FINISH_SHARD_GEO,
     applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.94, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", { shape: "spark", core: true, boost: 1.4 }),
     16,
   );
@@ -332,11 +353,11 @@ function makeFinish(): FinishFx {
 function makeFlash(): FlashFx {
   const root = new THREE.Group();
   const core = new THREE.Mesh(
-    new THREE.SphereGeometry(0.72, 12, 10),
+    BULL_FLASH_CORE_GEO,
     applyCharacterNoise(new THREE.MeshBasicMaterial({ color: CRIMSON, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }), "bull", { core: true, boost: 1.5 }),
   );
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.28, 0.7, 24),
+    BULL_FLASH_RING_GEO,
     applyCharacterNoise(new THREE.MeshBasicMaterial({ color: LAVA, map: CIRCLE_ALPHA_MAP, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }), "bull", { shape: "ring", core: true, boost: 1.4 }),
   );
   ring.rotation.x = -Math.PI / 2;

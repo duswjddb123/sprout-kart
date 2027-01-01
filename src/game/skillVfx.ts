@@ -5,6 +5,7 @@ import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "../vfx/alphaMaps";
 import { applyEmissiveNoise, applyVfxNoise, getSparkTexture, type VfxNoiseMode } from "../utils/vfxNoise";
 import { applyCharacterNoise, characterNoiseOf, styleCharacterVfx } from "../vfx/characterVfx";
 import { createSkillImpactVfx } from "../vfx/skillImpactVfx";
+import { sharedGeometry } from "./gpuResources";
 
 export interface SkillCastPose {
   id: string;
@@ -266,15 +267,13 @@ function disableShadows(root: THREE.Object3D): void {
   });
 }
 
+function skillGeo<T extends THREE.BufferGeometry>(key: string, make: () => T): T {
+  return sharedGeometry(`skill:${key}`, make);
+}
+
 function releaseFx(root: THREE.Object3D): void {
   root.removeFromParent();
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (!mesh.material) return;
-    mesh.geometry?.dispose();
-    const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    for (const material of list) material.dispose();
-  });
+  root.visible = false;
 }
 
 function hdrColor(hex: string, boost = 2.6): THREE.Color {
@@ -390,7 +389,7 @@ function createCinematic(): CinematicSet {
   const boltCore = makeBoltLine(new THREE.Color("#ffffff"), 0);
   const boltGlow = makeBoltLine(color, 0);
   const spikes = Array.from({ length: 6 }, (_, index) => {
-    const spike = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 1.8), additivePlaneMat(color, 0, true));
+    const spike = new THREE.Mesh(skillGeo("PlaneGeometry:0.42,1.8", () => new THREE.PlaneGeometry(0.42, 1.8)), additivePlaneMat(color, 0, true));
     spike.frustumCulled = false;
     spike.rotation.z = Math.PI / 2;
     spike.rotation.y = (index / 6) * Math.PI * 2;
@@ -408,13 +407,13 @@ function createCinematic(): CinematicSet {
     return line;
   });
   const toruses = [2.35, 3.55].map((radius) => {
-    const torus = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.07, 6, 32), additiveMat(color, 0));
+    const torus = new THREE.Mesh(skillGeo(`TorusGeometry:${radius},0.07,6,32`, () => new THREE.TorusGeometry(radius, 0.07, 6, 32)), additiveMat(color, 0));
     torus.rotation.x = Math.PI / 2;
     torus.frustumCulled = false;
     return torus;
   });
-  const exhaustL = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 4.6), additivePlaneMat(color, 0));
-  const exhaustR = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 4.6), additivePlaneMat(color, 0));
+  const exhaustL = new THREE.Mesh(skillGeo("PlaneGeometry:0.22,4.6", () => new THREE.PlaneGeometry(0.22, 4.6)), additivePlaneMat(color, 0));
+  const exhaustR = new THREE.Mesh(skillGeo("PlaneGeometry:0.22,4.6", () => new THREE.PlaneGeometry(0.22, 4.6)), additivePlaneMat(color, 0));
   exhaustL.frustumCulled = false;
   exhaustR.frustumCulled = false;
   const riseGeo = new THREE.BufferGeometry();
@@ -446,11 +445,11 @@ function createCinematic(): CinematicSet {
     blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
   });
-  const billboard = new THREE.Mesh(new THREE.PlaneGeometry(SKILL_VFX.guardianWidth, SKILL_VFX.guardianWidth * 1.12), material);
+  const billboard = new THREE.Mesh(skillGeo("PlaneGeometry:SKILL_VFX.guardianWidth,SKILL_VFX.guardianWidth*1.12", () => new THREE.PlaneGeometry(SKILL_VFX.guardianWidth, SKILL_VFX.guardianWidth * 1.12)), material);
   billboard.frustumCulled = false;
   billboard.visible = false;
-  const goldRing = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.08, 8, 36), additiveMat(new THREE.Color("#ffe14a"), 0));
-  const themeRing = new THREE.Mesh(new THREE.TorusGeometry(3.05, 0.07, 8, 36), additiveMat(color, 0));
+  const goldRing = new THREE.Mesh(skillGeo("TorusGeometry:2.6,0.08,8,36", () => new THREE.TorusGeometry(2.6, 0.08, 8, 36)), additiveMat(new THREE.Color("#ffe14a"), 0));
+  const themeRing = new THREE.Mesh(skillGeo("TorusGeometry:3.05,0.07,8,36", () => new THREE.TorusGeometry(3.05, 0.07, 8, 36)), additiveMat(color, 0));
   goldRing.rotation.x = Math.PI / 2.4;
   themeRing.rotation.x = Math.PI / 1.8;
   goldRing.frustumCulled = false;
@@ -546,13 +545,13 @@ function makeClover(scale = 1): THREE.Group {
   const leafMat = additiveMat(hdrColor("#28ff96", 2.5), 0.95);
   const coreMat = additiveMat(hdrColor("#e8fff2", 3.0), 0.95);
   for (let i = 0; i < 4; i += 1) {
-    const lobe = new THREE.Mesh(new THREE.SphereGeometry(0.22 * scale, 8, 6), leafMat);
+    const lobe = new THREE.Mesh(skillGeo(`SphereGeometry:clover-lobe:${scale}`, () => new THREE.SphereGeometry(0.22 * scale, 8, 6)), leafMat);
     lobe.scale.set(1.1, 0.38, 1.1);
     const ang = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
     lobe.position.set(Math.cos(ang) * 0.21 * scale, 0, Math.sin(ang) * 0.21 * scale);
     clover.add(lobe);
   }
-  const center = new THREE.Mesh(new THREE.OctahedronGeometry(0.11 * scale, 0), coreMat);
+  const center = new THREE.Mesh(skillGeo(`OctahedronGeometry:clover-core:${scale}`, () => new THREE.OctahedronGeometry(0.11 * scale, 0)), coreMat);
   clover.add(center);
   return clover;
 }
@@ -562,23 +561,23 @@ function makeAttackShot(kind: CharacterId): AttackShot {
   root.visible = false;
   if (kind === "bear") {
     // 3.6m Giant HDR Blue Ice Spear + Blinding White Core + Frost Ground Wave + Spiral Cold Lightning
-    const spear = new THREE.Mesh(new THREE.ConeGeometry(0.72, 4.2, 14), additiveMat(hdrColor("#52e0ff", 2.5), 0.94, true));
+    const spear = new THREE.Mesh(skillGeo("ConeGeometry:0.72,4.2,14", () => new THREE.ConeGeometry(0.72, 4.2, 14)), additiveMat(hdrColor("#52e0ff", 2.5), 0.94, true));
     spear.rotation.x = Math.PI / 2;
     spear.position.z = 0.35;
-    const innerCore = new THREE.Mesh(new THREE.ConeGeometry(0.28, 3.2, 12), additiveMat(hdrColor("#ffffff", 3.4), 0.98, true));
+    const innerCore = new THREE.Mesh(skillGeo("ConeGeometry:0.28,3.2,12", () => new THREE.ConeGeometry(0.28, 3.2, 12)), additiveMat(hdrColor("#ffffff", 3.4), 0.98, true));
     innerCore.rotation.x = Math.PI / 2;
     innerCore.position.z = 0.42;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.09, 8, 24), additiveMat(hdrColor("#baf4ff", 2.8), 0.92));
-    const ringB = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.06, 8, 24), additiveMat(hdrColor("#38d9ff", 2.5), 0.85));
+    const ring = new THREE.Mesh(skillGeo("TorusGeometry:0.88,0.09,8,24", () => new THREE.TorusGeometry(0.88, 0.09, 8, 24)), additiveMat(hdrColor("#baf4ff", 2.8), 0.92));
+    const ringB = new THREE.Mesh(skillGeo("TorusGeometry:1.18,0.06,8,24", () => new THREE.TorusGeometry(1.18, 0.06, 8, 24)), additiveMat(hdrColor("#38d9ff", 2.5), 0.85));
     ringB.rotation.x = Math.PI / 3;
-    const trail = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 5.2), additivePlaneMat(hdrColor("#38d9ff", 2.3), 0.72));
+    const trail = new THREE.Mesh(skillGeo("PlaneGeometry:1.65,5.2", () => new THREE.PlaneGeometry(1.65, 5.2)), additivePlaneMat(hdrColor("#38d9ff", 2.3), 0.72));
     trail.rotation.x = -Math.PI / 2;
     trail.position.set(0, -0.68, -2.1);
     const arcs = new THREE.Group();
     arcs.add(makeArcLine(hdrColor("#ffffff", 3.3), 0.95), makeArcLine(hdrColor("#4fe3ff", 2.8), 0.92));
     const fins = new THREE.Group();
     for (let i = 0; i < 4; i += 1) {
-      const fin = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), additiveMat(hdrColor("#dffaff", 2.8), 0.9));
+      const fin = new THREE.Mesh(skillGeo("SphereGeometry:0.22,10,8", () => new THREE.SphereGeometry(0.22, 10, 8)), additiveMat(hdrColor("#dffaff", 2.8), 0.9));
       const ang = (i / 4) * Math.PI * 2;
       fin.scale.set(0.45, 0.45, 1.9);
       fin.position.set(Math.cos(ang) * 0.55, Math.sin(ang) * 0.55, -0.6);
@@ -588,20 +587,20 @@ function makeAttackShot(kind: CharacterId): AttackShot {
   } else if (kind === "bull") {
     // Expanding HDR Magma Hemisphere Dome (1m -> 12m) + Dual Flame Rings + Giant Twin Horns + Lava Lightning & Sparks
     const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2),
+      skillGeo("SphereGeometry:1,24,14,0,Math.PI*2,0,Math.PI/2", () => new THREE.SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2)),
       additiveMat(hdrColor("#ff3318", 2.4), 0.68),
     );
-    const ringA = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.08, 40), additiveMat(hdrColor("#ff9a22", 2.9), 0.94, false, "radial"));
-    const ringB = new THREE.Mesh(new THREE.RingGeometry(1.04, 1.34, 40), additiveMat(hdrColor("#fff27a", 3.2), 0.9, false, "radial"));
+    const ringA = new THREE.Mesh(skillGeo("RingGeometry:0.8,1.08,40", () => new THREE.RingGeometry(0.8, 1.08, 40)), additiveMat(hdrColor("#ff9a22", 2.9), 0.94, false, "radial"));
+    const ringB = new THREE.Mesh(skillGeo("RingGeometry:1.04,1.34,40", () => new THREE.RingGeometry(1.04, 1.34, 40)), additiveMat(hdrColor("#fff27a", 3.2), 0.9, false, "radial"));
     ringA.rotation.x = -Math.PI / 2;
     ringB.rotation.x = -Math.PI / 2;
     const horns = new THREE.Group();
     for (const side of [-1, 1]) {
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.44, 3.2, 14), additiveMat(hdrColor("#ff4d26", 2.8), 0.95, true));
+      const horn = new THREE.Mesh(skillGeo("ConeGeometry:0.44,3.2,14", () => new THREE.ConeGeometry(0.44, 3.2, 14)), additiveMat(hdrColor("#ff4d26", 2.8), 0.95, true));
       horn.rotation.x = Math.PI / 2.35;
       horn.rotation.z = side * 0.52;
       horn.position.set(side * 1.05, 1.15, 1.65);
-      const hornCore = new THREE.Mesh(new THREE.ConeGeometry(0.2, 2.7, 12), additiveMat(hdrColor("#fff0b8", 3.3), 0.95, true));
+      const hornCore = new THREE.Mesh(skillGeo("ConeGeometry:0.2,2.7,12", () => new THREE.ConeGeometry(0.2, 2.7, 12)), additiveMat(hdrColor("#fff0b8", 3.3), 0.95, true));
       hornCore.rotation.copy(horn.rotation);
       hornCore.position.copy(horn.position);
       horns.add(horn, hornCore);
@@ -609,13 +608,13 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     const debris = new THREE.Group();
     for (let i = 0; i < 16; i += 1) {
       const bit = new THREE.Mesh(
-        new THREE.SphereGeometry(0.22, 8, 6),
+        skillGeo("SphereGeometry:0.22,8,6", () => new THREE.SphereGeometry(0.22, 8, 6)),
         additiveMat(hdrColor(i % 2 ? "#ffd04d" : "#ff451f", 2.8), 0.95),
       );
       debris.add(bit);
     }
     const flashCore = new THREE.Mesh(
-      new THREE.SphereGeometry(0.55, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+      skillGeo("SphereGeometry:0.55,16,12,0,Math.PI*2,0,Math.PI/2", () => new THREE.SphereGeometry(0.55, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2)),
       additiveMat(hdrColor("#fff6cc", 3.5), 0.9),
     );
     const arcs = new THREE.Group();
@@ -625,14 +624,14 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     const wings = new THREE.Group();
     for (const side of [-1, 1]) {
       const wing = new THREE.Mesh(
-        new THREE.TorusGeometry(1.15, 0.11, 8, 22, Math.PI * 0.92),
+        skillGeo("TorusGeometry:1.15,0.11,8,22,Math.PI*0.92", () => new THREE.TorusGeometry(1.15, 0.11, 8, 22, Math.PI * 0.92)),
         additiveMat(hdrColor(side < 0 ? "#ff4d2e" : "#ffb347", 2.9), 0.92),
       );
       wing.rotation.x = Math.PI / 2;
       wing.rotation.z = side * 0.85;
       wing.position.set(side * 1.55, 0.55, 0.35);
       const stream = new THREE.Mesh(
-        new THREE.ConeGeometry(0.28, 2.4, 14),
+        skillGeo("ConeGeometry:0.28,2.4,14", () => new THREE.ConeGeometry(0.28, 2.4, 14)),
         additiveMat(hdrColor("#ff6a2a", 2.7), 0.88, true),
       );
       stream.rotation.z = side * (Math.PI / 2);
@@ -640,7 +639,7 @@ function makeAttackShot(kind: CharacterId): AttackShot {
       wings.add(wing, stream);
     }
     const square = new THREE.Mesh(
-      new THREE.RingGeometry(0.92, 1.02, 4),
+      skillGeo("RingGeometry:0.92,1.02,4", () => new THREE.RingGeometry(0.92, 1.02, 4)),
       additiveMat(hdrColor("#ff7a2a", 3.0), 0.92, false, "radial"),
     );
     square.rotation.x = -Math.PI / 2;
@@ -649,12 +648,12 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     root.add(dome, ringA, ringB, horns, debris, flashCore, arcs, wings, square);
   } else if (kind === "tanuki") {
     // Vivid 3.5m 3D Emerald Mini-Tornado + Bright White-Mint Inner Vortex + 6 Large 4-Leaf Clovers + Helical Wind Arcs
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(2.15, 3.8, 16, 1, true), additiveMat(hdrColor("#18f295", 2.4), 0.78, false, "vortex"));
+    const cone = new THREE.Mesh(skillGeo("ConeGeometry:2.15,3.8,16,1,true", () => new THREE.ConeGeometry(2.15, 3.8, 16, 1, true)), additiveMat(hdrColor("#18f295", 2.4), 0.78, false, "vortex"));
     cone.position.y = 1.75;
     const bands = new THREE.Group();
     for (let i = 0; i < 4; i += 1) {
       const band = new THREE.Mesh(
-        new THREE.TorusGeometry(0.68 + i * 0.34, 0.09, 8, 26),
+        skillGeo(`TorusGeometry:tanuki-band:${i}`, () => new THREE.TorusGeometry(0.68 + i * 0.34, 0.09, 8, 26)),
         additiveMat(hdrColor(i % 2 === 0 ? "#b8ffe0" : "#34ff9e", 2.8), 0.92),
       );
       band.rotation.x = Math.PI / 2;
@@ -663,34 +662,34 @@ function makeAttackShot(kind: CharacterId): AttackShot {
     }
     const leaves = new THREE.Group();
     for (let i = 0; i < 6; i += 1) leaves.add(makeClover(1.75));
-    const innerCone = new THREE.Mesh(new THREE.ConeGeometry(0.95, 3.3, 14, 1, true), additiveMat(hdrColor("#e2fff0", 3.1), 0.74, false, "vortex"));
+    const innerCone = new THREE.Mesh(skillGeo("ConeGeometry:0.95,3.3,14,1,true", () => new THREE.ConeGeometry(0.95, 3.3, 14, 1, true)), additiveMat(hdrColor("#e2fff0", 3.1), 0.74, false, "vortex"));
     innerCone.position.y = 1.72;
     const arcs = new THREE.Group();
     arcs.add(makeArcLine(hdrColor("#ffffff", 3.2), 0.95), makeArcLine(hdrColor("#5effb3", 2.9), 0.92));
-    const trail = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 4.6), additivePlaneMat(hdrColor("#34ff9e", 2.5), 0.78));
+    const trail = new THREE.Mesh(skillGeo("PlaneGeometry:1.15,4.6", () => new THREE.PlaneGeometry(1.15, 4.6)), additivePlaneMat(hdrColor("#34ff9e", 2.5), 0.78));
     trail.rotation.x = Math.PI / 2;
     trail.position.set(0, 0.55, -2.15);
     root.add(cone, bands, leaves, innerCone, arcs, trail);
   } else {
     // Large 3D Golden Acorn (Brown Cap + HDR Gold Body + White Core + Crossed Plasma Rings + 3 Crackling Orange Lightning Tails)
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.82, 16, 12), additiveMat(hdrColor("#ffb800", 2.6), 0.96));
+    const body = new THREE.Mesh(skillGeo("SphereGeometry:0.82,16,12", () => new THREE.SphereGeometry(0.82, 16, 12)), additiveMat(hdrColor("#ffb800", 2.6), 0.96));
     body.scale.set(1, 1.16, 1);
     const cap = new THREE.Mesh(
-      new THREE.SphereGeometry(0.62, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      skillGeo("SphereGeometry:0.62,14,10,0,Math.PI*2,0,Math.PI*0.52", () => new THREE.SphereGeometry(0.62, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52)),
       applyEmissiveNoise(new THREE.MeshStandardMaterial({ color: 0x7c3f12, emissive: 0x4a2206, emissiveIntensity: 0.75, roughness: 0.42, metalness: 0.2 }), 0xffa040, 0.25, 1.2, 4),
     );
     cap.position.y = 0.4;
     const stem = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.11, 0.38, 10),
+      skillGeo("CylinderGeometry:0.08,0.11,0.38,10", () => new THREE.CylinderGeometry(0.08, 0.11, 0.38, 10)),
       new THREE.MeshStandardMaterial({ color: 0x5a2d0c, emissive: 0x3b1b05, emissiveIntensity: 0.6, roughness: 0.5, transparent: true, depthWrite: false }),
     );
     stem.position.y = 0.92;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.08, 8, 22), additiveMat(hdrColor("#fff08a", 3.0), 0.94));
-    const trail = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 4.4), additivePlaneMat(hdrColor("#ff8811", 2.6), 0.84));
+    const ring = new THREE.Mesh(skillGeo("TorusGeometry:0.96,0.08,8,22", () => new THREE.TorusGeometry(0.96, 0.08, 8, 22)), additiveMat(hdrColor("#fff08a", 3.0), 0.94));
+    const trail = new THREE.Mesh(skillGeo("PlaneGeometry:0.76,4.4", () => new THREE.PlaneGeometry(0.76, 4.4)), additivePlaneMat(hdrColor("#ff8811", 2.6), 0.84));
     trail.rotation.x = Math.PI / 2;
     trail.position.z = -2.25;
-    const whiteCore = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), additiveMat(hdrColor("#ffffff", 3.5), 0.98));
-    const ringCross = new THREE.Mesh(new THREE.TorusGeometry(1.08, 0.06, 8, 22), additiveMat(hdrColor("#ff9922", 2.8), 0.88));
+    const whiteCore = new THREE.Mesh(skillGeo("SphereGeometry:0.42,12,10", () => new THREE.SphereGeometry(0.42, 12, 10)), additiveMat(hdrColor("#ffffff", 3.5), 0.98));
+    const ringCross = new THREE.Mesh(skillGeo("TorusGeometry:1.08,0.06,8,22", () => new THREE.TorusGeometry(1.08, 0.06, 8, 22)), additiveMat(hdrColor("#ff9922", 2.8), 0.88));
     ringCross.rotation.y = Math.PI / 2.6;
     const arcs = new THREE.Group();
     arcs.add(
@@ -725,14 +724,8 @@ function makeAttackShot(kind: CharacterId): AttackShot {
   };
 }
 
-const particleGeos = new Map<number, THREE.SphereGeometry>();
 function particleGeo(radius: number): THREE.SphereGeometry {
-  let geo = particleGeos.get(radius);
-  if (!geo) {
-    geo = new THREE.SphereGeometry(radius, 6, 4);
-    particleGeos.set(radius, geo);
-  }
-  return geo;
+  return skillGeo(`particle:${radius}`, () => new THREE.SphereGeometry(radius, 6, 4));
 }
 const SKILL_LITE = isLowPowerGpu();
 function particleCount(full: number): number {
@@ -748,7 +741,7 @@ function makeSideMuzzle(): {
 } {
   const root = new THREE.Group();
   root.visible = false;
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.07, 8, 20), applyCharacterNoise(additiveMat(hdrColor("#ffffff", 3.1), 0.95), "bear"));
+  const ring = new THREE.Mesh(skillGeo("TorusGeometry:0.42,0.07,8,20", () => new THREE.TorusGeometry(0.42, 0.07, 8, 20)), applyCharacterNoise(additiveMat(hdrColor("#ffffff", 3.1), 0.95), "bear"));
   ring.rotation.x = Math.PI / 2;
   root.add(ring);
   const sparks: THREE.Mesh[] = [];
@@ -773,12 +766,12 @@ function makeHitBurst(kind: CharacterId | "block" | "spark" | "guard"): HitBurst
     // 6 Tall Sharp 3D Ice Pillars erupting from ground + HDR frost flash ring
     for (let i = 0; i < 6; i += 1) {
       const pillar = new THREE.Mesh(
-        new THREE.ConeGeometry(0.38, 2.9, 12),
+        skillGeo("ConeGeometry:0.38,2.9,12", () => new THREE.ConeGeometry(0.38, 2.9, 12)),
         additiveMat(hdrColor(i % 2 === 0 ? "#8ef0ff" : "#ffffff", 2.9), 0.95, true),
       );
       root.add(pillar);
     }
-    const frostRing = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.14, 8, 28), additiveMat(hdrColor("#38d9ff", 2.8), 0.95));
+    const frostRing = new THREE.Mesh(skillGeo("TorusGeometry:1.6,0.14,8,28", () => new THREE.TorusGeometry(1.6, 0.14, 8, 28)), additiveMat(hdrColor("#38d9ff", 2.8), 0.95));
     frostRing.rotation.x = Math.PI / 2;
     frostRing.userData.flashRing = true;
     root.add(frostRing);
@@ -788,12 +781,12 @@ function makeHitBurst(kind: CharacterId | "block" | "spark" | "guard"): HitBurst
     const starMat = additiveMat(hdrColor("#fff9c4", 3.4), 0.98);
     for (let i = 0; i < particleCount(10); i += 1) root.add(new THREE.Mesh(particleGeo(0.2), shardMat));
     for (let i = 0; i < particleCount(6); i += 1) root.add(new THREE.Mesh(particleGeo(0.24), starMat));
-    const goldRing = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.12, 8, 26), additiveMat(hdrColor("#ffe14a", 3.0), 0.95));
+    const goldRing = new THREE.Mesh(skillGeo("TorusGeometry:1.4,0.12,8,26", () => new THREE.TorusGeometry(1.4, 0.12, 8, 26)), additiveMat(hdrColor("#ffe14a", 3.0), 0.95));
     goldRing.rotation.x = Math.PI / 2;
     goldRing.userData.flashRing = true;
     root.add(goldRing);
   } else if (kind === "tanuki") {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.9, 3.4, 14, 1, true), additiveMat(hdrColor(color, 2.5), 0.76, false, "vortex"));
+    const cone = new THREE.Mesh(skillGeo("ConeGeometry:1.9,3.4,14,1,true", () => new THREE.ConeGeometry(1.9, 3.4, 14, 1, true)), additiveMat(hdrColor(color, 2.5), 0.76, false, "vortex"));
     cone.position.y = 1.7;
     root.add(cone);
     for (let i = 0; i < 6; i += 1) root.add(makeClover(1.65));
@@ -808,7 +801,7 @@ function makeHitBurst(kind: CharacterId | "block" | "spark" | "guard"): HitBurst
     const burstMat = additiveMat(hdrColor(color, 3.0), 0.96);
     for (let i = 0; i < count; i += 1) root.add(new THREE.Mesh(particleGeo(0.18), burstMat));
     if (kind === "bull") {
-      const fireRing = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.15, 8, 26), additiveMat(hdrColor("#ff7b29", 3.1), 0.95));
+      const fireRing = new THREE.Mesh(skillGeo("TorusGeometry:1.6,0.15,8,26", () => new THREE.TorusGeometry(1.6, 0.15, 8, 26)), additiveMat(hdrColor("#ff7b29", 3.1), 0.95));
       fireRing.rotation.x = Math.PI / 2;
       fireRing.userData.flashRing = true;
       root.add(fireRing);
@@ -820,7 +813,7 @@ function makeHitBurst(kind: CharacterId | "block" | "spark" | "guard"): HitBurst
   });
   if (kind === "bear" || kind === "hamster" || kind === "tanuki" || kind === "bull") {
     const flash = new THREE.Mesh(
-      new THREE.SphereGeometry(1.15, 14, 10),
+      skillGeo("SphereGeometry:1.15,14,10", () => new THREE.SphereGeometry(1.15, 14, 10)),
       additiveMat(hdrColor(color, 3.4), 0.92),
     );
     flash.userData.flashSphere = true;
@@ -838,17 +831,17 @@ function makeDebuff(kind: "ice" | "leaf"): DebuffFx {
   root.visible = false;
   if (kind === "ice") {
     // Crisp HDR wheel frost crystal ring
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.12, 8, 30), additiveMat(hdrColor("#62e8ff", 2.7), 0.94));
+    const ring = new THREE.Mesh(skillGeo("TorusGeometry:1.42,0.12,8,30", () => new THREE.TorusGeometry(1.42, 0.12, 8, 30)), additiveMat(hdrColor("#62e8ff", 2.7), 0.94));
     ring.rotation.x = Math.PI / 2;
     root.add(ring);
     for (let i = 0; i < 8; i += 1) {
-      const crystal = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), additiveMat(hdrColor("#e4fbff", 3.0), 0.95));
+      const crystal = new THREE.Mesh(skillGeo("SphereGeometry:0.2,8,6", () => new THREE.SphereGeometry(0.2, 8, 6)), additiveMat(hdrColor("#e4fbff", 3.0), 0.95));
       crystal.scale.set(0.75, 1.45, 0.75);
       root.add(crystal);
     }
   } else {
     // 1.3s Emerald Cyclone wrapping rival kart
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.85, 3.3, 16, 1, true), additiveMat(hdrColor("#22e58b", 2.4), 0.72, false, "vortex"));
+    const cone = new THREE.Mesh(skillGeo("ConeGeometry:1.85,3.3,16,1,true", () => new THREE.ConeGeometry(1.85, 3.3, 16, 1, true)), additiveMat(hdrColor("#22e58b", 2.4), 0.72, false, "vortex"));
     cone.position.y = 1.65;
     root.add(cone);
     for (let i = 0; i < 6; i += 1) root.add(makeClover(1.6));
@@ -871,21 +864,21 @@ function makeAcornFx(): AcornFx {
 
 function makeMeteorFx(): AcornFx {
   const root = new THREE.Group();
-  const core = new THREE.Mesh(new THREE.SphereGeometry(0.88, 16, 12), additiveMat(hdrColor("#ffb300", 2.7), 0.98));
+  const core = new THREE.Mesh(skillGeo("SphereGeometry:0.88,16,12", () => new THREE.SphereGeometry(0.88, 16, 12)), additiveMat(hdrColor("#ffb300", 2.7), 0.98));
   core.scale.set(1, 1.15, 1);
   const cap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.78, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    skillGeo("SphereGeometry:0.78,12,8,0,Math.PI*2,0,Math.PI*0.52", () => new THREE.SphereGeometry(0.78, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52)),
     applyEmissiveNoise(new THREE.MeshStandardMaterial({ color: 0x7a3b10, emissive: 0x5c2604, emissiveIntensity: 0.85, roughness: 0.4 }), 0xffa040, 0.25, 1.2, 4),
   );
   cap.position.y = 0.52;
-    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.78, 2.6, 14, 1, true), additiveMat(hdrColor("#ff5912", 2.7), 0.86, true));
+    const flame = new THREE.Mesh(skillGeo("ConeGeometry:0.78,2.6,14,1,true", () => new THREE.ConeGeometry(0.78, 2.6, 14, 1, true)), additiveMat(hdrColor("#ff5912", 2.7), 0.86, true));
   flame.rotation.x = Math.PI / 2;
   flame.position.z = -1.45;
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.09, 8, 22), additiveMat(hdrColor("#fff27a", 3.1), 0.94));
-  const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 5.4), additivePlaneMat(hdrColor("#ff991f", 2.6), 0.86));
+  const ring = new THREE.Mesh(skillGeo("TorusGeometry:1.22,0.09,8,22", () => new THREE.TorusGeometry(1.22, 0.09, 8, 22)), additiveMat(hdrColor("#fff27a", 3.1), 0.94));
+  const ribbon = new THREE.Mesh(skillGeo("PlaneGeometry:0.95,5.4", () => new THREE.PlaneGeometry(0.95, 5.4)), additivePlaneMat(hdrColor("#ff991f", 2.6), 0.86));
   ribbon.rotation.x = Math.PI / 2;
   ribbon.position.z = -2.8;
-  const whiteHot = new THREE.Mesh(new THREE.SphereGeometry(0.54, 12, 10), additiveMat(hdrColor("#ffffff", 3.5), 0.98));
+  const whiteHot = new THREE.Mesh(skillGeo("SphereGeometry:0.54,12,10", () => new THREE.SphereGeometry(0.54, 12, 10)), additiveMat(hdrColor("#ffffff", 3.5), 0.98));
   // Orbiting Electric Lightning Sphere Cage
   const cage = new THREE.Group();
   cage.userData.electricCage = true;
@@ -926,20 +919,22 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
   const poolHost = document.getElementById("skill-video-pool") ?? document.body;
   const videos = new Map<CharacterId, VideoSlot>();
   const acorns = new Map<string, AcornFx>();
+  const acornPool: AcornFx[] = [];
   const bolts = new Map<string, AttackShot>();
   const meteors = new Map<string, AcornFx>();
+  const meteorPool: AcornFx[] = [];
   const ultFx = new Map<string, THREE.Group>();
   const brakeShields = new Map<string, THREE.Group>();
   const lockMarks = new Map<string, THREE.Group>();
   const incomingRing = new THREE.Group();
   incomingRing.visible = false;
   const incomingOuter = new THREE.Mesh(
-    new THREE.TorusGeometry(1.72, 0.07, 8, 28),
+    skillGeo("TorusGeometry:1.72,0.07,8,28", () => new THREE.TorusGeometry(1.72, 0.07, 8, 28)),
     new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   incomingOuter.rotation.x = Math.PI / 2;
   const incomingInner = new THREE.Mesh(
-    new THREE.TorusGeometry(1.18, 0.05, 8, 24),
+    skillGeo("TorusGeometry:1.18,0.05,8,24", () => new THREE.TorusGeometry(1.18, 0.05, 8, 24)),
     new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.88, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   incomingInner.rotation.x = Math.PI / 2;
@@ -1026,7 +1021,9 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
     return slot;
   };
 
-  (["bear", "hamster", "bull", "tanuki"] as const).forEach((id) => ensureVideo(id));
+  if (!isLowPowerGpu()) {
+    (["bear", "hamster", "bull", "tanuki"] as const).forEach((id) => ensureVideo(id));
+  }
 
   const stopVideo = (slot: VideoSlot): void => {
     slot.busy = false;
@@ -1088,7 +1085,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
     const existing = flashes.find((flash) => flash.kartId === kartId);
     if (existing) return existing;
     const mesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.55, 0.92, 28),
+      skillGeo("RingGeometry:0.55,0.92,28", () => new THREE.RingGeometry(0.55, 0.92, 28)),
       additiveMat(new THREE.Color("#ffffff"), 0, false, "radial"),
     );
     mesh.rotation.x = -Math.PI / 2;
@@ -1290,12 +1287,14 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       for (const [id, fx] of acorns) {
         if (live.has(id)) continue;
         fx.root.visible = false;
+        acorns.delete(id);
+        acornPool.push(fx);
       }
       for (const shot of nextShots) {
         let fx = acorns.get(shot.id);
         if (!fx) {
-          fx = makeAcornFx();
-          scene.add(fx.root);
+          fx = acornPool.pop() ?? makeAcornFx();
+          if (!fx.root.parent) scene.add(fx.root);
           acorns.set(shot.id, fx);
         }
         fx.root.visible = true;
@@ -1460,12 +1459,14 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       for (const [id, fx] of meteors) {
         if (live.has(id)) continue;
         fx.root.visible = false;
+        meteors.delete(id);
+        meteorPool.push(fx);
       }
       for (const shot of nextShots) {
         let fx = meteors.get(shot.id);
         if (!fx) {
-          fx = makeMeteorFx();
-          scene.add(fx.root);
+          fx = meteorPool.pop() ?? makeMeteorFx();
+          if (!fx.root.parent) scene.add(fx.root);
           meteors.set(shot.id, fx);
         }
         fx.root.visible = true;
@@ -1514,27 +1515,27 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           const theme = spec.theme;
           const casterRoot = new THREE.Group();
           const outerRing = new THREE.Mesh(
-            new THREE.RingGeometry(1.95, 2.35, 36),
+            skillGeo("RingGeometry:1.95,2.35,36", () => new THREE.RingGeometry(1.95, 2.35, 36)),
             additiveMat(hdrColor(theme, 2.9), 0.92, false, "radial"),
           );
           outerRing.rotation.x = -Math.PI / 2;
           outerRing.position.y = 0.12;
           const innerRing = new THREE.Mesh(
-            new THREE.TorusGeometry(1.15, 0.11, 8, 28),
+            skillGeo("TorusGeometry:1.15,0.11,8,28", () => new THREE.TorusGeometry(1.15, 0.11, 8, 28)),
             additiveMat(hdrColor("#ffffff", 3.2), 0.94),
           );
           innerRing.rotation.x = Math.PI / 2;
           innerRing.position.y = 0.25;
           const chargeCore = new THREE.Mesh(
-            new THREE.SphereGeometry(0.42, 14, 12),
+            skillGeo("SphereGeometry:0.42,14,12", () => new THREE.SphereGeometry(0.42, 14, 12)),
             additiveMat(hdrColor("#ffffff", 3.4), 0.98),
           );
           const chargeShell = new THREE.Mesh(
-            new THREE.SphereGeometry(0.76, 14, 12),
+            skillGeo("SphereGeometry:0.76,14,12", () => new THREE.SphereGeometry(0.76, 14, 12)),
             additiveMat(hdrColor(theme, 2.8), 0.62),
           );
           const beam = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.28, 0.85, 4.6, 14, 1, true),
+            skillGeo("CylinderGeometry:0.28,0.85,4.6,14,1,true", () => new THREE.CylinderGeometry(0.28, 0.85, 4.6, 14, 1, true)),
             additiveMat(hdrColor(theme, 2.4), 0.48, false, "vortex"),
           );
           beam.position.y = 2.3;
@@ -1551,7 +1552,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
 
           const targetRoot = new THREE.Group();
           const targetRing = new THREE.Mesh(
-            new THREE.RingGeometry(1.55, 1.92, 36),
+            skillGeo("RingGeometry:1.55,1.92,36", () => new THREE.RingGeometry(1.55, 1.92, 36)),
             additiveMat(hdrColor(item.characterId === "bull" ? "#ff4d2a" : theme, 2.8), 0.88, false, "radial"),
           );
           targetRing.rotation.x = -Math.PI / 2;
@@ -1559,7 +1560,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           const targetCross = new THREE.Group();
           for (let c = 0; c < 4; c += 1) {
             const bar = new THREE.Mesh(
-              new THREE.SphereGeometry(0.16, 8, 6),
+              skillGeo("SphereGeometry:0.16,8,6", () => new THREE.SphereGeometry(0.16, 8, 6)),
               additiveMat(hdrColor("#ffffff", 3.0), 0.9),
             );
             const ang = (c / 4) * Math.PI * 2;
@@ -1659,7 +1660,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         if (!group) {
           group = new THREE.Group();
           const hex = new THREE.Mesh(
-            new THREE.CylinderGeometry(1.48, 1.48, 1.72, 6, 1, true),
+            skillGeo("CylinderGeometry:1.48,1.48,1.72,6,1,true", () => new THREE.CylinderGeometry(1.48, 1.48, 1.72, 6, 1, true)),
             new THREE.MeshBasicMaterial({
               color: 0x67e8f9,
               transparent: true,
@@ -1673,7 +1674,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           (hex.material as THREE.MeshBasicMaterial).blending = THREE.AdditiveBlending;
           applyVfxNoise(hex.material as THREE.MeshBasicMaterial, "vortex", { speed: 1.2 });
           const dome = new THREE.Mesh(
-            new THREE.SphereGeometry(1.52, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
+            skillGeo("SphereGeometry:1.52,12,8,0,Math.PI*2,0,Math.PI*0.58", () => new THREE.SphereGeometry(1.52, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58)),
             new THREE.MeshBasicMaterial({
               color: 0xfacc15,
               transparent: true,
@@ -1685,7 +1686,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           );
           dome.position.y = 0.18;
           const ring = new THREE.Mesh(
-            new THREE.TorusGeometry(1.42, 0.05, 8, 6),
+            skillGeo("TorusGeometry:1.42,0.05,8,6", () => new THREE.TorusGeometry(1.42, 0.05, 8, 6)),
             applyVfxNoise(new THREE.MeshBasicMaterial({
               color: 0xfde68a,
               map: CIRCLE_ALPHA_MAP,
@@ -1717,12 +1718,12 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
         if (!group) {
           group = new THREE.Group();
           const ring = new THREE.Mesh(
-            new THREE.TorusGeometry(0.42, 0.035, 8, 18),
+            skillGeo("TorusGeometry:0.42,0.035,8,18", () => new THREE.TorusGeometry(0.42, 0.035, 8, 18)),
             new THREE.MeshBasicMaterial({ color: 0xff4d4d, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }),
           );
           ring.rotation.x = Math.PI / 2;
           const pip = new THREE.Mesh(
-            new THREE.OctahedronGeometry(0.16, 0),
+            skillGeo("OctahedronGeometry:0.16,0", () => new THREE.OctahedronGeometry(0.16, 0)),
             new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }),
           );
           pip.position.y = 0.28;
@@ -1775,14 +1776,14 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
           group.userData.characterId = item.characterId;
           const theme = getUltimate(item.characterId).theme;
           if (item.characterId === "bear") {
-            const trail = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 3.4), additivePlaneMat(hdrColor("#9af6ff", 2.1), 0.55));
+            const trail = new THREE.Mesh(skillGeo("PlaneGeometry:1.35,3.4", () => new THREE.PlaneGeometry(1.35, 3.4)), additivePlaneMat(hdrColor("#9af6ff", 2.1), 0.55));
             trail.rotation.x = -Math.PI / 2;
             trail.position.set(0, 0.07, -1.7);
             group.add(trail);
           } else if (item.characterId === "hamster" || item.characterId === "bull" || item.characterId === "tanuki") {
             group.visible = false;
           } else {
-            const cone = new THREE.Mesh(new THREE.ConeGeometry(3.8, 6.4, 18, 1, true), additiveMat(hdrColor(theme, 2.3), 0.76));
+            const cone = new THREE.Mesh(skillGeo("ConeGeometry:3.8,6.4,18,1,true", () => new THREE.ConeGeometry(3.8, 6.4, 18, 1, true)), additiveMat(hdrColor(theme, 2.3), 0.76));
             cone.position.y = 2.6;
             group.add(cone);
             for (let i = 0; i < 6; i += 1) {
@@ -1792,7 +1793,7 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
               group.add(clover);
             }
             for (let i = 0; i < 8; i += 1) {
-              const comet = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 4.4), additivePlaneMat(hdrColor("#9effc8", 2.8), 0.88));
+              const comet = new THREE.Mesh(skillGeo("PlaneGeometry:0.32,4.4", () => new THREE.PlaneGeometry(0.32, 4.4)), additivePlaneMat(hdrColor("#9effc8", 2.8), 0.88));
               const ang = (i / 8) * Math.PI * 2;
               comet.position.set(Math.cos(ang) * 3.6, 1.2, Math.sin(ang) * 3.6);
               comet.rotation.y = ang;
@@ -2138,12 +2139,16 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
       hits.length = 0;
       for (const fx of acorns.values()) releaseFx(fx.root);
       acorns.clear();
+      for (const fx of acornPool) releaseFx(fx.root);
+      acornPool.length = 0;
       for (const fx of bolts.values()) releaseFx(fx.root);
       bolts.clear();
       for (const fx of boltPool) releaseFx(fx.root);
       boltPool.length = 0;
       for (const fx of meteors.values()) releaseFx(fx.root);
       meteors.clear();
+      for (const fx of meteorPool) releaseFx(fx.root);
+      meteorPool.length = 0;
       for (const group of ultFx.values()) releaseFx(group);
       ultFx.clear();
       for (const group of brakeShields.values()) releaseFx(group);

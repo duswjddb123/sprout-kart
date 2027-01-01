@@ -95,7 +95,7 @@ export function setMaxAnisotropy(value: number): void {
 }
 
 export function textureAnisotropy(): number {
-  return Math.min(isLowPowerGpu() ? 2 : 4, maxAnisotropy);
+  return Math.min(isLowPowerGpu() ? 1 : 4, maxAnisotropy);
 }
 
 export function mobileCameraFar(): number {

@@ -59,6 +59,7 @@ export interface RaceAudio {
   playBgm(scene: BgmScene): void;
   setBgmMuted(muted: boolean): void;
   setBgmDuck(on: boolean, ratio?: number): void;
+  recoverBgm(): void;
   playSfx(key: string): void;
   playLocalCast(characterId: CharacterId): void;
   playLocalUlt(characterId: CharacterId): void;
@@ -148,6 +149,13 @@ export function createAudio(): RaceAudio {
     },
     setPaused(paused) {
       safe?.setPaused(paused);
+      if (!paused) music?.recover();
+    },
+    recoverBgm() {
+      safe?.unlock();
+      music?.recover();
+      bank?.unlock();
+      voices?.unlock();
     },
     engine(speed, drifting, boosting, driftAmount = 0) {
       safe?.engine(speed, drifting, boosting, driftAmount);
@@ -321,6 +329,7 @@ export function createAudio(): RaceAudio {
     },
     setBgmDuck(on, ratio) {
       music?.setDuck(on, ratio);
+      if (!on) music?.recover();
     },
     playLocalCast(characterId) {
       voices?.playLocalCast(characterId);

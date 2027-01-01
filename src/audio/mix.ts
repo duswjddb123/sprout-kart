@@ -1,8 +1,9 @@
 /** SFX 출력 배율. 슬라이더 0~1은 유지하고 실제 게인만 끌어올린다. */
 export const SFX_OUTPUT_BOOST = 2.5;
 
-/** 효과음 재생 중 BGM을 평소의 15%로 낮춘다. */
-export const BGM_DUCK_RATIO = 0.15;
+/** 효과음 재생 중 BGM을 낮춘다. 0으로 고정되지 않도록 하한 0.25를 둔다. */
+export const BGM_DUCK_RATIO = 0.25;
+export const BGM_DUCK_FLOOR = 0.25;
 export const BGM_DUCK_ATTACK_SEC = 0.05;
 export const BGM_DUCK_RELEASE_SEC = 0.32;
 

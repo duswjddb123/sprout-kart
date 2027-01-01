@@ -64,9 +64,10 @@ export function batchStaticMeshes(
   const groups = new Map<string, { material: THREE.Material; items: { mesh: THREE.Mesh; matrix: THREE.Matrix4 }[] }>();
   const center = new THREE.Vector3();
   const visit = (obj: THREE.Object3D): void => {
-    if (!obj.visible || exclude.has(obj)) return;
+    if (exclude.has(obj)) return;
+    if (!obj.visible && !obj.userData.pitHubInterior) return;
     const flags = obj.userData;
-    if (flags.spentPitBarrier || flags.pitEntryGuide || flags.icePitGuide || flags.portalDisk || flags.portalTunnel || flags.pitCinemaHide || flags.yBillboard) return;
+    if (flags.spentPitBarrier || flags.pitEntryGuide || flags.icePitGuide || flags.portalDisk || flags.portalTunnel || flags.pitCinemaHide || flags.yBillboard || flags.pitBanner || flags.hubFence) return;
     const mesh = obj as THREE.Mesh;
     if (mesh.isMesh && !(mesh as THREE.InstancedMesh).isInstancedMesh && !Array.isArray(mesh.material) && mesh.children.length === 0 && mesh.frustumCulled) {
       const geometry = mesh.geometry;

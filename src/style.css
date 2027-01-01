@@ -675,8 +675,8 @@ button, input { font-family: inherit; }
   padding: 4px 6px;
   border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: 10px;
-  background: rgba(15, 23, 42, 0.5);
-  box-shadow: 0 2px 8px rgba(8, 15, 28, 0.22);
+  background: rgba(15, 23, 42, 0.88);
+  box-shadow: none;
   cursor: pointer;
   color: #f8fbff;
   pointer-events: auto !important;
@@ -4343,10 +4343,33 @@ body.tutorial-intro .hud-alert-stack {
   .tut-run-hint { min-height: 40px; font-size: 15px; }
 }
 
+*,
+*::before,
+*::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 @media (pointer: coarse) {
   html, body, #app, canvas, .hud, .controls, .stage {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+  }
+  .toast,
+  .pit-banner,
+  .reward-card,
+  .item-card,
+  .speed-badge,
+  .tire-badge,
+  .lap-badge,
+  .clover-badge,
+  .hud-left,
+  .skill-btn,
+  .ult-btn,
+  .perf-panel {
+    box-shadow: none !important;
+    filter: none !important;
+    text-shadow: none !important;
   }
   .ult-aura,
   .ult-speedlines,

@@ -191,10 +191,13 @@ import { createPitUi } from "../ui/pitUi";
 import { createResults, type RaceReport, type ResultRow } from "../ui/results";
 import { createAudio, type RaceAudio } from "./audio";
 import {
+  acquireKartVisual,
   applyPortrait,
-  createCharacterKart,
   disposeKartVisual,
   loadCharacterImage,
+  preloadCharacterGltfs,
+  prewarmKartVisualPool,
+  releaseKartVisual,
   restoreKartVisual,
   updateKartVisual,
   bullCeremonyRaise,
@@ -213,8 +216,10 @@ import {
   disposeHdriHandle,
   hdriPresetFor,
   loadHdriHandle,
+  rebuildHdriEnv,
   type HdriHandle,
 } from "../utils/hdriLoader";
+import { compressSceneTextures, rebuildFallbackEnv, restoreObjectGpu } from "./gpuMemory";
 import { createItemVfx, type ItemVfx } from "../vfx/itemVfx";
 import { blobShadowTexture } from "../visuals/trackTextures";
 import {
@@ -362,8 +367,26 @@ import { boundaryAt, createTrackRuntime, frameAt, inTunnel, loopDelta, pitApproa
 import { iceLoopFrameAt, inIceLoopRail, syncKartToIceLoop } from "./tracks/iceLoop";
 import { surfaceAt } from "./tracks/trackLayouts";
 import { createAutopilot, snapshotKart, type AutopilotController } from "./autopilot";
+import { attachPerfOverlay, type PerfOverlayHandle } from "../debug/perfOverlay";
+import type { PitHubDecor } from "./pitHubDecor";
 
 const DOVE_ARC_POINTS = 8;
+const DOVE_BODY_GEO = new THREE.SphereGeometry(0.115, 10, 8);
+const DOVE_COLLAR_GEO = new THREE.TorusGeometry(0.062, 0.018, 6, 12);
+const DOVE_HEAD_GEO = new THREE.SphereGeometry(0.064, 10, 8);
+const DOVE_CREST_GEO = new THREE.ConeGeometry(0.018, 0.095, 5);
+const DOVE_EYE_GEO = new THREE.SphereGeometry(0.011, 6, 5);
+const DOVE_BEAK_GEO = new THREE.ConeGeometry(0.019, 0.062, 5);
+const DOVE_TAIL_GEO = new THREE.ConeGeometry(0.045, 0.14, 5);
+const DOVE_WING_GEO = new THREE.SphereGeometry(0.09, 8, 6);
+const DOVE_PRIMARY_GEO = new THREE.ConeGeometry(0.058, 0.22, 5);
+const DOVE_AURA_GEO = new THREE.SphereGeometry(0.28, 12, 10);
+const PIT_SHIELD_GEO = new THREE.SphereGeometry(1.35, 16, 12);
+const PIT_RING_A_GEO = new THREE.TorusGeometry(1.28, 0.024, 6, 26);
+const PIT_RING_B_GEO = new THREE.TorusGeometry(1.2, 0.02, 6, 26);
+for (const geo of [DOVE_BODY_GEO, DOVE_COLLAR_GEO, DOVE_HEAD_GEO, DOVE_CREST_GEO, DOVE_EYE_GEO, DOVE_BEAK_GEO, DOVE_TAIL_GEO, DOVE_WING_GEO, DOVE_PRIMARY_GEO, DOVE_AURA_GEO, PIT_SHIELD_GEO, PIT_RING_A_GEO, PIT_RING_B_GEO]) {
+  geo.userData.sharedGpu = true;
+}
 const _doveLeft = new THREE.Vector3();
 const _doveRight = new THREE.Vector3();
 const _doveStart = new THREE.Vector3();
@@ -450,20 +473,20 @@ function makeDove(): { root: THREE.Group; wings: THREE.Mesh[]; arcs: THREE.Line[
     metalness: 0.45,
   });
   // Sculpted golden body & puffed breast (Image 4 reference)
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.115, 10, 8), gold);
+  const body = new THREE.Mesh(DOVE_BODY_GEO, gold);
   body.scale.set(1.12, 0.9, 1.38);
   root.add(body);
   // Iridescent emerald-teal neck collar sheen (Image 4)
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.018, 6, 12), emeraldCollar);
+  const collar = new THREE.Mesh(DOVE_COLLAR_GEO, emeraldCollar);
   collar.rotation.x = Math.PI / 2.3;
   collar.position.set(0, 0.035, 0.088);
   root.add(collar);
   // Head + swept-back 3-feather Golden Crest + dark eyes
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.064, 10, 8), gold);
+  const head = new THREE.Mesh(DOVE_HEAD_GEO, gold);
   head.position.set(0, 0.078, 0.105);
   root.add(head);
   for (let c = -1; c <= 1; c += 1) {
-    const crest = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.095, 5), gold);
+    const crest = new THREE.Mesh(DOVE_CREST_GEO, gold);
     crest.position.set(c * 0.016, 0.135 + (c === 0 ? 0.012 : 0), 0.078);
     crest.rotation.x = -0.78;
     crest.rotation.z = -c * 0.22;
@@ -471,12 +494,12 @@ function makeDove(): { root: THREE.Group; wings: THREE.Mesh[]; arcs: THREE.Line[
   }
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0x1f140e });
   for (const sgn of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.011, 6, 5), eyeMat);
+    const eye = new THREE.Mesh(DOVE_EYE_GEO, eyeMat);
     eye.position.set(sgn * 0.044, 0.086, 0.142);
     root.add(eye);
   }
   const beak = new THREE.Mesh(
-    new THREE.ConeGeometry(0.019, 0.062, 5),
+    DOVE_BEAK_GEO,
     new THREE.MeshStandardMaterial({ color: 0x475569, emissive: 0x1e293b, emissiveIntensity: 0.2, roughness: 0.35 }),
   );
   beak.rotation.x = Math.PI / 2;
@@ -484,7 +507,7 @@ function makeDove(): { root: THREE.Group; wings: THREE.Mesh[]; arcs: THREE.Line[
   root.add(beak);
   // Fanned golden tail feathers
   for (let t = -1; t <= 1; t += 1) {
-    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.14, 5), featherTip);
+    const tail = new THREE.Mesh(DOVE_TAIL_GEO, featherTip);
     tail.rotation.x = -Math.PI / 2;
     tail.rotation.y = t * 0.22;
     tail.position.set(t * 0.032, 0.02, -0.155);
@@ -495,10 +518,10 @@ function makeDove(): { root: THREE.Group; wings: THREE.Mesh[]; arcs: THREE.Line[
   for (const side of [-1, 1]) {
     const pivot = new THREE.Group();
     pivot.position.set(side * 0.065, 0.035, 0.01);
-    const wing = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), gold);
+    const wing = new THREE.Mesh(DOVE_WING_GEO, gold);
     wing.scale.set(1.85, 0.18, 0.78);
     wing.position.set(side * 0.13, 0, -0.01);
-    const primaries = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.22, 5), featherTip);
+    const primaries = new THREE.Mesh(DOVE_PRIMARY_GEO, featherTip);
     primaries.rotation.z = -side * (Math.PI / 2);
     primaries.scale.set(1, 1, 0.45);
     primaries.position.set(side * 0.28, 0, -0.02);
@@ -509,7 +532,7 @@ function makeDove(): { root: THREE.Group; wings: THREE.Mesh[]; arcs: THREE.Line[
   }
   // Soft purple plasma aura surrounding the golden dove (Image 4)
   const aura = new THREE.Mesh(
-    new THREE.SphereGeometry(0.28, 12, 10),
+    DOVE_AURA_GEO,
     applyVfxNoise(new THREE.MeshBasicMaterial({
       color: new THREE.Color("#c084fc").multiplyScalar(1.9),
       transparent: true,
@@ -538,14 +561,14 @@ function createPitBuffFx(): PitBuffFx {
   const root = new THREE.Group();
   // Low-opacity golden protective shield so shoulder doves & purple lightning remain crisp
   const shield = new THREE.Mesh(
-    new THREE.SphereGeometry(1.35, 16, 12),
+    PIT_SHIELD_GEO,
     applyVfxNoise(new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.13, depthWrite: false, blending: THREE.AdditiveBlending }), "swirl", { strength: 0.7 }),
   );
   shield.scale.set(1, 0.92, 1.15);
   const ringMat = applyVfxNoise(new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe89e).multiplyScalar(1.8), transparent: true, opacity: 0.65, depthWrite: false, blending: THREE.AdditiveBlending }), "vortex");
   const violetRingMat = applyVfxNoise(new THREE.MeshBasicMaterial({ color: new THREE.Color(0xd946ef).multiplyScalar(2.2), transparent: true, opacity: 0.58, depthWrite: false, blending: THREE.AdditiveBlending }), "vortex");
-  const ringA = new THREE.Mesh(new THREE.TorusGeometry(1.28, 0.024, 6, 26), ringMat);
-  const ringB = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.02, 6, 26), violetRingMat);
+  const ringA = new THREE.Mesh(PIT_RING_A_GEO, ringMat);
+  const ringB = new THREE.Mesh(PIT_RING_B_GEO, violetRingMat);
   ringA.rotation.x = Math.PI / 2.4;
   ringB.rotation.z = Math.PI / 3;
   const sparkPos = new Float32Array(18 * 3);
@@ -779,6 +802,7 @@ class Game {
   private lowFpsSec = 0;
   private heatSave = readHeatSave();
   private pageHidden = false;
+  private contextLost = false;
   private readonly simPace: FramePace = { t: 0 };
   private readonly renderPace: FramePace = { t: 0 };
   private lastMapAt = 0;
@@ -855,6 +879,14 @@ class Game {
   };
   private readonly onVisibility = (): void => this.syncPageVisibility();
   private readonly onPageHide = (): void => this.syncPageVisibility(true);
+  private readonly onContextLost = (event: Event): void => {
+    event.preventDefault();
+    this.contextLost = true;
+    this.renderer.setAnimationLoop(null);
+  };
+  private readonly onContextRestored = (): void => {
+    this.restoreGpuAfterContext();
+  };
   private acc = 0;
   private time = 0;
   private raceTime = 0;
@@ -1040,6 +1072,7 @@ class Game {
   private blackholeHome: THREE.Object3D | null = null;
   private readonly blobMap = blobShadowTexture();
   private readonly blobGeo = new THREE.PlaneGeometry(2.4, 2.4);
+  private readonly blobMat = new THREE.MeshBasicMaterial({ map: this.blobMap, transparent: true, opacity: 0.72, depthWrite: false });
   private skids: SkidField;
   private impacts: ImpactField;
   private speedLines: SpeedLines;
@@ -1107,6 +1140,7 @@ class Game {
   private pendingOffers = 0;
   private offerOpen = false;
   private readonly autopilot: AutopilotController;
+  private perfOverlay: PerfOverlayHandle | null = null;
 
   constructor(root: HTMLElement) {
     root.replaceChildren();
@@ -1133,6 +1167,8 @@ class Game {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.stage.append(this.renderer.domElement);
+    this.renderer.domElement.addEventListener("webglcontextlost", this.onContextLost, false);
+    this.renderer.domElement.addEventListener("webglcontextrestored", this.onContextRestored, false);
     this.speedLines = createSpeedLines(this.stage);
     this.skids = createSkids(this.scene);
     this.drivingVfx = createDrivingVfx(this.scene);
@@ -1193,6 +1229,10 @@ class Game {
       this.audio.playPitBlackhole(kind);
     });
     this.spawnSoloField();
+    void preloadCharacterGltfs().then(() => {
+      prewarmKartVisualPool();
+      this.warmupTrackGpu();
+    });
 
     this.rebuildTrack();
     this.autopilot = import.meta.env.DEV
@@ -1297,6 +1337,10 @@ class Game {
     this.resizeObserver.observe(this.stage);
     this.resize();
     this.updateCamera(1 / 60);
+    this.perfOverlay = attachPerfOverlay({
+      host: this.stage,
+      onDprChange: () => this.resize(),
+    });
   }
 
   start(): void {
@@ -1309,9 +1353,13 @@ class Game {
 
   dispose(): void {
     this.renderer.setAnimationLoop(null);
+    this.renderer.domElement.removeEventListener("webglcontextlost", this.onContextLost);
+    this.renderer.domElement.removeEventListener("webglcontextrestored", this.onContextRestored);
     document.removeEventListener("visibilitychange", this.onVisibility);
     window.removeEventListener("pagehide", this.onPageHide);
     this.resizeObserver.disconnect();
+    this.perfOverlay?.dispose();
+    this.perfOverlay = null;
     this.autopilot.dispose();
     this.controls.dispose();
     this.pitCutscene.setTunnelStartHandler(null);
@@ -1354,7 +1402,8 @@ class Game {
   }
 
   private frame(now = performance.now()): void {
-    if (this.pageHidden || document.hidden) return;
+    if (this.pageHidden || document.hidden || this.contextLost) return;
+    this.perfOverlay?.beginFrame(this.renderer);
     const idleSim = this.thermalIdleSim();
     const idleRender = this.thermalIdleRender();
     const simDue = paceDue(this.simPace, now, simIntervalMs(idleSim));
@@ -1415,7 +1464,7 @@ class Game {
     this.audio.update();
     const countingDown = this.state === "RACING" && this.countdown > 0;
     const goBanner = this.state === "RACING" && this.countdown <= 0 && this.goTimer < RACE.goBanner;
-    if (countingDown || goBanner || isPitCutscene(this.state)) this.audio.setBgmDuck(true, 0.15);
+    if (countingDown || goBanner || isPitCutscene(this.state)) this.audio.setBgmDuck(true, 0.25);
     else this.audio.setBgmDuck(false);
     this.updateHud();
     if (this.state === "FINISH" && this.ceremonyLeft <= 0 && !this.resultsShown) this.showResults();
@@ -1426,6 +1475,7 @@ class Game {
     if (warp && this.blackhole) this.renderer.render(this.blackhole.scene, this.blackhole.camera);
     else if (this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
+    this.perfOverlay?.tick(now, this.renderer);
     if (import.meta.env.DEV) {
       const body = this.racers.find((racer) => racer.body.isPlayer)?.body;
       if (body) {
@@ -2047,24 +2097,32 @@ class Game {
     this.clearCloverRewards();
     this.clearCloverGraceAll();
     this.pitCutscene.play("enter", this.pitVideoSoundOn());
-    this.audio.setBgmDuck(true, 0.15);
+    this.audio.setBgmDuck(true, 0.25);
+    this.audio.recoverBgm();
     this.audio.warp();
   }
 
   private tickPitCutscene(): void {
     const done = this.pitCutscene.consumeDone();
-    if (!done) return;
-    if (done === "enter") {
-      this.enterPit();
+    const stuckEnter = this.state === "PIT_ENTER_VIDEO" && this.pitCutscene.holdingWhite() && this.pitCutscene.whiteHoldMs() >= 500;
+    const stuckExit = this.state === "PIT_EXIT_VIDEO" && this.pitCutscene.holdingWhite() && this.pitCutscene.whiteHoldMs() >= 500;
+    if (!done && !stuckEnter && !stuckExit) return;
+    if (done === "enter" || stuckEnter) {
+      if (this.state === "PIT_ENTER_VIDEO") {
+        this.enterPit();
+        this.syncPitIsolationView();
+      }
       this.pitCutscene.releaseWhiteout();
       this.audio.stopPitBlackhole(0.18);
       this.audio.setBgmDuck(false);
+      this.audio.recoverBgm();
       return;
     }
     this.finishExitVideo();
     this.pitCutscene.releaseWhiteout();
     this.audio.stopPitBlackhole(0.18);
     this.audio.setBgmDuck(false);
+    this.audio.recoverBgm();
   }
 
   private startExitVideo(): void {
@@ -2096,7 +2154,8 @@ class Game {
     this.restoreSkillSky();
     this.skillVfx.reset();
     this.pitCutscene.flashThenPlayExit(this.pitVideoSoundOn());
-    this.audio.setBgmDuck(true, 0.15);
+    this.audio.setBgmDuck(true, 0.25);
+    this.audio.recoverBgm();
     this.audio.exitBoost();
   }
 
@@ -6626,12 +6685,61 @@ class Game {
     }
     this.applyAtmosphere(this.view.atmosphere);
     this.protectUnlitVisibility(this.view.object);
+    compressSceneTextures(this.scene);
     this.syncKartShadows();
     this.currentBuiltTrackId = this.trackId;
     this.drivingVfx.reset();
     this.itemVfx.reset();
     this.layoutGrid();
     this.applyThermalProfile();
+    for (const racer of this.racers) this.ensurePitBuffFx(racer);
+    requestAnimationFrame(() => this.warmupTrackGpu());
+  }
+
+  private warmupTrackGpu(): void {
+    const interior = this.pitHubInterior;
+    const renderWarm = (): void => {
+      if (!this.view) return;
+      this.renderer.compile(this.scene, this.camera);
+      const target = new THREE.WebGLRenderTarget(8, 8);
+      const previous = this.renderer.getRenderTarget();
+      this.renderer.setRenderTarget(target);
+      this.renderer.render(this.scene, this.camera);
+      if (this.blackhole) this.renderer.render(this.blackhole.scene, this.blackhole.camera);
+      this.renderer.setRenderTarget(previous);
+      target.dispose();
+    };
+    const warmHidden = (): void => {
+      if (!this.view) return;
+      const restore: { obj: THREE.Object3D; visible: boolean }[] = [];
+      const show = (obj: THREE.Object3D | null | undefined): void => {
+        if (!obj) return;
+        restore.push({ obj, visible: obj.visible });
+        obj.visible = true;
+      };
+      show(interior);
+      for (const crew of this.crews) show(crew.group);
+      for (const child of this.scene.children) {
+        if (!child.visible) show(child);
+      }
+      for (const fx of this.pitBuffFx.values()) show(fx.root);
+      renderWarm();
+      for (const item of restore) item.obj.visible = item.visible;
+      if (interior) interior.visible = isPitLocked(this.state);
+      if (!isPitLocked(this.state)) {
+        for (const crew of this.crews) crew.group.visible = false;
+      }
+    };
+    renderWarm();
+    requestAnimationFrame(() => {
+      if (interior && this.pitHubInterior !== interior) return;
+      warmHidden();
+    });
+    const decor = interior?.userData.pitHubDecor as PitHubDecor | undefined;
+    void decor?.ready.then(() => {
+      if (this.pitHubInterior !== interior) return;
+      requestAnimationFrame(warmHidden);
+    });
   }
 
   private releaseBuiltTrack(): void {
@@ -6770,6 +6878,9 @@ class Game {
         if (shader.isShaderMaterial && shader.blending === THREE.AdditiveBlending) shader.toneMapped = false;
         const std = entry as THREE.MeshStandardMaterial;
         if (std.isMeshStandardMaterial && std.emissiveIntensity >= 0.8) std.toneMapped = false;
+        if (std.isMeshStandardMaterial && isLowPowerGpu()) {
+          std.metalness = Math.min(std.metalness ?? 0, 0.25);
+        }
       }
     });
   }
@@ -6886,7 +6997,7 @@ class Game {
       this.netTargets.delete(racer.body.id);
       this.netMotion.delete(racer.body.id);
       racer.blob.removeFromParent();
-      disposeKartVisual(racer.visual);
+      releaseKartVisual(racer.visual);
       this.racers.splice(i, 1);
     }
   }
@@ -6901,7 +7012,7 @@ class Game {
       return racer;
     }
     const body = createKartBody(id, character, false, this.racers.length);
-    const visual = createCharacterKart(character);
+    const visual = acquireKartVisual(character);
     this.scene.add(visual.root);
     this.paint(visual);
     racer = { body, visual, visY: 0, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() };
@@ -6935,7 +7046,7 @@ class Game {
       const id = soloKartId(slot);
       const character = player ? this.playerId : aiChars[slot] ?? RACE_ROSTER[slot % RACE_ROSTER.length];
       const body = createKartBody(id, character, player, slot);
-      const visual = createCharacterKart(character);
+      const visual = acquireKartVisual(character);
       this.scene.add(visual.root);
       this.paint(visual);
       this.racers.push({ body, visual, visY: 0, visPitch: 0, visRoll: 0, visReady: false, willy: 0, landDip: 0, trickSpin: 0, hitSpin: 0, lastRank: 0, overtakeUntil: 0, blob: this.makeBlob() });
@@ -7413,7 +7524,31 @@ class Game {
     this.simPace.t = 0;
     this.renderPace.t = 0;
     this.audio.setPaused(false);
-    this.renderer.setAnimationLoop((time) => this.frame(time));
+    this.audio.recoverBgm();
+    if (!this.contextLost) this.renderer.setAnimationLoop((time) => this.frame(time));
+  }
+
+  private restoreGpuAfterContext(): void {
+    this.contextLost = false;
+    this.fallbackEnv = rebuildFallbackEnv(this.renderer, this.fallbackEnv);
+    if (this.hdriHandle && rebuildHdriEnv(this.renderer, this.hdriHandle) && !this.pitLookActive) {
+      this.applyHdriLook(0);
+    } else {
+      this.scene.environment = this.fallbackEnv;
+    }
+    restoreObjectGpu(this.scene);
+    this.hemi.intensity = Math.max(this.hemi.intensity, isMobileGpu() ? 0.72 : this.hemi.intensity);
+    this.sun.intensity = Math.max(this.sun.intensity, isMobileGpu() ? 1.35 : this.sun.intensity);
+    this.ambient.intensity = Math.max(this.ambient.intensity, isMobileGpu() ? 0.28 : this.ambient.intensity);
+    this.renderer.shadowMap.enabled = !isLowPowerGpu();
+    this.warmupTrackGpu();
+    this.audio.recoverBgm();
+    if (!this.pageHidden && !document.hidden) {
+      this.clock.getDelta();
+      this.simPace.t = 0;
+      this.renderPace.t = 0;
+      this.renderer.setAnimationLoop((time) => this.frame(time));
+    }
   }
 
   private chooseHeatSave(on: boolean): void {
@@ -7434,6 +7569,7 @@ class Game {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.sun.castShadow = !lowPower;
     this.syncKartShadows();
+    this.protectUnlitVisibility(this.scene);
     for (const racer of this.racers) {
       racer.visual.boostLight.visible = !lowPower && racer.body.isPlayer;
       racer.visual.headLight.visible = !lowPower && racer.body.isPlayer;
@@ -7461,7 +7597,7 @@ class Game {
     let racer = owner;
     if (!racer) {
       const body = createKartBody(pose.id, pose.character, false);
-      const visual = createCharacterKart(pose.character);
+      const visual = acquireKartVisual(pose.character);
       visual.root.position.set(pose.x, pose.y, pose.z);
       visual.root.rotation.y = pose.yaw;
       this.scene.add(visual.root);
@@ -7563,12 +7699,12 @@ class Game {
     if (index < 0 || this.isLocalKart(this.racers[index].body)) return;
     const [racer] = this.racers.splice(index, 1);
     racer.blob.removeFromParent();
-    disposeKartVisual(racer.visual);
+    releaseKartVisual(racer.visual);
   }
 
   private rebuildVisual(racer: Racer): void {
     const previous = racer.visual;
-    const created = createCharacterKart(racer.body.characterId);
+    const created = acquireKartVisual(racer.body.characterId);
     const home = previous.root.parent ?? this.scene;
     if (finite3(previous.root.position.x, previous.root.position.y, previous.root.position.z)) created.root.position.copy(previous.root.position);
     else created.root.position.set(finiteOrZero(racer.body.x), finiteOrZero(racer.body.y), finiteOrZero(racer.body.z));
@@ -7582,7 +7718,7 @@ class Game {
     racer.visualFxActive = false;
     const fx = this.pitBuffFx.get(racer.body.id);
     if (fx) created.tilt.add(fx.root);
-    disposeKartVisual(previous);
+    releaseKartVisual(previous);
     this.paint(created);
     restoreKartVisual(created);
     this.syncKartShadows();
@@ -7900,7 +8036,8 @@ class Game {
     this.portraitDashAt = -1;
     this.camera.updateProjectionMatrix();
     const pixelCap = mobilePixelCap(this.heatSave, this.adaptiveDpr > 0);
-    const ratio = Math.min(window.devicePixelRatio || 1, DPR_HARD_CAP, pixelCap);
+    const forcedDpr = this.perfOverlay?.dprOverride() ?? null;
+    const ratio = forcedDpr ?? Math.min(window.devicePixelRatio || 1, DPR_HARD_CAP, pixelCap);
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height, false);
     if (this.composer) {
@@ -7912,10 +8049,7 @@ class Game {
   };
 
   private makeBlob(): THREE.Mesh {
-    const mesh = new THREE.Mesh(
-      this.blobGeo,
-      new THREE.MeshBasicMaterial({ map: this.blobMap, transparent: true, opacity: 0.72, depthWrite: false }),
-    );
+    const mesh = new THREE.Mesh(this.blobGeo, this.blobMat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.renderOrder = 1;
     this.scene.add(mesh);

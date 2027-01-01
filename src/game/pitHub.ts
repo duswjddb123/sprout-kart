@@ -1,4 +1,5 @@
 import { batchStaticMeshes } from "./staticBatch";
+import { finishInstances, UNIT_BOX, writeInstance } from "./gpuResources";
 import { textureAnisotropy } from "./thermal";
 import * as THREE from "three";
 import { applyEmissiveNoise, applyMetalGrain, createTunnelMaterial, VFX_NOISE_GLSL, vfxNoiseUniform } from "../utils/vfxNoise";
@@ -1736,7 +1737,12 @@ export function verifyPitNetwork(track: TrackRuntime): void {
   console.info(`[pit-gate] boundaryMismatch=${openMismatch} visualIntentMismatch=${visualMismatch} leftOpen=${leftOpen} rightOpen=${rightOpen} hubOpenings=${network.pitHubBoundary.openings.length}`);
 }
 
+const pitSignCache = new Map<string, THREE.CanvasTexture>();
+
 function signTexture(title: string, fill: string): THREE.CanvasTexture {
+  const key = `${title}|${fill}`;
+  const cached = pitSignCache.get(key);
+  if (cached) return cached;
   const canvas = document.createElement("canvas");
   canvas.width = 512;
   canvas.height = 128;
@@ -1752,6 +1758,7 @@ function signTexture(title: string, fill: string): THREE.CanvasTexture {
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
+  pitSignCache.set(key, texture);
   return texture;
 }
 
@@ -1848,7 +1855,13 @@ function addDeckSupports(root: THREE.Group, track: TrackRuntime, samples: PitRoa
   }
 }
 
-function canvasTexture(paint: (ctx: CanvasRenderingContext2D, width: number, height: number) => void, width: number, height: number): THREE.CanvasTexture {
+const pitCanvasCache = new Map<string, THREE.CanvasTexture>();
+
+function canvasTexture(paint: (ctx: CanvasRenderingContext2D, width: number, height: number) => void, width: number, height: number, cacheKey?: string): THREE.CanvasTexture {
+  if (cacheKey) {
+    const hit = pitCanvasCache.get(cacheKey);
+    if (hit) return hit;
+  }
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -1856,6 +1869,7 @@ function canvasTexture(paint: (ctx: CanvasRenderingContext2D, width: number, hei
   if (ctx) paint(ctx, width, height);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
+  if (cacheKey) pitCanvasCache.set(cacheKey, texture);
   return texture;
 }
 
@@ -1864,7 +1878,11 @@ export const PIT_CHANGE_SIGN_TEX_H = 512;
 export const PIT_CHANGE_SIGN_ASPECT = 3;
 
 /** Large high-contrast "CHANGE →" / "← CHANGE" board shared by every pit guide sign. */
+const pitChangeSignMats = new Map<"left" | "right", THREE.MeshBasicMaterial>();
+
 export function createPitChangeSignMaterial(side: "left" | "right"): THREE.MeshBasicMaterial {
+  const cached = pitChangeSignMats.get(side);
+  if (cached) return cached;
   const map = canvasTexture((ctx, width, height) => {
     ctx.fillStyle = "#111827";
     ctx.fillRect(0, 0, width, height);
@@ -1927,7 +1945,9 @@ export function createPitChangeSignMaterial(side: "left" | "right"): THREE.MeshB
   map.generateMipmaps = true;
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
-  return new THREE.MeshBasicMaterial({ map, side: THREE.FrontSide, toneMapped: false, fog: false });
+  const material = new THREE.MeshBasicMaterial({ map, side: THREE.FrontSide, toneMapped: false, fog: false });
+  pitChangeSignMats.set(side, material);
+  return material;
 }
 
 /** Chevron arrows and bright side lines confined to the pit branch lane, from the fork mouth into the portal. */
@@ -2142,7 +2162,7 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
           ctx.closePath();
           ctx.fill();
         }
-      }, 256, 64);
+      }, 256, 64, "spent-stripe");
       const spentWallMat = new THREE.MeshStandardMaterial({
         map: spentStripeMap,
         emissive: 0x7c3aed,
@@ -2171,7 +2191,7 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText("◀ 이번 랩 피트 완료 · 트랙 유도", width * 0.5, height * 0.52);
-      }, 640, 96);
+      }, 640, 96, "spent-label");
       const spentSign = new THREE.Mesh(
         new THREE.PlaneGeometry(5.8, 0.92),
         new THREE.MeshBasicMaterial({ map: spentLabelMap, side: THREE.DoubleSide }),
@@ -2271,7 +2291,7 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
             ctx.fillRect(x, y, cell, cell);
           }
         }
-      }, 256, 64),
+      }, 256, 64, "pit-checker"),
     });
     const checkerTop = new THREE.Mesh(new THREE.BoxGeometry(innerW + frameT * 2, 0.28, 0.18), checkerMat);
     checkerTop.position.set(0, innerH + 0.55, 0.2);
@@ -2325,7 +2345,7 @@ function addBlackholeGates(root: THREE.Group, track: TrackRuntime, network: NonN
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(wall < 0 ? ">>>>" : "<<<<", width * 0.5, height * 0.55);
-      }, 256, 64);
+      }, 256, 64, wall < 0 ? "pit-guide-l" : "pit-guide-r");
       const guide = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.4), new THREE.MeshBasicMaterial({ map: guideMap, transparent: true, side: THREE.DoubleSide }));
       guide.position.set(wall * (innerW * 0.5 - 0.15), 1.35, 2.4);
       guide.rotation.y = wall > 0 ? -Math.PI / 2 : Math.PI / 2;
@@ -2455,6 +2475,7 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
   let hubFence = 0;
   let hubOpen = 0;
   const fenceSteps = 96;
+  const fenceItems: { x: number; y: number; z: number; yaw: number; len: number }[] = [];
   for (let i = 0; i < fenceSteps; i += 1) {
     const a0 = (i / fenceSteps) * Math.PI * 2;
     const a1 = ((i + 1) / fenceSteps) * Math.PI * 2;
@@ -2473,15 +2494,30 @@ export function buildPitHubView(track: TrackRuntime): { object: THREE.Group; occ
     const x1 = network.hub.center.x + Math.cos(a1) * network.hub.radius;
     const z1 = network.hub.center.z + Math.sin(a1) * network.hub.radius;
     const len = Math.hypot(x1 - x0, z1 - z0);
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(0.42, SIDE_FENCE_HEIGHT, len), fenceMat);
-    wall.position.set((x0 + x1) * 0.5, network.hub.groundY + SIDE_FENCE_HEIGHT * 0.5, (z0 + z1) * 0.5);
-    wall.rotation.y = Math.atan2(x1 - x0, z1 - z0);
-    wall.userData.hubFence = true;
-    wall.userData.sideFence = true;
-    interior.add(wall);
+    fenceItems.push({
+      x: (x0 + x1) * 0.5,
+      y: network.hub.groundY + SIDE_FENCE_HEIGHT * 0.5,
+      z: (z0 + z1) * 0.5,
+      yaw: Math.atan2(x1 - x0, z1 - z0),
+      len,
+    });
     hubFence += 1;
   }
+  if (fenceItems.length > 0) {
+    const fenceMesh = new THREE.InstancedMesh(UNIT_BOX, fenceMat, fenceItems.length);
+    fenceItems.forEach((item, index) => {
+      writeInstance(fenceMesh, index, item, item.yaw, { x: 0.42, y: SIDE_FENCE_HEIGHT, z: item.len });
+    });
+    finishInstances(fenceMesh);
+    fenceMesh.userData.hubFence = true;
+    fenceMesh.userData.sideFence = true;
+    interior.add(fenceMesh);
+    occluders.push(fenceMesh);
+  }
   root.add(interior);
+  const keepInterior = (): void => undefined;
+  batchStaticMeshes(interior, [...interior.children], keepInterior);
+  batchStaticMeshes(root, root.children.filter((obj) => obj !== interior), keepInterior);
   console.info(`[pit-hub-fence] walls=${hubFence} openings=${hubOpen} expectedOpenings=${network.pitHubBoundary.openings.length}`);
 
   if (!USE_BLACKHOLE_PIT_TUNNEL) network.lanes.forEach((lane, laneIndex) => {
@@ -2638,6 +2674,8 @@ export interface PitCutsceneController {
   abort: () => void;
   whiteout: () => number;
   consumeDone: () => PitCutsceneKind | null;
+  holdingWhite: () => boolean;
+  whiteHoldMs: () => number;
   releaseWhiteout: () => void;
   setTunnelStartHandler: (handler: ((kind: PitCutsceneKind) => void) | null) => void;
 }
@@ -2656,9 +2694,13 @@ function lockPitTunnelVideo(video: HTMLVideoElement): void {
   video.muted = true;
   video.defaultMuted = true;
   video.volume = 0;
+  video.playsInline = true;
   video.defaultPlaybackRate = rate;
   video.playbackRate = rate;
+  video.preload = "auto";
   video.setAttribute("muted", "");
+  video.setAttribute("playsinline", "");
+  video.setAttribute("webkit-playsinline", "");
 }
 
 let pitTunnelSoundHandler: ((kind: PitCutsceneKind) => void) | null = null;
@@ -2696,6 +2738,9 @@ export function createPitCutscene(): PitCutsceneController {
   let holdSwitch = false;
   let holdFrames = 0;
   let waitingRelease = false;
+  let waitingSince = 0;
+  let lastVideoTime = -1;
+  let stallSec = 0;
 
   const setWhite = (value: number): void => {
     white = Math.max(0, Math.min(1, value));
@@ -2752,6 +2797,8 @@ export function createPitCutscene(): PitCutsceneController {
     holdSwitch = false;
     holdFrames = 0;
     waitingRelease = false;
+    lastVideoTime = -1;
+    stallSec = 0;
     done = null;
     setWhite(0);
     if (!video) {
@@ -2826,6 +2873,7 @@ export function createPitCutscene(): PitCutsceneController {
         if (holdFrames <= 0) {
           holdSwitch = false;
           waitingRelease = true;
+          waitingSince = performance.now();
           done = kind;
         }
         return;
@@ -2848,6 +2896,23 @@ export function createPitCutscene(): PitCutsceneController {
       if (!video || video.error || wallElapsed >= timeout) {
         beginFallback();
         return;
+      }
+      if (!playStarted && wallElapsed >= 0.4) {
+        beginFallback();
+        return;
+      }
+      if (playStarted && video.readyState < 2 && wallElapsed >= 0.4) {
+        beginFallback();
+        return;
+      }
+      if (playStarted && video.readyState >= 2) {
+        if (lastVideoTime >= 0 && Math.abs(video.currentTime - lastVideoTime) < 0.001) stallSec += dt;
+        else stallSec = 0;
+        lastVideoTime = video.currentTime;
+        if (stallSec >= 1.2) {
+          beginFallback();
+          return;
+        }
       }
       lockPitTunnelVideo(video);
       if (video.paused && playStarted && video.currentTime < dur - 0.05) {
@@ -2872,6 +2937,8 @@ export function createPitCutscene(): PitCutsceneController {
       holdSwitch = false;
       holdFrames = 0;
       waitingRelease = false;
+      lastVideoTime = -1;
+      stallSec = 0;
       done = null;
       setWhite(0);
       hideVideo();
@@ -2890,6 +2957,8 @@ export function createPitCutscene(): PitCutsceneController {
       done = null;
       return value;
     },
+    holdingWhite: () => waitingRelease,
+    whiteHoldMs: () => (waitingRelease ? performance.now() - waitingSince : 0),
     releaseWhiteout() {
       if (!waitingRelease) return;
       waitingRelease = false;

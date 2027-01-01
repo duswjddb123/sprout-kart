@@ -26,6 +26,7 @@ import { resolveTutorialZones } from "./tracks/tutorialLayout";
 import { TUTORIAL_CLOVER_GIFT_CAP, TUTORIAL_CLOVER_LANE_SPACING_M, TUTORIAL_CLOVER_LANE_ROW_LAT_M } from "./tutorialSteps";
 import { wallPenetration } from "./solidWalls";
 import type { KartBody } from "./physics";
+import { finishInstances, hideInstance } from "./gpuResources";
 
 export type RoadGift = "clover" | "rose";
 
@@ -244,6 +245,7 @@ function placeTutorialGifts(root: THREE.Group, gifts: Gift[], track: TrackRuntim
 function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime): PickupField {
   const foundBuf: RoadGift[] = [];
   const activeBuf: { kind: RoadGift; x: number; y: number; z: number }[] = [];
+  ensureGiftBatches(root);
   return {
     object: root,
     update(time, dt, camX, camZ) {
@@ -289,6 +291,7 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
           gift.floater.scale.setScalar(gift.restScale * bounce);
         }
       }
+      syncGiftBatches(root, gifts);
     },
     gather(_kartId, x, y, z, kartRadius, cloverBonus = 0) {
       foundBuf.length = 0;
@@ -558,6 +561,12 @@ function createPickupField(root: THREE.Group, gifts: Gift[], track: TrackRuntime
       });
       geometries.forEach((geometry) => geometry.dispose());
       materials.forEach((material) => material.dispose());
+      const batches = root.userData.giftBatches as GiftBatches | undefined;
+      if (batches) {
+        for (const mesh of [...batches.clover.floaters, batches.clover.ring, ...batches.rose.floaters, batches.rose.ring]) {
+          mesh.dispose();
+        }
+      }
       root.removeFromParent();
     },
   };
@@ -776,6 +785,7 @@ const cloverRingGeo = new THREE.TorusGeometry(0.72, 0.045, 8, 24);
 const roseRingGeo = new THREE.TorusGeometry(0.7, 0.04, 8, 24);
 const stalkGeo = new THREE.CylinderGeometry(0.035, 0.05, 0.36, 6);
 const thornGeo = new THREE.ConeGeometry(0.03, 0.1, 4);
+for (const geometry of [leafGeo, budGeo, cloverRingGeo, roseRingGeo, stalkGeo, thornGeo]) geometry.userData.shared = true;
 leafGeo.userData.shared = true;
 budGeo.userData.shared = true;
 cloverRingGeo.userData.shared = true;
@@ -853,13 +863,122 @@ function finishGiftProto(anchor: THREE.Group, floater: THREE.Group): THREE.Group
   return anchor;
 }
 
-function cloneGiftProto(proto: THREE.Group): THREE.Group {
-  const clone = proto.clone(true);
-  clone.traverse((obj) => {
+const GIFT_INSTANCE_CAP = 256;
+const _giftHide = new THREE.Matrix4().makeScale(0, 0, 0);
+
+interface GiftKindBatch {
+  floaters: THREE.InstancedMesh[];
+  ring: THREE.InstancedMesh;
+}
+
+interface GiftBatches {
+  clover: GiftKindBatch;
+  rose: GiftKindBatch;
+}
+
+function protoLayers(proto: THREE.Group): { floaters: THREE.Mesh[]; ring: THREE.Mesh } {
+  const floater = proto.children[0] as THREE.Group;
+  const floaters: THREE.Mesh[] = [];
+  floater.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
-    if (mesh.isMesh) markGiftMesh(mesh);
+    if (mesh.isMesh) floaters.push(mesh);
   });
-  return clone;
+  return { floaters, ring: proto.children[1] as THREE.Mesh };
+}
+
+function makeKindBatch(proto: THREE.Group): GiftKindBatch {
+  const layers = protoLayers(proto);
+  const floaters = layers.floaters.map((mesh) => {
+    const instanced = new THREE.InstancedMesh(mesh.geometry, mesh.material, GIFT_INSTANCE_CAP);
+    instanced.frustumCulled = false;
+    instanced.castShadow = false;
+    instanced.receiveShadow = false;
+    instanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < GIFT_INSTANCE_CAP; i += 1) hideInstance(instanced, i);
+    finishInstances(instanced);
+    instanced.frustumCulled = false;
+    return instanced;
+  });
+  const ring = new THREE.InstancedMesh(layers.ring.geometry, layers.ring.material, GIFT_INSTANCE_CAP);
+  ring.frustumCulled = false;
+  ring.castShadow = false;
+  ring.receiveShadow = false;
+  ring.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  for (let i = 0; i < GIFT_INSTANCE_CAP; i += 1) hideInstance(ring, i);
+  finishInstances(ring);
+  ring.frustumCulled = false;
+  return { floaters, ring };
+}
+
+function ensureGiftBatches(root: THREE.Group): GiftBatches {
+  const existing = root.userData.giftBatches as GiftBatches | undefined;
+  if (existing) return existing;
+  cloverMesh();
+  roseMesh();
+  const batches: GiftBatches = {
+    clover: makeKindBatch(cloverProto!),
+    rose: makeKindBatch(roseProto!),
+  };
+  for (const mesh of [...batches.clover.floaters, batches.clover.ring, ...batches.rose.floaters, batches.rose.ring]) {
+    root.add(mesh);
+  }
+  root.userData.giftBatches = batches;
+  return batches;
+}
+
+function syncGiftBatches(root: THREE.Group, gifts: Gift[]): void {
+  const batches = ensureGiftBatches(root);
+  let cloverIndex = 0;
+  let roseIndex = 0;
+  for (const gift of gifts) {
+    const batch = gift.kind === "clover" ? batches.clover : batches.rose;
+    const index = gift.kind === "clover" ? cloverIndex : roseIndex;
+    if (gift.kind === "clover") cloverIndex += 1;
+    else roseIndex += 1;
+    if (index >= GIFT_INSTANCE_CAP) continue;
+    gift.mesh.updateMatrixWorld(true);
+    const showBody = gift.mesh.visible && gift.floater.visible;
+    const showRing = gift.mesh.visible && gift.mesh.children[1].visible;
+    if (showBody) {
+      gift.floater.updateWorldMatrix(true, false);
+      for (const layer of batch.floaters) layer.setMatrixAt(index, gift.floater.matrixWorld);
+    } else {
+      for (const layer of batch.floaters) layer.setMatrixAt(index, _giftHide);
+    }
+    if (showRing) {
+      gift.mesh.children[1].updateWorldMatrix(true, false);
+      batch.ring.setMatrixAt(index, gift.mesh.children[1].matrixWorld);
+    } else {
+      batch.ring.setMatrixAt(index, _giftHide);
+    }
+  }
+  const hideRest = (batch: GiftKindBatch, used: number): void => {
+    for (let i = used; i < GIFT_INSTANCE_CAP; i += 1) {
+      for (const layer of batch.floaters) layer.setMatrixAt(i, _giftHide);
+      batch.ring.setMatrixAt(i, _giftHide);
+    }
+    for (const layer of batch.floaters) layer.instanceMatrix.needsUpdate = true;
+    batch.ring.instanceMatrix.needsUpdate = true;
+  };
+  hideRest(batches.clover, cloverIndex);
+  hideRest(batches.rose, roseIndex);
+}
+
+function dummyGiftMesh(proto: THREE.Group): THREE.Group {
+  const mesh = new THREE.Group();
+  const floater = new THREE.Group();
+  const ring = new THREE.Object3D();
+  const protoFloater = proto.children[0] as THREE.Group;
+  const protoRing = proto.children[1];
+  floater.scale.copy(protoFloater.scale);
+  floater.position.copy(protoFloater.position);
+  floater.quaternion.copy(protoFloater.quaternion);
+  ring.position.copy(protoRing.position);
+  ring.quaternion.copy(protoRing.quaternion);
+  ring.scale.copy(protoRing.scale);
+  mesh.userData.seatLift = proto.userData.seatLift ?? 0;
+  mesh.add(floater, ring);
+  return mesh;
 }
 
 function cloverMesh(): THREE.Group {
@@ -889,7 +1008,7 @@ function cloverMesh(): THREE.Group {
     anchor.add(floater, ring);
     cloverProto = finishGiftProto(anchor, floater);
   }
-  return cloneGiftProto(cloverProto);
+  return dummyGiftMesh(cloverProto);
 }
 
 function roseMesh(): THREE.Group {
@@ -928,5 +1047,5 @@ function roseMesh(): THREE.Group {
     anchor.add(floater, ring);
     roseProto = finishGiftProto(anchor, floater);
   }
-  return cloneGiftProto(roseProto);
+  return dummyGiftMesh(roseProto);
 }

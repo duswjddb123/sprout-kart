@@ -1,6 +1,8 @@
 import { isLowPowerGpu, textureAnisotropy } from "./thermal";
+import { capStandardMaterial, prepareGpuTexture } from "./gpuMemory";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { getCharacter, type CharacterId, type DriveMode } from "../config/constants";
 import { applyFlameNoise, applySmokePoints, applyVfxNoise, getSparkTexture, isSharedVfxTexture } from "../utils/vfxNoise";
 
@@ -192,6 +194,7 @@ function sharedGeo<T extends THREE.BufferGeometry>(key: string, make: () => T): 
   const hit = sharedGeos.get(key);
   if (hit) return hit as T;
   const created = make();
+  created.userData.sharedGpu = true;
   sharedGeos.set(key, created);
   return created;
 }
@@ -261,6 +264,7 @@ function canvasTex(width: number, height: number, draw: (ctx: CanvasRenderingCon
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = textureAnisotropy();
+  prepareGpuTexture(texture, "model");
   return texture;
 }
 
@@ -834,7 +838,7 @@ function captureKartGuard(visual: KartVisual): void {
   const seen = new Set<THREE.Material>();
   visual.root.frustumCulled = false;
   visual.root.traverse((obj) => {
-    obj.frustumCulled = false;
+    obj.frustumCulled = isLowPowerGpu() && obj !== visual.root;
   });
   const visit = (obj: THREE.Object3D): void => {
     if (!obj.visible || fx.has(obj) || obj.userData.kartAttachment) return;
@@ -1039,6 +1043,39 @@ function buildTanuki(store: Bag, tilt: THREE.Group, head: THREE.Group, scarf: TH
   return { wheels, sway: [earL, earR, tail, star, clover] };
 }
 
+const kartVisualPool = new Map<CharacterId, KartVisual[]>();
+
+export function acquireKartVisual(id: CharacterId): KartVisual {
+  const pooled = kartVisualPool.get(id)?.pop();
+  if (pooled) {
+    pooled.root.visible = true;
+    restoreKartVisual(pooled);
+    return pooled;
+  }
+  return createCharacterKart(id);
+}
+
+export function releaseKartVisual(visual: KartVisual): void {
+  visual.root.removeFromParent();
+  visual.root.visible = false;
+  const list = kartVisualPool.get(visual.id) ?? [];
+  list.push(visual);
+  kartVisualPool.set(visual.id, list);
+}
+
+export function preloadCharacterGltfs(): Promise<void> {
+  const ids: CharacterId[] = ["bear", "hamster", "tanuki", "bull"];
+  return Promise.all(ids.map((id) => prepareCharacterGltf(id))).then(() => undefined);
+}
+
+export function prewarmKartVisualPool(): void {
+  const ids: CharacterId[] = ["bear", "hamster", "tanuki", "bull"];
+  for (const id of ids) {
+    if ((kartVisualPool.get(id)?.length ?? 0) > 0) continue;
+    releaseKartVisual(createCharacterKart(id));
+  }
+}
+
 export function createCharacterKart(id: CharacterId): KartVisual {
   const rig = emptyRig();
   const built =
@@ -1102,8 +1139,10 @@ function prepareCharacterGltf(id: CharacterId): Promise<THREE.Object3D | null> {
           if (!mesh.isMesh) return;
           mesh.castShadow = false;
           mesh.receiveShadow = false;
+          mesh.geometry.userData.sharedGpu = true;
           const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           for (const material of materials) {
+            material.userData.sharedGpu = true;
             const std = material as THREE.MeshStandardMaterial;
             if (std.map) {
               std.map.colorSpace = THREE.SRGBColorSpace;
@@ -1115,9 +1154,11 @@ function prepareCharacterGltf(id: CharacterId): Promise<THREE.Object3D | null> {
               std.emissiveMap.needsUpdate = true;
             }
             std.envMapIntensity = 1.15;
+            capStandardMaterial(material);
             std.needsUpdate = true;
           }
         });
+        mergeSiblingKartMeshes(model);
         resolve(model);
       },
       undefined,
@@ -1229,6 +1270,46 @@ function hideProceduralKartBody(visual: KartVisual): void {
   visual.steerWheel = null;
 }
 
+function mergeSiblingKartMeshes(root: THREE.Object3D): void {
+  if (!isLowPowerGpu()) return;
+  const mergeParent = (parent: THREE.Object3D): void => {
+    for (const child of [...parent.children]) mergeParent(child);
+    if (/wheel|tire|rim|steer/i.test(parent.name)) return;
+    const buckets = new Map<string, THREE.Mesh[]>();
+    for (const child of parent.children) {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh || Array.isArray(mesh.material) || (mesh as THREE.SkinnedMesh).isSkinnedMesh) continue;
+      const key = (mesh.material as THREE.Material).uuid;
+      const list = buckets.get(key) ?? [];
+      list.push(mesh);
+      buckets.set(key, list);
+    }
+    for (const meshes of buckets.values()) {
+      if (meshes.length < 2) continue;
+      const geos: THREE.BufferGeometry[] = [];
+      for (const mesh of meshes) {
+        mesh.updateMatrix();
+        const geo = mesh.geometry.clone();
+        geo.applyMatrix4(mesh.matrix);
+        geos.push(geo);
+      }
+      const merged = mergeGeometries(geos, false);
+      for (const geo of geos) geo.dispose();
+      if (!merged) continue;
+      merged.userData.sharedGpu = true;
+      const combined = new THREE.Mesh(merged, meshes[0].material);
+      combined.castShadow = false;
+      combined.receiveShadow = false;
+      combined.frustumCulled = false;
+      combined.name = meshes[0].name;
+      parent.add(combined);
+      for (const mesh of meshes) parent.remove(mesh);
+    }
+  };
+  root.updateMatrixWorld(true);
+  mergeParent(root);
+}
+
 function cloneSharedKartModel(template: THREE.Object3D): THREE.Object3D {
   const model = template.clone(true);
   const source: THREE.Mesh[] = [];
@@ -1250,7 +1331,7 @@ function cloneSharedKartModel(template: THREE.Object3D): THREE.Object3D {
     to.material = from.material;
     to.castShadow = false;
     to.receiveShadow = false;
-    to.frustumCulled = false;
+    to.frustumCulled = isLowPowerGpu();
   }
   return model;
 }
@@ -1259,7 +1340,6 @@ function mountExternalModel(visual: KartVisual): void {
   if (!CHARACTER_GLB_PATHS[visual.id]) return;
   void prepareCharacterGltf(visual.id).then((template) => {
     if (!template || visual.guard.external) return;
-    if (!visual.root.parent) visual.root.visible = true;
     restoreKartVisual(visual);
     const target = measureKartFootprint(visual);
     const model = cloneSharedKartModel(template);
@@ -1294,7 +1374,10 @@ export function disposeKartVisual(visual: KartVisual): void {
   visual.root.removeFromParent();
   visual.portrait = null;
   for (const texture of visual.bag.textures) texture.dispose();
-  for (const geometry of visual.bag.geos) geometry.dispose();
+  for (const geometry of visual.bag.geos) {
+    if (geometry.userData.sharedGpu) continue;
+    geometry.dispose();
+  }
   for (const material of visual.bag.mats) {
     if (sharedMatSet.has(material)) continue;
     const mapped = material as THREE.MeshBasicMaterial;

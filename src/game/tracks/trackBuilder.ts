@@ -1,4 +1,5 @@
 import { isSharedVfxTexture } from "../../utils/vfxNoise";
+import { isSharedGpuResource } from "../gpuResources";
 import { batchStaticMeshes } from "../staticBatch";
 import { textureAnisotropy } from "../thermal";
 import * as THREE from "three";
@@ -1861,12 +1862,12 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
       const points = obj as THREE.Points;
       const line = obj as THREE.Line;
       const geometry = mesh.geometry ?? points.geometry ?? line.geometry;
-      if (geometry) geos.add(geometry);
+      if (geometry && !isSharedGpuResource(geometry)) geos.add(geometry);
       const material = mesh.material ?? points.material ?? line.material;
       if (!material) return;
       const list = Array.isArray(material) ? material : [material];
       for (const item of list) {
-        mats.add(item);
+        if (!isSharedGpuResource(item)) mats.add(item);
         for (const value of Object.values(item)) {
           const texture = value as THREE.Texture;
           if (owned(texture)) texs.add(texture);
@@ -1884,6 +1885,8 @@ export function buildTrackView(track: TrackRuntime, lite = false): TrackView {
     desertTheme?.dispose();
     mineTheme?.dispose();
     iceTheme?.dispose();
+    const pitDecor = pitHub.object.getObjectByName("pitHubInterior")?.userData.pitHubDecor as { dispose?: () => void } | undefined;
+    pitDecor?.dispose?.();
     root.removeFromParent();
     sky.dispose();
     for (const geometry of geos) geometry.dispose();

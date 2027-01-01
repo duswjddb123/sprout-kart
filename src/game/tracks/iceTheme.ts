@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { ROAD_SURFACE_LIFT } from "../../config/constants";
+import { isMobileGpu } from "../thermal";
 import type { MeshStore } from "../props";
 import { decorOutsideWalls, nudgeDecorOutside } from "../solidWalls";
 import { insidePitApproach } from "../pitHub";
@@ -93,7 +94,7 @@ function bakeFixed(
   mesh.instanceMatrix.needsUpdate = true;
   mesh.castShadow = false;
   mesh.receiveShadow = false;
-  mesh.frustumCulled = false;
+  mesh.frustumCulled = true;
   mesh.userData.visualOnly = true;
   mesh.userData.iceTheme = true;
   root.add(mesh);
@@ -284,6 +285,17 @@ export function buildIceTheme(store: MeshStore, root: THREE.Group, track: TrackR
       const cy = camera?.position.y ?? 2;
       const cz = camera?.position.z ?? 0;
       snow.position.set(cx, cy, cz);
+      if (camera && isMobileGpu()) {
+        const maxDistSq = 190 * 190;
+        for (const child of group.children) {
+          if (child === snow || child.userData.iceAurora) continue;
+          const dx = child.position.x - camera.position.x;
+          const dz = child.position.z - camera.position.z;
+          if (child.userData.visualOnly || child.userData.iceTheme) {
+            child.visible = dx * dx + dz * dz <= maxDistSq || (child as THREE.InstancedMesh).isInstancedMesh;
+          }
+        }
+      }
       if (lastFx >= 0 && time - lastFx < 1 / 30) return;
       const dtFx = lastFx < 0 ? 0.016 : Math.min(0.05, time - lastFx);
       lastFx = time;

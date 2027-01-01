@@ -29,14 +29,14 @@ import { CIRCLE_ALPHA_MAP, FLAME_ALPHA_MAP } from "./alphaMaps";
 
 const STORM_POOL = 6;
 const STEAL_POOL = 8;
-const BOLT_SEGS = 5;
-const OUTER_BOLTS = 5;
-const INNER_BOLTS = 4;
-const SKY_BOLTS = 6;
-const CLOVER_PER = 10;
-const DUST_PER = 14;
-const STREAK_POOL = 40;
-const SMOKE_POOL = 18;
+const BOLT_SEGS = isLowPowerGpu() ? 3 : 5;
+const OUTER_BOLTS = isLowPowerGpu() ? 3 : 5;
+const INNER_BOLTS = isLowPowerGpu() ? 2 : 4;
+const SKY_BOLTS = isLowPowerGpu() ? 4 : 6;
+const CLOVER_PER = isLowPowerGpu() ? 6 : 10;
+const DUST_PER = isLowPowerGpu() ? 8 : 14;
+const STREAK_POOL = isLowPowerGpu() ? 16 : 40;
+const SMOKE_POOL = isLowPowerGpu() ? 8 : 18;
 const Y_MARK = ROAD_SURFACE_LIFT + 0.07;
 const beamUp = new THREE.Vector3(0, 1, 0);
 const beamDir = new THREE.Vector3();
@@ -121,7 +121,7 @@ function disableShadows(root: THREE.Object3D): void {
 }
 
 function additive(color: number, opacity: number, flame = false, mode: VfxNoiseMode = "swirl"): THREE.MeshBasicMaterial {
-  return applyCharacterNoise(new THREE.MeshBasicMaterial({
+  const material = new THREE.MeshBasicMaterial({
     color,
     map: flame ? FLAME_ALPHA_MAP : CIRCLE_ALPHA_MAP,
     transparent: true,
@@ -129,19 +129,22 @@ function additive(color: number, opacity: number, flame = false, mode: VfxNoiseM
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-  }), "tanuki", { shape: mode === "radial" ? "ring" : "shell", core: color === LIME, boost: 1.3 });
+  });
+  if (isLowPowerGpu()) return material;
+  return applyCharacterNoise(material, "tanuki", { shape: mode === "radial" ? "ring" : "shell", core: color === LIME, boost: 1.3 });
 }
 
 function cloudMat(color: number, opacity: number, mode: VfxNoiseMode = "swirl", shade = 1): THREE.MeshBasicMaterial {
-  const material = applyCharacterNoise(new THREE.MeshBasicMaterial({
+  const material = new THREE.MeshBasicMaterial({
     color,
     map: mode === "vortex" ? CIRCLE_ALPHA_MAP : getSmokeTexture(),
     transparent: true,
     opacity,
     depthWrite: false,
     side: THREE.DoubleSide,
-  }), "tanuki", { core: color === LIME, boost: shade, strength: 0.9, rim: 0.45 });
-  return material;
+  });
+  if (isLowPowerGpu()) return material;
+  return applyCharacterNoise(material, "tanuki", { core: color === LIME, boost: shade, strength: 0.9, rim: 0.45 });
 }
 
 function hideInstance(mesh: THREE.InstancedMesh, index: number): void {
@@ -150,6 +153,21 @@ function hideInstance(mesh: THREE.InstancedMesh, index: number): void {
   dummy.scale.copy(hiddenScale);
   dummy.updateMatrix();
   mesh.setMatrixAt(index, dummy.matrix);
+}
+
+const FUNNEL_SEGS = isLowPowerGpu() ? 10 : 16;
+const FUNNEL_A_GEO = new THREE.CylinderGeometry(2.4, 0.55, 7.2, FUNNEL_SEGS, 1, true);
+const FUNNEL_B_GEO = new THREE.CylinderGeometry(1.9, 0.42, 6.4, FUNNEL_SEGS, 1, true);
+const FUNNEL_C_GEO = new THREE.CylinderGeometry(1.35, 0.28, 5.4, FUNNEL_SEGS, 1, true);
+const FUNNEL_CORE_GEO = new THREE.CylinderGeometry(0.22, 0.55, 5.6, 8, 1, true);
+const FUNNEL_DUST_GEO = new THREE.SphereGeometry(0.62, 6, 5);
+const STORM_WARN_GEO = new THREE.RingGeometry(0.72, 1, 20);
+const STORM_FLASH_GEO = new THREE.SphereGeometry(1, 10, 8);
+const STEAL_BEAM_GEO = new THREE.CylinderGeometry(0.055, 0.03, 1, 6, 1, true);
+const CLOVER_LEAF_GEO = new THREE.SphereGeometry(0.16, 6, 5);
+const CLOVER_STEM_GEO = new THREE.CylinderGeometry(0.025, 0.03, 0.22, 5);
+for (const geo of [FUNNEL_A_GEO, FUNNEL_B_GEO, FUNNEL_C_GEO, FUNNEL_CORE_GEO, FUNNEL_DUST_GEO, STORM_WARN_GEO, STORM_FLASH_GEO, STEAL_BEAM_GEO, CLOVER_LEAF_GEO, CLOVER_STEM_GEO]) {
+  geo.userData.sharedGpu = true;
 }
 
 function makeClover(gold: boolean): THREE.Group {
@@ -165,14 +183,14 @@ function makeClover(gold: boolean): THREE.Group {
   });
   applyCharacterEmissive(mat, "tanuki", 0.3);
   for (let i = 0; i < 4; i += 1) {
-    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), mat);
+    const leaf = new THREE.Mesh(CLOVER_LEAF_GEO, mat);
     const ang = (i / 4) * Math.PI * 2;
     leaf.position.set(Math.cos(ang) * 0.14, Math.sin(ang) * 0.14, 0);
     leaf.scale.set(1, 0.72, 0.38);
     group.add(leaf);
   }
   const stem = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.025, 0.03, 0.22, 5),
+    CLOVER_STEM_GEO,
     new THREE.MeshStandardMaterial({ color: 0x3f9d45, roughness: 0.5 }),
   );
   stem.position.y = -0.2;
@@ -181,24 +199,24 @@ function makeClover(gold: boolean): THREE.Group {
   return group;
 }
 
-function makeFunnelMesh(radiusTop: number, radiusBot: number, height: number, color: number, opacity: number, shade: number): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radiusTop, radiusBot, height, 16, 1, true), cloudMat(color, opacity, "vortex", shade));
+function makeFunnelMesh(geo: THREE.CylinderGeometry, color: number, opacity: number, shade: number): THREE.Mesh {
+  const mesh = new THREE.Mesh(geo, cloudMat(color, opacity, "vortex", shade));
   mesh.frustumCulled = false;
   return mesh;
 }
 
 function makeFunnel(): FunnelView {
   const root = new THREE.Group();
-  const funnelA = makeFunnelMesh(2.4, 0.55, 7.2, EMERALD, 0.42, 0.55);
+  const funnelA = makeFunnelMesh(FUNNEL_A_GEO, EMERALD, 0.42, 0.55);
   funnelA.position.y = 3.6;
-  const funnelB = makeFunnelMesh(1.9, 0.42, 6.4, EMERALD, 0.34, 0.85);
+  const funnelB = makeFunnelMesh(FUNNEL_B_GEO, EMERALD, 0.34, 0.85);
   funnelB.position.y = 3.3;
-  const funnelC = makeFunnelMesh(1.35, 0.28, 5.4, LIME, 0.28, 0.7);
+  const funnelC = makeFunnelMesh(FUNNEL_C_GEO, LIME, 0.28, 0.7);
   funnelC.position.y = 2.9;
-  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.55, 5.6, 10, 1, true), additive(LIME, 0, false, "vortex"));
+  const core = new THREE.Mesh(FUNNEL_CORE_GEO, additive(LIME, 0, false, "vortex"));
   core.position.y = 2.9;
   const dust = Array.from({ length: 5 }, (_, i) => {
-    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.55 + i * 0.08, 8, 6), cloudMat(EMERALD, 0.28, "swirl", 0.5));
+    const puff = new THREE.Mesh(FUNNEL_DUST_GEO, cloudMat(EMERALD, 0.28, "swirl", 0.5));
     puff.position.set(Math.cos(i * 1.3) * 0.7, 0.28, Math.sin(i * 1.3) * 0.7);
     root.add(puff);
     return puff;
@@ -214,12 +232,12 @@ function makeStorm(): StormView {
   const right = makeFunnel();
   const giant = makeFunnel();
   const warn = new THREE.Mesh(
-    new THREE.RingGeometry(0.72, 1, 36),
+    STORM_WARN_GEO,
     additive(EMERALD, 0.0, false, "radial"),
   );
   warn.rotation.x = -Math.PI / 2;
   warn.position.y = Y_MARK;
-  const flash = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), additive(EMERALD, 0));
+  const flash = new THREE.Mesh(STORM_FLASH_GEO, additive(EMERALD, 0));
   flash.position.y = 2.4;
   root.add(left.root, right.root, giant.root, warn, flash);
   disableShadows(root);
@@ -233,7 +251,7 @@ function makeSteal(): StealView {
   const gold = makeClover(true);
   gold.visible = false;
   const beam = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.055, 0.03, 1, 6, 1, true),
+    STEAL_BEAM_GEO,
     additive(EMERALD, 0.82, false, "flow"),
   );
   beam.frustumCulled = false;
@@ -272,9 +290,10 @@ function spinFunnel(funnel: FunnelView, age: number, spinMul: number, scale: num
   funnel.core.rotation.y = -spin * 1.9;
   funnel.root.scale.set(scale, heightScale, scale);
   const lite = isLowPowerGpu();
+  funnel.funnelB.visible = !lite;
   funnel.funnelC.visible = !lite;
   (funnel.funnelA.material as THREE.MeshBasicMaterial).opacity = 0.56;
-  (funnel.funnelB.material as THREE.MeshBasicMaterial).opacity = 0.5;
+  (funnel.funnelB.material as THREE.MeshBasicMaterial).opacity = lite ? 0 : 0.5;
   (funnel.funnelC.material as THREE.MeshBasicMaterial).opacity = lite ? 0 : 0.45;
   (funnel.core.material as THREE.MeshBasicMaterial).opacity = coreOn ? 0.34 + pulse * 0.48 : 0.12;
   (funnel.core.material as THREE.MeshBasicMaterial).color.setHex(LIME).multiplyScalar(1.1 + pulse * 0.9);
@@ -684,7 +703,7 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
         root.removeFromParent();
         root.traverse((obj) => {
           const mesh = obj as THREE.Mesh;
-          if (mesh.geometry) mesh.geometry.dispose();
+          if (mesh.geometry && !mesh.geometry.userData.sharedGpu) mesh.geometry.dispose();
           const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
           if (Array.isArray(mat)) mat.forEach((item) => item.dispose());
           else mat?.dispose();
@@ -699,6 +718,9 @@ export function createTanukiTornadoVfx(scene: THREE.Scene): TanukiTornadoVfx {
       dustMesh.removeFromParent();
       streakMesh.removeFromParent();
       smokeMesh.removeFromParent();
+      for (const geo of [FUNNEL_A_GEO, FUNNEL_B_GEO, FUNNEL_C_GEO, FUNNEL_CORE_GEO, FUNNEL_DUST_GEO, STORM_WARN_GEO, STORM_FLASH_GEO, STEAL_BEAM_GEO, CLOVER_LEAF_GEO, CLOVER_STEM_GEO]) {
+        geo.dispose();
+      }
       boltMesh.geometry.dispose();
       innerBoltMesh.geometry.dispose();
       cloverMesh.geometry.dispose();

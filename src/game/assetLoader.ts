@@ -1,4 +1,5 @@
 import { textureAnisotropy } from "./thermal";
+import { prepareGpuTexture, prepareObjectTextures } from "./gpuMemory";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
@@ -76,6 +77,7 @@ function prepareTexture(texture: THREE.Texture, seamless: boolean): THREE.Textur
     texture.wrapS = THREE.ClampToEdgeWrapping;
     texture.wrapT = THREE.ClampToEdgeWrapping;
   }
+  prepareGpuTexture(texture, "world");
   texture.needsUpdate = true;
   return texture;
 }
@@ -109,6 +111,7 @@ export function loadGltf(path: string): Promise<LoadedModel> {
       (gltf) => {
         const scene = gltf.scene;
         disableDecorShadows(scene);
+        prepareObjectTextures(scene, "world");
         snapModelToGround(scene);
         resolve({ scene, fromFallback: false });
       },

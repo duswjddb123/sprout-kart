@@ -1,5 +1,5 @@
 import type { TrackId } from "../config/constants";
-import { BGM_DUCK_ATTACK_SEC, BGM_DUCK_RATIO, BGM_DUCK_RELEASE_SEC } from "./mix";
+import { BGM_DUCK_ATTACK_SEC, BGM_DUCK_FLOOR, BGM_DUCK_RATIO, BGM_DUCK_RELEASE_SEC } from "./mix";
 
 export type BgmScene = "lobby" | "tutorial" | "results" | TrackId;
 
@@ -17,6 +17,7 @@ export interface AudioManager {
   setDuck: (on: boolean, ratio?: number) => void;
   duckFor: (durationSec: number) => void;
   duckUlt: () => void;
+  recover: () => void;
   playSfx: (key: string) => void;
   onChange: (handler: ((settings: BgmSettings) => void) | null) => void;
   resolvedMap: () => Record<string, string>;
@@ -100,6 +101,8 @@ export function createAudioManager(): AudioManager {
   let changeHandler: ((next: BgmSettings) => void) | null = null;
   let disposed = false;
   let restoreTimer = 0;
+  let watchdog = 0;
+  let duckStartedMs = 0;
   const resolved: Record<string, string> = {};
   const deckLevel = [0, 0];
 
@@ -121,7 +124,9 @@ export function createAudioManager(): AudioManager {
 
   const masterTarget = (): number => {
     if (settings.muted || hidden) return 0;
-    return ducked || duckActive() ? settings.volume * duckRatio : settings.volume;
+    if (!(ducked || duckActive())) return settings.volume;
+    const ratio = Math.max(BGM_DUCK_FLOOR, duckRatio);
+    return Math.max(settings.volume * BGM_DUCK_FLOOR, settings.volume * ratio);
   };
 
   const applyHtmlVolume = (index: number, volume: number): void => {
@@ -227,8 +232,24 @@ export function createAudioManager(): AudioManager {
     }, wait + 16);
   };
 
+  const recover = (): void => {
+    if (disposed) return;
+    hidden = document.visibilityState === "hidden";
+    if (hidden || settings.muted) return;
+    resumeGraph();
+    if (graphReady && bgmMaster && bgmMaster.gain.value < 0.001 && settings.volume > 0 && !holdDuck) {
+      ducked = false;
+    }
+    applyMasterNow();
+    const deck = decks[active];
+    deck.loop = true;
+    if (unlocked && currentFile && (deck.paused || (ctx != null && ctx.state !== "running"))) safePlay(deck);
+    else if (unlocked && !currentFile) void startScene(scene);
+  };
+
   const beginDuck = (ratio = DUCK_RATIO, attackSec = BGM_DUCK_ATTACK_SEC): void => {
-    duckRatio = clamp01(ratio);
+    duckRatio = Math.max(BGM_DUCK_FLOOR, clamp01(ratio));
+    duckStartedMs = nowMs();
     const already = ducked;
     ducked = true;
     if (settings.muted || hidden) {
@@ -331,7 +352,13 @@ export function createAudioManager(): AudioManager {
   };
 
   const onGesture = (): void => {
-    unlock();
+    if (!unlocked) {
+      unlock();
+      return;
+    }
+    const suspended = Boolean(ctx && ctx.state === "suspended");
+    const paused = Boolean(currentFile && decks[active].paused);
+    if (suspended || paused) recover();
   };
 
   const pauseAll = (): void => {
@@ -349,7 +376,7 @@ export function createAudioManager(): AudioManager {
     }
     resumeGraph();
     applyMasterNow();
-    if (unlocked && !settings.muted && currentFile) safePlay(decks[active]);
+    recover();
   };
 
   const onVisibility = (): void => {
@@ -372,6 +399,19 @@ export function createAudioManager(): AudioManager {
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("pagehide", onPageHide);
   window.addEventListener("pageshow", onPageShow);
+  watchdog = window.setInterval(() => {
+    if (disposed || settings.muted || hidden) return;
+    if ((ducked || holdDuck) && duckStartedMs > 0 && nowMs() - duckStartedMs > 8000 && !holdDuck) {
+      ducked = false;
+      duckRatio = DUCK_RATIO;
+      rampMaster(settings.volume, BGM_DUCK_RELEASE_SEC);
+    }
+    if (graphReady && bgmMaster && bgmMaster.gain.value < 0.001 && settings.volume > 0) {
+      ducked = false;
+      applyMasterNow();
+    }
+    if (unlocked && currentFile && decks[active].paused) recover();
+  }, 1200);
 
   void startScene("lobby");
 
@@ -431,10 +471,12 @@ export function createAudioManager(): AudioManager {
       beginDuck(DUCK_RATIO);
       scheduleRelease();
     },
+    recover,
     duckUlt() {
       duckUntilMs = Math.max(duckUntilMs, nowMs() + 1650);
-      duckRatio = 0.4;
+      duckRatio = Math.max(BGM_DUCK_FLOOR, 0.4);
       ducked = true;
+      duckStartedMs = nowMs();
       if (settings.muted || hidden) {
         applyMasterNow();
         scheduleRelease();
@@ -456,6 +498,8 @@ export function createAudioManager(): AudioManager {
       disposed = true;
       fadeToken += 1;
       clearRestoreTimer();
+      if (watchdog) window.clearInterval(watchdog);
+      watchdog = 0;
       window.removeEventListener("pointerdown", onGesture);
       window.removeEventListener("touchstart", onGesture);
       window.removeEventListener("click", onGesture);
