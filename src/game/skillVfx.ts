@@ -894,6 +894,7 @@ function makeMeteorFx(): AcornFx {
 }
 
 export interface SkillVfx {
+  prepareRace: (racers: readonly { id: string; characterId: CharacterId }[]) => void;
   unlockVideos: () => void;
   playCast: (pose: SkillCastPose, isLocalCaster: boolean) => void;
   playSideMuzzle: (pose: SkillCastPose) => void;
@@ -976,26 +977,22 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
   const boltWarm: Record<CharacterId, number> = SKILL_LITE
     ? { bear: 1, hamster: 3, bull: 1, tanuki: 1 }
     : { bear: 2, hamster: 3, bull: 2, tanuki: 2 };
-  const hitWarm = SKILL_LITE ? 1 : 2;
-  const muzzleWarm = SKILL_LITE ? 2 : 4;
-  for (const kind of ["bear", "hamster", "bull", "tanuki"] as const) {
+  const kinds = ["bear", "hamster", "bull", "tanuki"] as const;
+  for (const kind of kinds) {
     for (let i = 0; i < boltWarm[kind]; i += 1) {
       const shot = makeAttackShot(kind);
       scene.add(shot.root);
       boltPool.push(shot);
     }
-    for (let i = 0; i < hitWarm; i += 1) {
+  }
+  for (const kind of [...kinds, "spark", "block", "guard"] as const) {
+    for (let i = 0; i < hitCapPerKind; i += 1) {
       const burst = makeHitBurst(kind);
       scene.add(burst.root);
       hits.push(burst);
     }
   }
-  for (let i = 0; i < hitWarm; i += 1) {
-    const burst = makeHitBurst("spark");
-    scene.add(burst.root);
-    hits.push(burst);
-  }
-  for (let i = 0; i < muzzleWarm; i += 1) {
+  for (let i = 0; i < muzzleCap; i += 1) {
     const muzzle = makeSideMuzzle();
     scene.add(muzzle.root);
     muzzles.push(muzzle);
@@ -1110,6 +1107,59 @@ export function createSkillVfx(scene: THREE.Scene): SkillVfx {
   };
 
   return {
+    prepareRace(racers) {
+      // 같은 캐릭터의 동시 시전과 피트 교체 후 첫 시전을 모두 준비한다.
+      const poses = racers.map(({ id, characterId }) => ({ id, characterId, x: 0, y: 0, z: 0, yaw: 0 }));
+      // 온라인 재입장으로 ID만 바뀌어도 이전 레이스의 비활성 슬롯을 재사용한다.
+      const ids = new Set(poses.map((pose) => pose.id));
+      const spare = flashes.filter((flash) => !ids.has(flash.kartId));
+      const rebind = <T>(pool: Map<string, T>, from: string, to: string): void => {
+        const fx = pool.get(from);
+        if (!fx) return;
+        pool.delete(from);
+        pool.set(to, fx);
+      };
+      for (const { id } of poses) {
+        if (flashes.some((flash) => flash.kartId === id)) continue;
+        const slot = spare.shift();
+        if (!slot) {
+          ensureFlash(id);
+          continue;
+        }
+        const old = slot.kartId;
+        slot.kartId = id;
+        rebind(brakeShields, old, id);
+        rebind(lockMarks, `lock-${old}`, `lock-${id}`);
+        rebind(debuffs, `ice:${old}`, `ice:${id}`);
+        rebind(debuffs, `leaf:${old}`, `leaf:${id}`);
+        rebind(ultFx, old, id);
+      }
+      const casts: SkillTelegraphView[] = [];
+      for (const characterId of kinds) {
+        const count = Math.max(1, poses.filter((pose) => pose.characterId === characterId).length);
+        const needed = count * (characterId === "hamster" ? 3 : 1);
+        for (let i = boltPool.filter((shot) => shot.kind === characterId).length; i < needed; i += 1) {
+          const shot = makeAttackShot(characterId);
+          scene.add(shot.root);
+          boltPool.push(shot);
+        }
+        for (let i = 0; i < count; i += 1) {
+          casts.push({
+            id: `${characterId}-${i}`, characterId, x: 0, y: 0, z: 0, yaw: 0,
+            progress: 0, hasTarget: true, tx: 0, ty: 0, tz: 0,
+          });
+        }
+      }
+      // 실제 동기화 경로로 생성한 뒤 풀에 돌려놓는다. 영상·사운드·판정은 실행하지 않는다.
+      this.syncTelegraphs(casts);
+      this.syncBrakeGuards(poses);
+      this.syncLockMarks(poses.map((pose) => ({ ...pose, id: `lock-${pose.id}` })));
+      this.syncDebuffs(poses.flatMap((pose) => [
+        { ...pose, kind: "ice" as const }, { ...pose, kind: "leaf" as const },
+      ]));
+      this.syncUltFx(poses);
+      this.reset();
+    },
     unlockVideos() {
       if (unlocked) return;
       unlocked = true;

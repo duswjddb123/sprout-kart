@@ -169,7 +169,11 @@ export function createSkillImpactVfx(scene: THREE.Scene, poolSize: number, spark
       }
     },
     reset() {
-      for (const slot of slots) release(slot);
+      for (const slot of slots) {
+        release(slot);
+        // 피격 전에도 워밍업 순회가 카트 부착용 플래시까지 도달하도록 둔다.
+        slot.root.add(slot.flash);
+      }
     },
     dispose() {
       for (const slot of slots) {

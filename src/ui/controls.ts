@@ -12,6 +12,7 @@ interface HoldState {
 export interface ControlsController {
   root: HTMLElement;
   mountSkillPad: (pad: HTMLElement) => void;
+  flushSwipe: () => void;
   getInput: () => DriveInput;
   accelHeld: () => boolean;
   rearCamHeld: () => boolean;
@@ -84,6 +85,8 @@ export function createControls(parent: HTMLElement): ControlsController {
   let rearKey = false;
   let swipePointerId: number | null = null;
   let swipeStartX = 0;
+  let swipeTravel = 0;
+  let pendingSwipeX: number | null = null;
   let swipeSteer = 0;
   let shieldCharges = SHIELD_MAX_CHARGES;
   let shieldLive = false;
@@ -91,16 +94,21 @@ export function createControls(parent: HTMLElement): ControlsController {
 
   const paintSwipe = (value: number): void => {
     swipeSteer = value;
-    const travel = Math.max(18, Math.min(rail.clientWidth * 0.38, SWIPE_STEER_MAX_PX));
-    knob.style.transform = `translate3d(${(-value * travel).toFixed(1)}px, 0, 0)`;
+    knob.style.transform = `translate3d(${(-value * swipeTravel).toFixed(1)}px, 0, 0)`;
     steer.classList.toggle("is-down", swipePointerId !== null);
     steer.classList.toggle("is-left", value > SWIPE_STEER_BOOL_MIN);
     steer.classList.toggle("is-right", value < -SWIPE_STEER_BOOL_MIN);
     steer.setAttribute("aria-valuenow", value.toFixed(2));
   };
 
+  const onSwipeMove = (event: PointerEvent): void => {
+    if (event.pointerId === swipePointerId) pendingSwipeX = event.clientX;
+  };
+
   const releaseSwipe = (pointerId?: number): void => {
-    if (pointerId !== undefined && swipePointerId !== pointerId) return;
+    if (swipePointerId === null || (pointerId !== undefined && swipePointerId !== pointerId)) return;
+    window.removeEventListener("pointermove", onSwipeMove);
+    pendingSwipeX = null;
     swipePointerId = null;
     swipeStartX = 0;
     paintSwipe(0);
@@ -122,17 +130,15 @@ export function createControls(parent: HTMLElement): ControlsController {
     if (swipePointerId !== null) return;
     swipePointerId = event.pointerId;
     swipeStartX = event.clientX;
+    swipeTravel = Math.max(18, Math.min(rail.clientWidth * 0.38, SWIPE_STEER_MAX_PX));
+    // touch-action: none인 패드에서 시작한 드래그만 추적한다. 캡처 실패 시에도 창에서 수신한다.
+    window.addEventListener("pointermove", onSwipeMove, { passive: true });
     try {
       steer.setPointerCapture(event.pointerId);
     } catch {
       /* 캡처가 거절돼도 해당 pointerId 이동은 계속 추적한다. */
     }
     paintSwipe(0);
-  };
-  const onSwipeMove = (event: PointerEvent): void => {
-    if (swipePointerId !== event.pointerId) return;
-    event.preventDefault();
-    paintSwipe(analogFromDx(event.clientX - swipeStartX));
   };
   const onSwipeUp = (event: PointerEvent): void => {
     if (event.type === "lostpointercapture" && swipePointerId !== event.pointerId) return;
@@ -142,11 +148,9 @@ export function createControls(parent: HTMLElement): ControlsController {
     event.preventDefault();
   }, { passive: false });
   steer.addEventListener("pointerdown", onSwipeDown);
-  steer.addEventListener("pointermove", onSwipeMove);
   steer.addEventListener("pointerup", onSwipeUp);
   steer.addEventListener("pointercancel", onSwipeUp);
   steer.addEventListener("lostpointercapture", onSwipeUp);
-  window.addEventListener("pointermove", onSwipeMove);
   window.addEventListener("pointerup", onSwipeUp);
   window.addEventListener("pointercancel", onSwipeUp);
 
@@ -303,6 +307,12 @@ export function createControls(parent: HTMLElement): ControlsController {
 
   return {
     root,
+    flushSwipe() {
+      if (pendingSwipeX === null) return;
+      const value = analogFromDx(pendingSwipeX - swipeStartX);
+      pendingSwipeX = null;
+      if (value !== swipeSteer) paintSwipe(value);
+    },
     getInput: () => {
       const steerValue = currentSteer();
       const shieldHeld = (key.shield || ptr.shield) && shieldCharges > 0;
@@ -352,25 +362,27 @@ export function createControls(parent: HTMLElement): ControlsController {
       root.classList.toggle("is-disabled", !on);
     },
     setShield(charges, active) {
-      shieldCharges = Math.max(0, Math.min(SHIELD_MAX_CHARGES, Math.round(charges)));
-      shieldLive = active;
-      if (shieldCharges <= 0) {
+      const next = Math.max(0, Math.min(SHIELD_MAX_CHARGES, Math.round(charges)));
+      if (next <= 0) {
         key.shield = false;
         ptr.shield = false;
       }
+      if (shieldCharges === next && shieldLive === active) return;
+      shieldCharges = next;
+      shieldLive = active;
       paintShield();
     },
     reset() {
       onBlur();
     },
     dispose() {
+      releaseSwipe();
       window.removeEventListener("keydown", onDown);
       window.removeEventListener("keyup", onUp);
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("touchend", onGlobalTouchEnd);
       window.removeEventListener("touchcancel", onGlobalTouchCancel);
-      window.removeEventListener("pointermove", onSwipeMove);
       window.removeEventListener("pointerup", onSwipeUp);
       window.removeEventListener("pointercancel", onSwipeUp);
       root.remove();

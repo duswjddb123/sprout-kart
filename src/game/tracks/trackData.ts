@@ -439,6 +439,9 @@ function smoothstep(t: number): number {
   return x * x * (3 - 2 * x);
 }
 
+const banksBySamples = new WeakMap<Frame[], Float64Array>();
+const nearbyFrames: Frame[] = [];
+
 function sampleBank(prev: Frame, next: Frame, span: number): number {
   const yaw0 = Math.atan2(prev.tx, prev.tz);
   const yaw1 = Math.atan2(next.tx, next.tz);
@@ -510,7 +513,10 @@ export function frameAt(track: TrackRuntime, s: number): Frame {
     tz = a.tz;
   }
   const ty = lerp(a.ty, b.ty, w);
-  const bank = lerp(sampleBank(prev, a, span), sampleBank(a, b, span), w);
+  const banks = banksBySamples.get(track.samples);
+  const bank = banks
+    ? lerp(banks[index], banks[index + 1], w)
+    : lerp(sampleBank(prev, a, span), sampleBank(a, b, span), w);
   if (track.iceLoop) {
     const after = positiveMod(wrapped - track.iceLoop.railS1, track.length);
     if (after < 6) {
@@ -666,6 +672,13 @@ export function createTrackRuntime(def: TrackDef): TrackRuntime {
   }
   const pits = placeSafePits(liveCurve, length, def.roadHalfWidth, samples, crossings, tunnel, shortcut, def.id);
   const runtime: TrackRuntime = { def, length, samples, curve: liveCurve, pits, tunnel, jumps: findJumps(liveCurve, length), openings, crossings, shortcut, boundaries: [], pitNetwork: null, pitHub: null, pitLanes: [], solidWalls: { segments: [], cellSize: 6, grid: new Map(), seamGaps: 0, inwardFails: 0 }, ramps: [], deletedStairs: [], zones: layout?.zones ?? [], layout, iceLoop };
+  // 루프 보정까지 끝난 고정 샘플의 경사만 캐시한다. 마지막 구간은 첫 값으로 이어진다.
+  const banks = new Float64Array(samples.length + 1);
+  for (let i = 0; i < samples.length; i += 1) {
+    banks[i] = sampleBank(samples[(i + samples.length - 1) % samples.length], samples[i], length / samples.length);
+  }
+  banks[samples.length] = banks[0];
+  banksBySamples.set(samples, banks);
   runtime.pitNetwork = buildPitNetwork(runtime);
   runtime.pitHub = runtime.pitNetwork.hub;
   runtime.pitLanes = runtime.pitNetwork.lanes;
@@ -796,7 +809,7 @@ function separateOverlappingRoads(samples: Frame[], length: number, half: number
       const frame = samples[i];
       let best = -1;
       let bestDist = target;
-      const nearby = grid.nearby(frame.x, frame.z, target);
+      const nearby = grid.nearby(frame.x, frame.z, target, nearbyFrames);
       for (const other of nearby) {
         if (other === frame) continue;
         if (Math.abs(loopDelta(other.s, frame.s, length)) < 28) continue;
@@ -1012,7 +1025,7 @@ function separateShortcut(track: TrackRuntime): void {
 
 function wallBlocksOtherRoad(track: TrackRuntime, x: number, z: number, y: number, s: number): boolean {
   const half = track.def.roadHalfWidth;
-  for (const other of gridFor(track.samples).nearby(x, z, half * 0.95)) {
+  for (const other of gridFor(track.samples).nearby(x, z, half * 0.95, nearbyFrames)) {
     if (Math.abs(loopDelta(other.s, s, track.length)) < 28) continue;
     if (Math.abs(other.y - y) >= 2.4) continue;
     if (Math.hypot(other.x - x, other.z - z) < half * 0.95) return true;
@@ -1331,7 +1344,7 @@ export function safeFenceLateral(track: TrackRuntime, frame: Frame, side: 1 | -1
     const x = frame.x + frame.nx * side * lat;
     const z = frame.z + frame.nz * side * lat;
     let invade = false;
-    for (const other of gridFor(track.samples).nearby(x, z, half - 0.45)) {
+    for (const other of gridFor(track.samples).nearby(x, z, half - 0.45, nearbyFrames)) {
       if (Math.abs(other.y - frame.y) >= 2.4) continue;
       if (Math.abs(loopDelta(other.s, frame.s, track.length)) < 12) continue;
       if (Math.hypot(other.x - x, other.z - z) < half - 0.45) {
@@ -1417,7 +1430,7 @@ export function projectNear(track: TrackRuntime, x: number, z: number, hintS?: n
       bestScore = 0;
     }
   } else {
-    const nearby = gridFor(samples).nearby(x, z, 42);
+    const nearby = gridFor(samples).nearby(x, z, 42, nearbyFrames);
     if (nearby.length > 0) {
       const consider = (sample: Frame, useDeck: boolean): void => {
         if (useDeck && kartY !== undefined && Math.abs(sample.y - kartY) > TRACK_DECK_Y_TOLERANCE) return;
@@ -1443,7 +1456,7 @@ export function projectNear(track: TrackRuntime, x: number, z: number, hintS?: n
 
   let bestS = samples[best].s;
   let closest = Infinity;
-  for (const offset of [0, -1]) {
+  for (let offset = 0; offset >= -1; offset -= 1) {
     const index = (best + offset + count) % count;
     const a = samples[index];
     const b = samples[(index + 1) % count];

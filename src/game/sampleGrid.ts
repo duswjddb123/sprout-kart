@@ -1,5 +1,6 @@
 export interface SampleGrid<T extends { x: number; z: number }> {
-  nearby: (x: number, z: number, radius: number) => T[];
+  /** out이 있으면 기존 원소를 읽지 않고 검색 결과로 덮어쓴다. */
+  nearby(x: number, z: number, radius: number, out?: T[]): T[];
   nearest: (x: number, z: number, ignore?: (sample: T) => boolean) => { sample: T; dist: number } | null;
 }
 
@@ -17,23 +18,41 @@ export function buildSampleGrid<T extends { x: number; z: number }>(samples: rea
     if (bucket) bucket.push(sample);
     else grid.set(key, [sample]);
   }
-  const nearby = (x: number, z: number, radius: number): T[] => {
-    const reach = Math.max(1, Math.ceil(radius / cellSize));
-    const cx = Math.floor(x / cellSize);
-    const cz = Math.floor(z / cellSize);
-    const out: T[] = [];
-    const r2 = radius * radius;
-    for (let ix = cx - reach; ix <= cx + reach; ix += 1) {
-      for (let iz = cz - reach; iz <= cz + reach; iz += 1) {
-        const bucket = grid.get(cellKey(ix, iz));
-        if (!bucket) continue;
-        for (const sample of bucket) {
-          const dx = sample.x - x;
-          const dz = sample.z - z;
-          if (dx * dx + dz * dz <= r2) out.push(sample);
+  // 같은 셀 범위에서는 버킷만 재사용한다. 실제 반경 판정은 매 위치에서 다시 한다.
+  const buckets: T[][] = [];
+  let minX = NaN, maxX = NaN, minZ = NaN, maxZ = NaN;
+  const nearby = (x: number, z: number, radius: number, out: T[] = []): T[] => {
+    const r = Math.abs(radius);
+    const x0 = Math.floor((x - r) / cellSize);
+    const x1 = Math.floor((x + r) / cellSize);
+    const z0 = Math.floor((z - r) / cellSize);
+    const z1 = Math.floor((z + r) / cellSize);
+    if (minX !== x0 || maxX !== x1 || minZ !== z0 || maxZ !== z1) {
+      minX = x0;
+      maxX = x1;
+      minZ = z0;
+      maxZ = z1;
+      let count = 0;
+      for (let ix = x0; ix <= x1; ix += 1) {
+        for (let iz = z0; iz <= z1; iz += 1) {
+          const bucket = grid.get(cellKey(ix, iz));
+          if (bucket) buckets[count++] = bucket;
         }
       }
+      buckets.length = count;
     }
+    let count = 0;
+    const r2 = r * r;
+    for (let i = 0; i < buckets.length; i += 1) {
+      const bucket = buckets[i];
+      for (let j = 0; j < bucket.length; j += 1) {
+        const sample = bucket[j];
+        const dx = sample.x - x;
+        const dz = sample.z - z;
+        if (dx * dx + dz * dz <= r2) out[count++] = sample;
+      }
+    }
+    out.length = count;
     return out;
   };
   return {

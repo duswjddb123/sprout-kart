@@ -38,6 +38,7 @@ export interface HudModel {
   remainText: string;
   timeText: string;
   toast: string;
+  rewardOpen: boolean;
   decayBanner: string;
   pitBanner: boolean;
   online: boolean;
@@ -651,19 +652,9 @@ export function createHud(handlers: { onLobby: () => void; onRestart: () => void
         toast.textContent = model.toast;
       }
       root.classList.toggle("is-countdown", model.countdown.length > 0);
-      const rewardSheet = root.parentElement?.querySelector<HTMLElement>(".item-sheet");
-      const rewardOpen = Boolean(rewardSheet && !rewardSheet.classList.contains("hidden"));
-      const rewardToast = rewardOpen && model.toast.includes("보상 2장 중 1장을 고르세요");
+      const rewardToast = model.rewardOpen && model.toast.includes("보상 2장 중 1장을 고르세요");
       toast.classList.toggle("hidden", model.toast.length === 0 || rewardToast);
-      root.classList.toggle("is-reward-open", rewardOpen);
-      if (rewardOpen && rewardSheet) {
-        const rootTop = root.getBoundingClientRect().top;
-        const sheetBottom = rewardSheet.getBoundingClientRect().bottom;
-        const alertTop = Math.max(0, Math.round(sheetBottom - rootTop + 12));
-        if (changed("alertTop", alertTop)) root.style.setProperty("--hud-alert-top", `${alertTop}px`);
-      } else if (changed("alertTop", -1)) {
-        root.style.removeProperty("--hud-alert-top");
-      }
+      if (changed("rewardOpen", model.rewardOpen)) root.classList.toggle("is-reward-open", model.rewardOpen);
       if (model.speedDeltaText.length > 0 && (model.speedDeltaSeq !== lastSpeedDeltaSeq || speedDelta.textContent !== model.speedDeltaText)) {
         lastSpeedDeltaSeq = model.speedDeltaSeq;
         speedDelta.textContent = model.speedDeltaText;

@@ -518,13 +518,16 @@ export function createTutorialOverlay(parent: HTMLElement): TutorialOverlay {
       liveHighlights = model.highlights;
       const shown = activeHighlights();
       const stamp = shown.join(",");
+      const staticReward = stamp === "reward";
+      const reposition = stamp !== lastHighlights || rings.classList.contains("hidden");
       if (stamp !== lastHighlights) {
         lastHighlights = stamp;
         renderKeys(shown);
       }
       if (model.visible) {
-        placeRings(shown);
-        startArrowLoop();
+        if (!staticReward || reposition) placeRings(shown);
+        if (staticReward) stopArrowLoop();
+        else startArrowLoop();
       } else {
         stopArrowLoop();
         hideRings();

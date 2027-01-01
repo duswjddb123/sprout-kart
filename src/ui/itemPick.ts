@@ -85,8 +85,8 @@ export function createItemPick(onPick: (id: string) => void): ItemPickController
     show(choices, goal = 7) {
       current = choices;
       const nextKey = `${goal}:${choices[0].id}:${choices[1].id}`;
-      title.textContent = `클로버 ${goal}개`;
-      if (shownKey !== nextKey || root.classList.contains("hidden")) {
+      if (shownKey !== nextKey) {
+        title.textContent = `클로버 ${goal}개`;
         choices.forEach((spec, index) => {
           const card = buttons[index];
           if (!card) return;
@@ -99,11 +99,10 @@ export function createItemPick(onPick: (id: string) => void): ItemPickController
         });
         shownKey = nextKey;
       }
-      root.classList.remove("hidden");
+      if (root.classList.contains("hidden")) root.classList.remove("hidden");
     },
     close() {
       current = null;
-      shownKey = "";
       pickLocked = false;
       pointerPick = false;
       root.classList.add("hidden");
